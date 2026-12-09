@@ -1,0 +1,33 @@
+# Research and planning documents: kept local for now
+/docs/
+
+# Rust
+/target/
+**/target/
+**/*.rs.bk
+*.pdb
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.sqlite
+*.sqlite3
+*.db
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Logs, profiles and benchmark output
+*.log
+/perf/
+flamegraph.svg
+perf.data*
