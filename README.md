@@ -25,7 +25,8 @@ We measured DataGrip 2026.3 on a workstation before writing any code. It is an e
 | Drivers | downloaded per engine on first use | compiled in, works offline |
 | Scrolling a 1 M-row result | not measured | 60 fps, memory independent of row count |
 | Completion latency | not measured | p95 under 50 ms |
-| CSV export throughput | not measured | 500 000 rows/s or more, flat memory |
+| CSV export, 100,000 rows | 3.1 s (about 32,000 rows/s) | 500 000 rows/s or more |
+| CSV export, 5,000,000 rows | failed with default settings: the per-connection helper ran out of memory, 0 rows written | any size, flat memory |
 
 How the DataGrip numbers were taken:
 
@@ -34,6 +35,7 @@ How the DataGrip numbers were taken:
 - Start-up: time from launch to the main window being mapped, four warm runs.
 - Memory: PSS of the whole process tree; idle value 30 s after start, loaded value after 93 minutes of use with eight data sources.
 - Query times: the "execution" and "fetching" figures DataGrip prints in its own output log.
+- Exports: a 9-column table (17.9 MB as CSV) and a 6-column table of 5 million rows, both to CSV from the table view, helper heap at its default (`-Xmx750m`). DataGrip's error message suggests raising that limit per data source; the large export was not retried with a bigger heap.
 - The machine was under load and the display was software-rendered, so timings are upper bounds. Cold start, CPU use and anything that depends on painting were not measured.
 
 These are a baseline for our own goals, not a benchmark of DataGrip. A fair side-by-side will be published once DataForge can run the same scenarios.
