@@ -1,4 +1,4 @@
-//! `export`: export a table tab to a CSV file, as the tab's Export action does.
+//! `export`: export a table tab to a file, as the tab's Export action does.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
@@ -6,7 +6,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use df_core::CoreError;
-use df_core::export::CsvOptions;
+use df_core::TableGrid;
+use df_core::export::{ExportOptions, Format};
 
 use super::{
     Check, DEFAULT_PAGE_SIZE, OpError, OpOutcome, OpResult, Params, open_grid, open_session,
@@ -33,10 +34,13 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
         "cancel_at_fraction",
         "order_by",
     ])?;
+    let formats = formats(params)?;
     check_supported(params)?;
     let table = params.str("table")?;
-    let options = CsvOptions {
-        header: params.bool("header", true)?,
+    let header = params.bool("header", true)?;
+    let options = ExportOptions {
+        format: formats[0],
+        header,
     };
 
     let mut grid = open_grid(open_session(env, None).await?, table, DEFAULT_PAGE_SIZE).await?;
@@ -51,14 +55,16 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
         .map(|c| c.name.clone())
         .collect();
 
-    let path = env.work_dir.join(format!("{}.csv", case.id));
+    let path = env
+        .work_dir
+        .join(format!("{}.{}", case.id, extension(options.format)));
     let rss_before = rss_mb().unwrap_or_default();
     let mut rss_peak = rss_before;
     let mut batches = 0usize;
     let mut last_progress = 0u64;
     let never = AtomicBool::new(false);
     let rows = grid
-        .export_csv(&path, options, &never, &mut |total| {
+        .export(&path, options, &never, &mut |total| {
             batches += 1;
             last_progress = total;
             if batches.is_multiple_of(RSS_SAMPLE_EVERY) {
@@ -72,6 +78,13 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     let first_line = first_line(&path)?;
     let output = keep_small(&path)?;
     std::fs::remove_file(&path)?;
+
+    let mut extras = Vec::new();
+    for &format in &formats[1..] {
+        extras.push(compare_extra(&mut grid, env, case, ExportOptions { format, header }).await?);
+    }
+    let extras_ok = extras.iter().all(|(_, ok)| *ok);
+    let extras_detail: Vec<&str> = extras.iter().map(|(detail, _)| detail.as_str()).collect();
 
     let mut cancel_check = if case.expect.report.iter().any(|l| l == CANCEL_LINE) {
         Some(cancelled_export(&mut grid, env, case, options, rows).await?)
@@ -119,6 +132,9 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
         if line == CANCEL_LINE {
             return cancel_check.take();
         }
+        if line.starts_with("TSV equals golden/") {
+            return Some(Check::new(extras_ok, extras_detail.join("; ")));
+        }
         if line.starts_with("CSV equals golden/") {
             return Some(Check::new(
                 true,
@@ -130,16 +146,68 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     Ok(outcome)
 }
 
-fn check_supported(params: &Params<'_>) -> Result<(), OpError> {
-    let formats = match params.opt_str("format")? {
+/// `format`, or the list in `formats`; the first one is the export checked in full.
+fn formats(params: &Params<'_>) -> Result<Vec<Format>, OpError> {
+    let names = match params.opt_str("format")? {
         Some(format) => vec![format],
         None => params.strings("formats")?,
     };
-    if !formats.contains(&"csv") {
-        return Err(OpError::Pending(format!(
-            "export formats {formats:?} are not implemented yet (only CSV)"
-        )));
+    let formats: Vec<Format> = names
+        .iter()
+        .map(|name| match *name {
+            "csv" => Ok(Format::Csv),
+            "tsv" => Ok(Format::Tsv),
+            "json" => Ok(Format::Json),
+            other => Err(OpError::Pending(format!(
+                "export format `{other}` is not implemented yet"
+            ))),
+        })
+        .collect::<Result<_, _>>()?;
+    if formats.is_empty() {
+        return Err(OpError::Failed(anyhow::anyhow!("no export format given")));
     }
+    Ok(formats)
+}
+
+fn extension(format: Format) -> &'static str {
+    match format {
+        Format::Csv => "csv",
+        Format::Tsv => "tsv",
+        Format::Json => "json",
+    }
+}
+
+/// Exports in another format and compares the file with the golden file of the same
+/// name as `expect.golden`, with that format's extension.
+async fn compare_extra(
+    grid: &mut TableGrid,
+    env: &Env,
+    case: &Case,
+    options: ExportOptions,
+) -> Result<(String, bool), OpError> {
+    let ext = extension(options.format);
+    let Some(golden) = case.expect.golden.as_deref() else {
+        return Ok((format!("{ext}: no golden file to compare with"), false));
+    };
+    let golden = Path::new(golden).with_extension(ext);
+    let path = env.work_dir.join(format!("{}.{ext}", case.id));
+    grid.export(&path, options, &AtomicBool::new(false), &mut |_| {})
+        .await?;
+    let actual = std::fs::read(&path)?;
+    std::fs::remove_file(&path)?;
+    let expected = std::fs::read(env.golden_dir.join(&golden))?;
+    let ok = actual == expected;
+    Ok((
+        format!(
+            "{} equals golden/{}: {ok}",
+            ext.to_uppercase(),
+            golden.display()
+        ),
+        ok,
+    ))
+}
+
+fn check_supported(params: &Params<'_>) -> Result<(), OpError> {
     if params
         .opt_str("target")?
         .is_some_and(|target| target != "file")
@@ -158,18 +226,22 @@ fn check_supported(params: &Params<'_>) -> Result<(), OpError> {
 
 /// Exports again and cancels part-way: the export must stop and leave no file.
 async fn cancelled_export(
-    grid: &mut df_core::TableGrid,
+    grid: &mut TableGrid,
     env: &Env,
     case: &Case,
-    options: CsvOptions,
+    options: ExportOptions,
     rows: u64,
 ) -> Result<Check, OpError> {
-    let path = env.work_dir.join(format!("{}-cancelled.csv", case.id));
+    let path = env.work_dir.join(format!(
+        "{}-cancelled.{}",
+        case.id,
+        extension(options.format)
+    ));
     let cancel = AtomicBool::new(false);
     let stop_at = (rows as f64 * CANCEL_AT_FRACTION) as u64;
     let mut stopped_at = 0;
     let result = grid
-        .export_csv(&path, options, &cancel, &mut |total| {
+        .export(&path, options, &cancel, &mut |total| {
             if total >= stop_at && !cancel.load(Ordering::Relaxed) {
                 stopped_at = total;
                 cancel.store(true, Ordering::Relaxed);
