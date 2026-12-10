@@ -1,0 +1,19 @@
+//! DataForge's core, with no UI dependency. Each tab or tree owns its own session, so
+//! browsing never waits for a running query (ARCHITECTURE §5).
+//!
+//! The command/event boundary and the session actors arrive with the UI (after O-02);
+//! until then these types are driven directly, as the conformance harness does.
+
+pub mod connection;
+pub mod error;
+pub mod explorer;
+pub mod grid;
+pub mod query;
+
+pub use connection::{ConnectionProfile, open_session};
+pub use error::CoreError;
+pub use explorer::Explorer;
+pub use grid::TableGrid;
+pub use query::{
+    CloseAnswer, CloseOutcome, ClosePrompt, QueryTab, StatementResult, TxMode, TxState,
+};

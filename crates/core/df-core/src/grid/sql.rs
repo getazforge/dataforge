@@ -1,0 +1,116 @@
+//! The SELECT statements a table tab sends. The user's WHERE and ORDER BY text is sent
+//! as typed, so what the tab shows is exactly what the server ran (GRD-003).
+
+#[derive(Debug)]
+pub(super) struct TableQuery<'a> {
+    /// Already quoted, as produced by `df_sql::quote::qualified`.
+    pub table: &'a str,
+    pub filter: &'a str,
+    pub order: &'a str,
+    /// Primary-key columns, already quoted; the default order.
+    pub key: &'a [String],
+}
+
+impl TableQuery<'_> {
+    /// `limit` rows starting at `offset` in the tab's order.
+    pub fn page(&self, offset: u64, limit: usize) -> String {
+        let mut sql = self.select();
+        if let Some(order) = self.order_by() {
+            sql.push_str(&format!(" order by {order}"));
+        }
+        sql.push_str(&format!(" limit {limit}"));
+        if offset > 0 {
+            sql.push_str(&format!(" offset {offset}"));
+        }
+        sql
+    }
+
+    /// The last `limit` rows, newest first, read backwards along the primary key so the
+    /// end of a large table costs one index scan. `None` when the tab has its own order
+    /// or the table has no key.
+    pub fn last_rows(&self, limit: usize) -> Option<String> {
+        if !self.order.trim().is_empty() || self.key.is_empty() {
+            return None;
+        }
+        let order: Vec<String> = self.key.iter().map(|k| format!("{k} desc")).collect();
+        Some(format!(
+            "{} order by {} limit {limit}",
+            self.select(),
+            order.join(", ")
+        ))
+    }
+
+    pub fn count(&self) -> String {
+        format!("select count(*) from {}{}", self.table, self.where_clause())
+    }
+
+    fn select(&self) -> String {
+        format!("select * from {}{}", self.table, self.where_clause())
+    }
+
+    fn where_clause(&self) -> String {
+        match self.filter.trim() {
+            "" => String::new(),
+            filter => format!(" where {filter}"),
+        }
+    }
+
+    fn order_by(&self) -> Option<String> {
+        match self.order.trim() {
+            "" if self.key.is_empty() => None,
+            "" => Some(self.key.join(", ")),
+            order => Some(order.to_owned()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn query<'a>(filter: &'a str, order: &'a str, key: &'a [String]) -> TableQuery<'a> {
+        TableQuery {
+            table: "sales.orders",
+            filter,
+            order,
+            key,
+        }
+    }
+
+    #[test]
+    fn first_page_follows_the_primary_key() {
+        let key = ["id".to_owned()];
+        assert_eq!(
+            query("", "", &key).page(0, 501),
+            "select * from sales.orders order by id limit 501"
+        );
+    }
+
+    #[test]
+    fn user_clauses_are_sent_as_typed() {
+        let key = ["id".to_owned()];
+        assert_eq!(
+            query("status = 'paid'", "total desc, id", &key).page(1000, 11),
+            "select * from sales.orders where status = 'paid' order by total desc, id limit 11 offset 1000"
+        );
+    }
+
+    #[test]
+    fn last_rows_read_the_key_backwards_only_in_key_order() {
+        let key = ["a".to_owned(), "b".to_owned()];
+        assert_eq!(
+            query("", "", &key).last_rows(5).as_deref(),
+            Some("select * from sales.orders order by a desc, b desc limit 5")
+        );
+        assert_eq!(query("", "total", &key).last_rows(5), None);
+        assert_eq!(query("", "", &[]).last_rows(5), None);
+    }
+
+    #[test]
+    fn count_applies_the_filter() {
+        assert_eq!(
+            query("x > 1", "", &[]).count(),
+            "select count(*) from sales.orders where x > 1"
+        );
+    }
+}
