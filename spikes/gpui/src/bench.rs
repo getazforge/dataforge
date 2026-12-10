@@ -50,6 +50,7 @@ pub async fn run(scenario: Scenario, workspace: WeakEntity<Workspace>, cx: &mut 
             ws.console.update(cx, |console, cx| console.editor.update(cx, |e, cx| e.focus(window, cx)))
         })?;
     }
+    let visible_before = workspace.update_in(cx, |_, window, _| window.is_visible())?;
     let rss_before = rss_mb();
     let mut collector = FrameTimingCollector::new();
     let started = Instant::now();
@@ -58,10 +59,11 @@ pub async fn run(scenario: Scenario, workspace: WeakEntity<Workspace>, cx: &mut 
         cx.background_executor().timer(STEP_INTERVAL).await;
     }
     let elapsed = started.elapsed();
+    let visible_after = workspace.update_in(cx, |_, window, _| window.is_visible())?;
     let report = Report::from_events(&collector.collect_unseen(), elapsed);
     let build_ms = workspace.update(cx, |ws, cx| ws.explorer.read(cx).build_time.as_secs_f64() * 1000.0)?;
     println!(
-        "scenario={scenario:?} steps={STEPS} {report} rss_before_mb={:.0} rss_after_mb={:.0} tree_nodes={} tree_build_ms={build_ms:.0} grid_rows={ROWS}",
+        "scenario={scenario:?} steps={STEPS} visible={visible_before}/{visible_after} {report} rss_before_mb={:.0} rss_after_mb={:.0} tree_nodes={} tree_build_ms={build_ms:.0} grid_rows={ROWS}",
         rss_before,
         rss_mb(),
         ExplorerPanel::node_count(),
