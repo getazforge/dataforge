@@ -1,3 +1,0 @@
-[toolchain]
-# GPUI follows the latest stable Rust (gpui-pre 0.3.16 needs std DropGuard).
-channel = "1.100"
