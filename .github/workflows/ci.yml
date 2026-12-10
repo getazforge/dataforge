@@ -66,8 +66,6 @@ jobs:
   conformance:
     name: Conformance suite (PostgreSQL)
     runs-on: ubuntu-latest
-    env:
-      DFAUDIT_HOME: ${{ runner.temp }}/dfaudit
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.98
@@ -75,3 +73,6 @@ jobs:
       # Starts the dfaudit-pg-a container from tests/conformance/env, waits for its
       # seeds, runs every case; pending cases do not fail the job, failures do.
       - run: cargo run -p df-conformance
+        env:
+          # The `runner` context exists only at step level.
+          DFAUDIT_HOME: ${{ runner.temp }}/dfaudit
