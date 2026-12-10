@@ -1,0 +1,20 @@
+[package]
+name = "df-driver-postgres"
+description = "PostgreSQL driver for DataForge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+df-driver-api.workspace = true
+futures-util.workspace = true
+jiff.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
