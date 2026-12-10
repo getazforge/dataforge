@@ -13,10 +13,10 @@ df-driver-postgres.workspace = true
 df-sql.workspace = true
 forge-secrets.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
-tokio.workspace = true
 
 [lints]
 workspace = true

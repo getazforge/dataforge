@@ -18,11 +18,6 @@ pub async fn run_case(env: &Env, case: &Case) -> Verdict {
             reason: format!("engine `{}` is not supported yet", case.engine),
         };
     }
-    if case.expect.golden.is_some() {
-        return Verdict::Pending {
-            reason: "golden-file comparison is not implemented yet".into(),
-        };
-    }
     let mut verdict = setup_and_run(env, case).await;
     for statement in &case.teardown {
         if let Err(err) = env.native.batch(statement).await {

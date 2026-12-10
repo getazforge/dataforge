@@ -7,6 +7,7 @@
 pub mod connection;
 pub mod error;
 pub mod explorer;
+pub mod export;
 pub mod grid;
 pub mod query;
 

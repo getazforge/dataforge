@@ -65,7 +65,7 @@ async fn decodes_values_as_the_server_prints_them() {
             Some("10849.60"),
             Some("-0.0012"),
             None,
-            Some("true"),
+            Some("t"),
             Some("x"),
             Some("\\xdead"),
             Some("{\"a\": 1}"),
@@ -91,6 +91,27 @@ async fn stops_reading_after_max_rows() {
     assert_eq!(
         rows(run(&mut s, "select 2").await),
         [[Some("2".to_owned())]]
+    );
+}
+
+#[tokio::test]
+async fn scan_reads_batches_until_the_result_ends() {
+    let Some(mut s) = session().await else { return };
+    let mut stream = s
+        .scan("select g from generate_series(1, 2500) g")
+        .await
+        .unwrap();
+    assert_eq!(stream.columns()[0].name, "g");
+    let mut sizes = Vec::new();
+    for _ in 0..5 {
+        sizes.push(stream.next_batch(1000).await.unwrap().len());
+    }
+    // Asking again after the end keeps answering with an empty batch.
+    assert_eq!(sizes, [1000, 1000, 500, 0, 0]);
+    drop(stream);
+    assert_eq!(
+        rows(run(&mut s, "select 1").await),
+        [[Some("1".to_owned())]]
     );
 }
 

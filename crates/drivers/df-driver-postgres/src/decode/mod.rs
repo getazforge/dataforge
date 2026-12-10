@@ -1,4 +1,5 @@
-//! Turns binary-format values into the text the grid shows. Common types are decoded
+//! Turns binary-format values into the text PostgreSQL itself prints (as `COPY` and
+//! `psql` do), which the grid shows and exports write. Common types are decoded
 //! exactly; an unknown type shows its name and size instead of failing the query.
 
 mod numeric;
@@ -35,7 +36,7 @@ fn decode(ty: &Type, bytes: &[u8]) -> DecodeResult {
         return utf8(bytes);
     }
     match *ty {
-        Type::BOOL => Ok(bool::from_sql(ty, bytes)?.to_string()),
+        Type::BOOL => Ok(if bool::from_sql(ty, bytes)? { "t" } else { "f" }.to_owned()),
         Type::INT2 => Ok(i16::from_sql(ty, bytes)?.to_string()),
         Type::INT4 => Ok(i32::from_sql(ty, bytes)?.to_string()),
         Type::INT8 => Ok(i64::from_sql(ty, bytes)?.to_string()),
@@ -106,7 +107,7 @@ mod tests {
     #[test]
     fn decodes_common_scalars() {
         assert_eq!(to_text(&Type::INT4, &42i32.to_be_bytes()), "42");
-        assert_eq!(to_text(&Type::BOOL, &[1]), "true");
+        assert_eq!(to_text(&Type::BOOL, &[1]), "t");
         assert_eq!(to_text(&Type::TEXT, b"paid"), "paid");
         assert_eq!(to_text(&Type::JSONB, b"\x01{\"a\": 1}"), "{\"a\": 1}");
         assert_eq!(to_text(&Type::BYTEA, &[0xde, 0xad]), "\\xdead");
