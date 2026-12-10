@@ -13,7 +13,10 @@ for round in $(seq "$rounds"); do
     xvfb=$!
     sleep 1
     load=$(cut -d' ' -f1 /proc/loadavg)
-    result=$(DISPLAY=$display timeout 90 "$binary" --bench "$scenario" 2>/dev/null || true)
+    # GPUI picks Wayland whenever WAYLAND_DISPLAY is set; drop it so the window
+    # opens on the private X display and never on the desktop.
+    result=$(env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 DISPLAY=$display \
+      timeout 90 "$binary" --bench "$scenario" 2>/dev/null || true)
     echo "round=$round load=$load $result"
     kill "$xvfb" 2>/dev/null || true
     wait "$xvfb" 2>/dev/null || true

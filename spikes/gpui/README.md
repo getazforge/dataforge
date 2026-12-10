@@ -23,30 +23,27 @@ frame trace: frames drawn, the presented rate, draw cost percentiles, and
 resident memory before and after. GPUI skips frames for a window that is not
 visible, so keep the window in front while it runs.
 
-`./bench.sh [rounds]` runs every scenario on a private Xvfb display, so no
-window appears on the desktop. Draw cost is the CPU work of `Window::draw`
-(layout and scene building) and does not depend on the display; the presented
-rate does, so on Xvfb it only shows that frames kept flowing.
+`./bench.sh [rounds]` runs every scenario on a private Xvfb display with
+`WAYLAND_DISPLAY` unset, so no window appears on the desktop (GPUI picks
+Wayland whenever that variable is set). Draw cost is the CPU work of
+`Window::draw` (layout and scene building); Xvfb has no GPU, so presentation
+runs in software at about 21 frames per second and several steps share a frame.
 
 ## Results (Linux, 2026-12-10)
 
-Release build, Rust 1.100, gpui-kit 0.13.0, 16 cores with a load average of
-8-13 from other work, grid of 10 M x 200, three rounds of 600 steps:
+Release build, Rust 1.100, gpui-kit 0.13.0, grid of 10 M x 200, 16 cores with
+a load average of 7-13 from other work, three rounds of 600 steps each.
 
-| Scenario | Draw p50 | p95 | p99 | Max | RSS |
-|---|---|---|---|---|---|
-| grid-scroll (3 rows per step) | 2.2-3.2 ms | 3.5-6.1 ms | 4.6-6.6 ms | 7.2 ms | 213 MB, +0 |
-| grid-jump (scattered rows across 10 M) | 3.6-3.9 ms | 6.3-6.8 ms | 6.8-7.5 ms | 8.7 ms | 213 MB, +1 |
-| tree (100 010 nodes) | 1.7-1.8 ms | 2.7-2.9 ms | 2.9-3.1 ms | 3.5 ms | 213 MB, +1 |
-| typing with completion | 1.3-1.4 ms | 1.9-2.1 ms | 2.2-2.4 ms | 7.5 ms | 213 MB, +2 |
+| Scenario | Draw p50 | p95 | p99 | Max |
+|---|---|---|---|---|
+| grid-scroll (3 rows per step) | 2.2-4.4 ms | 3.5-7.7 ms | 4.6-8.5 ms | 9.1 ms |
+| grid-jump (scattered rows across 10 M) | 3.6-6.7 ms | 5.3-7.8 ms | 6.1-8.4 ms | 9.0 ms |
+| tree (100 010 nodes) | 1.7-2.7 ms | 2.6-3.1 ms | 2.7-3.2 ms | 3.5 ms |
+| typing with completion | 1.3-1.5 ms | 1.8-2.3 ms | 2.1-2.8 ms | 7.5 ms |
 
-Building the 100 010-node tree takes 17-22 ms. The stripped binary is 58 MB
-(18 MB gzipped).
+The ranges cover the native Wayland window on the desktop (AMD RX 570,
+213 MB resident) and the Xvfb runs (software Vulkan, 280 MB). Scrolling
+10 M rows adds at most 6 MB. Building the 100 010-node tree takes 17-22 ms.
+The stripped binary is 58 MB (18 MB gzipped).
 
-Open points:
-
-- In some runs the window was reported hidden part-way through and GPUI stopped
-  drawing (seen on the desktop and under `xvfb-run`, never with the plain Xvfb
-  of `bench.sh`). The cause is not known yet.
-- gpui-kit 0.13 builds for X11 only; on Wayland it runs through XWayland.
-- Not measured here: IME input, accessibility, Windows and macOS.
+Not measured here: IME input, accessibility, Windows and macOS.
