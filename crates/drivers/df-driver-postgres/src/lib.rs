@@ -10,7 +10,9 @@ mod execute;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use df_driver_api::{Canceller, DriverError, ExecOutcome, SchemaObjects, Session, TableDetails};
+use df_driver_api::{
+    Canceller, DriverError, ExecOutcome, RowStream, SchemaObjects, Session, TableDetails,
+};
 use tokio_postgres::Client;
 
 pub use connect::connect;
@@ -34,6 +36,12 @@ impl Session for PgSession {
     async fn execute(&mut self, sql: &str, max_rows: usize) -> Result<ExecOutcome, DriverError> {
         self.record(sql);
         execute::run(&self.client, sql, max_rows).await
+    }
+
+    async fn scan(&mut self, sql: &str) -> Result<Box<dyn RowStream + '_>, DriverError> {
+        self.record(sql);
+        let stream = execute::scan(&self.client, sql).await?;
+        Ok(Box::new(stream))
     }
 
     async fn list_schema(&mut self, schema: &str) -> Result<SchemaObjects, DriverError> {

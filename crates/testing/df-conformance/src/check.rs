@@ -48,6 +48,7 @@ pub async fn findings(env: &Env, case: &Case, mut outcome: OpOutcome) -> Result<
         }
     }
     check_limits(case, &outcome, &mut findings.failures);
+    check_golden(env, case, outcome.output.as_deref(), &mut findings)?;
     Ok(findings)
 }
 
@@ -103,6 +104,46 @@ fn check_limits(case: &Case, outcome: &OpOutcome, failures: &mut Vec<String>) {
                 failures.push(format!("limit `{name}`: {value:.1} exceeds {max}"))
             }
             Some(_) => {}
+        }
+    }
+}
+
+fn check_golden(
+    env: &Env,
+    case: &Case,
+    output: Option<&[u8]>,
+    findings: &mut Findings,
+) -> Result<()> {
+    let Some(golden) = &case.expect.golden else {
+        return Ok(());
+    };
+    let Some(output) = output else {
+        findings.unchecked.push(format!(
+            "golden file {golden} not compared: the operation produced no file"
+        ));
+        return Ok(());
+    };
+    let expected = std::fs::read(env.golden_dir.join(golden))?;
+    if output != expected {
+        findings.failures.push(format!(
+            "output differs from {golden}: {}",
+            first_difference(&expected, output)
+        ));
+    }
+    Ok(())
+}
+
+/// The first line that differs, for the failure message.
+fn first_difference(expected: &[u8], actual: &[u8]) -> String {
+    let expected = String::from_utf8_lossy(expected);
+    let actual = String::from_utf8_lossy(actual);
+    let mut expected_lines = expected.split('\n');
+    let mut actual_lines = actual.split('\n');
+    let mut line = 1;
+    loop {
+        match (expected_lines.next(), actual_lines.next()) {
+            (Some(e), Some(a)) if e == a => line += 1,
+            (e, a) => return format!("line {line}: expected {e:?}, got {a:?}"),
         }
     }
 }

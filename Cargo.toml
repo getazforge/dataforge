@@ -26,7 +26,7 @@ regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_yaml = "0.9"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "process", "sync"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "process", "sync", "fs", "io-util"] }
 tokio-postgres = { version = "0.7", features = ["with-jiff-1", "with-uuid-1"] }
 uuid = "1"
 zeroize = "1"

@@ -40,6 +40,14 @@ impl TableQuery<'_> {
         ))
     }
 
+    /// Every row the tab's filter selects, in the tab's order: what an export writes.
+    pub fn all(&self) -> String {
+        match self.order_by() {
+            Some(order) => format!("{} order by {order}", self.select()),
+            None => self.select(),
+        }
+    }
+
     pub fn count(&self) -> String {
         format!("select count(*) from {}{}", self.table, self.where_clause())
     }

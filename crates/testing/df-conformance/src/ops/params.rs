@@ -51,6 +51,20 @@ impl<'a> Params<'a> {
             .ok_or_else(|| wrong_type(key, "a number"))
     }
 
+    pub fn bool(&self, key: &str, default: bool) -> Result<bool, OpError> {
+        match self.map.get(key) {
+            None => Ok(default),
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| wrong_type(key, "true or false")),
+        }
+    }
+
+    /// The parameter is absent or explicitly `null`.
+    pub fn is_unset(&self, key: &str) -> bool {
+        self.map.get(key).is_none_or(Value::is_null)
+    }
+
     /// `tx_mode`: `auto` (the default) or `manual`.
     pub fn tx_mode(&self) -> Result<TxMode, OpError> {
         match self.opt_str("tx_mode")? {

@@ -7,6 +7,8 @@ pub enum CoreError {
     Driver(#[from] DriverError),
     #[error(transparent)]
     Secret(#[from] SecretError),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
     #[error("no stored password for connection `{0}`")]
     MissingPassword(String),
     #[error("{0} connections are not supported yet")]
@@ -17,6 +19,8 @@ pub enum CoreError {
     RowOutOfRange(u64),
     #[error("unexpected result: {0}")]
     UnexpectedResult(String),
+    #[error("the export was cancelled")]
+    ExportCancelled,
 }
 
 impl CoreError {

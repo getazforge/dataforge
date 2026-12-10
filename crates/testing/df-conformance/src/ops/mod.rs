@@ -5,6 +5,7 @@
 mod cancel;
 mod close_tab;
 mod connect;
+mod export;
 mod grid_filter_sort;
 mod grid_goto_row;
 mod introspect;
@@ -46,6 +47,8 @@ pub struct OpOutcome {
     /// One entry per `expect.report` line, in the same order; `None` when the op has
     /// no check for that line yet.
     pub report: Vec<Option<Check>>,
+    /// The file the operation produced, compared with `expect.golden`.
+    pub output: Option<Vec<u8>>,
     /// Values for `expect.limits`, under the same names.
     pub measured: BTreeMap<String, f64>,
     /// When set, `expect.state` runs through this DataForge session instead of the
@@ -80,6 +83,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "cancel" => cancel::run(env, case, &params).await,
         "close_tab" => close_tab::run(env, case, &params).await,
         "connect" => connect::run(env, case, &params).await,
+        "export" => export::run(env, case, &params).await,
         "grid_filter_sort" => grid_filter_sort::run(env, case, &params).await,
         "grid_goto_row" => grid_goto_row::run(env, case, &params).await,
         "introspect" => introspect::run(env, case, &params).await,

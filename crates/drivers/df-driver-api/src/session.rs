@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::{DriverError, ExecOutcome, SchemaObjects, TableDetails};
+use crate::{Column, DriverError, ExecOutcome, Row, SchemaObjects, TableDetails};
 
 /// One open connection. Statements on a session run one at a time; the core owns the
 /// session and serialises access to it.
@@ -12,6 +12,11 @@ pub trait Session: Send + fmt::Debug {
     /// Runs one statement. A row-returning statement stops after `max_rows` rows and
     /// sets [`RowSet::has_more`](crate::RowSet::has_more) if the server had more.
     async fn execute(&mut self, sql: &str, max_rows: usize) -> Result<ExecOutcome, DriverError>;
+
+    /// Starts a row-returning statement whose rows are read on demand, so a result of
+    /// any size passes through in bounded memory. The stream borrows the session: no
+    /// other statement runs until it is dropped.
+    async fn scan(&mut self, sql: &str) -> Result<Box<dyn RowStream + '_>, DriverError>;
 
     /// Names of the objects in `schema`, without column or source details.
     async fn list_schema(&mut self, schema: &str) -> Result<SchemaObjects, DriverError>;
@@ -28,6 +33,16 @@ pub trait Session: Send + fmt::Debug {
     /// Every statement sent to the server since the last call, user and catalog
     /// statements alike, in order.
     fn take_sent(&mut self) -> Vec<String>;
+}
+
+/// The rows of a running statement. The server sends the next rows only as they are
+/// asked for: network buffers are the only rows held beyond the current batch.
+#[async_trait]
+pub trait RowStream: Send {
+    fn columns(&self) -> &[Column];
+
+    /// Up to `max` further rows; an empty batch means the result is exhausted.
+    async fn next_batch(&mut self, max: usize) -> Result<Vec<Row>, DriverError>;
 }
 
 #[async_trait]
