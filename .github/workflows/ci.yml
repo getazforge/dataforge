@@ -63,5 +63,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p df-driver-postgres --test postgres
 
-  # The conformance suite (tests/conformance) is not published yet; when it is, a job
-  # here starts the dfaudit stack and runs `cargo run -p df-conformance`.
+  conformance:
+    name: Conformance suite (PostgreSQL)
+    runs-on: ubuntu-latest
+    env:
+      DFAUDIT_HOME: ${{ runner.temp }}/dfaudit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98
+      - uses: Swatinem/rust-cache@v2
+      # Starts the dfaudit-pg-a container from tests/conformance/env, waits for its
+      # seeds, runs every case; pending cases do not fail the job, failures do.
+      - run: cargo run -p df-conformance

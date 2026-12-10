@@ -1,0 +1,173 @@
+id: CON-003-fields-and-url-stay-in-sync
+parity_row: DG-CON-003
+kind: parity
+priority: P0
+engine: none
+title: Editing host, port or database rewrites the URL, and editing the URL rewrites the fields
+action:
+  op: connection_form
+  params:
+    engine: postgres
+    steps:
+      - {set: {host: 127.0.0.1, port: 55432, database: shop}}
+      - {set_url: "jdbc:postgresql://db.example.test:6543/other"}
+expect:
+  report:
+    - "after step 1 the URL ends with //127.0.0.1:55432/shop"
+    - "after step 2 host = db.example.test, port = 6543, database = other"
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: CON-004-password-auth-postgres
+parity_row: DG-CON-004
+kind: parity
+priority: P0
+engine: postgres
+title: User and password authentication connects as that user
+action:
+  op: connect
+  params: {data_source: pg-a, auth: password}
+expect:
+  state:
+    - query: select current_user, current_database()
+      rows: [[audit, shop]]
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: CON-004-password-auth-mysql
+parity_row: DG-CON-004
+kind: parity
+priority: P0
+engine: mysql
+title: User and password authentication on MySQL
+action:
+  op: connect
+  params: {data_source: mysql, auth: password}
+expect:
+  state:
+    - query: select substring_index(current_user(), '@', 1)
+      rows: [[root]]
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: CON-004-no-auth-redis
+parity_row: DG-CON-004
+kind: parity
+priority: P0
+engine: redis
+title: A server without authentication connects with empty credentials
+action:
+  op: connect
+  params: {data_source: redis, auth: none}
+expect:
+  state:
+    - query: PING
+      rows: [[PONG]]
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: CON-005-secret-not-in-config-files
+parity_row: DG-CON-005
+kind: parity
+priority: P0
+engine: none
+title: A saved password is in the OS keychain and in no file of the configuration
+action:
+  op: save_connection
+  params: {password_storage: keychain, password: "Cf_secret_9!"}
+expect:
+  report:
+    - "after restart the connection opens without a prompt"
+    - "no file under the configuration and workspace folders contains the string Cf_secret_9!"
+    - "with storage 'never' the password is asked on connect and not kept"
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: CON-008-read-only-rejects-writes-postgres
+parity_row: DG-CON-008
+kind: improvement
+priority: P1
+engine: postgres
+title: A read-only connection refuses a write before sending it, and the server would refuse it too
+setup:
+  - create schema cf_ro
+  - create table cf_ro.t (id int primary key)
+action:
+  op: run_statement
+  params: {read_only: true, statement: "insert into cf_ro.t values (1)"}
+expect:
+  emitted_sql: []
+  error: "25006"
+  report:
+    - "the statement is classified as a write and blocked with a message naming the read-only option"
+  state:
+    - query: select count(*) from cf_ro.t
+      rows: [[0]]
+oracle:
+  apply:
+    - {sql: "begin read only; insert into cf_ro.t values (1)", expect_error: "25006"}
+datagrip:
+  note: "The Read-only option was seen in the Options tab; its effect on a write was not exercised."
+teardown:
+  - drop schema if exists cf_ro cascade
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: CON-009-ssh-tunnel-key-auth-postgres
+parity_row: DG-CON-009
+kind: parity
+priority: P1
+engine: postgres
+title: A connection through an SSH bastion with key authentication reaches the database
+action:
+  op: connect
+  params: {data_source: pg-a, ssh: {host: 127.0.0.1, port: 52222, user: tunnel, auth: key}}
+expect:
+  report:
+    - "the connection test succeeds through the tunnel"
+    - "an unknown host key is shown with its fingerprint and stored only in the application's own known-hosts file"
+    - "a changed host key blocks the connection with a warning"
+  state:
+    - query: select 1
+      rows: [[1]]
+notes: "In the audit only the connection test through the tunnel was done; browsing was blocked because accepting the host key would have written to the operator's known_hosts."
+evidence:
+  - docs/research/datagrip/LIMITATIONS.md
+---
+id: CON-011-user-schemas-shown-by-default-postgres
+parity_row: DG-CON-011
+kind: improvement
+priority: P1
+engine: postgres
+title: A new connection shows the user schemas without any selection step
+action:
+  op: introspect
+  params: {data_source: new, database: shop}
+expect:
+  report:
+    - "schemas listed: audit_log, catalog, perf, public, sales; pg_catalog and information_schema only when system schemas are enabled"
+  state:
+    - query: select schema_name from information_schema.schemata where schema_name not like 'pg\_%' and schema_name <> 'information_schema' order by 1
+      rows: [[audit_log], [catalog], [perf], [public], [sales]]
+datagrip:
+  note: "A new PostgreSQL data source shows only the default schema until others are ticked in the schema chooser."
+evidence:
+  - docs/research/datagrip/screenshots/explorer/explorer_schema-chooser_databases_040.png
+---
+id: CON-015-idle-connections-memory
+parity_row: DG-CON-015
+kind: improvement
+priority: P0
+engine: none
+title: Ten idle connections cost little memory
+action:
+  op: open_connections
+  params: {engines: [postgres, postgres-tls, mysql, mariadb, mssql, sqlite, mongodb, redis, postgres, mysql], idle_s: 60}
+expect:
+  report:
+    - "all ten are connected at once and each answers a trivial query"
+  limits: {rss_growth_mb_max: 150}
+datagrip:
+  note: "Memory with several engines connected is in PERFORMANCE.md."
+evidence:
+  - docs/research/datagrip/PERFORMANCE.md

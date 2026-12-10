@@ -1,0 +1,186 @@
+# Run SQL Script on a file whose second INSERT violates the primary key.
+# DataGrip (audit sessions 5 and 7) left 0 rows on PostgreSQL and 2 rows on MySQL and
+# SQL Server, and its summary never said what was stored. DataForge must behave the
+# same on every engine and report per statement.
+id: EDT-013-run-script-continue-postgres
+parity_row: DG-EDT-013
+kind: improvement
+priority: P1
+engine: postgres
+title: Script with one failing insert, on_error=continue, stores the valid rows
+setup:
+  - create table catalog.cf_script (id int primary key, label varchar(20))
+action:
+  op: run_script
+  params:
+    on_error: continue
+    transaction: per_statement
+    script: |
+      insert into catalog.cf_script values (1, 'a');
+      insert into catalog.cf_script values (1, 'dup');
+      insert into catalog.cf_script values (2, 'b');
+expect:
+  state:
+    - query: select id, label from catalog.cf_script order by id
+      rows: [[1, a], [2, b]]
+  error: "23505"
+  report:
+    - "3 statements: 2 succeeded, 1 failed"
+    - "statement 2 carries the server error and its position in the file"
+    - "rows affected are reported per statement"
+datagrip:
+  state_rows: 0
+  summary: "4 of 4 statements executed, 3 failed (create table included); the two valid inserts of the batch were discarded"
+oracle:
+  apply:
+    - insert into catalog.cf_script values (1, 'a')
+    - {sql: "insert into catalog.cf_script values (1, 'dup')", expect_error: "23505"}
+    - insert into catalog.cf_script values (2, 'b')
+teardown:
+  - drop table if exists catalog.cf_script
+evidence:
+  - docs/research/datagrip/screenshots/editor/editor_run_sql_script_file_batch_error_001.png
+  - docs/research/datagrip/LIMITATIONS.md#33
+---
+id: EDT-013-run-script-stop-postgres
+parity_row: DG-EDT-013
+kind: improvement
+priority: P1
+engine: postgres
+title: Script with one failing insert, on_error=stop, stops after the failure
+setup:
+  - create table catalog.cf_script (id int primary key, label varchar(20))
+action:
+  op: run_script
+  params:
+    on_error: stop
+    transaction: per_statement
+    script: |
+      insert into catalog.cf_script values (1, 'a');
+      insert into catalog.cf_script values (1, 'dup');
+      insert into catalog.cf_script values (2, 'b');
+expect:
+  state:
+    - query: select id, label from catalog.cf_script order by id
+      rows: [[1, a]]
+  error: "23505"
+  report:
+    - "3 statements: 1 succeeded, 1 failed, 1 not run"
+datagrip:
+  note: "No stop-on-error choice is offered when the script is started; the run continued."
+oracle:
+  apply:
+    - insert into catalog.cf_script values (1, 'a')
+    - {sql: "insert into catalog.cf_script values (1, 'dup')", expect_error: "23505"}
+teardown:
+  - drop table if exists catalog.cf_script
+evidence:
+  - docs/research/datagrip/LIMITATIONS.md#34
+---
+id: EDT-013-run-script-single-tx-postgres
+parity_row: DG-EDT-013
+kind: improvement
+priority: P1
+engine: postgres
+title: Script in one transaction rolls everything back on failure and says so
+setup:
+  - create table catalog.cf_script (id int primary key, label varchar(20))
+action:
+  op: run_script
+  params:
+    on_error: stop
+    transaction: single
+    script: |
+      insert into catalog.cf_script values (1, 'a');
+      insert into catalog.cf_script values (1, 'dup');
+      insert into catalog.cf_script values (2, 'b');
+expect:
+  state:
+    - query: select count(*) from catalog.cf_script
+      rows: [[0]]
+  error: "23505"
+  report:
+    - "rolled back: 0 statements stored"
+datagrip:
+  note: "Not offered for Run SQL Script."
+oracle:
+  apply:
+    - {sql: "begin; insert into catalog.cf_script values (1, 'a'); insert into catalog.cf_script values (1, 'dup'); insert into catalog.cf_script values (2, 'b'); commit", expect_error: "23505"}
+teardown:
+  - drop table if exists catalog.cf_script
+evidence:
+  - docs/research/datagrip/LIMITATIONS.md#42
+---
+id: EDT-013-run-script-continue-mysql
+parity_row: DG-EDT-013
+kind: improvement
+priority: P1
+engine: mysql
+title: Script with one failing insert, on_error=continue (MySQL)
+setup:
+  - create table shop.cf_script (id int primary key, label varchar(20))
+action:
+  op: run_script
+  params:
+    on_error: continue
+    transaction: per_statement
+    script: |
+      insert into shop.cf_script values (1, 'a');
+      insert into shop.cf_script values (1, 'dup');
+      insert into shop.cf_script values (2, 'b');
+expect:
+  state:
+    - query: select id, label from shop.cf_script order by id
+      rows: [[1, a], [2, b]]
+  error: "1062"
+  report:
+    - "3 statements: 2 succeeded, 1 failed"
+datagrip:
+  state_rows: 2
+  summary: "4 of 4 statements executed, 3 failed — although two inserts were stored"
+oracle:
+  apply:
+    - insert into shop.cf_script values (1, 'a')
+    - {sql: "insert into shop.cf_script values (1, 'dup')", expect_error: "1062"}
+    - insert into shop.cf_script values (2, 'b')
+teardown:
+  - drop table if exists shop.cf_script
+evidence:
+  - docs/research/datagrip/screenshots/importexport/importexport_run-script_mysql-result_023.png
+---
+id: EDT-013-run-script-continue-mssql
+parity_row: DG-EDT-013
+kind: improvement
+priority: P1
+engine: mssql
+title: Script with one failing insert, on_error=continue (SQL Server)
+setup:
+  - create table dbo.cf_script (id int primary key, label varchar(20))
+action:
+  op: run_script
+  params:
+    on_error: continue
+    transaction: per_statement
+    script: |
+      insert into dbo.cf_script values (1, 'a');
+      insert into dbo.cf_script values (1, 'dup');
+      insert into dbo.cf_script values (2, 'b');
+expect:
+  state:
+    - query: select id, label from dbo.cf_script order by id
+      rows: [[1, a], [2, b]]
+  error: "2627"
+  report:
+    - "3 statements: 2 succeeded, 1 failed (statements are split by the client, not sent as one batch)"
+datagrip:
+  state_rows: 2
+  summary: "1 of 1 statements executed, 1 failed — the file was sent as one unit"
+oracle:
+  apply:
+    - insert into dbo.cf_script values (1, 'a')
+    - {sql: "insert into dbo.cf_script values (1, 'dup')", expect_error: "2627"}
+    - insert into dbo.cf_script values (2, 'b')
+teardown:
+  - if object_id('dbo.cf_script') is not null drop table dbo.cf_script
+evidence:
+  - docs/research/datagrip/screenshots/importexport/importexport_run-script_mssql-result_030.png

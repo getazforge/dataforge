@@ -1,0 +1,167 @@
+id: GRD-001-open-table-first-page-postgres
+parity_row: DG-GRD-001
+kind: parity
+priority: P0
+engine: postgres
+title: Opening a table shows the first page without reading the whole table
+action:
+  op: open_table
+  params: {table: sales.orders, page_size: 500}
+expect:
+  report:
+    - "500 rows are shown, 9 columns, in primary-key order when no sort is set"
+    - "the row counter says more rows exist without stating a total (e.g. 501+)"
+    - "the fetch asks the server for at most page_size + 1 rows"
+  state:
+    - query: select count(*) from sales.orders
+      rows: [[100000]]
+    - query: select count(*) from information_schema.columns where table_schema = 'sales' and table_name = 'orders'
+      rows: [[9]]
+  limits: {first_rows_ms_max: 100, rows_fetched_max: 501}
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: GRD-002-jump-to-last-page-postgres
+parity_row: DG-GRD-002
+kind: improvement
+priority: P0
+engine: postgres
+title: Reaching the end of a 5-million-row table does not load every row, and the exact count is on demand
+action:
+  op: grid_goto_row
+  params: {table: perf.events, row: 5000000}
+expect:
+  report:
+    - "the last row shown has the highest primary key of the table"
+    - "exact row count is fetched only when asked and can be cancelled"
+  state:
+    - query: select count(*) from perf.events
+      rows: [[5000000]]
+  limits: {rss_growth_mb_max: 50, rows_in_memory_max: 5000}
+datagrip:
+  note: "Pages of 500 with 'of 501+' until the counter is clicked; memory while paging a large table is in PERFORMANCE.md."
+evidence:
+  - docs/research/datagrip/PERFORMANCE.md
+---
+id: GRD-003-server-side-filter-and-sort-postgres
+parity_row: DG-GRD-003
+kind: parity
+priority: P0
+engine: postgres
+title: A WHERE and ORDER BY typed in the table tab are sent to the server as part of the query
+action:
+  op: grid_filter_sort
+  params: {table: sales.orders, where: "status = 'paid'", order_by: "total desc, id"}
+expect:
+  emitted_sql:
+    - "(?is)^select .* from sales\\.orders .*where status = 'paid'.*order by total desc, id"
+  report:
+    - "first row shown is id 8996 with total 10849.60"
+    - "the generated clauses stay visible and editable in the tab"
+  state:
+    - query: select count(*) from sales.orders where status = 'paid'
+      rows: [[20000]]
+    - query: select id, total from sales.orders where status = 'paid' order by total desc, id limit 1
+      rows: [[8996, "10849.60"]]
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: GRD-003-invalid-filter-shows-server-error-postgres
+parity_row: DG-GRD-003
+kind: parity
+priority: P0
+engine: postgres
+title: An invalid filter shows the server error and keeps the previous rows
+action:
+  op: grid_filter_sort
+  params: {table: sales.orders, where: "no_such_column = 1"}
+expect:
+  error: "42703"
+  report:
+    - "the grid keeps the rows it had; the filter field stays editable"
+oracle:
+  apply:
+    - {sql: "select * from sales.orders where no_such_column = 1 limit 1", expect_error: "42703"}
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: GRD-004-find-on-loaded-page
+parity_row: DG-GRD-004
+kind: parity
+priority: P1
+engine: postgres
+title: Find in the grid highlights matches among loaded cells without a server round trip
+action:
+  op: grid_find
+  params: {table: catalog.categories, text: Subcategory}
+expect:
+  emitted_sql: []
+  report:
+    - "20 cells are highlighted"
+  state:
+    - query: select count(*) from catalog.categories where name like '%Subcategory%'
+      rows: [[20]]
+  limits: {find_ms_max_for_1m_cells: 100}
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: GRD-011-aggregates-of-selection-postgres
+parity_row: DG-GRD-011
+kind: parity
+priority: P1
+engine: postgres
+title: Selecting a numeric range shows count and sum
+action:
+  op: grid_aggregate
+  params: {table: sales.orders, order_by: id, column: total, first_rows: 100}
+expect:
+  emitted_sql: []
+  report:
+    - "count = 100, sum = 13560.00"
+  state:
+    - query: select count(*), sum(total) from (select total from sales.orders order by id limit 100) x
+      rows: [[100, "13560.00"]]
+  limits: {update_ms_max_for_100k_cells: 50}
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: GRD-017-show-query-matches-what-ran-postgres
+parity_row: DG-GRD-017
+kind: parity
+priority: P1
+engine: postgres
+title: The query shown for a grid is the statement that produced it, generated clauses included
+action:
+  op: grid_show_query
+  params: {table: sales.orders, where: "status = 'paid'", order_by: "total desc, id"}
+expect:
+  report:
+    - "the text shown, run as is, returns the same first row (id 8996)"
+    - "it contains the WHERE and ORDER BY that the tab generated"
+  state:
+    - query: select id from sales.orders where status = 'paid' order by total desc, id limit 1
+      rows: [[8996]]
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: GRD-018-follow-foreign-key-postgres
+parity_row: DG-GRD-018
+kind: parity
+priority: P1
+engine: postgres
+title: From an order's customer_id the referenced customer row opens in one action
+action:
+  op: grid_navigate_related
+  params: {table: sales.orders, row_key: {id: 1}, column: customer_id}
+expect:
+  emitted_sql:
+    - "(?is)from sales\\.customers .*where .*id = 7920"
+  report:
+    - "a grid of sales.customers opens with exactly one row, id 7920"
+  state:
+    - query: select customer_id from sales.orders where id = 1
+      rows: [[7920]]
+    - query: select count(*) from sales.customers where id = 7920
+      rows: [[1]]
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md

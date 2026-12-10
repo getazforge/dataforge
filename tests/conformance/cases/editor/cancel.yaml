@@ -1,0 +1,19 @@
+id: EDT-003-cancel-running-statement-postgres
+parity_row: DG-EDT-003
+kind: parity
+priority: P0
+engine: postgres
+title: Cancelling a running statement surfaces the server's cancel error and keeps the session
+action:
+  op: cancel
+  params: {statement: "select pg_sleep(120)", after_ms: 1000}
+expect:
+  error: "57014"
+  report:
+    - "the statement ends within 1 s of the cancel request"
+    - "the same session runs `select 1` afterwards"
+oracle:
+  apply:
+    - {sql: "set statement_timeout = 300; select pg_sleep(5)", expect_error: "57014"}
+evidence:
+  - docs/progress/FIELD_NOTES.md#session-5

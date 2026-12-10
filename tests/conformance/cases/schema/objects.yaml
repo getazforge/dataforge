@@ -1,0 +1,122 @@
+id: SCH-003-index-make-unique-postgres
+parity_row: DG-SCH-003
+kind: parity
+priority: P1
+engine: postgres
+title: Making an index unique replaces it and the preview shows the script
+setup:
+  - create table catalog.cf_ix (id int, a int)
+  - create index cf_ix_a on catalog.cf_ix (a)
+action:
+  op: modify_index
+  params: {index: catalog.cf_ix_a, set: {unique: true}}
+expect:
+  emitted_sql:
+    - "^drop index catalog\\.cf_ix_a;?$"
+    - "^create unique index cf_ix_a on catalog\\.cf_ix \\(a\\);?$"
+  state:
+    - query: select indexdef from pg_indexes where schemaname = 'catalog' and indexname = 'cf_ix_a'
+      rows: [["CREATE UNIQUE INDEX cf_ix_a ON catalog.cf_ix USING btree (a)"]]
+oracle:
+  apply:
+    - drop index catalog.cf_ix_a
+    - create unique index cf_ix_a on catalog.cf_ix (a)
+teardown:
+  - drop table if exists catalog.cf_ix
+evidence:
+  - docs/research/datagrip/screenshots/schema/schema_modify-index_unique-preview_033.png
+---
+id: SCH-003-routine-replace-body-postgres
+parity_row: DG-SCH-003
+kind: parity
+priority: P1
+engine: postgres
+title: Editing a function body and applying replaces the function
+setup:
+  - create function catalog.cf_fn() returns int language sql as 'select 1'
+action:
+  op: edit_routine_source
+  params: {routine: "catalog.cf_fn()", replace: {"select 1": "select 2"}}
+expect:
+  emitted_sql:
+    - "^create or replace function catalog\\.cf_fn\\(\\) returns (integer|int)"
+  state:
+    - query: select catalog.cf_fn()
+      rows: [[2]]
+  report:
+    - "a preview of the statement is shown before it is applied"
+oracle:
+  apply:
+    - create or replace function catalog.cf_fn() returns integer language sql as $$select 2$$
+teardown:
+  - drop function if exists catalog.cf_fn()
+evidence:
+  - docs/research/datagrip/screenshots/schema/schema_routine-edit_object-migration_031.png
+---
+id: SCH-003-view-apply-is-atomic-postgres
+parity_row: DG-SCH-003
+kind: improvement
+priority: P1
+engine: postgres
+title: A view change whose new source is invalid applies nothing
+setup:
+  - create table catalog.cf_t (id int, name text)
+  - create view catalog.cf_v as select id, name from catalog.cf_t
+action:
+  op: modify_view
+  params: {view: catalog.cf_v, set: {comment: "new comment", source: "select id, name from catalog.cf_t here id > 1"}}
+expect:
+  error: "42601"
+  state:
+    - query: select coalesce(obj_description('catalog.cf_v'::regclass), '')
+      rows: [[""]]
+  report:
+    - "the error stays visible in the dialog and the edit buffer is kept"
+datagrip:
+  note: "The comment was applied and the definition was not; the error appeared only in a short-lived balloon."
+oracle:
+  apply:
+    - {sql: "begin; comment on view catalog.cf_v is 'new comment'; create or replace view catalog.cf_v as select id, name from catalog.cf_t here id > 1; commit", expect_error: "42601"}
+teardown:
+  - drop view if exists catalog.cf_v
+  - drop table if exists catalog.cf_t
+evidence:
+  - docs/research/datagrip/LIMITATIONS.md#37
+---
+id: SCH-004-migration-between-schemas-postgres
+parity_row: DG-SCH-004
+kind: parity
+priority: P2
+engine: postgres
+title: Structure compare of two schemas generates and applies the migration script
+setup:
+  - create schema cf_a
+  - create schema cf_b
+  - create table cf_a.item (id int primary key, name text not null, price numeric(10,2))
+  - create index item_name_idx on cf_a.item (name)
+  - create table cf_b.item (id int primary key, name text)
+action:
+  op: compare_structure
+  params: {origin: cf_a, target: cf_b, apply: true}
+expect:
+  emitted_sql:
+    - "^alter table cf_b\\.item add( column)? price numeric\\(10, ?2\\);?$"
+    - "^create index item_name_idx on cf_b\\.item \\(name\\);?$"
+    - "^alter table cf_b\\.item alter column name set not null;?$"
+  state:
+    - query: select column_name, is_nullable, data_type from information_schema.columns where table_schema = 'cf_b' and table_name = 'item' order by ordinal_position
+      rows: [[id, "NO", integer], [name, "NO", text], [price, "YES", numeric]]
+    - query: select count(*) from pg_indexes where schemaname = 'cf_b' and indexname = 'item_name_idx'
+      rows: [[1]]
+  report:
+    - "applying the script asks for confirmation (DataGrip does not)"
+oracle:
+  apply:
+    - alter table cf_b.item add price numeric(10, 2)
+    - create index item_name_idx on cf_b.item (name)
+    - alter table cf_b.item alter column name set not null
+teardown:
+  - drop schema if exists cf_a cascade
+  - drop schema if exists cf_b cascade
+evidence:
+  - docs/research/datagrip/screenshots/schema/schema_migration_dialog_scratch_schemas_001.png

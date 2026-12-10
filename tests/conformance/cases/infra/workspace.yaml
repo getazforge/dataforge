@@ -1,0 +1,111 @@
+id: INF-004-layout-save-restore
+parity_row: DG-INF-004
+kind: parity
+priority: P1
+engine: none
+title: A named layout can be saved, restored after panels are hidden, and deleted
+action:
+  op: layout_roundtrip
+  params: {name: cf-layout, change: hide_explorer}
+expect:
+  report:
+    - "after save the layout is listed and marked current"
+    - "after hiding the explorer and choosing Restore, the explorer is visible with its previous width"
+    - "after Delete the layout is no longer listed nor stored"
+evidence:
+  - docs/research/datagrip/screenshots/infra/infra_window_layouts_saved-actions_005.png
+---
+id: INF-007-local-history-of-console
+parity_row: DG-INF-007
+kind: parity
+priority: P3
+engine: none
+title: Edits to a console are kept as timestamped revisions that can be compared and reverted
+action:
+  op: local_history
+  params: {edits: ["select 1;", "select 1;\nselect 2;"], revert_to: 0}
+expect:
+  report:
+    - "two revisions are listed with timestamps; refactorings are labelled by name"
+    - "the diff of revision 0 against current shows one added line"
+    - "after revert the console text is `select 1;`"
+evidence:
+  - docs/research/datagrip/screenshots/infra/infra_local-history_console-diff_002.png
+---
+id: APP-002-close-last-project-shows-start-window
+parity_row: DG-APP-002
+kind: improvement
+priority: P1
+engine: none
+title: Closing the last workspace returns to a start window instead of asking to exit
+action:
+  op: close_project
+  params: {open_projects: 1}
+expect:
+  report:
+    - "the application stays open on a start window listing recent workspaces"
+datagrip:
+  note: "Shows 'Confirm Exit' unless an advanced setting is turned on."
+evidence:
+  - docs/research/datagrip/screenshots/app/app_close-project_confirm-exit_002.png
+---
+id: INF-002-output-per-statement-postgres
+parity_row: DG-INF-002
+kind: parity
+priority: P0
+engine: postgres
+title: Each statement of a script has its own entry in the output, and server notices are shown
+action:
+  op: run_script
+  params:
+    statements:
+      - "select 1 as a"
+      - "do $$ begin raise notice 'cf notice'; end $$"
+      - "select 2 as b"
+expect:
+  report:
+    - "three entries with durations; two result grids (a = 1, b = 2)"
+    - "the text `cf notice` appears in the output"
+  state:
+    - query: select 1 as a
+      rows: [[1]]
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: INF-006-sessions-listed-and-closable-postgres
+parity_row: DG-INF-006
+kind: parity
+priority: P1
+engine: postgres
+title: Every open session of the application is listed and can be closed
+action:
+  op: sessions
+  params: {open: [{data_source: pg-a, tabs: 2}], close: all, application_name: dataforge-cf}
+expect:
+  report:
+    - "two sessions listed with their tab; after closing, none"
+  state:
+    - query: select count(*) from pg_stat_activity where application_name = 'dataforge-cf'
+      rows: [[0]]
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: INF-008-no-secrets-in-logs
+parity_row: DG-INF-008
+kind: improvement
+priority: P1
+engine: postgres
+title: Passwords and bound values do not appear in the log at the default level
+action:
+  op: run_statement
+  params: {statement: "select :v", parameters: {v: "Cf_secret_9!"}, password: "Audit_pass1!"}
+expect:
+  report:
+    - "after the run, no log file contains Cf_secret_9! or the connection password"
+  state:
+    - query: select 1
+      rows: [[1]]
+datagrip:
+  note: "Not checked for bound values; the audit only confirmed that tool command lines are shown without the password."
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md

@@ -1,0 +1,126 @@
+# MongoDB steps are single shell expressions; Redis steps are single command lines.
+id: NSQ-001-edit-scalar-fields-mongodb
+parity_row: DG-NSQ-001
+kind: parity
+priority: P2
+engine: mongodb
+title: Editing two scalar cells of one document sends one updateOne with a single $set
+setup:
+  - 'db.cf_edit.insertOne({_id: 1, name: "before", qty: 5, tags: ["a", "b"], meta: {ok: true}})'
+action:
+  op: grid_edit
+  params: {collection: cf_edit, key: {_id: 1}, set: {name: after, qty: 9}}
+expect:
+  emitted_sql:
+    - 'updateOne\(\{\s*_id: .*1.*\},\s*\{\s*"?\$set"?: \{\s*name: "after",\s*qty: .*9.*\}\s*\}\)'
+  state:
+    - query: 'db.cf_edit.findOne({_id: 1})'
+      rows: [['{"_id":1,"name":"after","qty":9,"tags":["a","b"],"meta":{"ok":true}}']]
+oracle:
+  apply:
+    - 'db.cf_edit.updateOne({_id: 1}, {$set: {name: "after", qty: 9}})'
+teardown:
+  - 'db.cf_edit.drop()'
+evidence:
+  - docs/research/datagrip/screenshots/nosql/nosql_mongodb_edit_dml-preview_002.png
+---
+id: NSQ-001-edit-array-field-mongodb
+parity_row: DG-NSQ-001
+kind: parity
+priority: P2
+engine: mongodb
+title: An array value edited in the value panel is stored as an array
+setup:
+  - 'db.cf_edit.insertOne({_id: 1, tags: ["a", "b"]})'
+action:
+  op: grid_edit
+  params: {collection: cf_edit, key: {_id: 1}, set: {tags: [a, b, c]}}
+expect:
+  state:
+    - query: 'db.cf_edit.findOne({_id: 1}).tags'
+      rows: [['["a","b","c"]']]
+oracle:
+  apply:
+    - 'db.cf_edit.updateOne({_id: 1}, {$set: {tags: ["a", "b", "c"]}})'
+teardown:
+  - 'db.cf_edit.drop()'
+evidence:
+  - docs/research/datagrip/screenshots/nosql/nosql_mongodb_edit_value-panel-array_004.png
+---
+id: NSQ-001-new-collection-after-refresh-mongodb
+parity_row: DG-NSQ-001
+kind: improvement
+priority: P2
+engine: mongodb
+title: A collection created by another client appears after an ordinary refresh
+setup:
+  - 'db.createCollection("cf_new")'
+action:
+  op: introspect
+  params: {database: shop, refresh: normal}
+expect:
+  report:
+    - "the collection list contains cf_new"
+  state:
+    - query: 'db.getCollectionNames().includes("cf_new")'
+      rows: [["true"]]
+datagrip:
+  note: "Not listed after Refresh; listed after Force Refresh."
+teardown:
+  - 'db.cf_new.drop()'
+evidence:
+  - docs/progress/FIELD_NOTES.md
+---
+id: NSQ-003-edit-hash-field-in-viewer-redis
+parity_row: DG-NSQ-003
+kind: improvement
+priority: P2
+engine: redis
+title: A hash field can be edited in the key viewer
+setup:
+  - HSET cf:edit name before qty 5
+action:
+  op: key_edit
+  params: {key: "cf:edit", field: name, value: after}
+expect:
+  emitted_sql:
+    - '(?i)^HSET cf:edit name after$'
+  state:
+    - query: HGET cf:edit name
+      rows: [[after]]
+    - query: HGET cf:edit qty
+      rows: [["5"]]
+oracle:
+  apply:
+    - HSET cf:edit name after
+datagrip:
+  note: "The key view is read-only; the change needs a console command."
+teardown:
+  - DEL cf:edit
+evidence:
+  - docs/research/datagrip/screenshots/nosql/nosql_redis_hash_read-only_002.png
+---
+id: NSQ-004-console-command-redis
+parity_row: DG-NSQ-004
+kind: parity
+priority: P2
+engine: redis
+title: A command run from the Redis console is applied and its reply shown
+setup:
+  - HSET cf:edit name before
+action:
+  op: run_statement
+  params: {statement: "HSET cf:edit name after"}
+expect:
+  report:
+    - "the reply (0 new fields) is shown as a one-row result"
+  state:
+    - query: HGET cf:edit name
+      rows: [[after]]
+oracle:
+  apply:
+    - HSET cf:edit name after
+teardown:
+  - DEL cf:edit
+evidence:
+  - docs/research/datagrip/screenshots/nosql/nosql_redis_console_hset-result_003.png

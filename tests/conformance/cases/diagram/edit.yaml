@@ -1,0 +1,66 @@
+id: DIA-001-new-column-from-diagram-postgres
+parity_row: DG-DIA-001
+kind: parity
+priority: P2
+engine: postgres
+title: Adding a column from a diagram node goes through the table editor and changes nothing until applied
+setup:
+  - create schema cf_dia
+  - create table cf_dia.t (id bigint, label text)
+action:
+  op: diagram_new_column
+  params: {table: cf_dia.t, confirm: false}
+expect:
+  emitted_sql: []
+  report:
+    - "the table editor opens with one new column pending"
+    - "cancelling asks before discarding"
+  state:
+    - query: select count(*) from information_schema.columns where table_schema = 'cf_dia' and table_name = 't'
+      rows: [[2]]
+teardown:
+  - drop schema if exists cf_dia cascade
+evidence:
+  - docs/research/datagrip/screenshots/diagram/diagram_edit_new-column-modify-dialog_006.png
+---
+id: DIA-001-diagram-layout-is-kept
+parity_row: DG-DIA-001
+kind: improvement
+priority: P2
+engine: none
+title: Moved nodes and notes survive closing the diagram, or the user is asked
+action:
+  op: diagram_close
+  params: {changes: [move_node, add_note]}
+expect:
+  report:
+    - "reopening the diagram shows the moved node and the note, or closing asked whether to save"
+datagrip:
+  note: "The tab closes silently and the changes are lost."
+evidence:
+  - docs/research/datagrip/screenshots/diagram/diagram_edit_note-added_008.png
+---
+id: DIA-001-delete-node-keeps-table-postgres
+parity_row: DG-DIA-001
+kind: parity
+priority: P2
+engine: postgres
+title: Removing a table from a diagram does not drop it
+setup:
+  - create schema cf_dia
+  - create table cf_dia.a (id int primary key)
+  - create table cf_dia.b (id int primary key, a_id int references cf_dia.a (id))
+action:
+  op: diagram_remove_node
+  params: {schema: cf_dia, node: b}
+expect:
+  emitted_sql: []
+  report:
+    - "the diagram shows only table a; the command is labelled as removing from the diagram, not as drop"
+  state:
+    - query: select table_name from information_schema.tables where table_schema = 'cf_dia' order by 1
+      rows: [[a], [b]]
+teardown:
+  - drop schema if exists cf_dia cascade
+evidence:
+  - docs/research/datagrip/screenshots/diagram/diagram_delete-node_removed-from-view_009.png

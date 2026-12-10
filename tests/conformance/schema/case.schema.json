@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DataForge conformance case",
+  "type": "object",
+  "required": ["id", "parity_row", "kind", "priority", "engine", "title", "action", "expect", "evidence"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {"type": "string", "pattern": "^[A-Z]{3}-[0-9]{3}-[a-z0-9-]+$"},
+    "parity_row": {"type": "string", "pattern": "^DG-[A-Z]{3}-[0-9]{3}$"},
+    "kind": {"enum": ["parity", "improvement"]},
+    "priority": {"enum": ["P0", "P1", "P2", "P3"]},
+    "engine": {"enum": ["postgres", "postgres-tls", "mysql", "mariadb", "mssql", "sqlite", "mongodb", "redis", "none"]},
+    "title": {"type": "string"},
+    "notes": {"type": "string"},
+    "setup": {"type": "array", "items": {"type": "string"}},
+    "action": {
+      "type": "object", "required": ["op"], "additionalProperties": false,
+      "properties": {"op": {"type": "string"}, "params": {"type": "object"}}
+    },
+    "expect": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "emitted_sql": {"type": "array", "items": {"type": "string"}, "description": "Regular expressions; each must match one statement the app sends, after whitespace normalisation and case folding of keywords."},
+        "state": {"type": "array", "items": {"type": "object", "required": ["query", "rows"], "properties": {"query": {"type": "string"}, "rows": {"type": "array"}}}},
+        "error": {"type": "string", "description": "Substring of the server error the app must surface."},
+        "golden": {"type": "string", "description": "Path under golden/ the produced file must equal byte for byte."},
+        "report": {"type": "array", "items": {"type": "string"}, "description": "Facts the app's own report or UI state must contain."},
+        "limits": {"type": "object", "description": "Numeric bounds, e.g. rss_growth_mb_max."}
+      }
+    },
+    "datagrip": {"type": "object", "description": "What DataGrip did in the audit when it differs from expect (kind: improvement)."},
+    "oracle": {
+      "type": "object", "additionalProperties": false,
+      "description": "Reference statements that produce the expected end state without the app; used by runner/validate.py to prove the case is coherent.",
+      "properties": {"apply": {"type": "array"}}
+    },
+    "teardown": {"type": "array", "items": {"type": "string"}},
+    "evidence": {"type": "array", "items": {"type": "string"}, "minItems": 1}
+  }
+}

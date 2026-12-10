@@ -1,0 +1,58 @@
+id: EDT-012-inline-cte-keeps-result-postgres
+parity_row: DG-EDT-012
+kind: improvement
+priority: P2
+engine: postgres
+title: Inlining a CTE keeps the statement's result columns
+action:
+  op: refactor_inline
+  params: {statement: "with c1 as (select id from catalog.categories) select * from c1;", target: c1}
+expect:
+  emitted_sql: []
+  report:
+    - "the rewritten text is `select * from (select id from catalog.categories) c1;` or an equivalent that returns exactly the column `id`"
+  state:
+    - query: select count(*) from (select * from (select id from catalog.categories) c1 limit 0) x
+      rows: [[0]]
+datagrip:
+  note: "Result was `select * from catalog.categories;` (four columns instead of one)."
+evidence:
+  - docs/research/datagrip/screenshots/editor/editor_inline_cte_after_011.png
+---
+id: EDT-012-rename-quotes-reserved-word-postgres
+parity_row: DG-EDT-012
+kind: improvement
+priority: P2
+engine: postgres
+title: Renaming a CTE to a reserved word produces a quoted identifier that still runs
+action:
+  op: refactor_rename
+  params: {statement: "with sub as (select id from catalog.categories) select * from sub;", target: sub, new_name: in}
+expect:
+  report:
+    - 'the rewritten text is `with "in" as (select id from catalog.categories) select * from "in";`'
+  state:
+    - query: with "in" as (select id from catalog.categories) select count(*) from "in"
+      rows: [[25]]
+datagrip:
+  note: "Wrote `with in as (...) select * from in;`, which fails with 42601."
+evidence:
+  - docs/research/datagrip/screenshots/editor/editor_intentions_extract-cte-reserved-name_008.png
+---
+id: EDT-012-extract-subquery-as-cte-postgres
+parity_row: DG-EDT-012
+kind: parity
+priority: P2
+engine: postgres
+title: Extracting a subquery as a CTE keeps the result
+action:
+  op: refactor_extract_cte
+  params: {statement: "select * from (select id from catalog.categories) sub;", target_subquery_alias: sub}
+expect:
+  report:
+    - "the rewritten text is `with sub as (select id from catalog.categories) select * from sub;` (whitespace free)"
+  state:
+    - query: with sub as (select id from catalog.categories) select count(*), min(id), max(id) from sub
+      rows: [[25, 1, 25]]
+evidence:
+  - docs/research/datagrip/screenshots/editor/editor_intentions_extract-cte-rename-field_007.png

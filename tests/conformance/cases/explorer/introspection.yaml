@@ -1,0 +1,126 @@
+id: EXP-008-refresh-picks-up-external-ddl-postgres
+parity_row: DG-EXP-008
+kind: parity
+priority: P0
+engine: postgres
+title: After a refresh the tree shows a table created by another client
+setup:
+  - create schema cf_intro
+  - create table cf_intro.t1 (id int primary key)
+action:
+  op: introspect
+  params: {schema: cf_intro, external_change: "create table cf_intro.t2 (id int primary key, t1_id int references cf_intro.t1 (id))", refresh: normal}
+expect:
+  report:
+    - "tables of cf_intro: t1, t2; t2 has 2 columns, 1 key and 1 foreign key"
+  state:
+    - query: select table_name from information_schema.tables where table_schema = 'cf_intro' order by 1
+      rows: [[t1], [t2]]
+    - query: select count(*) from information_schema.table_constraints where table_schema = 'cf_intro' and table_name = 't2' and constraint_type in ('PRIMARY KEY', 'FOREIGN KEY')
+      rows: [[2]]
+oracle:
+  apply:
+    - create table cf_intro.t2 (id int primary key, t1_id int references cf_intro.t1 (id))
+teardown:
+  - drop schema if exists cf_intro cascade
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: EXP-008-lazy-details-no-levels-postgres
+parity_row: DG-EXP-008
+kind: improvement
+priority: P0
+engine: postgres
+title: Names are listed first and details load on expansion, without a level to configure
+action:
+  op: introspect
+  params: {schema: audit_log, expand: [tables, changes]}
+expect:
+  report:
+    - "listing the schema's objects issues no query for column or source text"
+    - "expanding table `changes` loads its 8 columns, 1 key and 1 index"
+  state:
+    - query: select count(*) from information_schema.columns where table_schema = 'audit_log' and table_name = 'changes'
+      rows: [[8]]
+datagrip:
+  note: "Three explicit introspection levels per node; at 'Level 1: Names only' the test schema still showed columns, keys and indexes."
+evidence:
+  - docs/research/datagrip/screenshots/explorer/explorer_introspection-level_level1-expanded_042.png
+---
+id: EXP-001-tree-content-of-schema-postgres
+parity_row: DG-EXP-001
+kind: parity
+priority: P0
+engine: postgres
+title: The tree of a schema lists its tables, views and routines by kind
+action:
+  op: introspect
+  params: {schema: sales}
+expect:
+  report:
+    - "tables: customers, order_items, orders, payments (partitioned, with payments_2025 and payments_2026); views: v_order_summary; routines: cancel_order, customer_lifetime_value, top_products"
+  state:
+    - query: select routine_name from information_schema.routines where routine_schema = 'sales' order by 1
+      rows: [[cancel_order], [customer_lifetime_value], [top_products]]
+    - query: select table_name from information_schema.views where table_schema = 'sales'
+      rows: [[v_order_summary]]
+  limits: {expand_10k_tables_ms_max: 200}
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: EXP-005-schema-ddl-recreates-schema-postgres
+parity_row: DG-EXP-005
+kind: parity
+priority: P1
+engine: postgres
+title: The DDL generated for a schema, run on an empty database, recreates its objects
+action:
+  op: generate_ddl
+  params: {object: catalog, scope: schema}
+expect:
+  emitted_sql: []
+  report:
+    - "the script creates 3 tables (audit_demo, categories, products), their keys and indexes, and the types they use, in dependency order"
+    - "run on an empty database it finishes without error"
+  state:
+    - query: select count(*) from information_schema.tables where table_schema = 'catalog' and table_type = 'BASE TABLE'
+      rows: [[3]]
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: EXP-006-disconnect-closes-sessions-postgres
+parity_row: DG-EXP-006
+kind: parity
+priority: P0
+engine: postgres
+title: Disconnecting a data source ends all its server sessions
+action:
+  op: disconnect
+  params: {data_source: pg-a, application_name: dataforge-cf}
+expect:
+  report:
+    - "tabs of that connection are marked disconnected and keep their content"
+  state:
+    - query: select count(*) from pg_stat_activity where application_name = 'dataforge-cf'
+      rows: [[0]]
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: EXP-009-go-to-object-postgres
+parity_row: DG-EXP-009
+kind: parity
+priority: P1
+engine: postgres
+title: Typing part of a name finds the object in any introspected schema
+action:
+  op: goto_object
+  params: {query: categ}
+expect:
+  report:
+    - "catalog.categories is among the first results and Enter selects it in the tree"
+  state:
+    - query: select table_schema || '.' || table_name from information_schema.tables where table_name like 'categ%'
+      rows: [[catalog.categories]]
+  limits: {search_ms_max_for_100k_objects: 30}
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md

@@ -1,6 +1,10 @@
 # Research and planning documents: kept local for now
 /docs/
 
+# Python
+__pycache__/
+*.pyc
+
 # Rust
 /target/
 **/target/

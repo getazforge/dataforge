@@ -54,5 +54,5 @@ impl Env {
 }
 
 fn compose_file(repo_root: &Path) -> PathBuf {
-    repo_root.join("docs/research/datagrip/env/docker-compose.yml")
+    repo_root.join("tests/conformance/env/docker-compose.yml")
 }

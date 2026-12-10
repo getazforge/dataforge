@@ -1,0 +1,175 @@
+id: GRD-005-enum-rejects-invalid-value-postgres
+parity_row: DG-GRD-005
+kind: improvement
+priority: P0
+engine: postgres
+title: An enum cell offers only its labels and refuses anything else before submit
+action:
+  op: grid_edit
+  params: {table: sales.orders, key: {id: 1}, set: {status: bogus}}
+expect:
+  emitted_sql: []
+  report:
+    - "the editor lists pending, paid, shipped, delivered, cancelled"
+    - "'bogus' is rejected with a message and no statement is sent"
+  state:
+    - query: select enum_range(null::sales.order_status)
+      rows: [["{pending,paid,shipped,delivered,cancelled}"]]
+oracle:
+  apply:
+    - {sql: "update sales.orders set status = 'bogus' where id = 1", expect_error: "22P02"}
+datagrip:
+  note: "Free text is accepted in the cell and the server rejects it on submit (22P02)."
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: GRD-006-mixed-pending-changes-postgres
+parity_row: DG-GRD-006
+kind: parity
+priority: P0
+engine: postgres
+title: An insert, an update and a delete pending together are submitted as three statements
+setup:
+  - create schema cf_rows
+  - create table cf_rows.t (id int primary key, label text)
+  - insert into cf_rows.t values (1, 'one'), (2, 'two'), (3, 'three')
+action:
+  op: grid_edit
+  params:
+    table: cf_rows.t
+    changes:
+      - {insert: {id: 4, label: four}}
+      - {update: {key: {id: 2}, set: {label: TWO}}}
+      - {delete: {key: {id: 3}}}
+expect:
+  emitted_sql:
+    - "(?is)^insert into cf_rows\\.t .*values \\(4, 'four'\\)"
+    - "(?is)^update cf_rows\\.t set label = 'TWO' where id = 2"
+    - "(?is)^delete from cf_rows\\.t where id = 3"
+  state:
+    - query: select id, label from cf_rows.t order by id
+      rows: [[1, one], [2, TWO], [4, four]]
+oracle:
+  apply:
+    - insert into cf_rows.t (id, label) values (4, 'four')
+    - update cf_rows.t set label = 'TWO' where id = 2
+    - delete from cf_rows.t where id = 3
+teardown:
+  - drop schema if exists cf_rows cascade
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: GRD-006-revert-one-pending-change-postgres
+parity_row: DG-GRD-006
+kind: parity
+priority: P0
+engine: postgres
+title: Reverting one pending change leaves the others; only those are submitted
+setup:
+  - create schema cf_rows
+  - create table cf_rows.t (id int primary key, label text)
+  - insert into cf_rows.t values (1, 'one'), (2, 'two')
+action:
+  op: grid_edit
+  params:
+    table: cf_rows.t
+    changes:
+      - {update: {key: {id: 1}, set: {label: ONE}}}
+      - {delete: {key: {id: 2}}}
+    revert: [1]
+expect:
+  emitted_sql:
+    - "(?is)^update cf_rows\\.t set label = 'ONE' where id = 1"
+  state:
+    - query: select id, label from cf_rows.t order by id
+      rows: [[1, ONE], [2, two]]
+oracle:
+  apply:
+    - update cf_rows.t set label = 'ONE' where id = 1
+teardown:
+  - drop schema if exists cf_rows cascade
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: GRD-008-manual-mode-needs-commit-postgres
+parity_row: DG-GRD-008
+kind: parity
+priority: P1
+engine: postgres
+title: In manual transaction mode a submitted change is invisible to other sessions until commit, and rollback discards it
+setup:
+  - create schema cf_tx
+  - create table cf_tx.t (id int primary key)
+action:
+  op: grid_edit
+  params: {table: cf_tx.t, tx_mode: manual, changes: [{insert: {id: 1}}], then: rollback}
+expect:
+  report:
+    - "after submit the tab shows an open transaction; a second session counts 0 rows"
+    - "after rollback the grid reloads without the row"
+  state:
+    - query: select count(*) from cf_tx.t
+      rows: [[0]]
+oracle:
+  apply:
+    - begin; insert into cf_tx.t values (1); rollback
+teardown:
+  - drop schema if exists cf_tx cascade
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: GRD-009-large-binary-cell-postgres
+parity_row: DG-GRD-009
+kind: improvement
+priority: P1
+engine: postgres
+title: A large binary cell opens in the value panel without loading it whole
+setup:
+  - create schema cf_blob
+  - create table cf_blob.t (id int primary key, data bytea)
+  - insert into cf_blob.t select 1, decode(repeat('ab', 1048576), 'hex')
+action:
+  op: open_value_panel
+  params: {table: cf_blob.t, key: {id: 1}, column: data}
+expect:
+  report:
+    - "size is shown as 1 MiB; the first 64 KiB are displayed; the rest loads on scroll"
+  state:
+    - query: select octet_length(data) from cf_blob.t where id = 1
+      rows: [[1048576]]
+  limits: {ui_block_ms_max: 16, initial_bytes_max: 65536}
+datagrip:
+  note: "Binary cells are truncated in the grid by a size limit setting; the 50 MB case was not measured."
+teardown:
+  - drop schema if exists cf_blob cascade
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: GRD-013-extractors-round-trip-postgres
+parity_row: DG-GRD-013
+kind: improvement
+priority: P0
+engine: postgres
+title: CSV, TSV and JSON output keep NULL, empty string, quotes, line breaks and Unicode apart
+setup:
+  - create schema cf_x
+  - create table cf_x.t (id int primary key, txt text, n numeric(6,2), b boolean)
+  - "insert into cf_x.t values (1, 'plain', 1.50, true), (2, 'comma, quote \" and ''apostrophe''', -2.00, false), (3, E'line one\\nline two', null, null), (4, 'ñandú 日本語 😀', 0, true), (5, null, 3.25, false), (6, '', 9.99, true)"
+action:
+  op: export
+  params: {table: cf_x.t, order_by: id, formats: [csv, tsv, json], header: true}
+expect:
+  golden: export/tricky.csv
+  report:
+    - "CSV equals golden/export/tricky.csv (RFC 4180: NULL is an empty field, empty string is \"\")"
+    - "TSV equals golden/export/tricky.tsv; JSON equals golden/export/tricky.json (null vs \"\")"
+    - "importing each file back gives the same six rows"
+  state:
+    - query: select count(*), count(txt), count(*) filter (where txt = '') from cf_x.t
+      rows: [[6, 5, 1]]
+datagrip:
+  note: "19 extractors were run on a 25-row table without such values, so the handling of NULL versus empty string and of embedded line breaks was not established. The golden files are the DataForge target, produced with the server's own COPY."
+teardown:
+  - drop schema if exists cf_x cascade
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md

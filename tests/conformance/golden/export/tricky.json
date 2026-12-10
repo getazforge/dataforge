@@ -1,0 +1,38 @@
+[
+  {
+    "id": 1,
+    "txt": "plain",
+    "n": 1.5,
+    "b": true
+  },
+  {
+    "id": 2,
+    "txt": "comma, quote \" and 'apostrophe'",
+    "n": -2.0,
+    "b": false
+  },
+  {
+    "id": 3,
+    "txt": "line one\nline two",
+    "n": null,
+    "b": null
+  },
+  {
+    "id": 4,
+    "txt": "ñandú 日本語 😀",
+    "n": 0.0,
+    "b": true
+  },
+  {
+    "id": 5,
+    "txt": null,
+    "n": 3.25,
+    "b": false
+  },
+  {
+    "id": 6,
+    "txt": "",
+    "n": 9.99,
+    "b": true
+  }
+]

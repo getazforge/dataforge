@@ -12,7 +12,9 @@ use tokio_postgres::{Client, NoTls, SimpleQueryMessage};
 /// Rows as the server prints them; `None` is NULL.
 pub type TextRows = Vec<Vec<Option<String>>>;
 
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
+/// A fresh container loads the seeds (a 5-million-row table) before it accepts TCP
+/// connections; on a CI runner that takes a few minutes.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(600);
 
 #[derive(Debug)]
 pub struct Native {
