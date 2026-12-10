@@ -4,6 +4,10 @@
 # Python
 __pycache__/
 *.pyc
+.venv/
+
+# graphify knowledge graph (rebuilt locally with `.venv/bin/graphify update .`)
+/graphify-out/
 
 # Rust
 /target/
