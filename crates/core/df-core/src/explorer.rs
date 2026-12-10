@@ -1,0 +1,78 @@
+//! The database tree's model. A schema lists names only; a table's columns, keys and
+//! indexes load when it is expanded, and stay cached until the schema is refreshed.
+//! There are no introspection levels to configure (EXP-008).
+
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
+use df_driver_api::{SchemaObjects, Session, TableDetails};
+
+use crate::CoreError;
+
+#[derive(Debug)]
+pub struct Explorer {
+    session: Box<dyn Session>,
+    schemas: HashMap<String, SchemaNode>,
+}
+
+#[derive(Debug)]
+struct SchemaNode {
+    objects: SchemaObjects,
+    tables: HashMap<String, TableDetails>,
+}
+
+impl Explorer {
+    /// `session` should be dedicated to metadata, separate from query tabs.
+    pub fn new(session: Box<dyn Session>) -> Self {
+        Self {
+            session,
+            schemas: HashMap::new(),
+        }
+    }
+
+    /// The schema's objects, loaded on first use.
+    pub async fn schema(&mut self, schema: &str) -> Result<&SchemaObjects, CoreError> {
+        let node = load_schema(&mut self.schemas, self.session.as_mut(), schema).await?;
+        Ok(&node.objects)
+    }
+
+    /// Columns, keys and indexes of a table, loaded when the table is first expanded.
+    pub async fn table(&mut self, schema: &str, table: &str) -> Result<&TableDetails, CoreError> {
+        let node = load_schema(&mut self.schemas, self.session.as_mut(), schema).await?;
+        match node.tables.entry(table.to_owned()) {
+            Entry::Occupied(entry) => Ok(entry.into_mut()),
+            Entry::Vacant(entry) => {
+                Ok(entry.insert(self.session.describe_table(schema, table).await?))
+            }
+        }
+    }
+
+    /// Drops everything cached for the schema and lists it again, picking up changes
+    /// made by other clients.
+    pub async fn refresh(&mut self, schema: &str) -> Result<&SchemaObjects, CoreError> {
+        self.schemas.remove(schema);
+        self.schema(schema).await
+    }
+
+    /// Statements sent since the last call.
+    pub fn take_sent(&mut self) -> Vec<String> {
+        self.session.take_sent()
+    }
+}
+
+async fn load_schema<'a>(
+    schemas: &'a mut HashMap<String, SchemaNode>,
+    session: &mut dyn Session,
+    schema: &str,
+) -> Result<&'a mut SchemaNode, CoreError> {
+    match schemas.entry(schema.to_owned()) {
+        Entry::Occupied(entry) => Ok(entry.into_mut()),
+        Entry::Vacant(entry) => {
+            let objects = session.list_schema(schema).await?;
+            Ok(entry.insert(SchemaNode {
+                objects,
+                tables: HashMap::new(),
+            }))
+        }
+    }
+}

@@ -1,0 +1,37 @@
+id: PLN-001-explain-tree-mssql
+parity_row: DG-PLN-001
+kind: parity
+priority: P1
+engine: mssql
+title: Explain plan on SQL Server returns an operator tree with estimated rows and cost
+action:
+  op: explain
+  params: {statement: "select top 3 name, create_date from sys.tables order by name", analyze: false}
+expect:
+  report:
+    - "a tree whose root is the select and that contains a sort (TopN) node"
+    - "each node has operation, estimated rows and total cost; object and index names where the node reads one"
+    - "the statement itself is not executed"
+  state:
+    - query: select count(*) from (select top 3 name from sys.tables order by name) x
+      rows: [[3]]
+evidence:
+  - docs/research/datagrip/screenshots/plan/plan_explain_mssql_tree-properties_001.png
+---
+id: PLN-002-raw-plan-text-postgres
+parity_row: DG-PLN-002
+kind: parity
+priority: P1
+engine: postgres
+title: The raw plan view shows the server's EXPLAIN output unchanged
+action:
+  op: explain
+  params: {statement: "select * from sales.orders where id = 1", view: raw, options: {costs: false}}
+expect:
+  report:
+    - "the text equals the rows returned by EXPLAIN, line for line, indentation included"
+  state:
+    - query: explain (costs off) select * from sales.orders where id = 1
+      rows: [["Index Scan using orders_pkey on orders"], ["  Index Cond: (id = 1)"]]
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md

@@ -1,0 +1,65 @@
+# Synthetic test databases for the DataGrip audit. Loopback-only ports, throwaway credentials.
+# Usage: DFAUDIT_HOME=~/.cache/dataforge-audit docker compose -p dfaudit up -d
+name: dfaudit
+x-pw: &pw Audit_pass1!
+services:
+  pg-a:
+    image: postgres:17-alpine
+    container_name: dfaudit-pg-a
+    environment: {POSTGRES_USER: audit, POSTGRES_PASSWORD: *pw, POSTGRES_DB: shop}
+    ports: ["127.0.0.1:55432:5432"]
+    shm_size: 512m
+    volumes:
+      - ./seed/pg_shop.sql:/docker-entrypoint-initdb.d/10_shop.sql:ro
+      - ./seed/pg_big.sql:/docker-entrypoint-initdb.d/20_big.sql:ro
+  pg-b:
+    image: postgres:17-alpine
+    container_name: dfaudit-pg-b
+    environment: {POSTGRES_USER: audit, POSTGRES_PASSWORD: *pw, POSTGRES_DB: shop}
+    ports: ["127.0.0.1:55433:5432"]
+    entrypoint: ["sh", "-c", "cp /certs/server.* /etc/ && chown postgres /etc/server.* && chmod 600 /etc/server.key && exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/etc/server.crt -c ssl_key_file=/etc/server.key"]
+    volumes:
+      - ${DFAUDIT_HOME}/certs:/certs:ro
+      - ./seed/pg_shop.sql:/docker-entrypoint-initdb.d/10_shop.sql:ro
+      - ./seed/pg_b_drift.sql:/docker-entrypoint-initdb.d/20_drift.sql:ro
+  mysql:
+    image: mysql:8.4
+    container_name: dfaudit-mysql
+    environment: {MYSQL_ROOT_PASSWORD: *pw, MYSQL_DATABASE: shop, MYSQL_USER: audit, MYSQL_PASSWORD: *pw}
+    ports: ["127.0.0.1:53306:3306"]
+    volumes: ["./seed/mysql_shop.sql:/docker-entrypoint-initdb.d/10_shop.sql:ro"]
+  mariadb:
+    image: mariadb:11.4
+    container_name: dfaudit-mariadb
+    environment: {MARIADB_ROOT_PASSWORD: *pw, MARIADB_DATABASE: shop, MARIADB_USER: audit, MARIADB_PASSWORD: *pw}
+    ports: ["127.0.0.1:53307:3306"]
+    volumes: ["./seed/mysql_shop.sql:/docker-entrypoint-initdb.d/10_shop.sql:ro"]
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: dfaudit-mssql
+    environment: {ACCEPT_EULA: "Y", MSSQL_SA_PASSWORD: *pw, MSSQL_PID: Developer}
+    ports: ["127.0.0.1:51433:1433"]
+    volumes: ["./seed/mssql_shop.sql:/seed/mssql_shop.sql:ro"]
+  mongo:
+    image: mongo:8
+    container_name: dfaudit-mongo
+    environment: {MONGO_INITDB_ROOT_USERNAME: audit, MONGO_INITDB_ROOT_PASSWORD: *pw, MONGO_INITDB_DATABASE: shop}
+    ports: ["127.0.0.1:57017:27017"]
+    volumes: ["./seed/mongo_shop.js:/docker-entrypoint-initdb.d/10_shop.js:ro"]
+  redis:
+    image: redis:8-alpine
+    container_name: dfaudit-redis
+    ports: ["127.0.0.1:56379:6379"]
+  sshd:
+    image: lscr.io/linuxserver/openssh-server:latest
+    container_name: dfaudit-sshd
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      USER_NAME: tunnel
+      PUBLIC_KEY_FILE: /keys/id_ed25519.pub
+      PASSWORD_ACCESS: "true"
+      USER_PASSWORD: *pw
+      DOCKER_MODS: linuxserver/mods:openssh-server-ssh-tunnel
+    ports: ["127.0.0.1:52222:2222"]
+    volumes: ["${DFAUDIT_HOME}/ssh:/keys:ro"]

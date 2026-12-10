@@ -1,0 +1,8 @@
+id,txt,n,b
+1,plain,1.50,t
+2,"comma, quote "" and 'apostrophe'",-2.00,f
+3,"line one
+line two",,
+4,ñandú 日本語 😀,0.00,t
+5,,3.25,f
+6,"",9.99,t

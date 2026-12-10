@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = ["crates/*/*"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/getazforge/dataforge"
+publish = false
+
+[workspace.dependencies]
+# Internal crates
+df-core = { path = "crates/core/df-core" }
+df-driver-api = { path = "crates/drivers/df-driver-api" }
+df-driver-postgres = { path = "crates/drivers/df-driver-postgres" }
+df-sql = { path = "crates/sql/df-sql" }
+forge-secrets = { path = "crates/shared/forge-secrets" }
+
+# External crates
+anyhow = "1"
+async-trait = "0.1"
+jiff = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "process", "sync"] }
+tokio-postgres = { version = "0.7", features = ["with-jiff-1", "with-uuid-1"] }
+uuid = "1"
+zeroize = "1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+dbg_macro = "warn"
+todo = "warn"

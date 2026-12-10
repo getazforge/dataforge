@@ -1,0 +1,119 @@
+//! Turns binary-format values into the text the grid shows. Common types are decoded
+//! exactly; an unknown type shows its name and size instead of failing the query.
+
+mod numeric;
+
+use std::error::Error;
+use std::fmt::Write as _;
+
+use jiff::Timestamp;
+use jiff::civil::{Date, DateTime, Time};
+use tokio_postgres::Row;
+use tokio_postgres::types::{FromSql, Kind, Type};
+
+type DecodeResult = Result<String, Box<dyn Error + Sync + Send>>;
+
+/// `None` is SQL NULL.
+pub(crate) fn cell_text(row: &Row, index: usize) -> Option<String> {
+    let ty = row.columns()[index].type_();
+    match row.try_get::<_, Option<Raw<'_>>>(index) {
+        Ok(Some(Raw(bytes))) => Some(to_text(ty, bytes)),
+        Ok(None) => None,
+        Err(err) => Some(format!("<{}: {err}>", ty.name())),
+    }
+}
+
+fn to_text(ty: &Type, bytes: &[u8]) -> String {
+    decode(ty, bytes).unwrap_or_else(|_| format!("<{} value, {} bytes>", ty.name(), bytes.len()))
+}
+
+fn decode(ty: &Type, bytes: &[u8]) -> DecodeResult {
+    if let Kind::Domain(base) = ty.kind() {
+        return decode(base, bytes);
+    }
+    if matches!(ty.kind(), Kind::Enum(_)) {
+        return utf8(bytes);
+    }
+    match *ty {
+        Type::BOOL => Ok(bool::from_sql(ty, bytes)?.to_string()),
+        Type::INT2 => Ok(i16::from_sql(ty, bytes)?.to_string()),
+        Type::INT4 => Ok(i32::from_sql(ty, bytes)?.to_string()),
+        Type::INT8 => Ok(i64::from_sql(ty, bytes)?.to_string()),
+        Type::OID => Ok(u32::from_sql(ty, bytes)?.to_string()),
+        Type::FLOAT4 => Ok(f32::from_sql(ty, bytes)?.to_string()),
+        Type::FLOAT8 => Ok(f64::from_sql(ty, bytes)?.to_string()),
+        Type::NUMERIC => numeric::to_text(bytes),
+        Type::TEXT
+        | Type::VARCHAR
+        | Type::BPCHAR
+        | Type::NAME
+        | Type::UNKNOWN
+        | Type::JSON
+        | Type::XML => utf8(bytes),
+        Type::CHAR => Ok(char::from(i8::from_sql(ty, bytes)?.to_ne_bytes()[0]).to_string()),
+        // jsonb's binary form is a version byte followed by the JSON text.
+        Type::JSONB => utf8(bytes.get(1..).unwrap_or_default()),
+        Type::BYTEA => Ok(hex(bytes)),
+        Type::UUID => Ok(uuid::Uuid::from_sql(ty, bytes)?.to_string()),
+        // The same text PostgreSQL prints (with a space, not ISO's `T`); timestamptz
+        // in UTC until the session time zone is applied in the grid.
+        Type::DATE => Ok(Date::from_sql(ty, bytes)?.to_string()),
+        Type::TIME => Ok(Time::from_sql(ty, bytes)?
+            .strftime("%H:%M:%S%.f")
+            .to_string()),
+        Type::TIMESTAMP => Ok(DateTime::from_sql(ty, bytes)?
+            .strftime("%Y-%m-%d %H:%M:%S%.f")
+            .to_string()),
+        Type::TIMESTAMPTZ => Ok(Timestamp::from_sql(ty, bytes)?
+            .strftime("%Y-%m-%d %H:%M:%S%.f+00")
+            .to_string()),
+        Type::VOID => Ok(String::new()),
+        _ => Err("unsupported type".into()),
+    }
+}
+
+fn utf8(bytes: &[u8]) -> DecodeResult {
+    Ok(String::from_utf8_lossy(bytes).into_owned())
+}
+
+/// The same `\x` hex form PostgreSQL prints by default.
+fn hex(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(2 + bytes.len() * 2);
+    text.push_str("\\x");
+    for byte in bytes {
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}
+
+/// The raw bytes of any value, so that decoding failures stay per cell.
+struct Raw<'a>(&'a [u8]);
+
+impl<'a> FromSql<'a> for Raw<'a> {
+    fn from_sql(_: &Type, raw: &'a [u8]) -> Result<Self, Box<dyn Error + Sync + Send>> {
+        Ok(Self(raw))
+    }
+
+    fn accepts(_: &Type) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_common_scalars() {
+        assert_eq!(to_text(&Type::INT4, &42i32.to_be_bytes()), "42");
+        assert_eq!(to_text(&Type::BOOL, &[1]), "true");
+        assert_eq!(to_text(&Type::TEXT, b"paid"), "paid");
+        assert_eq!(to_text(&Type::JSONB, b"\x01{\"a\": 1}"), "{\"a\": 1}");
+        assert_eq!(to_text(&Type::BYTEA, &[0xde, 0xad]), "\\xdead");
+    }
+
+    #[test]
+    fn unknown_types_show_name_and_size() {
+        assert_eq!(to_text(&Type::INET, &[1, 2, 3]), "<inet value, 3 bytes>");
+    }
+}

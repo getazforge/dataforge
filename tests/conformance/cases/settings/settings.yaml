@@ -1,0 +1,52 @@
+id: SET-002-results-in-new-tab-postgres
+parity_row: DG-SET-002
+kind: parity
+priority: P1
+engine: postgres
+title: With 'open results in new tab' on, each run keeps its own result tab; off, the tab is reused
+action:
+  op: run_twice
+  params: {statement: "select id, name from catalog.categories order by id", open_results_in_new_tab: [true, false]}
+expect:
+  report:
+    - "on: two result tabs, the second with a numeric suffix"
+    - "off: a further run adds no tab"
+  state:
+    - query: select count(*) from catalog.categories
+      rows: [[25]]
+evidence:
+  - docs/research/datagrip/screenshots/settings/settings_query-execution_new-tab-effect_002.png
+---
+id: SET-002-results-tab-toggle-in-console
+parity_row: DG-SET-002
+kind: improvement
+priority: P1
+engine: none
+title: The 'new tab per run' choice is reachable from the console or result toolbar
+action:
+  op: locate_setting
+  params: {setting: open_results_in_new_tab}
+expect:
+  report:
+    - "a toggle or pin control exists next to the results, in addition to the settings page"
+datagrip:
+  note: "Only in Settings > Database > Query Execution, per execute profile."
+evidence:
+  - docs/research/datagrip/screenshots/settings/settings_query-execution_new-tab-on_001.png
+---
+id: SET-006-keymap-avoids-desktop-chords
+parity_row: DG-SET-006
+kind: parity
+priority: P1
+engine: none
+title: Bundled keymaps per desktop differ only where the desktop reserves a chord
+action:
+  op: keymap_compare
+  params: {schemes: [gnome, kde, xwin, windows], actions: [find_usages, reformat_code, find_action, execute]}
+expect:
+  report:
+    - "find_action and execute are identical in all schemes"
+    - "find_usages and reformat_code have a per-desktop alternative where the default collides (function keys on GNOME/KDE, Ctrl+Alt+L on KDE)"
+    - "every action stays reachable in every scheme"
+evidence:
+  - docs/research/datagrip/KEYBOARD_SHORTCUTS.md

@@ -1,0 +1,22 @@
+[package]
+name = "df-core"
+description = "DataForge's UI-independent core: connections, query tabs, explorer and table grids"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+df-driver-api.workspace = true
+df-driver-postgres.workspace = true
+df-sql.workspace = true
+forge-secrets.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

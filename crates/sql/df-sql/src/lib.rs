@@ -1,0 +1,8 @@
+//! SQL text handling that needs no database: lexing, statement splitting and quoting.
+//! PostgreSQL dialect first; other dialects are added when their drivers land.
+
+pub mod lexer;
+pub mod quote;
+pub mod splitter;
+
+pub use splitter::{Statement, split};

@@ -1,0 +1,197 @@
+//! One module per `action.op`. Each drives DataForge's core the way the UI would and
+//! returns what the app sent, the error it surfaced, its measurements and one check
+//! per `expect.report` line.
+
+mod cancel;
+mod close_tab;
+mod connect;
+mod grid_filter_sort;
+mod grid_goto_row;
+mod introspect;
+mod open_table;
+mod params;
+mod run_script;
+
+use std::collections::BTreeMap;
+
+use df_core::{QueryTab, StatementResult, TableGrid, TxMode};
+use df_driver_api::Session;
+
+use crate::case::Case;
+use crate::env::Env;
+pub use params::Params;
+
+/// Why an operation did not produce an outcome.
+#[derive(Debug)]
+pub enum OpError {
+    /// Not implemented yet: the case is reported pending, never passed.
+    Pending(String),
+    Failed(anyhow::Error),
+}
+
+impl<E: Into<anyhow::Error>> From<E> for OpError {
+    fn from(err: E) -> Self {
+        Self::Failed(err.into())
+    }
+}
+
+pub type OpResult = Result<OpOutcome, OpError>;
+
+#[derive(Debug, Default)]
+pub struct OpOutcome {
+    /// Every statement DataForge sent, in order.
+    pub sent: Vec<String>,
+    /// The error DataForge surfaced to the user, as shown.
+    pub error: Option<String>,
+    /// One entry per `expect.report` line, in the same order; `None` when the op has
+    /// no check for that line yet.
+    pub report: Vec<Option<Check>>,
+    /// Values for `expect.limits`, under the same names.
+    pub measured: BTreeMap<String, f64>,
+    /// When set, `expect.state` runs through this DataForge session instead of the
+    /// native client: the case is about the connection itself.
+    pub state_session: Option<Box<dyn Session>>,
+}
+
+#[derive(Debug)]
+pub struct Check {
+    pub ok: bool,
+    pub detail: String,
+}
+
+impl Check {
+    pub fn new(ok: bool, detail: impl Into<String>) -> Self {
+        Self {
+            ok,
+            detail: detail.into(),
+        }
+    }
+
+    /// Passes when `actual` equals the expected report line.
+    pub fn equals(expected: &str, actual: &str) -> Self {
+        Self::new(expected == actual, format!("app reports: {actual}"))
+    }
+}
+
+/// Runs the case's operation, or says why it is pending.
+pub async fn run(env: &Env, case: &Case) -> OpResult {
+    let params = Params::new(&case.action.params);
+    match case.action.op.as_str() {
+        "cancel" => cancel::run(env, case, &params).await,
+        "close_tab" => close_tab::run(env, case, &params).await,
+        "connect" => connect::run(env, case, &params).await,
+        "grid_filter_sort" => grid_filter_sort::run(env, case, &params).await,
+        "grid_goto_row" => grid_goto_row::run(env, case, &params).await,
+        "introspect" => introspect::run(env, case, &params).await,
+        "open_table" => open_table::run(env, case, &params).await,
+        "run_script" => run_script::run(env, case, &params).await,
+        other => Err(OpError::Pending(format!(
+            "operation `{other}` is not implemented yet"
+        ))),
+    }
+}
+
+/// Builds the report checks: `check` answers each expected line it knows. A line it
+/// does not know stays unchecked, which keeps the case pending: never passed.
+pub fn report_checks(case: &Case, check: impl FnMut(&str) -> Option<Check>) -> Vec<Option<Check>> {
+    case.expect
+        .report
+        .iter()
+        .map(String::as_str)
+        .map(check)
+        .collect()
+}
+
+/// Resident memory of this process in MB (Linux only).
+pub fn rss_mb() -> Option<f64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let kb: f64 = status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))?
+        .trim()
+        .trim_end_matches("kB")
+        .trim()
+        .parse()
+        .ok()?;
+    Some(kb / 1024.0)
+}
+
+/// `schema.table` as written in a case.
+pub fn split_table(qualified: &str) -> Result<(&str, &str), OpError> {
+    qualified.split_once('.').ok_or_else(|| {
+        OpError::Failed(anyhow::anyhow!(
+            "table `{qualified}` is not schema-qualified"
+        ))
+    })
+}
+
+/// Opens a DataForge session on the case's data source (or the default one).
+pub async fn open_session(
+    env: &Env,
+    data_source: Option<&str>,
+) -> Result<Box<dyn Session>, OpError> {
+    let profile = match data_source {
+        Some(name) => env.profile(name)?,
+        None => env.default_profile(),
+    };
+    Ok(df_core::open_session(&profile, env.secrets.as_ref()).await?)
+}
+
+/// Rows per page when a case does not say: the first batch of a table tab.
+pub const DEFAULT_PAGE_SIZE: usize = 500;
+
+/// A table tab on an already open session.
+pub async fn open_grid(
+    session: Box<dyn Session>,
+    table: &str,
+    page_size: usize,
+) -> Result<TableGrid, OpError> {
+    let (schema, name) = split_table(table)?;
+    Ok(TableGrid::open(session, schema, name, page_size).await?)
+}
+
+/// A query tab on the default data source, named after it.
+pub async fn open_query_tab(env: &Env, mode: TxMode) -> Result<QueryTab, OpError> {
+    let profile = env.default_profile();
+    let session = df_core::open_session(&profile, env.secrets.as_ref()).await?;
+    Ok(QueryTab::new(session, profile.config.name, mode))
+}
+
+/// The first error among a run's statements, as the app shows it.
+pub fn first_error(results: &[StatementResult]) -> Option<String> {
+    results
+        .iter()
+        .find_map(|r| r.outcome.as_ref().err().map(ToString::to_string))
+}
+
+/// What another session sees now, through the case's first state query, with the
+/// value that query is expected to end with.
+pub async fn probe_state(env: &Env, case: &Case) -> Result<Option<Probe>, OpError> {
+    let Some(state) = case.expect.state.first() else {
+        return Ok(None);
+    };
+    let expected = state
+        .expected_rows()
+        .into_iter()
+        .next()
+        .and_then(|row| row.into_iter().next().flatten());
+    Ok(Some(Probe {
+        seen: env.native.value(&state.query).await?,
+        expected,
+    }))
+}
+
+#[derive(Debug)]
+pub struct Probe {
+    pub seen: String,
+    pub expected: Option<String>,
+}
+
+/// English plural for report lines: `1 key`, `2 columns`, `1 index`, `2 indexes`.
+pub fn count_of(count: usize, noun: &str) -> String {
+    match (count, noun) {
+        (1, _) => format!("1 {noun}"),
+        (_, "index") => format!("{count} indexes"),
+        _ => format!("{count} {noun}s"),
+    }
+}

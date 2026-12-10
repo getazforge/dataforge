@@ -1,0 +1,23 @@
+[package]
+name = "df-conformance"
+description = "Runs the conformance cases in tests/conformance against DataForge's core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+df-core.workspace = true
+df-driver-api.workspace = true
+df-sql.workspace = true
+forge-secrets.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_yaml.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,110 @@
+# Text operations: `text` is the buffer before, `expect.report[0]` states the buffer after.
+id: EDT-015-find-counts-matches
+parity_row: DG-EDT-015
+kind: parity
+priority: P0
+engine: none
+title: Find reports the number of matches and the current one
+action:
+  op: editor_find
+  params:
+    text: "select categories.id from catalog.categories;\nselect 1 as a;\nselect 2 as b;\nselect 3 as c;"
+    query: select
+expect:
+  report:
+    - "4 matches, current = 1 (shown as 1/4); all four are highlighted"
+evidence:
+  - docs/research/datagrip/screenshots/editor/editor_find_bar-matches_015.png
+---
+id: EDT-015-replace-all
+parity_row: DG-EDT-015
+kind: parity
+priority: P0
+engine: none
+title: Replace All changes every match and nothing else
+action:
+  op: editor_replace_all
+  params: {text: "select 1 as a;\nselect 3 as c;", query: "as c", replacement: "as z"}
+expect:
+  report:
+    - "buffer = \"select 1 as a;\\nselect 3 as z;\""
+evidence:
+  - docs/research/datagrip/screenshots/editor/editor_replace_bar_016.png
+---
+id: EDT-015-line-comment-toggle
+parity_row: DG-EDT-015
+kind: parity
+priority: P0
+engine: none
+title: Toggling a line comment prefixes the line with the dialect's comment marker and moves down
+action:
+  op: editor_toggle_line_comment
+  params: {text: "select 1 as a;\nselect 2 as b;", caret_line: 1, dialect: postgres}
+expect:
+  report:
+    - "buffer = \"-- select 1 as a;\\nselect 2 as b;\""
+    - "caret is on line 2"
+evidence:
+  - docs/research/datagrip/screenshots/editor/editor_basic-ops_comment-duplicate-case_017.png
+---
+id: EDT-015-duplicate-line
+parity_row: DG-EDT-015
+kind: parity
+priority: P0
+engine: none
+title: Duplicate Line inserts a copy below and puts the caret on the copy
+action:
+  op: editor_duplicate_line
+  params: {text: "select 2 as b;\nselect 3 as c;", caret_line: 1}
+expect:
+  report:
+    - "buffer = \"select 2 as b;\\nselect 2 as b;\\nselect 3 as c;\""
+    - "caret is on line 2"
+evidence:
+  - docs/research/datagrip/screenshots/editor/editor_basic-ops_comment-duplicate-case_017.png
+---
+id: EDT-015-toggle-case
+parity_row: DG-EDT-015
+kind: parity
+priority: P0
+engine: none
+title: Toggle Case upper-cases a lower-case selection
+action:
+  op: editor_toggle_case
+  params: {text: "select 2 as b;", selection: [0, 14]}
+expect:
+  report:
+    - "buffer = \"SELECT 2 AS B;\""
+evidence:
+  - docs/research/datagrip/screenshots/editor/editor_basic-ops_comment-duplicate-case_017.png
+---
+id: EDT-015-select-all-occurrences
+parity_row: DG-EDT-015
+kind: parity
+priority: P0
+engine: none
+title: Select All Occurrences places one caret per whole-word match, comments included, and typing replaces them all
+action:
+  op: editor_select_all_occurrences
+  params: {text: "-- select 1 as a;\nselect 2 as b;\nselect 3 as z;", word: as, type: AS}
+expect:
+  report:
+    - "3 carets"
+    - "buffer = \"-- select 1 AS a;\\nselect 2 AS b;\\nselect 3 AS z;\""
+evidence:
+  - docs/research/datagrip/screenshots/editor/editor_multi-caret_all-occurrences_018.png
+---
+id: EDT-015-join-lines
+parity_row: DG-EDT-015
+kind: parity
+priority: P0
+engine: none
+title: Join Lines merges the next line into the current one with a single space
+action:
+  op: editor_join_lines
+  params: {text: "select 2 AS b;\nSELECT 2 AS B;", caret_line: 1}
+expect:
+  report:
+    - "buffer = \"select 2 AS b; SELECT 2 AS B;\""
+evidence:
+  - docs/research/datagrip/screenshots/editor/editor_basic-ops_join-lines_019.png

@@ -1,0 +1,159 @@
+//! Splits a script into statements at top-level semicolons, as `psql` does.
+
+use std::ops::Range;
+
+use crate::lexer::{Token, TokenKind, tokenize};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Statement<'a> {
+    /// Byte range in the script, without surrounding whitespace, comments or `;`.
+    pub span: Range<usize>,
+    pub text: &'a str,
+}
+
+impl Statement<'_> {
+    /// The first keyword, lower-cased: enough to tell a query from a command.
+    pub fn first_keyword(&self) -> Option<String> {
+        tokenize(self.text)
+            .iter()
+            .find(|t| !t.kind.is_trivia())
+            .filter(|t| t.kind == TokenKind::Word)
+            .map(|t| t.text(self.text).to_ascii_lowercase())
+    }
+}
+
+/// Semicolons inside parentheses or inside a `CREATE ... BEGIN ATOMIC ... END` body
+/// do not end the statement.
+pub fn split(script: &str) -> Vec<Statement<'_>> {
+    let mut statements = Vec::new();
+    let mut current: Option<Range<usize>> = None;
+    let mut nesting = Nesting::default();
+
+    for token in tokenize(script) {
+        if token.kind == TokenKind::Semicolon && nesting.is_top_level() {
+            push(&mut statements, script, current.take());
+            nesting = Nesting::default();
+            continue;
+        }
+        if token.kind.is_trivia() {
+            continue;
+        }
+        nesting.track(&token, script);
+        current = Some(match current {
+            Some(range) => range.start..token.span.end,
+            None => token.span.clone(),
+        });
+    }
+    push(&mut statements, script, current);
+    statements
+}
+
+fn push<'a>(statements: &mut Vec<Statement<'a>>, script: &'a str, span: Option<Range<usize>>) {
+    if let Some(span) = span {
+        statements.push(Statement {
+            text: &script[span.clone()],
+            span,
+        });
+    }
+}
+
+#[derive(Default)]
+struct Nesting {
+    parens: usize,
+    blocks: usize,
+    is_create: Option<bool>,
+}
+
+impl Nesting {
+    fn is_top_level(&self) -> bool {
+        self.parens == 0 && self.blocks == 0
+    }
+
+    fn track(&mut self, token: &Token, script: &str) {
+        match token.kind {
+            TokenKind::OpenParen => self.parens += 1,
+            TokenKind::CloseParen => self.parens = self.parens.saturating_sub(1),
+            TokenKind::Word => self.track_word(&token.text(script).to_ascii_lowercase()),
+            _ => {}
+        }
+    }
+
+    fn track_word(&mut self, word: &str) {
+        let is_create = *self.is_create.get_or_insert(word == "create");
+        if !is_create {
+            return;
+        }
+        match word {
+            "begin" | "case" => self.blocks += 1,
+            "end" => self.blocks = self.blocks.saturating_sub(1),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts(script: &str) -> Vec<&str> {
+        split(script).into_iter().map(|s| s.text).collect()
+    }
+
+    #[test]
+    fn splits_on_top_level_semicolons() {
+        assert_eq!(
+            texts("insert into t values (1);\n insert into t values (2) ; commit"),
+            vec![
+                "insert into t values (1)",
+                "insert into t values (2)",
+                "commit"
+            ]
+        );
+    }
+
+    #[test]
+    fn ignores_semicolons_in_strings_comments_and_parens() {
+        assert_eq!(
+            texts("select ';' -- ;\n; create rule r as on insert to t do (select 1; select 2);"),
+            vec![
+                "select ';'",
+                "create rule r as on insert to t do (select 1; select 2)"
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_atomic_function_bodies_whole() {
+        let script =
+            "create function f() returns int begin atomic select 1; select 2; end; select 3";
+        assert_eq!(
+            texts(script),
+            vec![
+                "create function f() returns int begin atomic select 1; select 2; end",
+                "select 3"
+            ]
+        );
+    }
+
+    #[test]
+    fn begin_as_a_transaction_command_is_its_own_statement() {
+        assert_eq!(
+            texts("begin; select 1; end;"),
+            vec!["begin", "select 1", "end"]
+        );
+    }
+
+    #[test]
+    fn drops_empty_statements_and_reports_spans() {
+        let script = " ;; select 1 ; ";
+        let statements = split(script);
+        assert_eq!(statements.len(), 1);
+        assert_eq!(&script[statements[0].span.clone()], "select 1");
+    }
+
+    #[test]
+    fn first_keyword_skips_comments() {
+        let statements = split("/* x */ -- y\n  WITH a as (select 1) select * from a");
+        assert_eq!(statements[0].first_keyword().as_deref(), Some("with"));
+    }
+}

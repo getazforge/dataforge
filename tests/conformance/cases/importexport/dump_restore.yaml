@@ -1,0 +1,69 @@
+# Dump and restore through the vendor tools. The oracle cannot run the tools, so these
+# cases are checked for structure only; the Rust harness performs the round trip.
+id: IOX-003-dump-restore-roundtrip-postgres
+parity_row: DG-IOX-003
+kind: parity
+priority: P2
+engine: postgres
+title: pg_dump of one schema restored with pg_restore into an empty database gives the same row counts
+action:
+  op: dump_restore
+  params: {dump_tool: pg_dump, restore_tool: pg_restore, format: custom, source_schema: catalog, target_database: cf_restore}
+expect:
+  report:
+    - "the command line of each tool is shown without the password"
+    - "target catalog.categories has 25 rows and catalog.products has 2000 rows, equal to the source"
+    - "the tool's exit code and output are shown; a non-zero exit code is reported as failure"
+evidence:
+  - docs/research/datagrip/screenshots/importexport/importexport_restore-pgrestore_finished_027.png
+---
+id: IOX-003-dump-restore-roundtrip-psql-postgres
+parity_row: DG-IOX-003
+kind: improvement
+priority: P2
+engine: postgres
+title: Plain-SQL restore with psql in one transaction, with the option visible in the command line
+action:
+  op: dump_restore
+  params: {dump_tool: pg_dump, restore_tool: psql, format: plain, source_schema: catalog, target_database: cf_restore, single_transaction: true}
+expect:
+  report:
+    - "the command line contains --single-transaction whenever the option is on"
+    - "target row counts equal the source (25 and 2000)"
+datagrip:
+  note: "The box 'Wrap the restore in BEGIN ... COMMIT' is ticked by default while the argument preview shows no --single-transaction until the box is toggled."
+evidence:
+  - docs/research/datagrip/screenshots/importexport/importexport_restore-psql_database-tab_033.png
+---
+id: IOX-003-dump-restore-roundtrip-mysql
+parity_row: DG-IOX-003
+kind: parity
+priority: P2
+engine: mysql
+title: mysqldump of one schema restored with mysql into an empty schema gives the same row counts
+action:
+  op: dump_restore
+  params: {dump_tool: mysqldump, restore_tool: mysql, source_schema: shop, target_schema: cf_restore}
+expect:
+  report:
+    - "target has the 8 tables and views of the source with equal row counts (orders 10000, order_items 20000)"
+    - "the command line of each tool is shown without the password"
+evidence:
+  - docs/research/datagrip/screenshots/importexport/importexport_restore-mysql_finished_032.png
+---
+id: IOX-003-mysqldump-scope-is-explicit-mysql
+parity_row: DG-IOX-003
+kind: improvement
+priority: P2
+engine: mysql
+title: A dump started without choosing databases does not silently dump the whole server
+action:
+  op: dump
+  params: {dump_tool: mysqldump, databases: []}
+expect:
+  report:
+    - "the dialog requires a database selection, or states 'all databases' explicitly before the run"
+datagrip:
+  note: "An empty Databases field produced --all-databases, including the system schemas."
+evidence:
+  - docs/research/datagrip/screenshots/importexport/importexport_mysqldump_dialog_028.png

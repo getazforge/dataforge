@@ -1,0 +1,272 @@
+id: EDT-001-console-restored-after-restart
+parity_row: DG-EDT-001
+kind: parity
+priority: P0
+engine: none
+title: A query tab comes back after restart with its text, caret and connection
+action:
+  op: restart_app
+  params: {tab: {connection: pg-a, text: "select 1;\nselect 2;", caret: [2, 5]}}
+expect:
+  report:
+    - "the tab is open, bound to pg-a, text unchanged, caret at line 2 column 5"
+    - "no connection is opened until something is executed"
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: EDT-002-stop-leaves-session-usable-postgres
+parity_row: DG-EDT-002
+kind: parity
+priority: P0
+engine: postgres
+title: Stop cancels the running statement on the server and the same session keeps working
+action:
+  op: cancel
+  params: {statement: "select pg_sleep(30)", cancel_after_ms: 500, then: "select 1"}
+expect:
+  error: "57014"
+  report:
+    - "the statement ends within 1 s of pressing Stop"
+    - "the next statement in the same tab returns 1 without reconnecting"
+  state:
+    - query: select 1
+      rows: [[1]]
+  limits: {cancel_ms_max: 1000}
+oracle:
+  apply:
+    - {sql: "set statement_timeout = 300; select pg_sleep(5)", expect_error: "57014"}
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: EDT-004-completion-suggests-fk-join-postgres
+parity_row: DG-EDT-004
+kind: parity
+priority: P0
+engine: postgres
+title: After JOIN, the table reachable by a foreign key is offered first, with its ON condition
+action:
+  op: complete
+  params: {text: "select * from sales.orders o join ", caret: end}
+expect:
+  report:
+    - "the first suggestion joins sales.customers on o.customer_id = <alias>.id"
+    - "accepting it yields a statement that runs"
+  state:
+    - query: select conname from pg_constraint where conrelid = 'sales.orders'::regclass and contype = 'f'
+      rows: [[orders_customer_id_fkey]]
+    - query: select count(*) from (select 1 from sales.orders o join sales.customers c on o.customer_id = c.id limit 5) x
+      rows: [[5]]
+  limits: {popup_p95_ms_max: 50}
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: EDT-004-completion-columns-of-alias-postgres
+parity_row: DG-EDT-004
+kind: parity
+priority: P0
+engine: postgres
+title: After an alias and a dot, exactly the columns of that table are offered
+action:
+  op: complete
+  params: {text: "select c. from catalog.categories c", caret: 9}
+expect:
+  report:
+    - "suggestions are id, parent_id, name, description (table order), each with its type"
+  state:
+    - query: select column_name from information_schema.columns where table_schema = 'catalog' and table_name = 'categories' order by ordinal_position
+      rows: [[id], [parent_id], [name], [description]]
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: EDT-005-unknown-table-is-marked-postgres
+parity_row: DG-EDT-005
+kind: parity
+priority: P0
+engine: postgres
+title: A table that does not exist is underlined before running, and the server agrees
+action:
+  op: inspect
+  params: {text: "select * from catalog.no_such_table;"}
+expect:
+  error: "42P01"
+  report:
+    - "one problem is reported on the range of `no_such_table`"
+    - "`select * from catalog.categories;` reports none"
+oracle:
+  apply:
+    - {sql: "select * from catalog.no_such_table", expect_error: "42P01"}
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: EDT-006-reformat-is-idempotent-postgres
+parity_row: DG-EDT-006
+kind: parity
+priority: P1
+engine: postgres
+title: Reformatting changes only whitespace and keyword case, and doing it twice changes nothing more
+action:
+  op: reformat
+  params: {text: "SELECT id,name FROM catalog.categories WHERE parent_id IS NULL ORDER BY id"}
+expect:
+  report:
+    - "format(format(text)) = format(text)"
+    - "the token sequence, ignoring whitespace and keyword case, is unchanged"
+    - "the formatted statement returns the same rows"
+  state:
+    - query: SELECT id,name FROM catalog.categories WHERE parent_id IS NULL ORDER BY id
+      rows: [[1, Electronics], [2, Books], [3, Home], [4, Toys], [5, Garden]]
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: EDT-007-parameters-are-bound-postgres
+parity_row: DG-EDT-007
+kind: parity
+priority: P1
+engine: postgres
+title: A named parameter is sent as a bound value
+action:
+  op: run_statement
+  params: {statement: "select name from catalog.categories where id = :id", parameters: {id: 2}}
+expect:
+  report:
+    - "one row: Books"
+    - "the statement text sent to the server contains a placeholder, not the literal"
+  state:
+    - query: "prepare cf_p (int) as select name from catalog.categories where id = $1; execute cf_p (2)"
+      rows: [[Books]]
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: EDT-007-parameter-value-is-not-sql-postgres
+parity_row: DG-EDT-007
+kind: improvement
+priority: P1
+engine: postgres
+title: A parameter value that contains SQL is treated as data
+action:
+  op: run_statement
+  params: {statement: "select name from catalog.categories where name = :n", parameters: {n: "x' or '1'='1"}}
+expect:
+  report:
+    - "zero rows"
+  state:
+    - query: "prepare cf_q (text) as select count(*) from catalog.categories where name = $1; execute cf_q ('x'' or ''1''=''1')"
+      rows: [[0]]
+datagrip:
+  note: "A Parameters dialog asks for the value; whether it is bound or substituted into the text was not established in the audit."
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: EDT-008-history-records-each-run
+parity_row: DG-EDT-008
+kind: parity
+priority: P1
+engine: postgres
+title: Every executed statement is in the history once, with time and connection, and can be found by text
+action:
+  op: history
+  params: {run: ["select 1", "select 2", "select 1"], search: "select 2"}
+expect:
+  report:
+    - "three entries in run order, each with timestamp, duration and connection"
+    - "search returns exactly the second entry"
+  state:
+    - query: select 1
+      rows: [[1]]
+  limits: {search_ms_max_for_100k_entries: 50}
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: EDT-009-manual-commit-postgres
+parity_row: DG-EDT-009
+kind: parity
+priority: P0
+engine: postgres
+title: In manual mode nothing is stored until Commit
+setup:
+  - create schema cf_tx
+  - create table cf_tx.t (id int primary key)
+action:
+  op: run_script
+  params: {tx_mode: manual, statements: ["insert into cf_tx.t values (1)", "insert into cf_tx.t values (2)"], then: commit}
+expect:
+  report:
+    - "before Commit a second session counts 0 rows; after Commit it counts 2"
+  state:
+    - query: select count(*) from cf_tx.t
+      rows: [[2]]
+oracle:
+  apply:
+    - begin; insert into cf_tx.t values (1); insert into cf_tx.t values (2); commit
+teardown:
+  - drop schema if exists cf_tx cascade
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: EDT-009-close-tab-with-open-transaction-postgres
+parity_row: DG-EDT-009
+kind: improvement
+priority: P0
+engine: postgres
+title: Closing a tab that has an open transaction asks Commit, Rollback or Cancel
+setup:
+  - create schema cf_tx
+  - create table cf_tx.t (id int primary key)
+action:
+  op: close_tab
+  params: {tx_mode: manual, statements: ["insert into cf_tx.t values (1)"], answer: rollback}
+expect:
+  report:
+    - "a prompt names the connection and offers Commit, Rollback and Cancel"
+    - "with Rollback the row is not stored"
+  state:
+    - query: select count(*) from cf_tx.t
+      rows: [[0]]
+oracle:
+  apply:
+    - begin; insert into cf_tx.t values (1); rollback
+datagrip:
+  note: "No prompt: the server session stays idle in transaction with its locks, and reopening the console reattaches to it (verified on the server)."
+teardown:
+  - drop schema if exists cf_tx cascade
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: EDT-010-switch-schema-postgres
+parity_row: DG-EDT-010
+kind: parity
+priority: P1
+engine: postgres
+title: After switching the schema, unqualified names resolve against it
+action:
+  op: switch_schema
+  params: {schema: sales, then: "select count(*) from orders"}
+expect:
+  emitted_sql:
+    - "(?i)^set search_path (to|=) \"?sales\"?"
+  report:
+    - "100000"
+    - "completion after `from ` offers the tables of sales first"
+  state:
+    - query: set search_path to sales; select count(*) from orders
+      rows: [[100000]]
+evidence:
+  - docs/research/datagrip/screenshots/explorer/explorer_schema-chooser_databases_040.png
+---
+id: EDT-010-switch-database-mysql
+parity_row: DG-EDT-010
+kind: parity
+priority: P1
+engine: mysql
+title: Switching the current database on MySQL changes name resolution
+action:
+  op: switch_schema
+  params: {schema: shop, then: "select count(*) from orders"}
+expect:
+  emitted_sql:
+    - "(?i)^use `?shop`?"
+  state:
+    - query: use shop; select count(*) from orders
+      rows: [[10000]]
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md

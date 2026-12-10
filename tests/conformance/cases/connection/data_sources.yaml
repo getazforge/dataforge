@@ -1,0 +1,190 @@
+id: CON-016-from-url-fills-fields
+parity_row: DG-CON-016
+kind: parity
+priority: P1
+engine: none
+title: A data source created from a connection URL has engine, host, port and database filled in
+action:
+  op: data_source_from_url
+  params: {url: "jdbc:postgresql://127.0.0.1:55432/shop"}
+expect:
+  report:
+    - "engine = PostgreSQL, host = 127.0.0.1, port = 55432, database = shop"
+    - "default name is shop@127.0.0.1"
+    - "user and password are empty; nothing is stored until the dialog is confirmed"
+evidence:
+  - docs/research/datagrip/screenshots/connection/connection_from-url_created_002.png
+---
+id: CON-016-from-file-detects-sqlite
+parity_row: DG-CON-016
+kind: parity
+priority: P1
+engine: none
+title: Choosing a SQLite file proposes a data source with the SQLite engine
+action:
+  op: data_source_from_file
+  params: {path: "<sandbox>/shop.sqlite"}
+expect:
+  report:
+    - "engine detected as SQLite, path prefilled"
+evidence:
+  - docs/research/datagrip/screenshots/connection/connection_from-file_detected-driver_001.png
+---
+id: CON-016-copy-data-source-has-no-password
+parity_row: DG-CON-016
+kind: parity
+priority: P1
+engine: none
+title: Copying a data source to the clipboard never includes the password, and pasting creates an unsaved copy
+action:
+  op: data_source_copy_paste
+  params: {source: pg-a}
+expect:
+  report:
+    - "clipboard text contains engine, URL and user name and does not contain the password"
+    - "paste opens a new data source named `pg-a [2]` with the password empty"
+evidence:
+  - docs/research/datagrip/screenshots/connection/connection_paste-data-source_dialog_002.png
+---
+id: CON-016-paste-bare-url-creates-data-source
+parity_row: DG-CON-016
+kind: improvement
+priority: P1
+engine: none
+title: Pasting a bare connection URL into the explorer offers to create a data source
+action:
+  op: explorer_paste
+  params: {clipboard: "jdbc:mysql://127.0.0.1:53306/shop"}
+expect:
+  report:
+    - "the same dialog as 'from URL' opens with engine MySQL, host 127.0.0.1, port 53306, database shop"
+datagrip:
+  note: "Nothing happens."
+evidence:
+  - docs/progress/FIELD_NOTES.md
+---
+id: CON-016-ddl-source-from-files-postgres
+parity_row: DG-CON-016
+kind: parity
+priority: P1
+engine: postgres
+title: A DDL data source built from two SQL files shows their tables, keys, foreign key and sequences
+setup:
+  - create schema cf_ddl
+action:
+  op: ddl_source_introspect
+  params:
+    dialect: postgres
+    files:
+      - "create table app_user (id serial primary key, email text not null unique);"
+      - "create table app_post (id serial primary key, user_id int not null references app_user (id), title text);"
+expect:
+  report:
+    - "tables: app_post (3 columns, 1 key, 1 foreign key), app_user (2 columns, 2 keys); sequences: 2"
+    - "no connection is opened to build the model"
+  state:
+    - query: select count(*) from information_schema.tables where table_schema = 'cf_ddl'
+      rows: [[2]]
+    - query: select count(*) from information_schema.table_constraints where table_schema = 'cf_ddl' and constraint_type in ('PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY')
+      rows: [[4]]
+    - query: select count(*) from information_schema.sequences where sequence_schema = 'cf_ddl'
+      rows: [[2]]
+oracle:
+  apply:
+    - create table cf_ddl.app_user (id serial primary key, email text not null unique)
+    - create table cf_ddl.app_post (id serial primary key, user_id int not null references cf_ddl.app_user (id), title text)
+teardown:
+  - drop schema if exists cf_ddl cascade
+evidence:
+  - docs/research/datagrip/screenshots/connection/connection_ddl-data-source_tree_003.png
+---
+id: CON-014-delete-ddl-source-removes-mapping
+parity_row: DG-CON-014
+kind: improvement
+priority: P2
+engine: none
+title: Deleting a DDL data source removes or flags the mappings that use it
+action:
+  op: delete_ddl_source
+  params: {mapped_to: pg-a}
+expect:
+  report:
+    - "the delete confirmation names the mapping, and after deletion no mapping refers to a missing source"
+datagrip:
+  note: "The mapping stays and shows '<Non existing Data Source>'."
+evidence:
+  - docs/research/datagrip/screenshots/connection/connection_ddl-mapping_dangling-after-delete_004.png
+---
+id: CON-006-test-connection-postgres
+parity_row: DG-CON-006
+kind: parity
+priority: P0
+engine: postgres
+title: Test Connection reports server product and version without saving anything
+action:
+  op: test_connection
+  params: {data_source: pg-a}
+expect:
+  report:
+    - "success, with the server product name PostgreSQL and its version"
+  state:
+    - query: select current_database(), current_user
+      rows: [[shop, audit]]
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: CON-010-tls-connection-postgres
+parity_row: DG-CON-010
+kind: parity
+priority: P0
+engine: postgres-tls
+title: A connection with TLS required is encrypted
+action:
+  op: connect
+  params: {data_source: pg-b, ssl_mode: require}
+expect:
+  report:
+    - "the session is encrypted"
+  state:
+    - query: select ssl from pg_stat_ssl where pid = pg_backend_pid()
+      rows: [[t]]
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: CON-007-drivers-bundled-offline
+parity_row: DG-CON-007
+kind: improvement
+priority: P2
+engine: none
+title: Every bundled engine connects without downloading anything
+action:
+  op: list_drivers
+  params: {network: offline}
+expect:
+  report:
+    - "each bundled engine reports a driver name and version and is usable with the network disabled"
+datagrip:
+  note: "Each driver is downloaded on first use."
+evidence:
+  - docs/research/datagrip/screenshots/connection/connection_driver_download_prompt_001.png
+---
+id: CON-014-apply-from-ddl-never-drops-unread-objects-postgres
+parity_row: DG-CON-014
+kind: improvement
+priority: P2
+engine: postgres
+title: Applying DDL files to a database does not propose dropping objects whose definition was not loaded
+action:
+  op: apply_ddl
+  params: {source_files: ["create table public.cf_dia_a (id int primary key, label text)"], target_schema: public, preview_only: true}
+expect:
+  report:
+    - "the preview contains no DROP for the functions of extension pgcrypto"
+    - "objects that could not be compared are listed as 'not compared', with the reason"
+  state:
+    - query: select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'
+      rows: [[36]]
+datagrip:
+  note: "With the schema at a low introspection level and Force Continue, the Migration preview listed `drop function ...(unknown)` for the existing extension functions; it was cancelled."
+evidence:
+  - docs/research/datagrip/screenshots/connection/connection_ddl-mapping_apply-migration-dialog_005.png

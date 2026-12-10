@@ -1,0 +1,58 @@
+//! PostgreSQL driver on `tokio-postgres`, running in-process on the core's Tokio runtime.
+
+mod cancel;
+mod catalog;
+mod connect;
+mod decode;
+mod error;
+mod execute;
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use df_driver_api::{Canceller, DriverError, ExecOutcome, SchemaObjects, Session, TableDetails};
+use tokio_postgres::Client;
+
+pub use connect::connect;
+
+#[derive(Debug)]
+pub struct PgSession {
+    client: Client,
+    canceller: Arc<cancel::PgCanceller>,
+    sent: Vec<String>,
+}
+
+impl PgSession {
+    /// Records `sql` as sent; every statement goes through here before reaching the server.
+    fn record(&mut self, sql: &str) {
+        self.sent.push(sql.to_owned());
+    }
+}
+
+#[async_trait]
+impl Session for PgSession {
+    async fn execute(&mut self, sql: &str, max_rows: usize) -> Result<ExecOutcome, DriverError> {
+        self.record(sql);
+        execute::run(&self.client, sql, max_rows).await
+    }
+
+    async fn list_schema(&mut self, schema: &str) -> Result<SchemaObjects, DriverError> {
+        catalog::list_schema(self, schema).await
+    }
+
+    async fn describe_table(
+        &mut self,
+        schema: &str,
+        table: &str,
+    ) -> Result<TableDetails, DriverError> {
+        catalog::describe_table(self, schema, table).await
+    }
+
+    fn canceller(&self) -> Arc<dyn Canceller> {
+        self.canceller.clone()
+    }
+
+    fn take_sent(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.sent)
+    }
+}

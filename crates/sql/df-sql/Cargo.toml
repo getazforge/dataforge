@@ -1,0 +1,13 @@
+[package]
+name = "df-sql"
+description = "SQL lexing, statement splitting and quoting for DataForge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

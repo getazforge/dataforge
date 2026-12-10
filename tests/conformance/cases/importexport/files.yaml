@@ -1,0 +1,144 @@
+id: IOX-001-export-table-to-csv-postgres
+parity_row: DG-IOX-001
+kind: parity
+priority: P0
+engine: postgres
+title: Exporting a table to CSV writes every row, not only the loaded page
+action:
+  op: export
+  params: {table: sales.orders, format: csv, header: true, target: file}
+expect:
+  report:
+    - "the file has 100001 lines (header + 100000 rows) although the grid had loaded 500"
+    - "the first line is the nine column names in table order"
+  state:
+    - query: select count(*) from sales.orders
+      rows: [[100000]]
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: IOX-001-export-5m-rows-bounded-memory-postgres
+parity_row: DG-IOX-001
+kind: improvement
+priority: P0
+engine: postgres
+title: Exporting five million rows streams to disk, and cancelling leaves no partial file
+action:
+  op: export
+  params: {table: perf.events, format: csv, target: file, cancel_at_fraction: null}
+expect:
+  report:
+    - "5000001 lines written; progress shows rows written and can be cancelled"
+    - "a cancelled export removes its partial file"
+  state:
+    - query: select count(*) from perf.events
+      rows: [[5000000]]
+  limits: {rss_growth_mb_max: 50}
+datagrip:
+  note: "Memory growth during the 5-million-row export is recorded in PERFORMANCE.md; cancellation was not exercised."
+evidence:
+  - docs/research/datagrip/PERFORMANCE.md
+---
+id: IOX-002-import-csv-new-table-postgres
+parity_row: DG-IOX-002
+kind: parity
+priority: P1
+engine: postgres
+title: A CSV file is imported into a new table with the header as column names
+setup:
+  - create schema cf_imp
+action:
+  op: import
+  params: {file: golden/import/people.csv, target: cf_imp.people, create_table: true, header: true}
+expect:
+  report:
+    - "3 rows imported, 0 rejected; the quoted comma stays inside one value; the empty last field becomes NULL"
+  state:
+    - query: select count(*), count(joined) from cf_imp.people
+      rows: [[3, 2]]
+    - query: select name from cf_imp.people where id = 2
+      rows: [["Luis, Jr."]]
+oracle:
+  apply:
+    - create table cf_imp.people (id int, name text, active boolean, joined date)
+    - "insert into cf_imp.people values (1, 'Ana', true, '2025-01-05'), (2, 'Luis, Jr.', false, '2025-02-10'), (3, 'Zoë', true, null)"
+teardown:
+  - drop schema if exists cf_imp cascade
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: IOX-002-import-infers-types-postgres
+parity_row: DG-IOX-002
+kind: improvement
+priority: P1
+engine: postgres
+title: Column types proposed for a new table follow the data
+action:
+  op: import_preview
+  params: {file: golden/import/people.csv, header: true}
+expect:
+  report:
+    - "proposed types: id integer, name text, active boolean, joined date"
+datagrip:
+  note: "In the audited import the boolean column was inferred as text."
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: IOX-002-import-reports-rejected-row-postgres
+parity_row: DG-IOX-002
+kind: improvement
+priority: P1
+engine: postgres
+title: A row that cannot be converted is reported with its line number and reason, and the others are imported
+setup:
+  - create schema cf_imp
+  - create table cf_imp.people (id int primary key, name text, active boolean, joined date)
+action:
+  op: import
+  params: {file: golden/import/people_bad_row.csv, target: cf_imp.people, header: true, on_error: skip_and_report}
+expect:
+  error: "22P02"
+  report:
+    - "2 rows imported, 1 rejected: line 3, column id, invalid integer `x`"
+  state:
+    - query: select id from cf_imp.people order by id
+      rows: [[1], [3]]
+oracle:
+  apply:
+    - "insert into cf_imp.people values (1, 'Ana', true, '2025-01-05')"
+    - {sql: "insert into cf_imp.people values ('x', 'Bad', true, '2025-01-06')", expect_error: "22P02"}
+    - "insert into cf_imp.people values (3, 'Zoë', true, null)"
+datagrip:
+  note: "The dialog has 'Write errors to file' and 'Insert inconvertible values as null'; a failing row was not exercised."
+teardown:
+  - drop schema if exists cf_imp cascade
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md
+---
+id: IOX-004-generated-ddl-recreates-table-postgres
+parity_row: DG-IOX-004
+kind: parity
+priority: P1
+engine: postgres
+title: The generated CREATE TABLE of a sample table, run in an empty schema, gives the same columns
+setup:
+  - create schema cf_gen
+action:
+  op: generate_ddl
+  params: {object: catalog.categories, run_in_schema: cf_gen}
+expect:
+  emitted_sql: []
+  report:
+    - "the script contains create table, the primary key and the self-referencing foreign key"
+  state:
+    - query: select column_name, data_type, is_nullable from information_schema.columns where table_schema = 'cf_gen' and table_name = 'categories' order by ordinal_position
+      rows: [[id, integer, "NO"], [parent_id, integer, "YES"], [name, text, "NO"], [description, text, "YES"]]
+    - query: select column_name, data_type, is_nullable from information_schema.columns where table_schema = 'catalog' and table_name = 'categories' order by ordinal_position
+      rows: [[id, integer, "NO"], [parent_id, integer, "YES"], [name, text, "NO"], [description, text, "YES"]]
+oracle:
+  apply:
+    - create table cf_gen.categories (id integer generated by default as identity primary key, parent_id integer references cf_gen.categories (id), name text not null, description text)
+teardown:
+  - drop schema if exists cf_gen cascade
+evidence:
+  - docs/research/datagrip/FEATURE_INVENTORY.md

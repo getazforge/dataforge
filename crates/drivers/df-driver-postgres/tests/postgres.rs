@@ -1,0 +1,167 @@
+//! Driver tests against a real server. They run when `DF_TEST_PG_PORT` is set (CI
+//! starts a `postgres:17` service; locally the `dfaudit-pg-a` container works) and are
+//! skipped otherwise. Each test works in its own schema and drops it.
+//!
+//! Variables: `DF_TEST_PG_HOST` (127.0.0.1), `DF_TEST_PG_PORT`, `DF_TEST_PG_USER`,
+//! `DF_TEST_PG_PASSWORD`, `DF_TEST_PG_DB`.
+
+// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use std::time::{Duration, Instant};
+
+use df_driver_api::{ConnectionConfig, Engine, ErrorKind, ExecOutcome, Session};
+use df_driver_postgres::{PgSession, connect};
+
+async fn session() -> Option<PgSession> {
+    let Ok(port) = std::env::var("DF_TEST_PG_PORT") else {
+        eprintln!("DF_TEST_PG_PORT is not set; skipping");
+        return None;
+    };
+    let var =
+        |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.to_owned());
+    let config = ConnectionConfig {
+        name: "test".into(),
+        engine: Engine::Postgres,
+        host: var("DF_TEST_PG_HOST", "127.0.0.1"),
+        port: port.parse().expect("DF_TEST_PG_PORT is a port number"),
+        database: var("DF_TEST_PG_DB", "postgres"),
+        user: Some(var("DF_TEST_PG_USER", "postgres")),
+    };
+    let password = var("DF_TEST_PG_PASSWORD", "postgres");
+    Some(connect(&config, Some(&password)).await.expect("connects"))
+}
+
+async fn run(session: &mut PgSession, sql: &str) -> ExecOutcome {
+    session
+        .execute(sql, 100)
+        .await
+        .unwrap_or_else(|e| panic!("`{sql}` failed: {e}"))
+}
+
+fn rows(outcome: ExecOutcome) -> Vec<Vec<Option<String>>> {
+    match outcome {
+        ExecOutcome::Rows(set) => set.rows,
+        ExecOutcome::Command { .. } => panic!("expected rows"),
+    }
+}
+
+#[tokio::test]
+async fn decodes_values_as_the_server_prints_them() {
+    let Some(mut s) = session().await else { return };
+    let values = rows(
+        run(
+            &mut s,
+            "select 10849.60::numeric(14,2), -0.0012::numeric, null::int, true, 'x'::text, \
+             '\\xdead'::bytea, '{\"a\": 1}'::jsonb, date '2025-01-02', \
+             timestamptz '2025-01-02 03:04:05+00'",
+        )
+        .await,
+    );
+    let text: Vec<Option<&str>> = values[0].iter().map(|v| v.as_deref()).collect();
+    assert_eq!(
+        text,
+        [
+            Some("10849.60"),
+            Some("-0.0012"),
+            None,
+            Some("true"),
+            Some("x"),
+            Some("\\xdead"),
+            Some("{\"a\": 1}"),
+            Some("2025-01-02"),
+            Some("2025-01-02 03:04:05+00"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn stops_reading_after_max_rows() {
+    let Some(mut s) = session().await else { return };
+    let ExecOutcome::Rows(set) = s
+        .execute("select generate_series(1, 100000)", 10)
+        .await
+        .unwrap()
+    else {
+        panic!("expected rows");
+    };
+    assert_eq!(set.rows.len(), 10);
+    assert!(set.has_more);
+    // The session stays usable after the rest was discarded.
+    assert_eq!(
+        rows(run(&mut s, "select 2").await),
+        [[Some("2".to_owned())]]
+    );
+}
+
+#[tokio::test]
+async fn cancel_stops_the_statement_and_keeps_the_session() {
+    let Some(mut s) = session().await else { return };
+    let canceller = s.canceller();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        canceller.cancel().await.unwrap();
+    });
+    let started = Instant::now();
+    let err = s.execute("select pg_sleep(30)", 1).await.unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Cancelled);
+    assert_eq!(err.code.as_deref(), Some("57014"));
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(
+        rows(run(&mut s, "select 1").await),
+        [[Some("1".to_owned())]]
+    );
+}
+
+#[tokio::test]
+async fn server_errors_keep_code_and_position() {
+    let Some(mut s) = session().await else { return };
+    let err = s.execute("select no_such_column", 1).await.unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Server);
+    assert_eq!(err.code.as_deref(), Some("42703"));
+    assert_eq!(err.position, Some(8));
+}
+
+#[tokio::test]
+async fn lists_names_then_describes_a_table() {
+    let Some(mut s) = session().await else { return };
+    let schema = format!("df_it_{}", std::process::id());
+    run(&mut s, &format!("drop schema if exists {schema} cascade")).await;
+    run(&mut s, &format!("create schema {schema}")).await;
+    for ddl in [
+        "create table {s}.parent (id int primary key, code text unique)",
+        "create table {s}.child (id int primary key, parent_id int references {s}.parent (id))",
+        "create index child_parent_idx on {s}.child (parent_id)",
+        "create table {s}.events (at date not null) partition by range (at)",
+        "create table {s}.events_2025 partition of {s}.events for values from ('2025-01-01') to ('2026-01-01')",
+        "create view {s}.v_parent as select id from {s}.parent",
+        "create materialized view {s}.mv_parent as select id from {s}.parent",
+        "create function {s}.answer() returns int language sql return 42",
+    ] {
+        run(&mut s, &ddl.replace("{s}", &schema)).await;
+    }
+
+    let objects = s.list_schema(&schema).await.unwrap();
+    let listing = s.take_sent();
+    let names: Vec<&str> = objects.tables.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["child", "events", "parent"]);
+    assert_eq!(objects.tables[1].partitions, ["events_2025"]);
+    assert_eq!(objects.views, ["v_parent"]);
+    assert_eq!(objects.materialized_views, ["mv_parent"]);
+    assert_eq!(objects.routines, ["answer"]);
+    assert!(listing.iter().all(|sql| !sql.contains("pg_attribute")));
+
+    let child = s.describe_table(&schema, "child").await.unwrap();
+    assert_eq!(child.columns.len(), 2);
+    assert_eq!(
+        child.primary_key().map(|k| k.columns.clone()),
+        Some(vec!["id".to_owned()])
+    );
+    assert_eq!(child.foreign_keys[0].referenced_table, "parent");
+    assert_eq!(child.foreign_keys[0].columns, ["parent_id"]);
+    assert_eq!(child.indexes.len(), 2);
+    let parent = s.describe_table(&schema, "parent").await.unwrap();
+    assert_eq!(parent.keys.len(), 2);
+
+    run(&mut s, &format!("drop schema {schema} cascade")).await;
+}
