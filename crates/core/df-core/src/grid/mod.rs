@@ -12,7 +12,7 @@ use df_driver_api::{Canceller, Column, ExecOutcome, Row, RowSet, Session};
 use df_sql::quote;
 
 use crate::CoreError;
-use crate::export::{self, CsvOptions};
+use crate::export::{self, ExportOptions};
 use sql::TableQuery;
 
 /// The rows currently held by a table tab.
@@ -140,17 +140,17 @@ impl TableGrid {
             .map_err(|_| CoreError::UnexpectedResult(format!("count(*) returned `{count}`")))
     }
 
-    /// Writes every row the tab's filter selects, in its order, to a CSV file; see
-    /// [`export::to_csv_file`]. The window shown is not touched.
-    pub async fn export_csv(
+    /// Writes every row the tab's filter selects, in its order, to a file; see
+    /// [`export::to_file`]. The window shown is not touched.
+    pub async fn export(
         &mut self,
         path: &Path,
-        options: CsvOptions,
+        options: ExportOptions,
         cancel: &AtomicBool,
         progress: &mut (dyn FnMut(u64) + Send),
     ) -> Result<u64, CoreError> {
         let sql = self.query().all();
-        export::to_csv_file(self.session.as_mut(), &sql, path, options, cancel, progress).await
+        export::to_file(self.session.as_mut(), &sql, path, options, cancel, progress).await
     }
 
     pub fn canceller(&self) -> Arc<dyn Canceller> {

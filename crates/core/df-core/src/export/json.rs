@@ -1,0 +1,155 @@
+//! A JSON array with one object per row, keys in column order. Numbers and booleans
+//! keep their JSON types and numbers are copied digit for digit, never through a
+//! float, so no precision is lost; NULL is `null` and the empty string is `""`.
+
+use df_driver_api::{Column, Row};
+
+/// The JSON type a column's values take, from the PostgreSQL type name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Integer,
+    Decimal,
+    Bool,
+    Text,
+}
+
+impl Kind {
+    fn of(column: &Column) -> Self {
+        match column.type_name.as_str() {
+            "int2" | "int4" | "int8" | "oid" => Self::Integer,
+            "numeric" | "float4" | "float8" => Self::Decimal,
+            "bool" => Self::Bool,
+            _ => Self::Text,
+        }
+    }
+}
+
+pub(super) fn begin(out: &mut Vec<u8>) {
+    out.push(b'[');
+}
+
+/// `first` is true for the batch that holds the result's first row.
+pub(super) fn rows(out: &mut Vec<u8>, columns: &[Column], rows: &[Row], first: bool) {
+    let kinds: Vec<Kind> = columns.iter().map(Kind::of).collect();
+    for (ix, row) in rows.iter().enumerate() {
+        out.extend_from_slice(if first && ix == 0 {
+            b"\n  {"
+        } else {
+            b",\n  {"
+        });
+        for (col, (column, value)) in columns.iter().zip(row).enumerate() {
+            out.extend_from_slice(if col == 0 { b"\n    " } else { b",\n    " });
+            string(out, &column.name);
+            out.extend_from_slice(b": ");
+            value_json(out, kinds[col], value.as_deref());
+        }
+        out.extend_from_slice(b"\n  }");
+    }
+}
+
+pub(super) fn end(out: &mut Vec<u8>, wrote_rows: bool) {
+    out.extend_from_slice(if wrote_rows { b"\n]\n" } else { b"]\n" });
+}
+
+fn value_json(out: &mut Vec<u8>, kind: Kind, value: Option<&str>) {
+    match (kind, value) {
+        (_, None) => out.extend_from_slice(b"null"),
+        (Kind::Integer, Some(text)) => out.extend_from_slice(text.as_bytes()),
+        (Kind::Decimal, Some(text)) => decimal(out, text),
+        (Kind::Bool, Some("t")) => out.extend_from_slice(b"true"),
+        (Kind::Bool, Some("f")) => out.extend_from_slice(b"false"),
+        (_, Some(text)) => string(out, text),
+    }
+}
+
+/// Writes a decimal in its shortest exact form with at least one fractional digit
+/// (`1.50` → `1.5`, `-2` → `-2.0`). NaN and infinities have no JSON number and
+/// stay strings.
+fn decimal(out: &mut Vec<u8>, text: &str) {
+    if !text
+        .bytes()
+        .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b'.'))
+    {
+        return string(out, text);
+    }
+    let shortest = match text.split_once('.') {
+        None => format!("{text}.0"),
+        Some((whole, fraction)) => {
+            let fraction = fraction.trim_end_matches('0');
+            format!(
+                "{whole}.{}",
+                if fraction.is_empty() { "0" } else { fraction }
+            )
+        }
+    };
+    out.extend_from_slice(shortest.as_bytes());
+}
+
+fn string(out: &mut Vec<u8>, text: &str) {
+    out.push(b'"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.extend_from_slice(b"\\\""),
+            '\\' => out.extend_from_slice(b"\\\\"),
+            '\n' => out.extend_from_slice(b"\\n"),
+            '\r' => out.extend_from_slice(b"\\r"),
+            '\t' => out.extend_from_slice(b"\\t"),
+            c if u32::from(c) < 0x20 => {
+                out.extend_from_slice(format!("\\u{:04x}", u32::from(c)).as_bytes())
+            }
+            c => out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
+        }
+    }
+    out.push(b'"');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn json(value: Option<&str>, kind: Kind) -> String {
+        let mut out = Vec::new();
+        value_json(&mut out, kind, value);
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn decimals_are_exact_and_shortest() {
+        assert_eq!(json(Some("1.50"), Kind::Decimal), "1.5");
+        assert_eq!(json(Some("-2.00"), Kind::Decimal), "-2.0");
+        assert_eq!(json(Some("7"), Kind::Decimal), "7.0");
+        assert_eq!(
+            json(Some("12345678901234567890.123"), Kind::Decimal),
+            "12345678901234567890.123"
+        );
+        assert_eq!(json(Some("NaN"), Kind::Decimal), "\"NaN\"");
+    }
+
+    #[test]
+    fn null_empty_and_escapes() {
+        assert_eq!(json(None, Kind::Text), "null");
+        assert_eq!(json(Some(""), Kind::Text), "\"\"");
+        assert_eq!(
+            json(Some("a\"b\\c\nd\u{1}"), Kind::Text),
+            "\"a\\\"b\\\\c\\nd\\u0001\""
+        );
+        assert_eq!(json(Some("t"), Kind::Bool), "true");
+    }
+
+    #[test]
+    fn rows_are_indented_objects() {
+        let columns = [Column {
+            name: "id".into(),
+            type_name: "int4".into(),
+        }];
+        let mut out = Vec::new();
+        begin(&mut out);
+        rows(&mut out, &columns, &[vec![Some("1".into())]], true);
+        rows(&mut out, &columns, &[vec![Some("2".into())]], false);
+        end(&mut out, true);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "[\n  {\n    \"id\": 1\n  },\n  {\n    \"id\": 2\n  }\n]\n"
+        );
+    }
+}

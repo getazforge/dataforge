@@ -2,40 +2,42 @@
 //! batch is written before the next is read, so memory holds one batch whatever the
 //! size of the result (IOX-001).
 
-mod csv;
+mod delimited;
+mod json;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use df_driver_api::{RowStream, Session};
+use df_driver_api::{Column, Row, RowStream, Session};
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
 
-use crate::CoreError;
+use crate::{CoreError, Format};
 
 /// Rows read and written per step; also how often cancellation is checked.
 const BATCH_ROWS: usize = 1_000;
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CsvOptions {
-    /// First line holds the column names.
+#[derive(Clone, Copy, Debug)]
+pub struct ExportOptions {
+    pub format: Format,
+    /// First line holds the column names (CSV and TSV only).
     pub header: bool,
 }
 
-/// Exports the rows of `sql` to a CSV file at `path` and returns how many were
-/// written. `progress` hears the running total after each batch. Setting `cancel`
-/// stops the export on the server; a cancelled or failed export removes its file.
-pub async fn to_csv_file(
+/// Exports the rows of `sql` to `path` and returns how many were written. `progress`
+/// hears the running total after each batch. Setting `cancel` stops the export on
+/// the server; a cancelled or failed export removes its file.
+pub async fn to_file(
     session: &mut dyn Session,
     sql: &str,
     path: &Path,
-    options: CsvOptions,
+    options: ExportOptions,
     cancel: &AtomicBool,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<u64, CoreError> {
     let canceller = session.canceller();
     let mut stream = session.scan(sql).await?;
-    let written = write_csv(stream.as_mut(), path, options, cancel, progress).await;
+    let written = write(stream.as_mut(), path, options, cancel, progress).await;
     if matches!(written, Err(CoreError::ExportCancelled)) {
         // Stops the server sending the rest, which the stream would otherwise drain.
         canceller.cancel().await?;
@@ -48,18 +50,17 @@ pub async fn to_csv_file(
     written
 }
 
-async fn write_csv(
+async fn write(
     stream: &mut dyn RowStream,
     path: &Path,
-    options: CsvOptions,
+    options: ExportOptions,
     cancel: &AtomicBool,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<u64, CoreError> {
     let mut file = File::create(path).await?;
+    let columns = stream.columns().to_vec();
     let mut buffer = Vec::new();
-    if options.header {
-        csv::header(&mut buffer, stream.columns());
-    }
+    begin(&mut buffer, options, &columns);
     let mut total = 0u64;
     loop {
         if cancel.load(Ordering::Relaxed) {
@@ -69,13 +70,31 @@ async fn write_csv(
         if batch.is_empty() {
             break;
         }
-        csv::rows(&mut buffer, &batch);
+        rows(&mut buffer, options.format, &columns, &batch, total == 0);
         file.write_all(&buffer).await?;
         buffer.clear();
         total += batch.len() as u64;
         progress(total);
     }
+    if options.format == Format::Json {
+        json::end(&mut buffer, total > 0);
+    }
     file.write_all(&buffer).await?;
     file.flush().await?;
     Ok(total)
+}
+
+fn begin(out: &mut Vec<u8>, options: ExportOptions, columns: &[Column]) {
+    match options.format.separator() {
+        Some(separator) if options.header => delimited::header(out, separator, columns),
+        Some(_) => {}
+        None => json::begin(out),
+    }
+}
+
+fn rows(out: &mut Vec<u8>, format: Format, columns: &[Column], batch: &[Row], first: bool) {
+    match format.separator() {
+        Some(separator) => delimited::rows(out, separator, batch),
+        None => json::rows(out, columns, batch, first),
+    }
 }

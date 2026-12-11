@@ -8,6 +8,7 @@ mod connect;
 mod export;
 mod grid_filter_sort;
 mod grid_goto_row;
+mod import;
 mod introspect;
 mod open_table;
 mod params;
@@ -86,6 +87,8 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "export" => export::run(env, case, &params).await,
         "grid_filter_sort" => grid_filter_sort::run(env, case, &params).await,
         "grid_goto_row" => grid_goto_row::run(env, case, &params).await,
+        "import" => import::run(env, case, &params).await,
+        "import_preview" => import::preview(env, case, &params).await,
         "introspect" => introspect::run(env, case, &params).await,
         "open_table" => open_table::run(env, case, &params).await,
         "run_script" => run_script::run(env, case, &params).await,
