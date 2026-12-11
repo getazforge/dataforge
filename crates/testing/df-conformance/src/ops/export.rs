@@ -2,16 +2,16 @@
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use df_core::CoreError;
-use df_core::TableGrid;
-use df_core::export::{ExportOptions, Format};
+use df_core::export::ExportOptions;
+use df_core::import::{ImportOptions, OnError};
+use df_core::{CoreError, Format, TableGrid};
 
 use super::{
     Check, DEFAULT_PAGE_SIZE, OpError, OpOutcome, OpResult, Params, open_grid, open_session,
-    report_checks, rss_mb,
+    report_checks, rss_mb, split_table,
 };
 use crate::case::Case;
 use crate::env::Env;
@@ -57,7 +57,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
 
     let path = env
         .work_dir
-        .join(format!("{}.{}", case.id, extension(options.format)));
+        .join(format!("{}.{}", case.id, options.format.extension()));
     let rss_before = rss_mb().unwrap_or_default();
     let mut rss_peak = rss_before;
     let mut batches = 0usize;
@@ -77,14 +77,27 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     let lines = count_lines(&path)?;
     let first_line = first_line(&path)?;
     let output = keep_small(&path)?;
-    std::fs::remove_file(&path)?;
+    let mut files = vec![(options.format, path)];
 
     let mut extras = Vec::new();
     for &format in &formats[1..] {
-        extras.push(compare_extra(&mut grid, env, case, ExportOptions { format, header }).await?);
+        let options = ExportOptions { format, header };
+        extras.push(compare_extra(&mut grid, env, case, options, &mut files).await?);
     }
     let extras_ok = extras.iter().all(|(_, ok)| *ok);
     let extras_detail: Vec<&str> = extras.iter().map(|(detail, _)| detail.as_str()).collect();
+
+    let round_trip_line = format!(
+        "importing each file back gives the same {} rows",
+        number_word(usize::try_from(rows).unwrap_or(usize::MAX))
+    );
+    let mut round_trip_check = match case.expect.report.contains(&round_trip_line) {
+        true => Some(round_trip(env, table, &files, header).await?),
+        false => None,
+    };
+    for (_, file) in &files {
+        std::fs::remove_file(file)?;
+    }
 
     let mut cancel_check = if case.expect.report.iter().any(|l| l == CANCEL_LINE) {
         Some(cancelled_export(&mut grid, env, case, options, rows).await?)
@@ -132,6 +145,12 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
         if line == CANCEL_LINE {
             return cancel_check.take();
         }
+        if line.starts_with("importing each file back gives the same ") {
+            return Some(match round_trip_check.take() {
+                Some(check) if line == round_trip_line => check,
+                _ => Check::new(false, format!("the export wrote {rows} rows")),
+            });
+        }
         if line.starts_with("TSV equals golden/") {
             return Some(Check::new(extras_ok, extras_detail.join("; ")));
         }
@@ -169,23 +188,16 @@ fn formats(params: &Params<'_>) -> Result<Vec<Format>, OpError> {
     Ok(formats)
 }
 
-fn extension(format: Format) -> &'static str {
-    match format {
-        Format::Csv => "csv",
-        Format::Tsv => "tsv",
-        Format::Json => "json",
-    }
-}
-
 /// Exports in another format and compares the file with the golden file of the same
-/// name as `expect.golden`, with that format's extension.
+/// name as `expect.golden`, with that format's extension. The file is added to `files`.
 async fn compare_extra(
     grid: &mut TableGrid,
     env: &Env,
     case: &Case,
     options: ExportOptions,
+    files: &mut Vec<(Format, PathBuf)>,
 ) -> Result<(String, bool), OpError> {
-    let ext = extension(options.format);
+    let ext = options.format.extension();
     let Some(golden) = case.expect.golden.as_deref() else {
         return Ok((format!("{ext}: no golden file to compare with"), false));
     };
@@ -194,7 +206,7 @@ async fn compare_extra(
     grid.export(&path, options, &AtomicBool::new(false), &mut |_| {})
         .await?;
     let actual = std::fs::read(&path)?;
-    std::fs::remove_file(&path)?;
+    files.push((options.format, path));
     let expected = std::fs::read(env.golden_dir.join(&golden))?;
     let ok = actual == expected;
     Ok((
@@ -235,7 +247,7 @@ async fn cancelled_export(
     let path = env.work_dir.join(format!(
         "{}-cancelled.{}",
         case.id,
-        extension(options.format)
+        options.format.extension()
     ));
     let cancel = AtomicBool::new(false);
     let stop_at = (rows as f64 * CANCEL_AT_FRACTION) as u64;
@@ -257,6 +269,63 @@ async fn cancelled_export(
             "cancelled at {stopped_at} rows: {cancelled}; file removed: {removed}; tab usable afterwards: {usable}"
         ),
     ))
+}
+
+/// Imports each exported file into an empty copy of `table` and compares the rows
+/// with the original's, through the native client.
+async fn round_trip(
+    env: &Env,
+    table: &str,
+    files: &[(Format, PathBuf)],
+    header: bool,
+) -> Result<Check, OpError> {
+    let (schema, name) = split_table(table)?;
+    let copy_name = format!("{name}_back");
+    let copy = format!("{schema}.{copy_name}");
+    env.native
+        .batch(&format!("create table {copy} (like {table})"))
+        .await?;
+    let expected = env
+        .native
+        .rows(&format!("select * from {table} order by 1"))
+        .await?;
+    let mut all_ok = true;
+    let mut details = Vec::new();
+    for (format, file) in files {
+        let mut session = open_session(env, None).await?;
+        let options = ImportOptions {
+            format: *format,
+            header,
+            create_table: false,
+            on_error: OnError::Abort,
+        };
+        let imported = df_core::import::to_table(
+            session.as_mut(),
+            file,
+            schema,
+            &copy_name,
+            options,
+            &mut |_| {},
+        )
+        .await;
+        let actual = env
+            .native
+            .rows(&format!("select * from {copy} order by 1"))
+            .await?;
+        env.native.batch(&format!("truncate {copy}")).await?;
+        let ok = imported.is_ok() && actual == expected;
+        all_ok &= ok;
+        details.push(match imported {
+            Ok(report) => format!(
+                "{}: {} rows back, same: {ok}",
+                format.extension(),
+                report.imported
+            ),
+            Err(err) => format!("{}: import failed: {err}", format.extension()),
+        });
+    }
+    env.native.batch(&format!("drop table {copy}")).await?;
+    Ok(Check::new(all_ok, details.join("; ")))
 }
 
 fn count_lines(path: &Path) -> std::io::Result<u64> {

@@ -8,12 +8,15 @@ pub mod connection;
 pub mod error;
 pub mod explorer;
 pub mod export;
+pub mod format;
 pub mod grid;
+pub mod import;
 pub mod query;
 
 pub use connection::{ConnectionProfile, open_session};
 pub use error::CoreError;
 pub use explorer::Explorer;
+pub use format::Format;
 pub use grid::TableGrid;
 pub use query::{
     CloseAnswer, CloseOutcome, ClosePrompt, QueryTab, StatementResult, TxMode, TxState,

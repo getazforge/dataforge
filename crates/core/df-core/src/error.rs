@@ -21,6 +21,10 @@ pub enum CoreError {
     UnexpectedResult(String),
     #[error("the export was cancelled")]
     ExportCancelled,
+    #[error("line {line}: {reason}")]
+    MalformedFile { line: u64, reason: String },
+    #[error("{0}")]
+    ImportRejected(Box<crate::import::Rejection>),
 }
 
 impl CoreError {
@@ -28,6 +32,7 @@ impl CoreError {
     pub fn driver_error(&self) -> Option<&DriverError> {
         match self {
             Self::Driver(err) => Some(err),
+            Self::ImportRejected(rejection) => Some(&rejection.error),
             _ => None,
         }
     }

@@ -12,18 +12,10 @@ use df_driver_api::{Column, Row, RowStream, Session};
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
 
-use crate::CoreError;
+use crate::{CoreError, Format};
 
 /// Rows read and written per step; also how often cancellation is checked.
 const BATCH_ROWS: usize = 1_000;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Format {
-    Csv,
-    Tsv,
-    /// An array of objects, one per row.
-    Json,
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct ExportOptions {
@@ -93,18 +85,16 @@ async fn write(
 }
 
 fn begin(out: &mut Vec<u8>, options: ExportOptions, columns: &[Column]) {
-    match options.format {
-        Format::Csv if options.header => delimited::header(out, b',', columns),
-        Format::Tsv if options.header => delimited::header(out, b'\t', columns),
-        Format::Json => json::begin(out),
-        Format::Csv | Format::Tsv => {}
+    match options.format.separator() {
+        Some(separator) if options.header => delimited::header(out, separator, columns),
+        Some(_) => {}
+        None => json::begin(out),
     }
 }
 
 fn rows(out: &mut Vec<u8>, format: Format, columns: &[Column], batch: &[Row], first: bool) {
-    match format {
-        Format::Csv => delimited::rows(out, b',', batch),
-        Format::Tsv => delimited::rows(out, b'\t', batch),
-        Format::Json => json::rows(out, columns, batch, first),
+    match format.separator() {
+        Some(separator) => delimited::rows(out, separator, batch),
+        None => json::rows(out, columns, batch, first),
     }
 }

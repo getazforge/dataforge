@@ -1,0 +1,210 @@
+//! Reads the records of a file to import. Delimited files are read a record at a time;
+//! a JSON file is parsed whole.
+//!
+//! Delimited text follows what export writes (RFC 4180 for commas): an empty unquoted
+//! field is NULL and `""` is the empty string.
+
+use std::collections::VecDeque;
+use std::path::Path;
+
+use tokio::fs::File;
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+use crate::{CoreError, Format};
+
+/// One record and where it starts: the line for delimited text, the object's position
+/// (from 1) for JSON.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Record {
+    pub line: u64,
+    pub fields: Vec<Option<String>>,
+}
+
+#[derive(Debug)]
+pub(super) enum Reader {
+    Delimited {
+        lines: BufReader<File>,
+        separator: char,
+        lines_read: u64,
+    },
+    Json(VecDeque<Record>),
+}
+
+impl Reader {
+    /// Opens `path` and returns the reader with the column names: the first record when
+    /// `header` is set (delimited), the keys of the first object (JSON), else `None`.
+    pub async fn open(
+        path: &Path,
+        format: Format,
+        header: bool,
+    ) -> Result<(Self, Option<Vec<String>>), CoreError> {
+        let Some(separator) = format.separator() else {
+            let (names, records) = json_records(&tokio::fs::read(path).await?)?;
+            return Ok((Self::Json(records.into()), Some(names)));
+        };
+        let mut reader = Self::Delimited {
+            lines: BufReader::new(File::open(path).await?),
+            separator: char::from(separator),
+            lines_read: 0,
+        };
+        let names = match header {
+            true => reader.next().await?.map(|record| {
+                record
+                    .fields
+                    .into_iter()
+                    .map(Option::unwrap_or_default)
+                    .collect()
+            }),
+            false => None,
+        };
+        Ok((reader, names))
+    }
+
+    pub async fn next(&mut self) -> Result<Option<Record>, CoreError> {
+        match self {
+            Self::Json(records) => Ok(records.pop_front()),
+            Self::Delimited {
+                lines,
+                separator,
+                lines_read,
+            } => next_delimited(lines, *separator, lines_read).await,
+        }
+    }
+}
+
+/// Reads lines until the quotes balance, as a quoted field may hold line breaks.
+/// Blank lines are skipped.
+async fn next_delimited(
+    lines: &mut BufReader<File>,
+    separator: char,
+    lines_read: &mut u64,
+) -> Result<Option<Record>, CoreError> {
+    let mut text = String::new();
+    loop {
+        let start = *lines_read + 1;
+        text.clear();
+        loop {
+            if lines.read_line(&mut text).await? == 0 {
+                if text.is_empty() {
+                    return Ok(None);
+                }
+                return Err(CoreError::MalformedFile {
+                    line: start,
+                    reason: "a quoted field is never closed".into(),
+                });
+            }
+            *lines_read += 1;
+            if text.bytes().filter(|&b| b == b'"').count() % 2 == 0 {
+                break;
+            }
+        }
+        let record = text.strip_suffix('\n').unwrap_or(&text);
+        let record = record.strip_suffix('\r').unwrap_or(record);
+        if !record.is_empty() {
+            return Ok(Some(Record {
+                line: start,
+                fields: fields(record, separator),
+            }));
+        }
+    }
+}
+
+fn fields(record: &str, separator: char) -> Vec<Option<String>> {
+    let mut fields = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut in_quotes = false;
+    let mut chars = record.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if in_quotes && chars.peek() == Some(&'"') => {
+                current.push('"');
+                chars.next();
+            }
+            '"' => {
+                in_quotes = !in_quotes;
+                quoted = true;
+            }
+            c if c == separator && !in_quotes => {
+                fields.push(field(&mut current, quoted));
+                quoted = false;
+            }
+            c => current.push(c),
+        }
+    }
+    fields.push(field(&mut current, quoted));
+    fields
+}
+
+fn field(current: &mut String, quoted: bool) -> Option<String> {
+    (quoted || !current.is_empty()).then(|| std::mem::take(current))
+}
+
+/// The keys of the first object and one record per object, values in key order.
+/// Numbers keep their digits; nested arrays and objects become their JSON text.
+fn json_records(bytes: &[u8]) -> Result<(Vec<String>, Vec<Record>), CoreError> {
+    let objects: Vec<serde_json::Map<String, serde_json::Value>> = serde_json::from_slice(bytes)
+        .map_err(|err| CoreError::MalformedFile {
+            line: err.line() as u64,
+            reason: err.to_string(),
+        })?;
+    let names: Vec<String> = objects
+        .first()
+        .map(|object| object.keys().cloned().collect())
+        .unwrap_or_default();
+    let records = objects
+        .iter()
+        .zip(1..)
+        .map(|(object, line)| Record {
+            line,
+            fields: names
+                .iter()
+                .map(|name| json_text(object.get(name)))
+                .collect(),
+        })
+        .collect();
+    Ok((names, records))
+}
+
+fn json_text(value: Option<&serde_json::Value>) -> Option<String> {
+    match value? {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(text) => Some(text.clone()),
+        other => Some(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn owned(values: &[Option<&str>]) -> Vec<Option<String>> {
+        values.iter().map(|v| v.map(str::to_owned)).collect()
+    }
+
+    #[test]
+    fn null_empty_and_quoted_separators() {
+        assert_eq!(
+            fields("1,,\"\",\"a, \"\"b\"\"\"", ','),
+            owned(&[Some("1"), None, Some(""), Some("a, \"b\"")])
+        );
+        assert_eq!(fields("a,b\tc", '\t'), owned(&[Some("a,b"), Some("c")]));
+    }
+
+    #[test]
+    fn json_keeps_key_order_digits_and_null() {
+        let (names, records) =
+            json_records(br#"[{"id": 1, "n": 12345678901234567890.5, "t": null, "b": true}]"#)
+                .unwrap();
+        assert_eq!(names, ["id", "n", "t", "b"]);
+        assert_eq!(
+            records[0].fields,
+            owned(&[
+                Some("1"),
+                Some("12345678901234567890.5"),
+                None,
+                Some("true")
+            ])
+        );
+    }
+}
