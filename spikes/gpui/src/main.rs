@@ -1,10 +1,13 @@
-//! GPUI spike for decision O-02.
+//! GPUI spike for decisions O-02 and M0.
 //!
-//! A dock with an explorer tree (100 000 nodes), a SQL console with
-//! completion, and a grid over 10 000 000 synthetic rows. With
-//! `--bench <scenario>` it drives one of them for a fixed number of steps,
-//! prints GPUI's own frame costs and the process memory, and quits.
+//! A dock with an explorer tree, a SQL console and a grid. By default the window
+//! drives the headless core against the `dfaudit-pg-a` container, with the core on a
+//! Tokio thread of its own (see `backend`). `--synthetic` shows synthetic data instead:
+//! 100 010 tree nodes and 10 000 000 computed rows. With `--bench <scenario>` it runs
+//! one scripted scenario, prints GPUI's own frame costs and the process memory, and
+//! quits; every scenario but `live` uses the synthetic data.
 
+mod backend;
 mod bench;
 mod console;
 mod explorer;
@@ -13,8 +16,15 @@ mod workspace;
 
 use gpui_kit::*;
 
-fn main() {
+fn main() -> anyhow::Result<()> {
     let scenario = bench::Scenario::from_args();
+    let synthetic = std::env::args().any(|arg| arg == "--synthetic")
+        || scenario.is_some_and(bench::Scenario::is_synthetic);
+    let backend = if synthetic {
+        None
+    } else {
+        Some(backend::Backend::start()?)
+    };
     profiler::set_trace_enabled(true);
 
     gpui_kit::application()
@@ -27,8 +37,9 @@ fn main() {
                 ..Default::default()
             };
             gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| workspace::Workspace::new(scenario, window, cx))
+                cx.new(|cx| workspace::Workspace::new(scenario, backend, window, cx))
             })
             .detach_and_log_err(cx);
         });
+    Ok(())
 }

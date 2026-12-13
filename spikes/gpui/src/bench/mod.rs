@@ -1,15 +1,19 @@
 //! Scripted scenarios: each step changes what is on screen, then GPUI's frame
 //! trace gives the cost of every frame drawn meanwhile.
 
+mod live;
+mod report;
+
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use gpui_kit::profiler::{FrameEvent, FrameTimingCollector};
+use gpui_kit::profiler::FrameTimingCollector;
 use gpui_kit::*;
 
 use crate::explorer::ExplorerPanel;
 use crate::grid::ROWS;
 use crate::workspace::Workspace;
+use report::{Report, rss_mb};
 
 const WARM_UP: Duration = Duration::from_secs(2);
 const STEPS: usize = 600;
@@ -27,6 +31,8 @@ pub enum Scenario {
     Tree,
     /// Type into the console; identifiers open the completion menu.
     Typing,
+    /// Drive the real core: browse, page through a table, run, stop and fail a query.
+    Live,
 }
 
 impl Scenario {
@@ -37,17 +43,36 @@ impl Scenario {
             "grid-jump" => Self::GridJump,
             "tree" => Self::Tree,
             "typing" => Self::Typing,
-            other => panic!("unknown scenario {other}; use grid-scroll, grid-jump, tree or typing"),
+            "live" => Self::Live,
+            other => {
+                panic!("unknown scenario {other}; use grid-scroll, grid-jump, tree, typing or live")
+            }
         };
         Some(scenario)
     }
+
+    /// Every scenario but `live` measures the synthetic data.
+    pub fn is_synthetic(self) -> bool {
+        !matches!(self, Self::Live)
+    }
 }
 
-pub async fn run(scenario: Scenario, workspace: WeakEntity<Workspace>, cx: &mut AsyncWindowContext) -> Result<()> {
+pub async fn run(
+    scenario: Scenario,
+    workspace: WeakEntity<Workspace>,
+    cx: &mut AsyncWindowContext,
+) -> Result<()> {
     cx.background_executor().timer(WARM_UP).await;
+    if matches!(scenario, Scenario::Live) {
+        live::run(workspace.clone(), cx).await?;
+        cx.update(|_, cx| cx.quit())?;
+        return Ok(());
+    }
     if matches!(scenario, Scenario::Typing) {
         workspace.update_in(cx, |ws, window, cx| {
-            ws.console.update(cx, |console, cx| console.editor.update(cx, |e, cx| e.focus(window, cx)))
+            ws.console.update(cx, |console, cx| {
+                console.editor.update(cx, |e, cx| e.focus(window, cx))
+            })
         })?;
     }
     let visible_before = workspace.update_in(cx, |_, window, _| window.is_visible())?;
@@ -61,7 +86,9 @@ pub async fn run(scenario: Scenario, workspace: WeakEntity<Workspace>, cx: &mut 
     let elapsed = started.elapsed();
     let visible_after = workspace.update_in(cx, |_, window, _| window.is_visible())?;
     let report = Report::from_events(&collector.collect_unseen(), elapsed);
-    let build_ms = workspace.update(cx, |ws, cx| ws.explorer.read(cx).build_time.as_secs_f64() * 1000.0)?;
+    let build_ms = workspace.update(cx, |ws, cx| {
+        ws.explorer.read(cx).build_time.as_secs_f64() * 1000.0
+    })?;
     println!(
         "scenario={scenario:?} steps={STEPS} visible={visible_before}/{visible_after} {report} rss_before_mb={:.0} rss_after_mb={:.0} tree_nodes={} tree_build_ms={build_ms:.0} grid_rows={ROWS}",
         rss_before,
@@ -72,7 +99,13 @@ pub async fn run(scenario: Scenario, workspace: WeakEntity<Workspace>, cx: &mut 
     Ok(())
 }
 
-fn apply(scenario: Scenario, step: usize, ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+fn apply(
+    scenario: Scenario,
+    step: usize,
+    ws: &mut Workspace,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
     match scenario {
         Scenario::GridScroll => {
             let table = ws.grid.read(cx).table.clone();
@@ -91,65 +124,14 @@ fn apply(scenario: Scenario, step: usize, ws: &mut Workspace, window: &mut Windo
                 cx.notify();
             });
         }
-        Scenario::Typing => {
-            let editor = ws.console.read(cx).editor.clone();
-            let ch = TYPED.chars().nth(step % TYPED.len()).unwrap_or(' ');
-            editor.update(cx, |editor, cx| editor.insert(ch.to_string(), window, cx));
-        }
+        Scenario::Typing => type_char(step, ws, window, cx),
+        Scenario::Live => {}
     }
 }
 
-struct Report {
-    frames: usize,
-    fps: f64,
-    p50: f64,
-    p95: f64,
-    p99: f64,
-    max: f64,
-}
-
-impl Report {
-    fn from_events(events: &[FrameEvent], elapsed: Duration) -> Self {
-        let mut draws: Vec<f64> = events
-            .iter()
-            .filter_map(|event| match event {
-                FrameEvent::Draw(timing) => Some(timing.draw_duration().as_secs_f64() * 1000.0),
-                FrameEvent::Present(_) => None,
-            })
-            .collect();
-        draws.sort_by(f64::total_cmp);
-        let at = |q: f64| draws.get(((draws.len() as f64 - 1.0) * q).round() as usize).copied().unwrap_or(0.0);
-        let presented = events.iter().filter(|e| matches!(e, FrameEvent::Present(_))).count();
-        Self {
-            frames: draws.len(),
-            fps: presented as f64 / elapsed.as_secs_f64(),
-            p50: at(0.50),
-            p95: at(0.95),
-            p99: at(0.99),
-            max: draws.last().copied().unwrap_or(0.0),
-        }
-    }
-}
-
-impl std::fmt::Display for Report {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "frames={} presented_fps={:.1} draw_ms_p50={:.2} p95={:.2} p99={:.2} max={:.2}",
-            self.frames, self.fps, self.p50, self.p95, self.p99, self.max
-        )
-    }
-}
-
-/// Resident memory of this process, from `/proc` (Linux only; 0 elsewhere).
-fn rss_mb() -> f64 {
-    std::fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|status| {
-            status
-                .lines()
-                .find_map(|line| line.strip_prefix("VmRSS:"))
-                .and_then(|value| value.trim().trim_end_matches("kB").trim().parse::<f64>().ok())
-        })
-        .map_or(0.0, |kb| kb / 1024.0)
+/// Types the next character of a short statement into the console.
+fn type_char(step: usize, ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+    let editor = ws.console.read(cx).editor.clone();
+    let ch = TYPED.chars().nth(step % TYPED.len()).unwrap_or(' ');
+    editor.update(cx, |editor, cx| editor.insert(ch.to_string(), window, cx));
 }
