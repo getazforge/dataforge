@@ -11,7 +11,19 @@ use crate::{Column, DriverError, ExecOutcome, Row, SchemaObjects, TableDetails};
 pub trait Session: Send + fmt::Debug {
     /// Runs one statement. A row-returning statement stops after `max_rows` rows and
     /// sets [`RowSet::has_more`](crate::RowSet::has_more) if the server had more.
-    async fn execute(&mut self, sql: &str, max_rows: usize) -> Result<ExecOutcome, DriverError>;
+    async fn execute(&mut self, sql: &str, max_rows: usize) -> Result<ExecOutcome, DriverError> {
+        self.execute_with_params(sql, &[], max_rows).await
+    }
+
+    /// Runs one statement with its placeholders bound to `params`, in order. Values go
+    /// to the server as text, separately from the statement, and the server parses
+    /// each one as its placeholder's type: a value is never read as SQL. `None` is NULL.
+    async fn execute_with_params(
+        &mut self,
+        sql: &str,
+        params: &[Option<String>],
+        max_rows: usize,
+    ) -> Result<ExecOutcome, DriverError>;
 
     /// Starts a row-returning statement whose rows are read on demand, so a result of
     /// any size passes through in bounded memory. The stream borrows the session: no
@@ -36,6 +48,10 @@ pub trait Session: Send + fmt::Debug {
     /// Every statement sent to the server since the last call, user and catalog
     /// statements alike, in order.
     fn take_sent(&mut self) -> Vec<String>;
+
+    /// Messages the server sent while running statements (PostgreSQL `NOTICE`,
+    /// `WARNING`, `INFO`) since the last call, in order, as their text.
+    fn take_notices(&mut self) -> Vec<String>;
 }
 
 /// The rows of a running statement. The server sends the next rows only as they are

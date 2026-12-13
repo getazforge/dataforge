@@ -6,6 +6,7 @@ mod connect;
 mod decode;
 mod error;
 mod execute;
+mod params;
 
 use std::sync::Arc;
 
@@ -13,6 +14,7 @@ use async_trait::async_trait;
 use df_driver_api::{
     Canceller, DriverError, ExecOutcome, RowStream, SchemaObjects, Session, TableDetails,
 };
+use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_postgres::Client;
 
 pub use connect::connect;
@@ -22,6 +24,8 @@ pub struct PgSession {
     client: Client,
     canceller: Arc<cancel::PgCanceller>,
     sent: Vec<String>,
+    /// Filled by the connection task as the server sends them.
+    notices: UnboundedReceiver<String>,
 }
 
 impl PgSession {
@@ -33,9 +37,14 @@ impl PgSession {
 
 #[async_trait]
 impl Session for PgSession {
-    async fn execute(&mut self, sql: &str, max_rows: usize) -> Result<ExecOutcome, DriverError> {
+    async fn execute_with_params(
+        &mut self,
+        sql: &str,
+        params: &[Option<String>],
+        max_rows: usize,
+    ) -> Result<ExecOutcome, DriverError> {
         self.record(sql);
-        execute::run(&self.client, sql, max_rows).await
+        execute::run(&self.client, sql, params, max_rows).await
     }
 
     async fn scan(&mut self, sql: &str) -> Result<Box<dyn RowStream + '_>, DriverError> {
@@ -66,5 +75,9 @@ impl Session for PgSession {
 
     fn take_sent(&mut self) -> Vec<String> {
         std::mem::take(&mut self.sent)
+    }
+
+    fn take_notices(&mut self) -> Vec<String> {
+        std::iter::from_fn(|| self.notices.try_recv().ok()).collect()
     }
 }

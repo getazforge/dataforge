@@ -49,6 +49,7 @@ fn postgres_profile(name: &str, port: u16) -> ConnectionProfile {
             port,
             database: "shop".to_owned(),
             user: Some("audit".to_owned()),
+            read_only: false,
         },
         password: Some(SecretRef::new(name)),
     }

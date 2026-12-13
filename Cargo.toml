@@ -20,6 +20,7 @@ forge-secrets = { path = "crates/shared/forge-secrets" }
 # External crates
 anyhow = "1"
 async-trait = "0.1"
+bytes = "1"
 jiff = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 regex = "1"
