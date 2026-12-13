@@ -13,10 +13,11 @@ mod introspect;
 mod open_table;
 mod params;
 mod run_script;
+mod run_statement;
 
 use std::collections::BTreeMap;
 
-use df_core::{QueryTab, StatementResult, TableGrid, TxMode};
+use df_core::{QueryTab, ScriptRun, TableGrid, TxMode};
 use df_driver_api::Session;
 
 use crate::case::Case;
@@ -92,6 +93,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "introspect" => introspect::run(env, case, &params).await,
         "open_table" => open_table::run(env, case, &params).await,
         "run_script" => run_script::run(env, case, &params).await,
+        "run_statement" => run_statement::run(env, case, &params).await,
         other => Err(OpError::Pending(format!(
             "operation `{other}` is not implemented yet"
         ))),
@@ -158,17 +160,16 @@ pub async fn open_grid(
 }
 
 /// A query tab on the default data source, named after it.
-pub async fn open_query_tab(env: &Env, mode: TxMode) -> Result<QueryTab, OpError> {
-    let profile = env.default_profile();
+pub async fn open_query_tab(env: &Env, mode: TxMode, read_only: bool) -> Result<QueryTab, OpError> {
+    let mut profile = env.default_profile();
+    profile.config.read_only = read_only;
     let session = df_core::open_session(&profile, env.secrets.as_ref()).await?;
-    Ok(QueryTab::new(session, profile.config.name, mode))
+    Ok(QueryTab::new(session, &profile.config, mode))
 }
 
-/// The first error among a run's statements, as the app shows it.
-pub fn first_error(results: &[StatementResult]) -> Option<String> {
-    results
-        .iter()
-        .find_map(|r| r.outcome.as_ref().err().map(ToString::to_string))
+/// The first error of a run, as the app shows it.
+pub fn first_error(run: &ScriptRun) -> Option<String> {
+    run.first_error().map(ToString::to_string)
 }
 
 /// What another session sees now, through the case's first state query, with the
