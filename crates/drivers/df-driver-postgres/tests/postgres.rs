@@ -144,6 +144,30 @@ async fn server_errors_keep_code_and_position() {
 }
 
 #[tokio::test]
+async fn lists_user_schemas_without_system_ones() {
+    let Some(mut s) = session().await else { return };
+    let schema = format!("df_it_schemas_{}", std::process::id());
+    run(&mut s, &format!("drop schema if exists {schema} cascade")).await;
+    run(&mut s, &format!("create schema {schema}")).await;
+    // A temporary table creates this session's pg_temp_N schema, which must stay hidden.
+    run(&mut s, "create temporary table df_it_tmp (id int)").await;
+
+    let schemas = s.list_schemas().await.unwrap();
+    run(&mut s, &format!("drop schema {schema} cascade")).await;
+    assert!(schemas.contains(&schema), "{schemas:?}");
+    assert!(schemas.contains(&"public".to_owned()), "{schemas:?}");
+    assert!(
+        schemas
+            .iter()
+            .all(|n| !n.starts_with("pg_") && n != "information_schema"),
+        "{schemas:?}"
+    );
+    let mut sorted = schemas.clone();
+    sorted.sort();
+    assert_eq!(schemas, sorted);
+}
+
+#[tokio::test]
 async fn lists_names_then_describes_a_table() {
     let Some(mut s) = session().await else { return };
     let schema = format!("df_it_{}", std::process::id());

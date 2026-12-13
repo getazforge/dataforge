@@ -48,6 +48,14 @@ pub fn split(script: &str) -> Vec<Statement<'_>> {
     statements
 }
 
+/// The statement a console runs for a caret at byte `offset`: the one it is in, or else
+/// the last one that starts before it, so a caret just after `;` runs that statement.
+pub fn statement_at(script: &str, offset: usize) -> Option<Statement<'_>> {
+    let statements = split(script);
+    let before = statements.iter().rposition(|s| s.span.start <= offset);
+    statements.into_iter().nth(before.unwrap_or(0))
+}
+
 fn push<'a>(statements: &mut Vec<Statement<'a>>, script: &'a str, span: Option<Range<usize>>) {
     if let Some(span) = span {
         statements.push(Statement {
@@ -155,5 +163,20 @@ mod tests {
     fn first_keyword_skips_comments() {
         let statements = split("/* x */ -- y\n  WITH a as (select 1) select * from a");
         assert_eq!(statements[0].first_keyword().as_deref(), Some("with"));
+    }
+
+    #[test]
+    fn statement_at_picks_the_statement_under_the_caret() {
+        let script = "select 1;
+select 2; 
+
+select 3";
+        let at = |offset| statement_at(script, offset).map(|s| s.text);
+        assert_eq!(at(0), Some("select 1"));
+        assert_eq!(at(9), Some("select 1"));
+        assert_eq!(at(12), Some("select 2"));
+        assert_eq!(at(21), Some("select 2"));
+        assert_eq!(at(script.len()), Some("select 3"));
+        assert_eq!(statement_at("  -- nothing", 0), None);
     }
 }

@@ -5,4 +5,4 @@ pub mod lexer;
 pub mod quote;
 pub mod splitter;
 
-pub use splitter::{Statement, split};
+pub use splitter::{Statement, split, statement_at};

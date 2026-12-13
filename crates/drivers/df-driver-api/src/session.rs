@@ -18,6 +18,9 @@ pub trait Session: Send + fmt::Debug {
     /// other statement runs until it is dropped.
     async fn scan(&mut self, sql: &str) -> Result<Box<dyn RowStream + '_>, DriverError>;
 
+    /// Names of the schemas a user browses, without the server's own system schemas.
+    async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError>;
+
     /// Names of the objects in `schema`, without column or source details.
     async fn list_schema(&mut self, schema: &str) -> Result<SchemaObjects, DriverError>;
 

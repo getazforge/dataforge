@@ -1,0 +1,23 @@
+[package]
+name = "df-spike-gpui"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Throwaway spike for decision O-02. It is its own workspace so CI and
+# `cargo test --workspace` never build GPUI.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+df-core = { path = "../../crates/core/df-core" }
+df-driver-api = { path = "../../crates/drivers/df-driver-api" }
+df-sql = { path = "../../crates/sql/df-sql" }
+forge-secrets = { path = "../../crates/shared/forge-secrets" }
+gpui-kit = { version = "=0.13.0", features = ["tree-sitter-sql", "profiler"] }
+lsp-types = "0.97"
+tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+
+[profile.release]
+debug = "line-tables-only"
