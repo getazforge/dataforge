@@ -44,6 +44,10 @@ impl Session for PgSession {
         Ok(Box::new(stream))
     }
 
+    async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError> {
+        catalog::list_schemas(self).await
+    }
+
     async fn list_schema(&mut self, schema: &str) -> Result<SchemaObjects, DriverError> {
         catalog::list_schema(self, schema).await
     }

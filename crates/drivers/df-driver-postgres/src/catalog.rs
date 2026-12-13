@@ -12,6 +12,13 @@ use tokio_postgres::types::ToSql;
 
 use crate::{PgSession, error};
 
+/// `pg_toast` and the per-session `pg_temp_*` schemas start with `pg_` as well.
+const LIST_SCHEMAS: &str = "\
+select n.nspname
+from pg_catalog.pg_namespace n
+where n.nspname !~ '^pg_' and n.nspname <> 'information_schema'
+order by n.nspname";
+
 const LIST_RELATIONS: &str = "\
 select c.relname, c.relkind::text, coalesce(parent.relname, '')
 from pg_catalog.pg_class c
@@ -63,6 +70,14 @@ select ic.relname, ix.indisunique
 from t join pg_catalog.pg_index ix on ix.indrelid = t.oid
 join pg_catalog.pg_class ic on ic.oid = ix.indexrelid
 order by ic.relname";
+
+pub(crate) async fn list_schemas(session: &mut PgSession) -> Result<Vec<String>, DriverError> {
+    query(session, LIST_SCHEMAS, &[])
+        .await?
+        .iter()
+        .map(|row| get(row, 0))
+        .collect()
+}
 
 pub(crate) async fn list_schema(
     session: &mut PgSession,

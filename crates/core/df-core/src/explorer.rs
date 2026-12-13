@@ -1,6 +1,6 @@
-//! The database tree's model. A schema lists names only; a table's columns, keys and
-//! indexes load when it is expanded, and stay cached until the schema is refreshed.
-//! There are no introspection levels to configure (EXP-008).
+//! The database tree's model. Schemas and their objects are listed by name only; a
+//! table's columns, keys and indexes load when it is expanded, and stay cached until
+//! the schema is refreshed. There are no introspection levels to configure (EXP-008).
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -28,6 +28,11 @@ impl Explorer {
             session,
             schemas: HashMap::new(),
         }
+    }
+
+    /// The tree's top level, read from the server on every call so it is always current.
+    pub async fn schemas(&mut self) -> Result<Vec<String>, CoreError> {
+        Ok(self.session.list_schemas().await?)
     }
 
     /// The schema's objects, loaded on first use.
