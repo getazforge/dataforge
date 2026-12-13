@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
-# Runs every benchmark scenario on a private Xvfb display, so no window appears
-# on the desktop. Usage: ./bench.sh [rounds]
+# Runs benchmark scenarios on a private Xvfb display, so no window appears on the
+# desktop. Usage: ./bench.sh [rounds] [scenario...]; by default every synthetic
+# scenario. `live` needs the dfaudit-pg-a container.
 set -euo pipefail
 
 rounds=${1:-3}
+scenarios=(grid-scroll grid-jump tree typing)
+if (($# > 1)); then
+  scenarios=("${@:2}")
+fi
 binary=${CARGO_TARGET_DIR:-$HOME/.cache/dataforge-target}/release/df-spike-gpui
 display=:97
 
 for round in $(seq "$rounds"); do
-  for scenario in grid-scroll grid-jump tree typing; do
+  for scenario in "${scenarios[@]}"; do
     Xvfb "$display" -screen 0 1920x1080x24 -nolisten tcp >/dev/null 2>&1 &
     xvfb=$!
     sleep 1
