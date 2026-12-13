@@ -25,6 +25,17 @@ pub enum CoreError {
     MalformedFile { line: u64, reason: String },
     #[error("{0}")]
     ImportRejected(Box<crate::import::Rejection>),
+    /// Blocked before sending; the code is the SQLSTATE the server would return.
+    #[error(
+        "[25006] `{0}` writes, and the connection is read-only: it was not sent. Turn off the connection's Read-only option to run it."
+    )]
+    ReadOnly(String),
+    #[error("no value for parameter :{0}")]
+    MissingParameter(String),
+    #[error(
+        "a transaction is already open: commit or roll it back before running a script in its own transaction"
+    )]
+    TransactionOpen,
 }
 
 impl CoreError {

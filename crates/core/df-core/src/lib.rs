@@ -19,5 +19,6 @@ pub use explorer::Explorer;
 pub use format::Format;
 pub use grid::TableGrid;
 pub use query::{
-    CloseAnswer, CloseOutcome, ClosePrompt, QueryTab, StatementResult, TxMode, TxState,
+    CloseAnswer, CloseOutcome, ClosePrompt, OnError, ParamValues, QueryTab, ScriptMode, ScriptRun,
+    StatementResult, TxEnd, TxMode, TxState,
 };
