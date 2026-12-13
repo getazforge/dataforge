@@ -1,20 +1,24 @@
 //! The SELECT statements a table tab sends. The user's WHERE and ORDER BY text is sent
 //! as typed, so what the tab shows is exactly what the server ran (GRD-003).
 
+use df_sql::quote;
+
 #[derive(Debug)]
 pub(super) struct TableQuery<'a> {
     /// Already quoted, as produced by `df_sql::quote::qualified`.
     pub table: &'a str,
     pub filter: &'a str,
     pub order: &'a str,
-    /// Primary-key columns, already quoted; the default order.
+    /// Primary-key column names; the default order.
     pub key: &'a [String],
+    /// Read first with every row of a page, so each row can be edited by it.
+    pub locator: Option<&'a str>,
 }
 
 impl TableQuery<'_> {
     /// `limit` rows starting at `offset` in the tab's order.
     pub fn page(&self, offset: u64, limit: usize) -> String {
-        let mut sql = self.select();
+        let mut sql = self.select_page();
         if let Some(order) = self.order_by() {
             sql.push_str(&format!(" order by {order}"));
         }
@@ -32,10 +36,14 @@ impl TableQuery<'_> {
         if !self.order.trim().is_empty() || self.key.is_empty() {
             return None;
         }
-        let order: Vec<String> = self.key.iter().map(|k| format!("{k} desc")).collect();
+        let order: Vec<String> = self
+            .key
+            .iter()
+            .map(|k| format!("{} desc", quote::ident(k)))
+            .collect();
         Some(format!(
             "{} order by {} limit {limit}",
-            self.select(),
+            self.select_page(),
             order.join(", ")
         ))
     }
@@ -56,6 +64,19 @@ impl TableQuery<'_> {
         format!("select * from {}{}", self.table, self.where_clause())
     }
 
+    /// The rows a page shows, led by the row locator when there is one.
+    fn select_page(&self) -> String {
+        match self.locator {
+            Some(locator) => format!(
+                "select {}, * from {}{}",
+                quote::ident(locator),
+                self.table,
+                self.where_clause()
+            ),
+            None => self.select(),
+        }
+    }
+
     fn where_clause(&self) -> String {
         match self.filter.trim() {
             "" => String::new(),
@@ -66,7 +87,13 @@ impl TableQuery<'_> {
     fn order_by(&self) -> Option<String> {
         match self.order.trim() {
             "" if self.key.is_empty() => None,
-            "" => Some(self.key.join(", ")),
+            "" => Some(
+                self.key
+                    .iter()
+                    .map(|k| quote::ident(k))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
             order => Some(order.to_owned()),
         }
     }
@@ -82,6 +109,7 @@ mod tests {
             filter,
             order,
             key,
+            locator: None,
         }
     }
 
@@ -112,6 +140,28 @@ mod tests {
         );
         assert_eq!(query("", "total", &key).last_rows(5), None);
         assert_eq!(query("", "", &[]).last_rows(5), None);
+    }
+
+    #[test]
+    fn pages_of_a_keyless_table_lead_with_the_locator_but_exports_do_not() {
+        let located = TableQuery {
+            locator: Some("ctid"),
+            ..query("", "", &[])
+        };
+        assert_eq!(
+            located.page(0, 11),
+            "select ctid, * from sales.orders limit 11"
+        );
+        assert_eq!(located.all(), "select * from sales.orders");
+    }
+
+    #[test]
+    fn key_columns_are_quoted_when_they_need_it() {
+        let key = ["Order Id".to_owned()];
+        assert_eq!(
+            query("", "", &key).page(0, 2),
+            "select * from sales.orders order by \"Order Id\" limit 2"
+        );
     }
 
     #[test]

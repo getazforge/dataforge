@@ -1,0 +1,121 @@
+//! Submitting a table tab's pending changes. They are sent together: either every
+//! statement is kept or none is. In manual mode the transaction stays open until the
+//! user commits or rolls back (GRD-008).
+
+use df_driver_api::ExecOutcome;
+
+use super::TableGrid;
+use super::dml::Dml;
+use crate::{CoreError, TxMode, TxState};
+
+/// Undoes a failed submit inside a transaction the user already had open.
+const SAVEPOINT: &str = "df_submit";
+
+/// What a submit opened, and so what ends it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scope {
+    Transaction,
+    Savepoint,
+}
+
+impl TableGrid {
+    /// Who ends the transactions of submits: the tab right away, or the user.
+    pub fn set_tx_mode(&mut self, mode: TxMode) {
+        self.mode = mode;
+    }
+
+    pub fn tx_state(&self) -> TxState {
+        self.state
+    }
+
+    /// Sends every pending change, then shows the window again. On failure nothing
+    /// is kept and the changes stay pending.
+    pub async fn submit(&mut self) -> Result<(), CoreError> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let statements = self.preview();
+        let scope = self.open_scope().await?;
+        let sent = self.send_all(&statements).await;
+        let closed = self.close_scope(scope, sent.is_ok()).await;
+        sent?;
+        closed?;
+        self.pending.clear();
+        self.reload().await
+    }
+
+    /// Keeps what was submitted in the open transaction, and shows it.
+    pub async fn commit(&mut self) -> Result<(), CoreError> {
+        self.end_transaction("commit").await
+    }
+
+    /// Discards what was submitted in the open transaction, and shows the rows again.
+    pub async fn rollback(&mut self) -> Result<(), CoreError> {
+        self.end_transaction("rollback").await
+    }
+
+    async fn send_all(&mut self, statements: &[Dml]) -> Result<(), CoreError> {
+        for dml in statements {
+            let outcome = self
+                .session
+                .execute_with_params(&dml.sql, &dml.params, 0)
+                .await?;
+            // Each change is about one row: anything else means it is not the row read.
+            match outcome {
+                ExecOutcome::Command { rows_affected: 1 } => {}
+                ExecOutcome::Command { rows_affected } => {
+                    return Err(CoreError::RowChanged {
+                        sql: dml.sql.clone(),
+                        rows: rows_affected,
+                    });
+                }
+                ExecOutcome::Rows(_) => {
+                    return Err(CoreError::UnexpectedResult(format!(
+                        "`{}` returned rows",
+                        dml.sql
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn open_scope(&mut self) -> Result<Scope, CoreError> {
+        if self.state.is_open() {
+            self.run(&format!("savepoint {SAVEPOINT}")).await?;
+            return Ok(Scope::Savepoint);
+        }
+        self.run("begin").await?;
+        if self.mode == TxMode::Manual {
+            self.state = TxState::InTransaction;
+        }
+        Ok(Scope::Transaction)
+    }
+
+    async fn close_scope(&mut self, scope: Scope, succeeded: bool) -> Result<(), CoreError> {
+        let sql = match (scope, succeeded) {
+            (Scope::Transaction, true) if self.mode == TxMode::Manual => return Ok(()),
+            (Scope::Transaction, true) => "commit".to_owned(),
+            (Scope::Transaction, false) => {
+                self.state = TxState::Idle;
+                "rollback".to_owned()
+            }
+            (Scope::Savepoint, true) => format!("release savepoint {SAVEPOINT}"),
+            (Scope::Savepoint, false) => format!("rollback to savepoint {SAVEPOINT}"),
+        };
+        self.run(&sql).await
+    }
+
+    async fn end_transaction(&mut self, sql: &str) -> Result<(), CoreError> {
+        if self.state.is_open() {
+            self.run(sql).await?;
+            self.state = TxState::Idle;
+        }
+        self.reload().await
+    }
+
+    async fn run(&mut self, sql: &str) -> Result<(), CoreError> {
+        self.session.execute(sql, 0).await?;
+        Ok(())
+    }
+}
