@@ -117,6 +117,53 @@ impl<'a> Params<'a> {
             .collect()
     }
 
+    /// A nested mapping, such as `update: {key: ..., set: ...}`.
+    pub fn mapping(&self, key: &str) -> Result<Params<'a>, OpError> {
+        self.map
+            .get(key)
+            .ok_or_else(|| missing(key))?
+            .as_mapping()
+            .map(Params::new)
+            .ok_or_else(|| wrong_type(key, "a mapping"))
+    }
+
+    /// A list of mappings, each one read as its own parameters.
+    pub fn mappings(&self, key: &str) -> Result<Vec<Params<'a>>, OpError> {
+        self.list(key)?
+            .iter()
+            .map(|item| {
+                item.as_mapping()
+                    .map(Params::new)
+                    .ok_or_else(|| wrong_type(key, "a list of mappings"))
+            })
+            .collect()
+    }
+
+    /// A list of non-negative numbers.
+    pub fn indexes(&self, key: &str) -> Result<Vec<usize>, OpError> {
+        self.list(key)?
+            .iter()
+            .map(|item| {
+                item.as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| wrong_type(key, "a list of numbers"))
+            })
+            .collect()
+    }
+
+    /// Whether the parameter is given at all.
+    pub fn has(&self, key: &str) -> bool {
+        self.map.contains_key(key)
+    }
+
+    fn list(&self, key: &str) -> Result<&'a [Value], OpError> {
+        match self.map.get(key) {
+            None => Ok(&[]),
+            Some(Value::Sequence(items)) => Ok(items),
+            Some(_) => Err(wrong_type(key, "a list")),
+        }
+    }
+
     pub fn strings(&self, key: &str) -> Result<Vec<&'a str>, OpError> {
         match self.map.get(key) {
             None => Ok(Vec::new()),

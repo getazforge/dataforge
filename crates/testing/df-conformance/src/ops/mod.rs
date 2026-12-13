@@ -6,6 +6,7 @@ mod cancel;
 mod close_tab;
 mod connect;
 mod export;
+mod grid_edit;
 mod grid_filter_sort;
 mod grid_goto_row;
 mod import;
@@ -86,6 +87,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "close_tab" => close_tab::run(env, case, &params).await,
         "connect" => connect::run(env, case, &params).await,
         "export" => export::run(env, case, &params).await,
+        "grid_edit" => grid_edit::run(env, case, &params).await,
         "grid_filter_sort" => grid_filter_sort::run(env, case, &params).await,
         "grid_goto_row" => grid_goto_row::run(env, case, &params).await,
         "import" => import::run(env, case, &params).await,
