@@ -2,7 +2,9 @@
 //! PostgreSQL dialect first; other dialects are added when their drivers land.
 
 pub mod lexer;
+pub mod params;
 pub mod quote;
 pub mod splitter;
 
+pub use params::{Placeholders, placeholders};
 pub use splitter::{Statement, split, statement_at};
