@@ -1,37 +1,52 @@
+use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use df_driver_api::{Canceller, DriverError, ExecOutcome, Session};
+use df_driver_api::{Canceller, ConnectionConfig, DriverError, ExecOutcome, Session};
 
 use super::close::{CloseAnswer, CloseOutcome, ClosePrompt};
 use super::transaction::{TxEffect, TxMode, TxState, effect_of};
+use crate::CoreError;
 
 /// Rows read for a result before the user asks for more (P-04).
 const FIRST_BATCH_ROWS: usize = 500;
+
+/// Values of a statement's `:name` parameters; `None` is NULL.
+pub type ParamValues = BTreeMap<String, Option<String>>;
 
 /// A query tab: one session, its transaction mode and state.
 #[derive(Debug)]
 pub struct QueryTab {
     session: Box<dyn Session>,
     connection: String,
+    read_only: bool,
     mode: TxMode,
     state: TxState,
 }
 
-/// One statement of a run, with its outcome and how long the server took.
+/// One statement of a run: its output entry.
 #[derive(Debug)]
 pub struct StatementResult {
     pub sql: String,
-    pub outcome: Result<ExecOutcome, DriverError>,
+    /// Byte range of the statement in the script it came from.
+    pub span: Range<usize>,
+    /// 1-based line of the script where the statement starts.
+    pub line: usize,
+    pub outcome: Result<ExecOutcome, CoreError>,
     pub elapsed: Duration,
+    /// Messages the server raised while it ran, such as `raise notice`.
+    pub notices: Vec<String>,
 }
 
 impl QueryTab {
-    /// `connection` is the display name used in prompts.
-    pub fn new(session: Box<dyn Session>, connection: impl Into<String>, mode: TxMode) -> Self {
+    /// The tab takes its display name, used in prompts, and its read-only option from
+    /// `connection`.
+    pub fn new(session: Box<dyn Session>, connection: &ConnectionConfig, mode: TxMode) -> Self {
         Self {
             session,
-            connection: connection.into(),
+            connection: connection.name.clone(),
+            read_only: connection.read_only,
             mode,
             state: TxState::Idle,
         }
@@ -41,18 +56,14 @@ impl QueryTab {
         self.state
     }
 
-    /// Runs every statement of `script` in order and stops at the first failure.
-    pub async fn run_script(&mut self, script: &str) -> Vec<StatementResult> {
-        let mut results = Vec::new();
-        for statement in df_sql::split(script) {
-            let result = self.run_statement(&statement).await;
-            let failed = result.outcome.is_err();
-            results.push(result);
-            if failed {
-                break;
-            }
-        }
-        results
+    /// Runs `sql` as one statement. With `values`, its `:name` parameters are bound on
+    /// the server and never written into the statement text.
+    pub async fn run_statement(&mut self, sql: &str, values: &ParamValues) -> StatementResult {
+        let statement = df_sql::Statement {
+            span: 0..sql.len(),
+            text: sql,
+        };
+        self.run_one(&statement, 1, values).await
     }
 
     pub async fn commit(&mut self) -> Result<(), DriverError> {
@@ -97,19 +108,82 @@ impl QueryTab {
         self.session.take_sent()
     }
 
-    async fn run_statement(&mut self, statement: &df_sql::Statement<'_>) -> StatementResult {
-        let effect = effect_of(statement);
+    pub(super) async fn run_one(
+        &mut self,
+        statement: &df_sql::Statement<'_>,
+        line: usize,
+        values: &ParamValues,
+    ) -> StatementResult {
         let started = Instant::now();
+        let outcome = match self.prepare(statement, values) {
+            Ok((sql, params)) => self.send(statement, &sql, &params).await,
+            Err(refused) => Err(refused),
+        };
+        StatementResult {
+            sql: statement.text.to_owned(),
+            span: statement.span.clone(),
+            line,
+            outcome,
+            elapsed: started.elapsed(),
+            notices: self.session.take_notices(),
+        }
+    }
+
+    /// The text and parameters to send, or why the statement is refused without
+    /// reaching the server.
+    fn prepare(
+        &self,
+        statement: &df_sql::Statement<'_>,
+        values: &ParamValues,
+    ) -> Result<(String, Vec<Option<String>>), CoreError> {
+        if self.read_only && statement.is_write() {
+            let keyword = statement.first_keyword().unwrap_or_default();
+            return Err(CoreError::ReadOnly(keyword));
+        }
+        // Without values the text is sent as written: `:` also appears in valid SQL,
+        // such as array slices.
+        if values.is_empty() {
+            return Ok((statement.text.to_owned(), Vec::new()));
+        }
+        let bound = df_sql::placeholders(statement.text);
+        let params = bound
+            .names
+            .into_iter()
+            .map(|name| match values.get(&name) {
+                Some(value) => Ok(value.clone()),
+                None => Err(CoreError::MissingParameter(name)),
+            })
+            .collect::<Result<_, _>>()?;
+        Ok((bound.text, params))
+    }
+
+    async fn send(
+        &mut self,
+        statement: &df_sql::Statement<'_>,
+        sql: &str,
+        params: &[Option<String>],
+    ) -> Result<ExecOutcome, CoreError> {
+        let effect = effect_of(statement);
         let outcome = match self.begin_if_manual(effect).await {
-            Ok(()) => self.session.execute(statement.text, FIRST_BATCH_ROWS).await,
+            Ok(()) => {
+                self.session
+                    .execute_with_params(sql, params, FIRST_BATCH_ROWS)
+                    .await
+            }
             Err(err) => Err(err),
         };
         self.state = next_state(self.state, effect, outcome.is_ok());
-        StatementResult {
-            sql: statement.text.to_owned(),
-            outcome,
-            elapsed: started.elapsed(),
+        Ok(outcome?)
+    }
+
+    /// Opens a transaction the tab ends itself.
+    pub(super) async fn begin(&mut self) -> Result<(), CoreError> {
+        if self.state.is_open() {
+            return Err(CoreError::TransactionOpen);
         }
+        self.session.execute("begin", 0).await?;
+        self.state = TxState::InTransaction;
+        Ok(())
     }
 
     /// In manual mode the first statement opens the transaction the user later ends.

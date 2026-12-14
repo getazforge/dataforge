@@ -1,5 +1,5 @@
 use anyhow::anyhow;
-use df_core::TxMode;
+use df_core::{OnError, ParamValues, ScriptMode, TxMode};
 use serde_yaml::{Mapping, Value};
 
 use super::OpError;
@@ -76,6 +76,47 @@ impl<'a> Params<'a> {
         }
     }
 
+    /// `on_error` (`stop`, the default, or `continue`) and `transaction`
+    /// (`per_statement`, the default, or `single`).
+    pub fn script_mode(&self) -> Result<ScriptMode, OpError> {
+        let on_error = match self.opt_str("on_error")? {
+            None | Some("stop") => OnError::Stop,
+            Some("continue") => OnError::Continue,
+            Some(other) => return Err(not_implemented("on_error", other)),
+        };
+        match (self.opt_str("transaction")?, on_error) {
+            (None | Some("per_statement"), _) => Ok(ScriptMode::PerStatement(on_error)),
+            (Some("single"), OnError::Stop) => Ok(ScriptMode::SingleTransaction),
+            (Some(other), _) => Err(not_implemented("transaction", other)),
+        }
+    }
+
+    /// A mapping of parameter names to scalar values, as text; `null` is NULL.
+    pub fn values(&self, key: &str) -> Result<ParamValues, OpError> {
+        let Some(value) = self.map.get(key) else {
+            return Ok(ParamValues::new());
+        };
+        let mapping = value
+            .as_mapping()
+            .ok_or_else(|| wrong_type(key, "a mapping"))?;
+        mapping
+            .iter()
+            .map(|(name, value)| {
+                let name = name
+                    .as_str()
+                    .ok_or_else(|| wrong_type(key, "named values"))?;
+                let text = match value {
+                    Value::Null => None,
+                    Value::String(text) => Some(text.clone()),
+                    Value::Number(number) => Some(number.to_string()),
+                    Value::Bool(flag) => Some(flag.to_string()),
+                    _ => return Err(wrong_type(key, "scalar values")),
+                };
+                Ok((name.to_owned(), text))
+            })
+            .collect()
+    }
+
     pub fn strings(&self, key: &str) -> Result<Vec<&'a str>, OpError> {
         match self.map.get(key) {
             None => Ok(Vec::new()),
@@ -89,6 +130,10 @@ impl<'a> Params<'a> {
             Some(_) => Err(wrong_type(key, "a list of strings")),
         }
     }
+}
+
+fn not_implemented(key: &str, value: &str) -> OpError {
+    OpError::Pending(format!("`{key}: {value}` is not implemented yet"))
 }
 
 fn missing(key: &str) -> OpError {

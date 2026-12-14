@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 
 use df_core::grid::Window;
 use df_core::{
-    ConnectionProfile, CoreError, Explorer, QueryTab, StatementResult, TableGrid, TxMode,
-    open_session,
+    ConnectionProfile, CoreError, Explorer, OnError, QueryTab, ScriptMode, StatementResult,
+    TableGrid, TxMode, open_session,
 };
 use df_driver_api::{Canceller, ConnectionConfig, Engine, SchemaObjects, Session};
 use forge_secrets::{MemoryStore, Secret, SecretRef, SecretStore};
@@ -153,6 +153,7 @@ impl Core {
                     port: 55432,
                     database: "shop".to_owned(),
                     user: Some("audit".to_owned()),
+                    read_only: false,
                 },
                 password: Some(SecretRef::new(SOURCE)),
             },
@@ -217,12 +218,14 @@ impl Core {
     async fn run(&self, sql: &str) -> Result<Vec<StatementResult>, CoreError> {
         let mut query = self.query.lock().await;
         let query = get_or_open(&mut query, async {
-            let tab = QueryTab::new(self.session().await?, SOURCE, TxMode::Auto);
+            let tab = QueryTab::new(self.session().await?, &self.profile.config, TxMode::Auto);
             *self.canceller() = Some(tab.canceller());
             Ok(tab)
         })
         .await?;
-        Ok(query.run_script(sql).await)
+        // Stops at the first failure, as the console did before scripts had options.
+        let mode = ScriptMode::PerStatement(OnError::Stop);
+        Ok(query.run_script(sql, mode).await.statements)
     }
 
     async fn stop(&self) {

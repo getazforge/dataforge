@@ -20,6 +20,33 @@ impl Statement<'_> {
             .filter(|t| t.kind == TokenKind::Word)
             .map(|t| t.text(self.text).to_ascii_lowercase())
     }
+
+    /// Whether the statement changes data, schema or permissions, judged from its first
+    /// keyword. A read-only connection blocks these before sending them; the server's
+    /// own read-only setting catches what this misses (a function that writes, a
+    /// data-modifying `with`).
+    pub fn is_write(&self) -> bool {
+        matches!(
+            self.first_keyword().as_deref(),
+            Some(
+                "insert"
+                    | "update"
+                    | "delete"
+                    | "merge"
+                    | "truncate"
+                    | "create"
+                    | "alter"
+                    | "drop"
+                    | "grant"
+                    | "revoke"
+                    | "comment"
+                    | "reindex"
+                    | "cluster"
+                    | "vacuum"
+                    | "refresh"
+            )
+        )
+    }
 }
 
 /// Semicolons inside parentheses or inside a `CREATE ... BEGIN ATOMIC ... END` body
@@ -105,6 +132,15 @@ mod tests {
 
     fn texts(script: &str) -> Vec<&str> {
         split(script).into_iter().map(|s| s.text).collect()
+    }
+
+    #[test]
+    fn classifies_writes_by_their_first_keyword() {
+        let is_write = |sql| split(sql)[0].is_write();
+        assert!(is_write("INSERT into t values (1)"));
+        assert!(is_write("/* c */ drop table t"));
+        assert!(!is_write("select * from t"));
+        assert!(!is_write("explain select 1"));
     }
 
     #[test]

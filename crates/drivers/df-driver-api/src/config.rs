@@ -37,4 +37,7 @@ pub struct ConnectionConfig {
     pub database: String,
     /// `None` connects without credentials.
     pub user: Option<String>,
+    /// The session refuses to write: the driver sets the server's own read-only mode
+    /// when the engine has one.
+    pub read_only: bool,
 }

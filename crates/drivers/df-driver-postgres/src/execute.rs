@@ -6,26 +6,34 @@ use futures_util::TryStreamExt;
 use tokio_postgres::types::ToSql;
 use tokio_postgres::{Client, Row, Statement};
 
+use crate::params::TextParam;
 use crate::{decode, error};
 
-/// Runs one statement. Rows are pulled from the socket one by one: reading stops after
-/// `max_rows` (plus one to learn whether more exist), so memory stays bounded however
-/// large the result. Dropping the stream makes `tokio-postgres` discard the rest.
+/// Runs one statement with `params` bound to its placeholders. Rows are pulled from the
+/// socket one by one: reading stops after `max_rows` (plus one to learn whether more
+/// exist), so memory stays bounded however large the result. Dropping the stream makes
+/// `tokio-postgres` discard the rest.
 pub(crate) async fn run(
     client: &Client,
     sql: &str,
+    params: &[Option<String>],
     max_rows: usize,
 ) -> Result<ExecOutcome, DriverError> {
     let statement = client.prepare(sql).await.map_err(error::from_pg)?;
+    let params: Vec<TextParam<'_>> = params.iter().map(|p| TextParam(p.as_deref())).collect();
     if statement.columns().is_empty() {
         let rows_affected = client
-            .execute(&statement, &[])
+            .execute_raw(&statement, bound(&params))
             .await
             .map_err(error::from_pg)?;
         return Ok(ExecOutcome::Command { rows_affected });
     }
-    let rows = read_rows(client, &statement, max_rows).await?;
+    let rows = read_rows(client, &statement, &params, max_rows).await?;
     Ok(ExecOutcome::Rows(rows))
+}
+
+fn bound<'a>(params: &'a [TextParam<'_>]) -> impl ExactSizeIterator<Item = &'a (dyn ToSql + Sync)> {
+    params.iter().map(|p| p as &(dyn ToSql + Sync))
 }
 
 /// Rows of a running statement, pulled from the socket as batches are asked for.
@@ -47,7 +55,7 @@ pub(crate) async fn scan(client: &Client, sql: &str) -> Result<PgRowStream, Driv
     }
     Ok(PgRowStream {
         columns: columns(&statement),
-        rows: Box::pin(start(client, &statement).await?),
+        rows: Box::pin(start(client, &statement, &[]).await?),
         finished: false,
     })
 }
@@ -73,10 +81,10 @@ impl RowStream for PgRowStream {
 async fn start(
     client: &Client,
     statement: &Statement,
+    params: &[TextParam<'_>],
 ) -> Result<tokio_postgres::RowStream, DriverError> {
-    let no_params: [&(dyn ToSql + Sync); 0] = [];
     client
-        .query_raw(statement, no_params)
+        .query_raw(statement, bound(params))
         .await
         .map_err(error::from_pg)
 }
@@ -84,9 +92,10 @@ async fn start(
 async fn read_rows(
     client: &Client,
     statement: &Statement,
+    params: &[TextParam<'_>],
     max_rows: usize,
 ) -> Result<RowSet, DriverError> {
-    let mut stream = pin!(start(client, statement).await?);
+    let mut stream = pin!(start(client, statement, params).await?);
     let mut result = RowSet {
         columns: columns(statement),
         ..RowSet::default()

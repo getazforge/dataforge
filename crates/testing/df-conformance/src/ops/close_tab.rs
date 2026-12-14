@@ -2,7 +2,7 @@
 //! prompt with `answer`.
 
 use anyhow::anyhow;
-use df_core::{CloseAnswer, CloseOutcome};
+use df_core::{CloseAnswer, CloseOutcome, OnError, ScriptMode};
 
 use super::{
     Check, OpError, OpOutcome, OpResult, Params, first_error, open_query_tab, probe_state,
@@ -19,9 +19,12 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
         "cancel" => CloseAnswer::Cancel,
         other => return Err(OpError::Failed(anyhow!("unknown answer `{other}`"))),
     };
-    let mut tab = open_query_tab(env, params.tx_mode()?).await?;
+    let mut tab = open_query_tab(env, params.tx_mode()?, false).await?;
     let results = tab
-        .run_script(&params.strings("statements")?.join(";\n"))
+        .run_script(
+            &params.strings("statements")?.join(";\n"),
+            ScriptMode::PerStatement(OnError::Stop),
+        )
         .await;
 
     let prompt = match tab.close(None).await? {

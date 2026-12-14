@@ -14,6 +14,10 @@ use df_driver_api::{ConnectionConfig, Engine, ErrorKind, ExecOutcome, Session};
 use df_driver_postgres::{PgSession, connect};
 
 async fn session() -> Option<PgSession> {
+    connect_test(false).await
+}
+
+async fn connect_test(read_only: bool) -> Option<PgSession> {
     let Ok(port) = std::env::var("DF_TEST_PG_PORT") else {
         eprintln!("DF_TEST_PG_PORT is not set; skipping");
         return None;
@@ -27,6 +31,7 @@ async fn session() -> Option<PgSession> {
         port: port.parse().expect("DF_TEST_PG_PORT is a port number"),
         database: var("DF_TEST_PG_DB", "postgres"),
         user: Some(var("DF_TEST_PG_USER", "postgres")),
+        read_only,
     };
     let password = var("DF_TEST_PG_PASSWORD", "postgres");
     Some(connect(&config, Some(&password)).await.expect("connects"))
@@ -131,6 +136,52 @@ async fn cancel_stops_the_statement_and_keeps_the_session() {
     assert_eq!(
         rows(run(&mut s, "select 1").await),
         [[Some("1".to_owned())]]
+    );
+}
+
+#[tokio::test]
+async fn parameters_are_bound_as_values_of_the_placeholder_type() {
+    let Some(mut s) = session().await else { return };
+    let sql = "select $1::int + 1, $2::text, $3::text is null";
+    let params = [Some("41".to_owned()), Some("x' or '1'='1".to_owned()), None];
+    let outcome = s.execute_with_params(sql, &params, 10).await.unwrap();
+    assert_eq!(
+        rows(outcome),
+        [[
+            Some("42".to_owned()),
+            Some("x' or '1'='1".to_owned()),
+            Some("t".to_owned())
+        ]]
+    );
+    assert_eq!(s.take_sent(), [sql]);
+}
+
+#[tokio::test]
+async fn notices_are_kept_in_order_until_taken() {
+    let Some(mut s) = session().await else { return };
+    run(
+        &mut s,
+        "do $$ begin raise notice 'first'; raise warning 'second'; end $$",
+    )
+    .await;
+    assert_eq!(s.take_notices(), ["first", "second"]);
+    run(&mut s, "select 1").await;
+    assert!(s.take_notices().is_empty());
+}
+
+#[tokio::test]
+async fn a_read_only_session_is_refused_writes_by_the_server() {
+    let Some(mut s) = connect_test(true).await else {
+        return;
+    };
+    let err = s
+        .execute("create temporary table t_read_only (id int)", 1)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code.as_deref(), Some("25006"));
+    assert_eq!(
+        rows(run(&mut s, "show default_transaction_read_only").await),
+        [[Some("on".to_owned())]]
     );
 }
 

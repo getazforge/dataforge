@@ -166,6 +166,7 @@ name = "df-driver-postgres"
 version = "0.0.1"
 dependencies = [
  "async-trait",
+ "bytes",
  "df-driver-api",
  "futures-util",
  "jiff",

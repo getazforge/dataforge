@@ -1,0 +1,172 @@
+//! Running a whole script: what happens after a failure, and whether the script is one
+//! transaction.
+
+use super::tab::{ParamValues, QueryTab, StatementResult};
+use crate::CoreError;
+
+/// What a script run does after a statement fails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnError {
+    Stop,
+    Continue,
+}
+
+/// How a script's statements are grouped into transactions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptMode {
+    /// Each statement under the tab's own transaction mode.
+    PerStatement(OnError),
+    /// The whole script in one transaction: committed when every statement succeeds,
+    /// rolled back at the first failure, which also stops the run. Continuing after a
+    /// failure is not offered: PostgreSQL rejects every later statement of the
+    /// transaction anyway.
+    SingleTransaction,
+}
+
+/// How the transaction of a [`ScriptMode::SingleTransaction`] run ended.
+#[derive(Debug)]
+pub enum TxEnd {
+    Committed,
+    RolledBack,
+    /// `begin`, `commit` or `rollback` failed; the server keeps nothing of the script.
+    Failed(CoreError),
+}
+
+/// The result of a script: one output entry per statement that ran.
+#[derive(Debug)]
+pub struct ScriptRun {
+    pub statements: Vec<StatementResult>,
+    /// Statements after a failure that stopped the run.
+    pub not_run: usize,
+    /// Set when the script ran in its own transaction.
+    pub transaction: Option<TxEnd>,
+}
+
+impl ScriptRun {
+    pub fn succeeded(&self) -> usize {
+        self.statements.iter().filter(|r| r.outcome.is_ok()).count()
+    }
+
+    pub fn failed(&self) -> usize {
+        self.statements.len() - self.succeeded()
+    }
+
+    /// The first error of the run, as the user sees it.
+    pub fn first_error(&self) -> Option<&CoreError> {
+        self.statements
+            .iter()
+            .find_map(|r| r.outcome.as_ref().err())
+            .or(match &self.transaction {
+                Some(TxEnd::Failed(err)) => Some(err),
+                _ => None,
+            })
+    }
+
+    /// What was run and what was stored, one line per fact.
+    pub fn summary(&self) -> Vec<String> {
+        let total = self.statements.len() + self.not_run;
+        let mut counts = format!(
+            "{}: {} succeeded, {} failed",
+            statements(total),
+            self.succeeded(),
+            self.failed()
+        );
+        if self.not_run > 0 {
+            counts.push_str(&format!(", {} not run", self.not_run));
+        }
+        let stored = match &self.transaction {
+            None => None,
+            Some(TxEnd::Committed) => Some(format!(
+                "committed: {} stored",
+                statements(self.succeeded())
+            )),
+            Some(TxEnd::RolledBack) => Some("rolled back: 0 statements stored".to_owned()),
+            Some(TxEnd::Failed(err)) => Some(format!("transaction failed, nothing stored: {err}")),
+        };
+        std::iter::once(counts).chain(stored).collect()
+    }
+}
+
+impl QueryTab {
+    /// Runs every statement of `script` in order.
+    pub async fn run_script(&mut self, script: &str, mode: ScriptMode) -> ScriptRun {
+        let statements = df_sql::split(script);
+        let mut run = ScriptRun {
+            statements: Vec::new(),
+            not_run: 0,
+            transaction: None,
+        };
+        let single = mode == ScriptMode::SingleTransaction;
+        if single && let Err(err) = self.begin().await {
+            run.not_run = statements.len();
+            run.transaction = Some(TxEnd::Failed(err));
+            return run;
+        }
+        let no_values = ParamValues::new();
+        for (index, statement) in statements.iter().enumerate() {
+            let line = line_of(script, statement.span.start);
+            let result = self.run_one(statement, line, &no_values).await;
+            let failed = result.outcome.is_err();
+            run.statements.push(result);
+            if failed && mode != ScriptMode::PerStatement(OnError::Continue) {
+                run.not_run = statements.len() - index - 1;
+                break;
+            }
+        }
+        if single {
+            run.transaction = Some(self.end_script_transaction(run.failed() == 0).await);
+        }
+        run
+    }
+
+    async fn end_script_transaction(&mut self, all_succeeded: bool) -> TxEnd {
+        let ended = if all_succeeded {
+            self.commit().await.map(|()| TxEnd::Committed)
+        } else {
+            self.rollback().await.map(|()| TxEnd::RolledBack)
+        };
+        ended.unwrap_or_else(|err| TxEnd::Failed(err.into()))
+    }
+}
+
+fn line_of(script: &str, offset: usize) -> usize {
+    script[..offset].matches('\n').count() + 1
+}
+
+fn statements(count: usize) -> String {
+    match count {
+        1 => "1 statement".to_owned(),
+        _ => format!("{count} statements"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_are_one_based() {
+        let script = "select 1;\nselect 2;\n\nselect 3";
+        let starts: Vec<usize> = df_sql::split(script)
+            .iter()
+            .map(|s| line_of(script, s.span.start))
+            .collect();
+        assert_eq!(starts, [1, 2, 4]);
+    }
+
+    #[test]
+    fn summary_counts_statements_and_says_what_was_stored() {
+        let run = ScriptRun {
+            statements: Vec::new(),
+            not_run: 1,
+            transaction: Some(TxEnd::RolledBack),
+        };
+        assert_eq!(
+            run.summary(),
+            [
+                "1 statement: 0 succeeded, 0 failed, 1 not run",
+                "rolled back: 0 statements stored"
+            ]
+        );
+    }
+}
