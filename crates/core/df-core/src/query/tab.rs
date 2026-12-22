@@ -52,8 +52,18 @@ impl QueryTab {
         }
     }
 
+    /// False once the data source is disconnected or the connection is lost.
+    pub fn is_connected(&self) -> bool {
+        !self.session.closer().is_closed()
+    }
+
+    /// A transaction does not outlive its connection: the server rolls it back.
     pub fn tx_state(&self) -> TxState {
-        self.state
+        if self.is_connected() {
+            self.state
+        } else {
+            TxState::Idle
+        }
     }
 
     /// Runs `sql` as one statement. With `values`, its `:name` parameters are bound on
@@ -85,7 +95,7 @@ impl QueryTab {
         &mut self,
         answer: Option<CloseAnswer>,
     ) -> Result<CloseOutcome, DriverError> {
-        if !self.state.is_open() {
+        if !self.tx_state().is_open() {
             return Ok(CloseOutcome::Closed);
         }
         match answer {
