@@ -263,6 +263,49 @@ async fn lists_names_then_describes_a_table() {
 }
 
 #[tokio::test]
+async fn reads_the_definitions_to_edit() {
+    let Some(mut s) = session().await else { return };
+    let schema = format!("df_it_def_{}", std::process::id());
+    run(&mut s, &format!("drop schema if exists {schema} cascade")).await;
+    for ddl in [
+        "create schema {s}",
+        "create table {s}.\"Order\" (a int, b text)",
+        "create index \"By A\" on {s}.\"Order\" using btree (a desc, lower(b)) where a > 0",
+        "comment on index {s}.\"By A\" is 'sorted'",
+        "create view {s}.v with (security_barrier=true) as select a from {s}.\"Order\"",
+        "create function {s}.twice(n int) returns int language sql as 'select n * 2'",
+    ] {
+        run(&mut s, &ddl.replace("{s}", &schema)).await;
+    }
+
+    let index = s.describe_index(&schema, "By A").await.unwrap().unwrap();
+    let view = s.describe_view(&schema, "v").await.unwrap().unwrap();
+    let source = s
+        .routine_source(&format!("{schema}.twice(integer)"))
+        .await
+        .unwrap();
+    let missing_index = s.describe_index(&schema, "v").await.unwrap();
+    let missing_view = s.describe_view(&schema, "Order").await.unwrap();
+    let missing_routine = s.routine_source(&format!("{schema}.none()")).await;
+    run(&mut s, &format!("drop schema {schema} cascade")).await;
+
+    assert_eq!(index.table, "Order");
+    assert_eq!(index.method, "btree");
+    assert_eq!(index.elements, "(a DESC, lower(b)) WHERE (a > 0)");
+    assert_eq!(index.comment.as_deref(), Some("sorted"));
+    assert!(!index.unique && !index.clustered && !index.replica_identity);
+    assert_eq!(index.tablespace, None);
+    assert!(view.source.contains("\"Order\""), "{}", view.source);
+    assert_eq!(view.options, ["security_barrier=true"]);
+    assert_eq!(view.comment, None);
+    assert!(source.starts_with("CREATE OR REPLACE FUNCTION"), "{source}");
+    assert!(source.contains("select n * 2"), "{source}");
+    assert_eq!(missing_index, None);
+    assert_eq!(missing_view, None);
+    assert_eq!(missing_routine.unwrap_err().code.as_deref(), Some("42883"));
+}
+
+#[tokio::test]
 async fn describes_enum_labels_and_the_row_locator() {
     let Some(mut s) = session().await else { return };
     let schema = format!("df_it_loc_{}", std::process::id());

@@ -3,7 +3,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::{Column, DriverError, ExecOutcome, Row, SchemaObjects, TableDetails};
+use crate::{
+    Column, DriverError, ErrorKind, ExecOutcome, IndexDefinition, Row, SchemaObjects, TableDetails,
+    ViewDefinition,
+};
 
 /// One open connection. Statements on a session run one at a time; the core owns the
 /// session and serialises access to it.
@@ -42,6 +45,30 @@ pub trait Session: Send + fmt::Debug {
         table: &str,
     ) -> Result<TableDetails, DriverError>;
 
+    /// `None` when `schema` has no index of that name.
+    async fn describe_index(
+        &mut self,
+        _schema: &str,
+        _index: &str,
+    ) -> Result<Option<IndexDefinition>, DriverError> {
+        Err(unsupported("index definitions"))
+    }
+
+    /// `None` when `schema` has no view of that name.
+    async fn describe_view(
+        &mut self,
+        _schema: &str,
+        _view: &str,
+    ) -> Result<Option<ViewDefinition>, DriverError> {
+        Err(unsupported("view definitions"))
+    }
+
+    /// The statement that recreates a function or procedure, named by its signature,
+    /// such as `schema.name(integer)`.
+    async fn routine_source(&mut self, _signature: &str) -> Result<String, DriverError> {
+        Err(unsupported("routine source"))
+    }
+
     /// Cancels whatever the session is running; usable while `execute` is awaited.
     fn canceller(&self) -> Arc<dyn Canceller>;
 
@@ -58,6 +85,13 @@ pub trait Session: Send + fmt::Debug {
     fn take_notices(&mut self) -> Vec<String>;
 
     async fn server_info(&mut self) -> Result<ServerInfo, DriverError>;
+}
+
+fn unsupported(what: &str) -> DriverError {
+    DriverError::new(
+        ErrorKind::Unsupported,
+        format!("{what} are not supported by this driver"),
+    )
 }
 
 /// What the server says it is.
