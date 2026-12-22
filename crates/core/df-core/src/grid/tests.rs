@@ -56,11 +56,11 @@ impl Session for Scripted {
     }
 
     fn canceller(&self) -> Arc<dyn Canceller> {
-        Arc::new(NoCancel)
+        Arc::new(Inert)
     }
 
     fn closer(&self) -> Arc<dyn Closer> {
-        Arc::new(NoClose)
+        Arc::new(Inert)
     }
 
     fn take_sent(&mut self) -> Vec<String> {
@@ -72,29 +72,30 @@ impl Session for Scripted {
     }
 
     async fn server_info(&mut self) -> Result<ServerInfo, DriverError> {
-        Err(DriverError::new(ErrorKind::Unsupported, "not scripted"))
+        Ok(ServerInfo {
+            product: "Scripted".to_owned(),
+            version: "0".to_owned(),
+        })
     }
 }
 
+/// Cancelling and closing do nothing: the scripted session never runs anything.
 #[derive(Debug)]
-struct NoClose;
+struct Inert;
 
 #[async_trait]
-impl Closer for NoClose {
+impl Canceller for Inert {
+    async fn cancel(&self) -> Result<(), DriverError> {
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Closer for Inert {
     async fn close(&self) {}
 
     fn is_closed(&self) -> bool {
         false
-    }
-}
-
-#[derive(Debug)]
-struct NoCancel;
-
-#[async_trait]
-impl Canceller for NoCancel {
-    async fn cancel(&self) -> Result<(), DriverError> {
-        Ok(())
     }
 }
 
