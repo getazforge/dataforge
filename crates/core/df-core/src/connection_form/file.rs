@@ -52,6 +52,7 @@ pub fn draft_from_file(
         },
         read_only: false,
         ssl_mode: SslMode::default(),
+        ssh: None,
     }))
 }
 
