@@ -18,6 +18,7 @@ mod open_table;
 mod params;
 mod run_script;
 mod run_statement;
+mod save_connection;
 mod test_connection;
 
 use std::collections::BTreeMap;
@@ -103,6 +104,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "open_table" => open_table::run(env, case, &params).await,
         "run_script" => run_script::run(env, case, &params).await,
         "run_statement" => run_statement::run(env, case, &params).await,
+        "save_connection" => save_connection::run(env, case, &params).await,
         "test_connection" => test_connection::run(env, case, &params).await,
         other => Err(OpError::Pending(format!(
             "operation `{other}` is not implemented yet"
