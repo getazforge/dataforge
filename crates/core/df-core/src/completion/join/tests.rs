@@ -91,7 +91,7 @@ fn offers_joins_before_the_other_tables() {
     let tables = shop();
     for (sql, joins, others) in cases {
         let site = join_site(sql, sql.len()).expect("a join is being written");
-        let suggestions = offer(&site, None, &tables);
+        let suggestions = offer(&site, sql, None, &tables);
         let (joined, plain): (Vec<_>, Vec<_>) = suggestions
             .iter()
             .partition(|s| s.kind == SuggestionKind::Join);
@@ -115,7 +115,7 @@ fn quotes_names_that_need_it() {
     let sql = "select * from \"S\".\"Order\" \"O\" join ";
     let site = join_site(sql, sql.len()).expect("a join is being written");
     assert_eq!(
-        offer(&site, None, &tables)[0].insert,
+        offer(&site, sql, None, &tables)[0].insert,
         "\"S\".\"user\" u on \"O\".\"User\" = u.\"Id\""
     );
 }
@@ -137,10 +137,68 @@ fn ranks_the_current_schema_first() {
     let sql = "select * from a.orders o join ";
     let site = join_site(sql, sql.len()).expect("a join is being written");
     for (current, expected) in cases {
-        let offered: Vec<String> = offer(&site, current, &tables)
+        let offered: Vec<String> = offer(&site, sql, current, &tables)
             .iter()
             .filter_map(|s| s.insert.split_whitespace().next().map(str::to_owned))
             .collect();
         assert_eq!(offered.join(" "), expected, "{current:?}");
+    }
+}
+
+#[test]
+fn joins_from_tables_written_without_their_schema() {
+    let tables = [
+        table("s.Order Lines", &[(&["order_id"], "s.orders", &["id"])]),
+        table("s.customers", &[]),
+        table("s.orders", &[(&["customer_id"], "s.customers", &["id"])]),
+        table("t.payments", &[(&["order_id"], "s.orders", &["id"])]),
+    ];
+    let lines = "s.\"Order Lines\" o1 on o.id = o1.order_id";
+    let payments = "t.payments p on o.id = p.order_id";
+    // The current schema, what the query has, then the joins offered.
+    let cases: &[(Option<&str>, &str, &[&str])] = &[
+        (
+            Some("s"),
+            "select * from orders o join ",
+            &["s.customers c on o.customer_id = c.id", lines, payments],
+        ),
+        (
+            Some("s"),
+            "select * from customers join ",
+            &["s.orders o on customers.id = o.customer_id"],
+        ),
+        (
+            Some("s"),
+            "select * from \"Order Lines\" join ",
+            &["s.orders o on \"Order Lines\".order_id = o.id"],
+        ),
+        // Written with and without the schema.
+        (
+            Some("s"),
+            "select * from orders o join t.payments p on true join ",
+            &[
+                "s.customers c on o.customer_id = c.id",
+                lines,
+                "s.orders o1 on p.order_id = o1.id",
+                "t.payments p1 on o.id = p1.order_id",
+            ],
+        ),
+        // Not in the current schema, though another one has it.
+        (Some("s"), "select * from payments join ", &[]),
+        (
+            Some("s"),
+            "with orders as (select 1) select * from orders o join ",
+            &[],
+        ),
+        (None, "select * from orders o join ", &[]),
+    ];
+    for (current, sql, expected) in cases {
+        let site = join_site(sql, sql.len()).expect("a join is being written");
+        let joins: Vec<String> = offer(&site, sql, *current, &tables)
+            .into_iter()
+            .filter(|s| s.kind == SuggestionKind::Join)
+            .map(|s| s.insert)
+            .collect();
+        assert_eq!(&joins, expected, "{current:?} {sql}");
     }
 }
