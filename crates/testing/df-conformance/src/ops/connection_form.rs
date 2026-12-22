@@ -75,7 +75,11 @@ pub fn from_url(case: &Case, params: &Params<'_>) -> OpResult {
     let propose: fn(&str) -> Result<DataSourceDraft, UrlError> = DataSourceDraft::from_url;
     let draft = propose(params.str("url")?)?;
     // Naming every member keeps this from compiling if the draft gains a password.
-    let DataSourceDraft { name, fields } = &draft;
+    let DataSourceDraft {
+        name,
+        fields,
+        read_only: _,
+    } = &draft;
     let ConnectionFields { user, .. } = fields;
 
     let report = report_checks(case, |line| match line {
@@ -99,7 +103,7 @@ pub fn from_url(case: &Case, params: &Params<'_>) -> OpResult {
 pub fn paste(case: &Case, params: &Params<'_>) -> OpResult {
     params.only(&["clipboard"])?;
     let clipboard = params.str("clipboard")?;
-    let offered = draft_from_clipboard(clipboard);
+    let offered = draft_from_clipboard(clipboard, &[]);
 
     let report = report_checks(case, |line| match line {
         "the same dialog as 'from URL' opens with engine MySQL, host 127.0.0.1, port 53306, database shop" =>

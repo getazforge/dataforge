@@ -17,6 +17,16 @@ impl UrlEngine {
         }
     }
 
+    /// `None` for an engine no connection URL names.
+    pub(super) fn from_engine(engine: Engine) -> Option<Self> {
+        match engine {
+            Engine::Postgres => Some(Self::Postgres),
+            Engine::MySql => Some(Self::MySql),
+            Engine::MariaDb => Some(Self::MariaDb),
+            Engine::Sqlite | Engine::SqlServer | Engine::MongoDb | Engine::Redis => None,
+        }
+    }
+
     pub fn default_port(self) -> u16 {
         match self {
             Self::Postgres => 5432,
