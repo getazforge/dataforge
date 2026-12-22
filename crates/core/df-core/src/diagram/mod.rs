@@ -1,13 +1,17 @@
 //! A schema seen as a diagram: one node per table, one edge per foreign key. The diagram
 //! is a view: changing it never changes the database.
 
+mod discard;
+mod layout;
 mod table_edit;
 #[cfg(test)]
 mod tests;
 
 use df_driver_api::{ColumnInfo, TableDetails};
 
-pub use table_edit::{DiscardPrompt, TableEdit};
+pub use discard::{DiscardAnswer, DiscardPrompt, Loss};
+pub use layout::{DiagramCloseOutcome, Note, Position};
+pub use table_edit::TableEdit;
 
 use crate::{CoreError, Explorer};
 
@@ -16,6 +20,7 @@ pub struct Diagram {
     schema: String,
     nodes: Vec<Node>,
     edges: Vec<Edge>,
+    notes: Vec<Note>,
 }
 
 #[derive(Debug)]
@@ -23,13 +28,7 @@ pub struct Node {
     pub table: String,
     pub columns: Vec<ColumnInfo>,
     pub position: Position,
-}
-
-/// A cell of the grid the nodes are placed on; how large a cell is belongs to the view.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Position {
-    pub column: usize,
-    pub row: usize,
+    opened_at: Position,
 }
 
 /// A foreign key from `table` to `referenced_table`.
@@ -75,11 +74,11 @@ impl Diagram {
             let details = explorer.table(schema, &name).await?.clone();
             tables.push((name, details));
         }
-        Ok(Self::new(schema, tables))
+        Ok(Self::from_tables(schema, tables))
     }
 
     /// A foreign key to a table that is not among `tables` has no edge.
-    fn new(schema: &str, tables: Vec<(String, TableDetails)>) -> Self {
+    pub fn from_tables(schema: &str, tables: Vec<(String, TableDetails)>) -> Self {
         let edges = tables
             .iter()
             .flat_map(|(table, details)| {
@@ -104,19 +103,24 @@ impl Diagram {
         let nodes = tables
             .into_iter()
             .enumerate()
-            .map(|(index, (table, details))| Node {
-                table,
-                columns: details.columns,
-                position: Position {
+            .map(|(index, (table, details))| {
+                let position = Position {
                     column: index % width,
                     row: index / width,
-                },
+                };
+                Node {
+                    table,
+                    columns: details.columns,
+                    position,
+                    opened_at: position,
+                }
             })
             .collect();
         Self {
             schema: schema.to_owned(),
             nodes,
             edges,
+            notes: Vec::new(),
         }
     }
 

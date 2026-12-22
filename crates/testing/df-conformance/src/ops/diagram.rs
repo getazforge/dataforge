@@ -1,7 +1,11 @@
 //! `diagram_*`: work on a schema diagram, which is a view over the catalog.
 
 use anyhow::anyhow;
-use df_core::{ConfirmAnswer, Diagram, Explorer, NodeAction, TableChange, TxMode};
+use df_core::{
+    ConfirmAnswer, Diagram, DiagramCloseOutcome, DiscardAnswer, Explorer, Loss, NodeAction,
+    Position, TableChange, TxMode,
+};
+use df_driver_api::{ColumnInfo, ForeignKey, TableDetails};
 
 use super::{
     Check, OpError, OpOutcome, OpResult, Params, first_error, open_query_tab, open_session,
@@ -108,4 +112,85 @@ pub async fn new_column(env: &Env, case: &Case, params: &Params<'_>) -> OpResult
         _ => None,
     });
     Ok(outcome)
+}
+
+/// A diagram of two tables and one foreign key, built without a database.
+fn synthetic_diagram() -> Diagram {
+    let column = |name: &str| ColumnInfo {
+        name: name.to_owned(),
+        type_name: "integer".to_owned(),
+        nullable: false,
+        enum_labels: Vec::new(),
+    };
+    let parent = TableDetails {
+        columns: vec![column("id")],
+        ..TableDetails::default()
+    };
+    let child = TableDetails {
+        columns: vec![column("id"), column("a_id")],
+        foreign_keys: vec![ForeignKey {
+            name: "b_a_id_fkey".to_owned(),
+            columns: vec!["a_id".to_owned()],
+            referenced_schema: "s".to_owned(),
+            referenced_table: "a".to_owned(),
+            referenced_columns: vec!["id".to_owned()],
+        }],
+        ..TableDetails::default()
+    };
+    Diagram::from_tables("s", vec![("a".to_owned(), parent), ("b".to_owned(), child)])
+}
+
+/// Makes one of the case's `changes` and returns what closing should then say is at stake.
+fn change_layout(diagram: &mut Diagram, change: &str) -> Result<Loss, OpError> {
+    let below = Position { column: 0, row: 1 };
+    match change {
+        "move_node" if diagram.move_node("b", below) => Ok(Loss::MovedNode("b".to_owned())),
+        "add_note" => {
+            diagram.add_note("a note", below);
+            Ok(Loss::Note("a note".to_owned()))
+        }
+        other => Err(OpError::Failed(anyhow!("cannot make the change `{other}`"))),
+    }
+}
+
+/// `diagram_close`: change the layout, then close the diagram. Nothing is saved, so the
+/// app has to ask.
+pub fn close(case: &Case, params: &Params<'_>) -> OpResult {
+    params.only(&["changes"])?;
+    let untouched = synthetic_diagram().close(None);
+    let mut diagram = synthetic_diagram();
+    let mut made = Vec::new();
+    for change in params.strings("changes")? {
+        made.push(change_layout(&mut diagram, change)?);
+    }
+
+    let asked = diagram.close(None);
+    let cancelled = diagram.close(Some(DiscardAnswer::Cancel));
+    let kept = diagram.close(None) == asked;
+    let discarded = diagram.close(Some(DiscardAnswer::Discard));
+
+    let report = report_checks(case, |line| match line {
+        "reopening the diagram shows the moved node and the note, or closing asked whether to \
+         save" => Some(Check::new(
+            untouched == DiagramCloseOutcome::Closed
+                && matches!(
+                    &asked,
+                    DiagramCloseOutcome::NeedsAnswer(prompt)
+                        if made.iter().all(|loss| prompt.lost.contains(loss))
+                            && prompt.lost.len() == made.len()
+                )
+                && cancelled == DiagramCloseOutcome::StayedOpen
+                && kept
+                && discarded == DiagramCloseOutcome::Closed,
+            format!(
+                "unchanged: {untouched:?}; after the changes: {asked:?}; cancel: {cancelled:?}, \
+                 changes kept: {kept}; discard: {discarded:?}"
+            ),
+        )),
+        _ => None,
+    });
+    Ok(OpOutcome {
+        report,
+        ..OpOutcome::default()
+    })
 }

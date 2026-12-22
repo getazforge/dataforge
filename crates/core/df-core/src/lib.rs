@@ -27,7 +27,10 @@ pub use connection::{
     ConnectionProfile, OpenSessions, SessionId, SessionInfo, open_session, test_connection,
 };
 pub use df_driver_api::ServerInfo;
-pub use diagram::{Diagram, NodeAction, TableEdit};
+pub use diagram::{
+    Diagram, DiagramCloseOutcome, DiscardAnswer, DiscardPrompt, Loss, NodeAction, Note, Position,
+    TableEdit,
+};
 pub use error::CoreError;
 pub use explorer::Explorer;
 pub use forge_ssh::{SshConfig, SshError, UnknownHostKey};
