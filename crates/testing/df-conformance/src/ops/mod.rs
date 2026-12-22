@@ -11,6 +11,7 @@ mod export;
 mod grid_aggregate;
 mod grid_edit;
 mod grid_filter_sort;
+mod grid_find;
 mod grid_goto_row;
 mod grid_show_query;
 mod import;
@@ -98,6 +99,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "grid_aggregate" => grid_aggregate::run(env, case, &params).await,
         "grid_edit" => grid_edit::run(env, case, &params).await,
         "grid_filter_sort" => grid_filter_sort::run(env, case, &params).await,
+        "grid_find" => grid_find::run(env, case, &params).await,
         "grid_goto_row" => grid_goto_row::run(env, case, &params).await,
         "grid_show_query" => grid_show_query::run(env, case, &params).await,
         "import" => import::run(env, case, &params).await,
