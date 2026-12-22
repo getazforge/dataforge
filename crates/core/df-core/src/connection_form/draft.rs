@@ -1,12 +1,13 @@
 use super::{ConnectionFields, UrlError};
 
-/// The data source a URL proposes, for the user to confirm. It is not saved and holds
+/// The data source a paste or a URL proposes, for the user to confirm. It is not saved and holds
 /// no password.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataSourceDraft {
-    /// `database@host`, or the host alone when the URL names no database.
+    /// From a URL, `database@host`, or the host alone when it names no database.
     pub name: String,
     pub fields: ConnectionFields,
+    pub read_only: bool,
 }
 
 impl DataSourceDraft {
@@ -16,14 +17,12 @@ impl DataSourceDraft {
             "" => fields.host.clone(),
             database => format!("{database}@{}", fields.host),
         };
-        Ok(Self { name, fields })
+        Ok(Self {
+            name,
+            fields,
+            read_only: false,
+        })
     }
-}
-
-/// What pasting `text` into the explorer offers: a draft when it is a connection URL,
-/// nothing otherwise.
-pub fn draft_from_clipboard(text: &str) -> Option<DataSourceDraft> {
-    DataSourceDraft::from_url(text).ok()
 }
 
 #[cfg(test)]
@@ -41,14 +40,6 @@ mod tests {
                 DataSourceDraft::from_url(url).map(|draft| draft.name),
                 Ok(name.to_owned())
             );
-        }
-    }
-
-    #[test]
-    fn a_paste_offers_a_draft_only_for_a_url() {
-        assert!(draft_from_clipboard("jdbc:mysql://127.0.0.1:53306/shop").is_some());
-        for text in ["", "shop", "select * from shop", "https://example.test"] {
-            assert_eq!(draft_from_clipboard(text), None, "{text}");
         }
     }
 }
