@@ -17,6 +17,10 @@ pub fn truncate_table(schema: &str, name: &str, restart_identity: bool) -> Strin
     format!("truncate table {}{restart}", qualified(schema, name))
 }
 
+pub fn drop_index(schema: &str, name: &str) -> String {
+    format!("drop index {}", qualified(schema, name))
+}
+
 /// The table stays in its schema: `new_name` is a bare name.
 pub fn rename_table(schema: &str, name: &str, new_name: &str) -> String {
     format!(
@@ -37,6 +41,7 @@ mod tests {
             drop_table("s", "t", true, true),
             "drop table if exists s.t cascade"
         );
+        assert_eq!(drop_index("s", "i"), "drop index s.i");
         assert_eq!(truncate_table("s", "t", false), "truncate table s.t");
         assert_eq!(
             truncate_table("s", "t", true),
