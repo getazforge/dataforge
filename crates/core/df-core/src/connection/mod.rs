@@ -42,15 +42,23 @@ pub async fn open_session(
         None => None,
     };
     let password = password.as_deref().map(String::as_str);
-    match profile.config.engine {
-        Engine::Postgres => Ok(Box::new(
+    let session: Box<dyn Session> = match profile.config.engine {
+        Engine::Postgres => Box::new(
             df_driver_postgres::connect_as(
                 &profile.config,
                 password,
                 profile.application_name.as_deref(),
             )
             .await?,
-        )),
-        other => Err(CoreError::UnsupportedEngine(other)),
-    }
+        ),
+        other => return Err(CoreError::UnsupportedEngine(other)),
+    };
+    tracing::info!(
+        data_source = profile.config.name,
+        engine = %profile.config.engine,
+        host = profile.config.host,
+        port = profile.config.port,
+        "session connected"
+    );
+    Ok(session)
 }

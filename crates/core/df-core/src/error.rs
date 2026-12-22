@@ -45,6 +45,10 @@ pub enum CoreError {
     NotEditable(String),
     #[error("column {0} does not exist in this table")]
     UnknownColumn(String),
+    #[error("column {0} is not part of a foreign key")]
+    NoForeignKey(String),
+    #[error("column {0} is NULL: the row references no other row")]
+    NullReference(String),
     /// Refused while editing, before anything is sent.
     #[error("`{value}` is not a value of {column}; choose one of: {labels}")]
     NotAnEnumLabel {
