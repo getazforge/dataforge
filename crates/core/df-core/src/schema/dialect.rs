@@ -6,7 +6,7 @@ use crate::CoreError;
 
 /// The syntax a change is written in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Dialect {
+pub(crate) enum Dialect {
     Postgres,
     Sqlite,
 }
@@ -24,12 +24,27 @@ impl Dialect {
             | Engine::Redis => Err(CoreError::UnsupportedDdl(engine)),
         }
     }
+
+    /// For what only PostgreSQL can do: reading its catalog, and the view, index and
+    /// routine scripts, which SQLite does not take as they are written.
+    pub(crate) fn postgres_only(engine: Engine) -> Result<(), CoreError> {
+        match Self::of(engine)? {
+            Self::Postgres => Ok(()),
+            Self::Sqlite => Err(CoreError::UnsupportedDdl(engine)),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use df_driver_api::{IndexDefinition, ViewDefinition};
+
     use super::*;
-    use crate::{ScriptConfirmation, TableAction, TableDesign};
+    use crate::test_session::Scripted;
+    use crate::{
+        ScriptConfirmation, TableAction, TableDesign, TxState, ViewChange, compare_schemas,
+        schema_ddl, table_ddl,
+    };
 
     #[test]
     fn refuses_every_change_on_an_engine_without_ddl_and_names_it() {
@@ -55,6 +70,56 @@ mod tests {
             for refusal in refusals {
                 assert_eq!(refusal.expect("refused").to_string(), message);
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn refuses_what_only_postgres_can_do_before_anything_is_sent() {
+        let cases = [
+            (Engine::Sqlite, "SQLite"),
+            (Engine::MySql, "MySQL"),
+            (Engine::MariaDb, "MariaDB"),
+            (Engine::SqlServer, "SQL Server"),
+            (Engine::MongoDb, "MongoDB"),
+            (Engine::Redis, "Redis"),
+        ];
+        let view = ViewDefinition {
+            schema: "s".to_owned(),
+            name: "v".to_owned(),
+            source: "select 1".to_owned(),
+            comment: None,
+            options: Vec::new(),
+        };
+        let index = IndexDefinition {
+            schema: "s".to_owned(),
+            name: "i".to_owned(),
+            table: "t".to_owned(),
+            unique: false,
+            method: "btree".to_owned(),
+            elements: "(a)".to_owned(),
+            comment: None,
+            tablespace: None,
+            clustered: false,
+            replica_identity: false,
+        };
+        for (engine, name) in cases {
+            let mut session = Scripted::default();
+            let change = ViewChange::default();
+            let refusals = [
+                ScriptConfirmation::modify_view(engine, &view, &change).err(),
+                ScriptConfirmation::modify_index(engine, &index, true).err(),
+                ScriptConfirmation::edit_routine(engine, "select 1").err(),
+                table_ddl(engine, &mut session, "a", "t", "b").await.err(),
+                schema_ddl(engine, &mut session, "a").await.err(),
+                compare_schemas(engine, &mut session, TxState::Idle, "a", "b")
+                    .await
+                    .err(),
+            ];
+            let message = format!("DataForge cannot change the structure of {name} databases yet");
+            for refusal in refusals {
+                assert_eq!(refusal.expect("refused").to_string(), message);
+            }
+            assert!(session.sent.is_empty(), "{name}: {:?}", session.sent);
         }
     }
 }

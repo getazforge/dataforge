@@ -1,6 +1,7 @@
 //! `modify_index`: change an index, through the confirmation of its script.
 
 use df_core::{ConfirmAnswer, Explorer, ScriptConfirmation, TxMode};
+use df_driver_api::Engine;
 
 use super::{OpOutcome, OpResult, Params, first_error, open_query_tab, open_session, split_table};
 use crate::case::Case;
@@ -16,7 +17,7 @@ pub async fn run(env: &Env, _case: &Case, params: &Params<'_>) -> OpResult {
     let mut explorer = Explorer::new(open_session(env, None).await?);
     let index = explorer.index(schema, name).await?;
     let mut tab = open_query_tab(env, TxMode::Auto, false).await?;
-    let run = ScriptConfirmation::modify_index(&index, unique)
+    let run = ScriptConfirmation::modify_index(Engine::Postgres, &index, unique)?
         .answer(ConfirmAnswer::Run, &mut tab)
         .await;
 

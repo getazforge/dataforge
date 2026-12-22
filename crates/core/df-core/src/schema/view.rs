@@ -1,9 +1,11 @@
 //! Changing a view's comment and query in one script.
 
-use df_driver_api::ViewDefinition;
+use df_driver_api::{Engine, ViewDefinition};
 use df_sql::ddl;
 
 use super::ScriptConfirmation;
+use super::dialect::Dialect;
+use crate::CoreError;
 
 /// What the user edited; `None` leaves that part alone. The caller keeps it while the
 /// script runs, so a rejected query can be corrected and tried again.
@@ -16,7 +18,12 @@ pub struct ViewChange {
 
 impl ScriptConfirmation {
     /// Only the parts that differ from `view` are written.
-    pub fn modify_view(view: &ViewDefinition, change: &ViewChange) -> Self {
+    pub fn modify_view(
+        engine: Engine,
+        view: &ViewDefinition,
+        change: &ViewChange,
+    ) -> Result<Self, CoreError> {
+        Dialect::postgres_only(engine)?;
         let comment = change
             .comment
             .as_deref()
@@ -27,7 +34,7 @@ impl ScriptConfirmation {
             .as_deref()
             .filter(|new| ddl::without_terminator(new) != ddl::without_terminator(&view.source))
             .map(|new| ddl::replace_view(&view.schema, &view.name, &view.options, new));
-        Self::new([comment, source].into_iter().flatten())
+        Ok(Self::new([comment, source].into_iter().flatten()))
     }
 }
 
@@ -58,10 +65,9 @@ mod tests {
             ),
         ];
         for (change, expected) in cases {
-            assert_eq!(
-                ScriptConfirmation::modify_view(&view, &change).script(),
-                expected
-            );
+            let confirmation = ScriptConfirmation::modify_view(Engine::Postgres, &view, &change)
+                .expect("supported");
+            assert_eq!(confirmation.script(), expected);
         }
     }
 }
