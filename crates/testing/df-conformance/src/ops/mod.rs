@@ -122,6 +122,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "diagram_remove_node" => diagram::remove_node(env, case, &params).await,
         "connection_form" => connection_form::form(case, &params),
         "data_source_from_url" => connection_form::from_url(case, &params),
+        "data_source_from_file" => connection_form::from_file(case, &params),
         "data_source_copy_paste" => connection_form::copy_paste(env, case, &params),
         "explorer_paste" => connection_form::paste(case, &params),
         "disconnect" => disconnect::run(env, case, &params).await,

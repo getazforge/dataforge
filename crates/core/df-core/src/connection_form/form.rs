@@ -2,7 +2,8 @@ use std::fmt;
 
 use super::{ConnectionFields, UrlEngine, UrlError};
 
-/// A connection form's fields and URL box, kept saying the same thing.
+/// A connection form's fields and URL box, kept saying the same thing. The box is
+/// empty when the engine has no connection URL.
 pub struct ConnectionForm {
     fields: ConnectionFields,
     url: String,
@@ -20,14 +21,19 @@ impl fmt::Debug for ConnectionForm {
 impl ConnectionForm {
     /// The form of a new data source: the engine's local server, no database yet.
     pub fn new(engine: UrlEngine) -> Self {
-        let fields = ConnectionFields {
-            engine,
+        Self::from_fields(ConnectionFields {
+            engine: engine.engine(),
             host: "localhost".to_owned(),
             port: engine.default_port(),
             database: String::new(),
             user: None,
-        };
-        let url = fields.to_url();
+            path: String::new(),
+        })
+    }
+
+    /// The form of a proposed data source.
+    pub fn from_fields(fields: ConnectionFields) -> Self {
+        let url = fields.to_url().unwrap_or_default();
         Self { fields, url }
     }
 
@@ -56,6 +62,10 @@ impl ConnectionForm {
         self.edit(|fields| fields.user = (!user.is_empty()).then(|| user.to_owned()));
     }
 
+    pub fn set_path(&mut self, path: &str) {
+        self.edit(|fields| fields.path = path.to_owned());
+    }
+
     /// Keeps `url` as typed. When it parses the fields follow it; otherwise they stay
     /// as they were and the error says why.
     pub fn set_url(&mut self, url: &str) -> Result<(), UrlError> {
@@ -66,12 +76,14 @@ impl ConnectionForm {
 
     fn edit(&mut self, change: impl FnOnce(&mut ConnectionFields)) {
         change(&mut self.fields);
-        self.url = self.fields.to_url();
+        self.url = self.fields.to_url().unwrap_or_default();
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use df_driver_api::Engine;
+
     use super::*;
 
     #[test]
@@ -97,7 +109,7 @@ mod tests {
         let mut form = ConnectionForm::new(UrlEngine::Postgres);
         assert_eq!(form.set_url("jdbc:mariadb://db/shop"), Ok(()));
         assert_eq!(form.url(), "jdbc:mariadb://db/shop");
-        assert_eq!(form.fields().engine, UrlEngine::MariaDb);
+        assert_eq!(form.fields().engine, Engine::MariaDb);
         assert_eq!(form.fields().database, "shop");
     }
 
@@ -110,6 +122,17 @@ mod tests {
         assert_eq!(form.url(), "postgres://db:x");
         form.set_database("shop");
         assert_eq!(form.url(), "postgres://localhost:5432/shop");
+    }
+
+    #[test]
+    fn a_sqlite_form_has_a_path_and_no_url() {
+        let mut fields = ConnectionForm::new(UrlEngine::Postgres).fields().clone();
+        fields.engine = Engine::Sqlite;
+        let mut form = ConnectionForm::from_fields(fields);
+        assert_eq!(form.url(), "");
+        form.set_path("/data/shop.sqlite");
+        assert_eq!(form.fields().path, "/data/shop.sqlite");
+        assert_eq!(form.url(), "");
     }
 
     #[test]

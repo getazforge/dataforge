@@ -54,14 +54,17 @@ impl UrlEngine {
     }
 }
 
-/// What a connection URL says. There is no password: a URL that carries one is
+/// Where a data source connects. There is no password: a URL that carries one is
 /// rejected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConnectionFields {
-    pub engine: UrlEngine,
+    pub engine: Engine,
     pub host: String,
     pub port: u16,
     /// Empty when the URL names none.
     pub database: String,
     pub user: Option<String>,
+    /// SQLite's database file, empty for a server. A `ConnectionConfig` carries it in
+    /// `database`.
+    pub path: String,
 }

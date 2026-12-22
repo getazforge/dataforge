@@ -61,18 +61,21 @@ impl FromStr for ConnectionFields {
         };
         let (host, port) = parse_host_port(host_port)?;
         Ok(Self {
-            engine,
+            engine: engine.engine(),
             host,
             port: port.unwrap_or(engine.default_port()),
             database: parse_database(path)?,
             user,
+            path: String::new(),
         })
     }
 }
 
 impl ConnectionFields {
-    /// The native URL of these fields, always with its port.
-    pub fn to_url(&self) -> String {
+    /// The native URL of these fields, always with its port. `None` for an engine no
+    /// connection URL names.
+    pub fn to_url(&self) -> Option<String> {
+        let engine = UrlEngine::from_engine(self.engine)?;
         let user = match self.user.as_deref() {
             Some(user) if !user.is_empty() => format!("{}@", escape(user)),
             _ => String::new(),
@@ -81,12 +84,12 @@ impl ConnectionFields {
             "" => String::new(),
             name => format!("/{}", escape(name)),
         };
-        format!(
+        Some(format!(
             "{}://{user}{}:{}{database}",
-            self.engine.scheme(),
+            engine.scheme(),
             write_host(&self.host),
             self.port
-        )
+        ))
     }
 }
 

@@ -1,13 +1,17 @@
 //! The connection form and its URL: `connection_form` edits a form, while
-//! `data_source_from_url`, `explorer_paste` and `data_source_copy_paste` propose a
-//! data source. None of them touches a server.
+//! `data_source_from_url`, `data_source_from_file`, `explorer_paste` and
+//! `data_source_copy_paste` propose a data source. None of them touches a server.
+
+mod sandbox;
 
 use anyhow::Context;
 use df_core::connection_form::{
     ConnectionFields, ConnectionForm, DataSourceDraft, UrlEngine, UrlError, copy_data_source,
-    draft_from_clipboard,
+    draft_from_clipboard, draft_from_file,
 };
+use df_driver_api::Engine;
 use forge_secrets::SecretStore;
+use sandbox::Sandbox;
 
 use super::{Check, OpError, OpOutcome, OpResult, Params, report_checks};
 use crate::case::Case;
@@ -104,6 +108,37 @@ pub fn from_url(case: &Case, params: &Params<'_>) -> OpResult {
     })
 }
 
+pub fn from_file(case: &Case, params: &Params<'_>) -> OpResult {
+    params.only(&["path"])?;
+    let requested = params.str("path")?;
+    let name = requested
+        .strip_prefix("<sandbox>/")
+        .with_context(|| format!("`{requested}` is not a file in <sandbox>"))?;
+    let sandbox = Sandbox::new()?;
+    let database = sandbox.sqlite_database(name)?;
+    let text = sandbox.file("notes.sqlite", b"a text file, not a database\n")?;
+    let offered = draft_from_file(&database, &[])?;
+    let refused = draft_from_file(&text, &[])?;
+
+    let report = report_checks(case, |line| match line {
+        "engine detected as SQLite, path prefilled" => {
+            let detected = offered.as_ref().is_some_and(|draft| {
+                draft.fields.engine == Engine::Sqlite
+                    && Some(draft.fields.path.as_str()) == database.to_str()
+            });
+            Some(Check::new(
+                detected && refused.is_none(),
+                format!("app offers: {offered:?}; for a text file: {refused:?}"),
+            ))
+        }
+        _ => None,
+    });
+    Ok(OpOutcome {
+        report,
+        ..OpOutcome::default()
+    })
+}
+
 pub fn paste(case: &Case, params: &Params<'_>) -> OpResult {
     params.only(&["clipboard"])?;
     let clipboard = params.str("clipboard")?;
@@ -116,7 +151,7 @@ pub fn paste(case: &Case, params: &Params<'_>) -> OpResult {
             let shown = offered.as_ref().map(|DataSourceDraft { fields, .. }| {
                 format!(
                     "the same dialog as 'from URL' opens with engine {}, host {}, port {}, database {}",
-                    fields.engine.engine(),
+                    fields.engine,
                     fields.host,
                     fields.port,
                     fields.database
@@ -207,5 +242,5 @@ fn address(fields: &ConnectionFields) -> String {
 }
 
 fn described(fields: &ConnectionFields) -> String {
-    format!("engine = {}, {}", fields.engine.engine(), address(fields))
+    format!("engine = {}, {}", fields.engine, address(fields))
 }
