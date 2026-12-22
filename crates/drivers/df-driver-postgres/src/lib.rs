@@ -5,6 +5,7 @@ mod catalog;
 mod close;
 mod connect;
 mod decode;
+mod definition;
 mod error;
 mod execute;
 mod params;
@@ -15,7 +16,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use df_driver_api::{
     Canceller, Closer, DriverError, ExecOutcome, RowStream, SchemaObjects, ServerInfo, Session,
-    TableDetails,
+    TableDefinition, TableDetails, TypeDefinition,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_postgres::Client;
@@ -71,6 +72,18 @@ impl Session for PgSession {
         table: &str,
     ) -> Result<TableDetails, DriverError> {
         catalog::describe_table(self, schema, table).await
+    }
+
+    async fn table_definition(
+        &mut self,
+        schema: &str,
+        table: &str,
+    ) -> Result<Option<TableDefinition>, DriverError> {
+        definition::table(self, schema, table).await
+    }
+
+    async fn type_definitions(&mut self, schema: &str) -> Result<Vec<TypeDefinition>, DriverError> {
+        definition::types(self, schema).await
     }
 
     fn canceller(&self) -> Arc<dyn Canceller> {

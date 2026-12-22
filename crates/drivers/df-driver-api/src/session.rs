@@ -3,7 +3,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::{Column, DriverError, ExecOutcome, Row, SchemaObjects, TableDetails};
+use crate::{
+    Column, DriverError, ErrorKind, ExecOutcome, Row, SchemaObjects, TableDefinition, TableDetails,
+    TypeDefinition,
+};
 
 /// One open connection. Statements on a session run one at a time; the core owns the
 /// session and serialises access to it.
@@ -42,6 +45,23 @@ pub trait Session: Send + fmt::Debug {
         table: &str,
     ) -> Result<TableDetails, DriverError>;
 
+    /// What DDL generation reads about one table; `None` when there is no such table.
+    async fn table_definition(
+        &mut self,
+        _schema: &str,
+        _table: &str,
+    ) -> Result<Option<TableDefinition>, DriverError> {
+        Err(no_definitions())
+    }
+
+    /// The domains, composite types and enums of `schema`, by name.
+    async fn type_definitions(
+        &mut self,
+        _schema: &str,
+    ) -> Result<Vec<TypeDefinition>, DriverError> {
+        Err(no_definitions())
+    }
+
     /// Cancels whatever the session is running; usable while `execute` is awaited.
     fn canceller(&self) -> Arc<dyn Canceller>;
 
@@ -58,6 +78,13 @@ pub trait Session: Send + fmt::Debug {
     fn take_notices(&mut self) -> Vec<String>;
 
     async fn server_info(&mut self) -> Result<ServerInfo, DriverError>;
+}
+
+fn no_definitions() -> DriverError {
+    DriverError::new(
+        ErrorKind::Unsupported,
+        "this driver cannot read object definitions",
+    )
 }
 
 /// What the server says it is.

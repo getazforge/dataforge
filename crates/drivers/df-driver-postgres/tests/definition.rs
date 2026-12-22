@@ -1,0 +1,164 @@
+//! The catalog calls behind DDL generation, against a real server. Runs when
+//! `DF_TEST_PG_PORT` is set; see `postgres.rs` for the variables.
+
+// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use df_driver_api::{ColumnDefault, ConnectionConfig, Engine, Session, TypeDefinition, TypeKind};
+use df_driver_postgres::{PgSession, connect};
+
+async fn session() -> Option<PgSession> {
+    let Ok(port) = std::env::var("DF_TEST_PG_PORT") else {
+        eprintln!("DF_TEST_PG_PORT is not set; skipping");
+        return None;
+    };
+    let var =
+        |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.to_owned());
+    let config = ConnectionConfig {
+        name: "test".into(),
+        engine: Engine::Postgres,
+        host: var("DF_TEST_PG_HOST", "127.0.0.1"),
+        port: port.parse().expect("DF_TEST_PG_PORT is a port number"),
+        database: var("DF_TEST_PG_DB", "postgres"),
+        user: Some(var("DF_TEST_PG_USER", "postgres")),
+        read_only: false,
+    };
+    let password = var("DF_TEST_PG_PASSWORD", "postgres");
+    Some(connect(&config, Some(&password)).await.expect("connects"))
+}
+
+/// Runs each statement with `{s}` replaced by a new schema, and returns its name.
+async fn schema(session: &mut PgSession, name: &str, ddl: &[&str]) -> String {
+    let schema = format!("df_it_{name}_{}", std::process::id());
+    let drop = format!("drop schema if exists {schema} cascade");
+    let create = format!("create schema {schema}");
+    for statement in [drop.as_str(), create.as_str()].iter().chain(ddl) {
+        session
+            .execute(&statement.replace("{s}", &schema), 1)
+            .await
+            .expect("runs");
+    }
+    schema
+}
+
+async fn drop_schema(session: &mut PgSession, schema: &str) {
+    session
+        .execute(&format!("drop schema {schema} cascade"), 1)
+        .await
+        .expect("drops");
+}
+
+#[tokio::test]
+async fn defines_a_table_by_what_recreates_it() {
+    let Some(mut s) = session().await else { return };
+    let schema = schema(
+        &mut s,
+        "def",
+        &[
+            "create table {s}.p (id int primary key)",
+            "create table {s}.t (id serial primary key, always int generated always as identity, \
+             n int not null default 7, twice int generated always as (n * 2) stored, \
+             label text collate \"C\", p int references {s}.p on delete cascade, \
+             loose serial, check (n > 0), unique (label))",
+            "alter table {s}.t alter column loose drop not null",
+            "create index t_lower_idx on {s}.t (lower(label)) where n > 1",
+            "create table {s}.parts (at date) partition by range (at)",
+        ],
+    )
+    .await;
+
+    let table = s.table_definition(&schema, "t").await.unwrap().unwrap();
+    let parts = s.table_definition(&schema, "parts").await.unwrap().unwrap();
+    let missing = s.table_definition(&schema, "nothing").await.unwrap();
+    drop_schema(&mut s, &schema).await;
+
+    assert!(table.ordinary);
+    assert!(!parts.ordinary);
+    assert_eq!(missing, None);
+    let defaults: Vec<&ColumnDefault> = table.columns.iter().map(|c| &c.default).collect();
+    assert_eq!(
+        defaults[..4],
+        [
+            &ColumnDefault::Identity { always: false },
+            &ColumnDefault::Identity { always: true },
+            &ColumnDefault::Expression("7".to_owned()),
+            &ColumnDefault::Generated {
+                expression: "(n * 2)".to_owned(),
+                stored: true
+            },
+        ]
+    );
+    assert_eq!(
+        table.columns[4].collation.as_deref(),
+        Some("pg_catalog.\"C\"")
+    );
+    // A serial column that lost `not null` cannot become an identity column.
+    assert!(matches!(defaults[6], ColumnDefault::Expression(e) if e.starts_with("nextval(")));
+    let names: Vec<&str> = table.constraints.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["t_pkey", "t_label_key", "t_n_check", "t_p_fkey"]);
+    assert_eq!(
+        table.constraints[3].references,
+        Some((schema.clone(), "p".to_owned()))
+    );
+    assert!(
+        table.constraints[3]
+            .definition
+            .ends_with("ON DELETE CASCADE")
+    );
+    assert_eq!(table.indexes.len(), 1, "{:?}", table.indexes);
+    assert!(!table.indexes[0].unique);
+    assert!(
+        table.indexes[0]
+            .statement
+            .contains(&format!(" ON {schema}.t "))
+    );
+}
+
+#[tokio::test]
+async fn defines_types_and_what_each_is_built_from() {
+    let Some(mut s) = session().await else { return };
+    let schema = schema(
+        &mut s,
+        "types",
+        &[
+            "create type {s}.mood as enum ('sad', 'happy')",
+            "create domain {s}.code as text default 'a' not null check (value <> '')",
+            "create type {s}.pair as (m {s}.mood, codes {s}.code[])",
+            "create table {s}.rows_have_a_type_too (id int)",
+        ],
+    )
+    .await;
+
+    let types = s.type_definitions(&schema).await.unwrap();
+    drop_schema(&mut s, &schema).await;
+
+    let [code, mood, pair]: [TypeDefinition; 3] = types.try_into().expect("three types");
+    assert_eq!((code.name.as_str(), mood.name.as_str()), ("code", "mood"));
+    let TypeKind::Domain {
+        base_type,
+        default,
+        not_null,
+        checks,
+        ..
+    } = code.kind
+    else {
+        panic!("code is a domain")
+    };
+    assert_eq!(base_type, "text");
+    assert_eq!(default.as_deref(), Some("'a'::text"));
+    assert!(not_null);
+    assert_eq!(checks[0].0, "code_check");
+    assert_eq!(
+        mood.kind,
+        TypeKind::Enum {
+            labels: vec!["sad".to_owned(), "happy".to_owned()]
+        }
+    );
+    let mut used = pair.depends_on;
+    used.sort();
+    assert_eq!(used, ["code", "mood"]);
+    let TypeKind::Composite { attributes } = pair.kind else {
+        panic!("pair is composite")
+    };
+    assert_eq!(attributes[1].type_name, format!("{schema}.code[]"));
+}

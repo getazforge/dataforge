@@ -1,0 +1,244 @@
+//! Catalog queries for DDL generation. Text that is fragile to rebuild (expressions,
+//! constraints, index definitions) is printed by the server.
+
+use df_driver_api::{
+    ColumnDefault, ColumnDefinition, ConstraintDefinition, DriverError, IndexDefinition,
+    TableDefinition, TypeAttribute, TypeDefinition, TypeKind,
+};
+use tokio_postgres::Row;
+use tokio_postgres::types::ToSql;
+
+use crate::PgSession;
+use crate::catalog::{TABLE_OID, get, query};
+
+const IS_ORDINARY: &str = "\
+select c.relkind = 'r'
+from t join pg_catalog.pg_class c on c.oid = t.oid";
+
+/// The fourth value from the end tells a serial column: its default takes numbers from
+/// a sequence the column owns.
+const COLUMNS: &str = "\
+select a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
+  case when a.attcollation <> ty.typcollation
+    then pg_catalog.quote_ident(cn.nspname) || '.' || pg_catalog.quote_ident(co.collname) end,
+  a.attnotnull, a.attidentity::text, a.attgenerated::text,
+  pg_catalog.pg_get_expr(d.adbin, d.adrelid),
+  a.atttypid in ('int2'::regtype, 'int4'::regtype, 'int8'::regtype)
+    and pg_catalog.pg_get_expr(d.adbin, d.adrelid) like 'nextval(%'
+    and exists (
+      select from pg_catalog.pg_depend uses
+      join pg_catalog.pg_depend owns on owns.classid = 'pg_class'::regclass
+        and owns.objid = uses.refobjid and owns.deptype = 'a'
+        and owns.refobjid = a.attrelid and owns.refobjsubid = a.attnum
+      where uses.classid = 'pg_attrdef'::regclass and uses.objid = d.oid
+        and uses.refclassid = 'pg_class'::regclass)
+from t join pg_catalog.pg_attribute a on a.attrelid = t.oid
+join pg_catalog.pg_type ty on ty.oid = a.atttypid
+left join pg_catalog.pg_collation co on co.oid = a.attcollation
+left join pg_catalog.pg_namespace cn on cn.oid = co.collnamespace
+left join pg_catalog.pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+where a.attnum > 0 and not a.attisdropped
+order by a.attnum";
+
+const CONSTRAINTS: &str = "\
+select con.conname, pg_catalog.pg_get_constraintdef(con.oid), rn.nspname, rc.relname
+from t join pg_catalog.pg_constraint con on con.conrelid = t.oid
+left join pg_catalog.pg_class rc on rc.oid = con.confrelid
+left join pg_catalog.pg_namespace rn on rn.oid = rc.relnamespace
+where con.contype in ('p', 'u', 'x', 'c', 'f')
+order by pg_catalog.strpos('puxcf', con.contype::text), con.conname";
+
+const INDEXES: &str = "\
+select ix.indisunique, pg_catalog.pg_get_indexdef(ix.indexrelid)
+from t join pg_catalog.pg_index ix on ix.indrelid = t.oid
+join pg_catalog.pg_class ic on ic.oid = ix.indexrelid
+where ix.indisvalid and not exists (
+  select from pg_catalog.pg_constraint con
+  where con.conrelid = t.oid and con.conindid = ix.indexrelid and con.contype in ('p', 'u', 'x'))
+order by ic.relname";
+
+/// Domains, enums and free-standing composite types (a table's row type is not one),
+/// except those an extension brings. `parts` are the types each is built from, with
+/// arrays counted as their element.
+const TYPES: &str = "\
+with types as (
+  select t.oid, t.typname, t.typtype, t.typbasetype, t.typrelid, t.typtypmod,
+    t.typcollation, t.typdefault, t.typnotnull, t.typnamespace
+  from pg_catalog.pg_type t
+  join pg_catalog.pg_namespace n on n.oid = t.typnamespace
+  left join pg_catalog.pg_class c on c.oid = t.typrelid
+  where n.nspname = $1 and (t.typtype in ('d', 'e') or c.relkind = 'c')
+    and not exists (select from pg_catalog.pg_depend e
+      where e.classid = 'pg_type'::regclass and e.objid = t.oid and e.deptype = 'e')
+)
+select t.typname, t.typtype::text,
+  array(select distinct used.typname::text from (
+      select t.typbasetype as oid where t.typtype = 'd'
+      union all select a.atttypid from pg_catalog.pg_attribute a
+        where a.attrelid = t.typrelid and a.attnum > 0 and not a.attisdropped) parts
+    join pg_catalog.pg_type p on p.oid = parts.oid
+    join pg_catalog.pg_type used
+      on used.oid = case when p.typcategory = 'A' then p.typelem else p.oid end
+    where used.typnamespace = t.typnamespace and used.oid <> t.oid)::text[],
+  case when t.typtype = 'd' then pg_catalog.format_type(t.typbasetype, t.typtypmod) end,
+  case when t.typtype = 'd' and t.typcollation <> base.typcollation
+    then pg_catalog.quote_ident(cn.nspname) || '.' || pg_catalog.quote_ident(co.collname) end,
+  t.typdefault, t.typnotnull,
+  array(select e.enumlabel::text from pg_catalog.pg_enum e
+    where e.enumtypid = t.oid order by e.enumsortorder)
+from types t
+left join pg_catalog.pg_type base on base.oid = t.typbasetype
+left join pg_catalog.pg_collation co on co.oid = t.typcollation
+left join pg_catalog.pg_namespace cn on cn.oid = co.collnamespace
+order by t.typname";
+
+const DOMAIN_CHECKS: &str = "\
+select con.conname, pg_catalog.pg_get_constraintdef(con.oid)
+from pg_catalog.pg_constraint con
+join pg_catalog.pg_type t on t.oid = con.contypid
+join pg_catalog.pg_namespace n on n.oid = t.typnamespace
+where n.nspname = $1 and t.typname = $2 and con.contype = 'c'
+order by con.conname";
+
+const ATTRIBUTES: &str = "\
+select a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
+  case when a.attcollation <> ty.typcollation
+    then pg_catalog.quote_ident(cn.nspname) || '.' || pg_catalog.quote_ident(co.collname) end
+from pg_catalog.pg_type t
+join pg_catalog.pg_namespace n on n.oid = t.typnamespace
+join pg_catalog.pg_attribute a on a.attrelid = t.typrelid
+join pg_catalog.pg_type ty on ty.oid = a.atttypid
+left join pg_catalog.pg_collation co on co.oid = a.attcollation
+left join pg_catalog.pg_namespace cn on cn.oid = co.collnamespace
+where n.nspname = $1 and t.typname = $2 and a.attnum > 0 and not a.attisdropped
+order by a.attnum";
+
+pub(crate) async fn table(
+    session: &mut PgSession,
+    schema: &str,
+    table: &str,
+) -> Result<Option<TableDefinition>, DriverError> {
+    let params: [&(dyn ToSql + Sync); 2] = [&schema, &table];
+    let Some(row) = of_table(session, IS_ORDINARY, &params).await?.pop() else {
+        return Ok(None);
+    };
+    let mut definition = TableDefinition {
+        ordinary: get(&row, 0)?,
+        ..TableDefinition::default()
+    };
+    for row in of_table(session, COLUMNS, &params).await? {
+        definition.columns.push(column(&row)?);
+    }
+    for row in of_table(session, CONSTRAINTS, &params).await? {
+        let referenced: (Option<String>, Option<String>) = (get(&row, 2)?, get(&row, 3)?);
+        definition.constraints.push(ConstraintDefinition {
+            name: get(&row, 0)?,
+            definition: get(&row, 1)?,
+            references: referenced.0.zip(referenced.1),
+        });
+    }
+    for row in of_table(session, INDEXES, &params).await? {
+        definition.indexes.push(IndexDefinition {
+            unique: get(&row, 0)?,
+            statement: get(&row, 1)?,
+        });
+    }
+    Ok(Some(definition))
+}
+
+async fn of_table(
+    session: &mut PgSession,
+    select: &str,
+    params: &[&(dyn ToSql + Sync)],
+) -> Result<Vec<Row>, DriverError> {
+    query(session, &format!("{TABLE_OID}\n{select}"), params).await
+}
+
+fn column(row: &Row) -> Result<ColumnDefinition, DriverError> {
+    let identity: String = get(row, 4)?;
+    let generated: String = get(row, 5)?;
+    let expression: Option<String> = get(row, 6)?;
+    let serial: Option<bool> = get(row, 7)?;
+    let not_null: bool = get(row, 3)?;
+    let default = match expression {
+        _ if !identity.is_empty() => ColumnDefault::Identity {
+            always: identity == "a",
+        },
+        // An identity column cannot be null, so a nullable serial keeps its default.
+        Some(_) if serial == Some(true) && not_null => ColumnDefault::Identity { always: false },
+        Some(expression) if !generated.is_empty() => ColumnDefault::Generated {
+            expression,
+            stored: generated == "s",
+        },
+        Some(expression) => ColumnDefault::Expression(expression),
+        None => ColumnDefault::None,
+    };
+    Ok(ColumnDefinition {
+        name: get(row, 0)?,
+        type_name: get(row, 1)?,
+        collation: get(row, 2)?,
+        not_null,
+        default,
+    })
+}
+
+pub(crate) async fn types(
+    session: &mut PgSession,
+    schema: &str,
+) -> Result<Vec<TypeDefinition>, DriverError> {
+    let mut types = Vec::new();
+    for row in query(session, TYPES, &[&schema]).await? {
+        let name: String = get(&row, 0)?;
+        let kind = match get::<String>(&row, 1)?.as_str() {
+            "d" => TypeKind::Domain {
+                base_type: get(&row, 3)?,
+                collation: get(&row, 4)?,
+                default: get(&row, 5)?,
+                not_null: get(&row, 6)?,
+                checks: domain_checks(session, schema, &name).await?,
+            },
+            "e" => TypeKind::Enum {
+                labels: get(&row, 7)?,
+            },
+            _ => TypeKind::Composite {
+                attributes: attributes(session, schema, &name).await?,
+            },
+        };
+        types.push(TypeDefinition {
+            depends_on: get(&row, 2)?,
+            name,
+            kind,
+        });
+    }
+    Ok(types)
+}
+
+async fn domain_checks(
+    session: &mut PgSession,
+    schema: &str,
+    name: &str,
+) -> Result<Vec<(String, String)>, DriverError> {
+    query(session, DOMAIN_CHECKS, &[&schema, &name])
+        .await?
+        .iter()
+        .map(|row| Ok((get(row, 0)?, get(row, 1)?)))
+        .collect()
+}
+
+async fn attributes(
+    session: &mut PgSession,
+    schema: &str,
+    name: &str,
+) -> Result<Vec<TypeAttribute>, DriverError> {
+    query(session, ATTRIBUTES, &[&schema, &name])
+        .await?
+        .iter()
+        .map(|row| {
+            Ok(TypeAttribute {
+                name: get(row, 0)?,
+                type_name: get(row, 1)?,
+                collation: get(row, 2)?,
+            })
+        })
+        .collect()
+}

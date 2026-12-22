@@ -36,7 +36,7 @@ where n.nspname = $1 and p.prokind in ('f', 'p')
 order by p.proname";
 
 /// Resolves the table once; every detail query starts from it.
-const TABLE_OID: &str = "\
+pub(crate) const TABLE_OID: &str = "\
 with t as (
   select c.oid from pg_catalog.pg_class c
   join pg_catalog.pg_namespace n on n.oid = c.relnamespace
@@ -176,7 +176,7 @@ fn add_constraint(details: &mut TableDetails, row: &Row) -> Result<(), DriverErr
     Ok(())
 }
 
-async fn query(
+pub(crate) async fn query(
     session: &mut PgSession,
     sql: &str,
     params: &[&(dyn ToSql + Sync)],
@@ -189,7 +189,7 @@ async fn query(
         .map_err(error::from_pg)
 }
 
-fn get<'a, T: tokio_postgres::types::FromSql<'a>>(
+pub(crate) fn get<'a, T: tokio_postgres::types::FromSql<'a>>(
     row: &'a Row,
     index: usize,
 ) -> Result<T, DriverError> {

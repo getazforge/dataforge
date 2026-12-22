@@ -7,7 +7,9 @@ pub mod result;
 pub mod session;
 
 pub use catalog::{
-    ColumnInfo, ForeignKey, IndexInfo, KeyInfo, SchemaObjects, TableDetails, TableEntry,
+    ColumnDefault, ColumnDefinition, ColumnInfo, ConstraintDefinition, ForeignKey, IndexDefinition,
+    IndexInfo, KeyInfo, SchemaObjects, TableDefinition, TableDetails, TableEntry, TypeAttribute,
+    TypeDefinition, TypeKind,
 };
 pub use config::{ConnectionConfig, Engine};
 pub use error::{DriverError, ErrorKind};
