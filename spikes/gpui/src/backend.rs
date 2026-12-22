@@ -14,7 +14,7 @@ use df_core::{
     ConnectionProfile, CoreError, Explorer, OnError, QueryTab, ScriptMode, StatementResult,
     TableGrid, TxMode, open_session,
 };
-use df_driver_api::{Canceller, ConnectionConfig, Engine, SchemaObjects, Session};
+use df_driver_api::{Canceller, ConnectionConfig, Engine, SchemaObjects, Session, SslMode};
 use forge_secrets::{MemoryStore, Secret, SecretRef, SecretStore};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
@@ -154,6 +154,7 @@ impl Core {
                     database: "shop".to_owned(),
                     user: Some("audit".to_owned()),
                     read_only: false,
+                    ssl_mode: SslMode::Disable,
                 },
                 password: Some(SecretRef::new(SOURCE)),
                 application_name: None,

@@ -10,7 +10,7 @@
 
 use std::time::{Duration, Instant};
 
-use df_driver_api::{ConnectionConfig, Engine, ErrorKind, ExecOutcome, RowSet, Session};
+use df_driver_api::{ConnectionConfig, Engine, ErrorKind, ExecOutcome, RowSet, Session, SslMode};
 use df_driver_mysql::{MySqlSession, connect};
 
 fn var(name: &str, default: &str) -> String {
@@ -30,6 +30,7 @@ fn test_server(read_only: bool) -> Option<(ConnectionConfig, String)> {
         database: var("DF_TEST_MYSQL_DB", "shop"),
         user: Some(var("DF_TEST_MYSQL_USER", "audit")),
         read_only,
+        ssl_mode: SslMode::Disable,
     };
     Some((config, var("DF_TEST_MYSQL_PASSWORD", "mysql")))
 }

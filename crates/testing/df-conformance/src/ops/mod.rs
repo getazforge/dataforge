@@ -4,20 +4,32 @@
 
 mod cancel;
 mod close_tab;
+mod complete;
 mod connect;
 mod disconnect;
 mod drop_object;
+mod explain;
 mod export;
+mod goto_object;
+mod grid_aggregate;
 mod grid_edit;
 mod grid_filter_sort;
+mod grid_find;
 mod grid_goto_row;
+mod grid_navigate_related;
+mod grid_show_query;
 mod import;
+mod inspect;
 mod introspect;
+mod log_capture;
 mod object_actions;
 mod open_table;
+mod open_value_panel;
 mod params;
+mod reformat;
 mod run_script;
 mod run_statement;
+mod run_twice;
 mod test_connection;
 
 use std::collections::BTreeMap;
@@ -63,7 +75,7 @@ pub struct OpOutcome {
     pub state_session: Option<Box<dyn Session>>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Check {
     pub ok: bool,
     pub detail: String,
@@ -89,20 +101,31 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
     match case.action.op.as_str() {
         "cancel" => cancel::run(env, case, &params).await,
         "close_tab" => close_tab::run(env, case, &params).await,
+        "complete" => complete::run(env, case, &params).await,
         "connect" => connect::run(env, case, &params).await,
         "disconnect" => disconnect::run(env, case, &params).await,
         "drop_object" => drop_object::run(env, case, &params).await,
+        "explain" => explain::run(env, case, &params).await,
         "export" => export::run(env, case, &params).await,
+        "goto_object" => goto_object::run(env, case, &params).await,
+        "grid_aggregate" => grid_aggregate::run(env, case, &params).await,
         "grid_edit" => grid_edit::run(env, case, &params).await,
         "grid_filter_sort" => grid_filter_sort::run(env, case, &params).await,
+        "grid_find" => grid_find::run(env, case, &params).await,
         "grid_goto_row" => grid_goto_row::run(env, case, &params).await,
+        "grid_show_query" => grid_show_query::run(env, case, &params).await,
+        "grid_navigate_related" => grid_navigate_related::run(env, case, &params).await,
         "import" => import::run(env, case, &params).await,
         "import_preview" => import::preview(env, case, &params).await,
+        "inspect" => inspect::run(env, case, &params).await,
         "introspect" => introspect::run(env, case, &params).await,
         "object_actions" => object_actions::run(env, case, &params).await,
         "open_table" => open_table::run(env, case, &params).await,
+        "open_value_panel" => open_value_panel::run(env, case, &params).await,
+        "reformat" => reformat::run(env, case, &params).await,
         "run_script" => run_script::run(env, case, &params).await,
         "run_statement" => run_statement::run(env, case, &params).await,
+        "run_twice" => run_twice::run(env, case, &params).await,
         "test_connection" => test_connection::run(env, case, &params).await,
         other => Err(OpError::Pending(format!(
             "operation `{other}` is not implemented yet"
