@@ -1,6 +1,7 @@
 //! Refactorings of the common table expressions of one statement. They work on the token
 //! stream, so names inside strings and comments are never touched, and they refuse with
-//! a typed error rather than guess when a name could mean two things.
+//! a typed error rather than guess when a name could mean two things. [`cte_names`] only
+//! lists the expressions, for completion.
 
 mod code;
 mod extract;
@@ -12,6 +13,7 @@ mod with;
 pub use extract::extract_cte;
 pub use inline::inline_cte;
 pub use rename::rename_cte;
+pub use with::cte_names;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RefactorError {
