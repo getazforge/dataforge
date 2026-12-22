@@ -5,7 +5,8 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use df_driver_api::{SchemaObjects, Session, TableDetails};
+use df_driver_api::{IndexDefinition, SchemaObjects, Session, TableDetails, ViewDefinition};
+use df_sql::ddl;
 
 use crate::CoreError;
 
@@ -50,6 +51,24 @@ impl Explorer {
                 Ok(entry.insert(self.session.describe_table(schema, table).await?))
             }
         }
+    }
+
+    /// An index's definition. Like the other definitions to edit, it is read from the
+    /// server on every call, so an edit never starts from a stale one.
+    pub async fn index(&mut self, schema: &str, index: &str) -> Result<IndexDefinition, CoreError> {
+        let found = self.session.describe_index(schema, index).await?;
+        found.ok_or_else(|| CoreError::ObjectNotFound(format!("index {schema}.{index}")))
+    }
+
+    pub async fn view(&mut self, schema: &str, view: &str) -> Result<ViewDefinition, CoreError> {
+        let found = self.session.describe_view(schema, view).await?;
+        found.ok_or_else(|| CoreError::ObjectNotFound(format!("view {schema}.{view}")))
+    }
+
+    /// The `create or replace` statement of a function or procedure, to edit.
+    pub async fn routine_source(&mut self, signature: &str) -> Result<String, CoreError> {
+        let source = self.session.routine_source(signature).await?;
+        Ok(ddl::lowercase_keywords(&source))
     }
 
     /// Drops everything cached for the schema and lists it again, picking up changes

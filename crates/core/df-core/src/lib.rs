@@ -28,5 +28,5 @@ pub use query::{
 };
 pub use schema::{
     Column, ConfirmAnswer, Confirmation, ForeignKey, Index, ScriptConfirmation, TableAction,
-    TableChange, TableDesign,
+    TableChange, TableDesign, ViewChange,
 };
