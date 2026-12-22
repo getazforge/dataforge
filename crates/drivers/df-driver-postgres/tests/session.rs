@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use df_driver_api::{ConnectionConfig, Engine, ErrorKind, ExecOutcome, Session};
+use df_driver_api::{ConnectionConfig, Engine, ErrorKind, ExecOutcome, Session, SslMode};
 use df_driver_postgres::{PgSession, connect_as};
 
 async fn session(application_name: Option<&str>) -> Option<PgSession> {
@@ -24,6 +24,7 @@ async fn session(application_name: Option<&str>) -> Option<PgSession> {
         database: var("DF_TEST_PG_DB", "postgres"),
         user: Some(var("DF_TEST_PG_USER", "postgres")),
         read_only: false,
+        ssl_mode: SslMode::Disable,
     };
     let password = var("DF_TEST_PG_PASSWORD", "postgres");
     let session = connect_as(&config, Some(&password), application_name).await;

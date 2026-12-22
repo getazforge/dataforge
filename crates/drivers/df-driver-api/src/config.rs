@@ -1,4 +1,7 @@
 use std::fmt;
+use std::str::FromStr;
+
+use crate::{DriverError, ErrorKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Engine {
@@ -40,4 +43,50 @@ pub struct ConnectionConfig {
     /// The session refuses to write: the driver sets the server's own read-only mode
     /// when the engine has one.
     pub read_only: bool,
+    pub ssl_mode: SslMode,
+}
+
+/// Whether the connection is encrypted, with the names and meaning of libpq's `sslmode`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SslMode {
+    /// Plain text.
+    #[default]
+    Disable,
+    /// Encrypted, or no connection at all. The server's certificate is not verified.
+    Require,
+}
+
+impl FromStr for SslMode {
+    type Err = DriverError;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        match name {
+            "disable" => Ok(Self::Disable),
+            "require" => Ok(Self::Require),
+            other => Err(DriverError::new(
+                ErrorKind::Unsupported,
+                format!("SSL mode `{other}` is not supported"),
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_the_supported_ssl_modes() {
+        assert_eq!("disable".parse(), Ok(SslMode::Disable));
+        assert_eq!("require".parse(), Ok(SslMode::Require));
+        assert_eq!(SslMode::default(), SslMode::Disable);
+    }
+
+    #[test]
+    fn refuses_any_other_ssl_mode() {
+        for name in ["prefer", "verify-full", "Require", ""] {
+            let err = name.parse::<SslMode>().unwrap_err();
+            assert_eq!(err.kind, ErrorKind::Unsupported, "{name}");
+        }
+    }
 }
