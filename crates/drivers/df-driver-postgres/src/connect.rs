@@ -7,14 +7,27 @@ use tokio::sync::mpsc;
 use tokio_postgres::{AsyncMessage, NoTls};
 
 use crate::cancel::PgCanceller;
+use crate::close::PgCloser;
 use crate::{PgSession, error};
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How a session names itself to the server when the connection does not say.
+const APPLICATION_NAME: &str = "DataForge";
 
 /// Opens a session. TLS is not supported yet: it arrives with DG-CON-010 (rustls, P-02).
 pub async fn connect(
     config: &ConnectionConfig,
     password: Option<&str>,
+) -> Result<PgSession, DriverError> {
+    connect_as(config, password, None).await
+}
+
+/// [`connect`], naming the session `application_name` on the server.
+pub async fn connect_as(
+    config: &ConnectionConfig,
+    password: Option<&str>,
+    application_name: Option<&str>,
 ) -> Result<PgSession, DriverError> {
     if config.engine != Engine::Postgres {
         return Err(DriverError::new(
@@ -29,7 +42,7 @@ pub async fn connect(
     pg.host(&config.host)
         .port(config.port)
         .dbname(&config.database)
-        .application_name("DataForge")
+        .application_name(application_name.unwrap_or(APPLICATION_NAME))
         .connect_timeout(CONNECT_TIMEOUT);
     if let Some(user) = &config.user {
         pg.user(user);
@@ -44,10 +57,10 @@ pub async fn connect(
 
     let (client, mut connection) = pg.connect(NoTls).await.map_err(error::from_pg)?;
     let (notice_tx, notices) = mpsc::unbounded_channel();
-    // The connection task ends when the client is dropped or the socket fails; a
-    // failure surfaces as a closed-connection error on the next statement. It reads the
+    // The connection task ends when the client is dropped, the socket fails or the
+    // session is closed; a failure surfaces as a closed-connection error on the next statement. It reads the
     // socket in order, so a statement's notices are queued before its result arrives.
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         let mut messages = stream::poll_fn(move |cx| connection.poll_message(cx));
         while let Some(Ok(message)) = messages.next().await {
             if let AsyncMessage::Notice(notice) = message {
@@ -58,9 +71,11 @@ pub async fn connect(
     });
 
     let canceller = Arc::new(PgCanceller::new(client.cancel_token()));
+    let closer = Arc::new(PgCloser::new(canceller.clone(), task.abort_handle()));
     Ok(PgSession {
         client,
         canceller,
+        closer,
         sent: Vec::new(),
         notices,
     })

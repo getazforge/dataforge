@@ -2,27 +2,31 @@
 
 mod cancel;
 mod catalog;
+mod close;
 mod connect;
 mod decode;
 mod error;
 mod execute;
 mod params;
+mod server_info;
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, DriverError, ExecOutcome, RowStream, SchemaObjects, Session, TableDetails,
+    Canceller, Closer, DriverError, ExecOutcome, RowStream, SchemaObjects, ServerInfo, Session,
+    TableDetails,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_postgres::Client;
 
-pub use connect::connect;
+pub use connect::{connect, connect_as};
 
 #[derive(Debug)]
 pub struct PgSession {
     client: Client,
     canceller: Arc<cancel::PgCanceller>,
+    closer: Arc<close::PgCloser>,
     sent: Vec<String>,
     /// Filled by the connection task as the server sends them.
     notices: UnboundedReceiver<String>,
@@ -73,11 +77,19 @@ impl Session for PgSession {
         self.canceller.clone()
     }
 
+    fn closer(&self) -> Arc<dyn Closer> {
+        self.closer.clone()
+    }
+
     fn take_sent(&mut self) -> Vec<String> {
         std::mem::take(&mut self.sent)
     }
 
     fn take_notices(&mut self) -> Vec<String> {
         std::iter::from_fn(|| self.notices.try_recv().ok()).collect()
+    }
+
+    async fn server_info(&mut self) -> Result<ServerInfo, DriverError> {
+        server_info::read(self).await
     }
 }
