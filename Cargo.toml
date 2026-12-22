@@ -15,6 +15,7 @@ df-core = { path = "crates/core/df-core" }
 df-driver-api = { path = "crates/drivers/df-driver-api" }
 df-driver-postgres = { path = "crates/drivers/df-driver-postgres" }
 df-sql = { path = "crates/sql/df-sql" }
+forge-log = { path = "crates/shared/forge-log" }
 forge-secrets = { path = "crates/shared/forge-secrets" }
 
 # External crates
@@ -24,12 +25,20 @@ bytes = "1"
 jiff = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 regex = "1"
+# `aws-lc-rs` is the crypto provider (P-02: rustls, never OpenSSL).
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 serde_yaml = "0.9"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "process", "sync", "fs", "io-util"] }
 tokio-postgres = { version = "0.7", features = ["with-jiff-1", "with-uuid-1"] }
+tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["aws-lc-rs"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-appender = "0.2"
+# No default features: the `log` bridge would write dependencies' records, which carry
+# server messages, past the redaction rule.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 uuid = "1"
 zeroize = "1"
 
