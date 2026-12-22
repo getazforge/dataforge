@@ -13,6 +13,7 @@ pub mod grid;
 pub mod import;
 pub mod query;
 pub mod schema;
+pub mod value_panel;
 
 pub use connection::{ConnectionProfile, OpenSessions, open_session, test_connection};
 pub use df_driver_api::ServerInfo;
@@ -25,3 +26,4 @@ pub use query::{
     StatementResult, TxEnd, TxMode, TxState,
 };
 pub use schema::{ConfirmAnswer, Confirmation, TableAction};
+pub use value_panel::ValuePanel;
