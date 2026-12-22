@@ -1,4 +1,4 @@
-use df_driver_api::{ConnectionConfig, Engine};
+use df_driver_api::{ConnectionConfig, Engine, SslMode};
 
 use super::{MARKER, copy_data_source, draft_from_clipboard};
 
@@ -11,6 +11,7 @@ fn config(engine: Engine, user: Option<&str>) -> ConnectionConfig {
         database: "shop".to_owned(),
         user: user.map(str::to_owned),
         read_only: false,
+        ssl_mode: SslMode::Disable,
     }
 }
 
@@ -22,6 +23,7 @@ fn a_copy_pastes_back_as_the_same_data_source() {
             for read_only in [false, true] {
                 let config = ConnectionConfig {
                     read_only,
+                    ssl_mode: SslMode::Disable,
                     ..config(engine, user)
                 };
                 let text = copy_data_source(&config).expect("the engine has a URL");

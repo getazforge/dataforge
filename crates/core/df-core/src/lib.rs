@@ -17,6 +17,7 @@ pub mod format;
 pub mod goto;
 pub mod grid;
 pub mod import;
+pub mod keymap;
 pub mod plan;
 pub mod query;
 pub mod schema;

@@ -26,6 +26,7 @@ mod grid_show_query;
 mod import;
 mod inspect;
 mod introspect;
+mod keymap;
 mod log_capture;
 mod modify_index;
 mod modify_table;
@@ -143,6 +144,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "modify_index" => modify_index::run(env, case, &params).await,
         "modify_table" => modify_table::run(env, case, &params).await,
         "modify_view" => modify_view::run(env, case, &params).await,
+        "keymap_compare" => keymap::run(case, &params),
         "object_actions" => object_actions::run(env, case, &params).await,
         "open_table" => open_table::run(env, case, &params).await,
         "open_value_panel" => open_value_panel::run(env, case, &params).await,
