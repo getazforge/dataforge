@@ -1,0 +1,17 @@
+use df_driver_api::{DriverError, ErrorKind, ExecOutcome, ServerInfo, Session};
+
+use crate::MySqlSession;
+
+pub(crate) async fn read(session: &mut MySqlSession) -> Result<ServerInfo, DriverError> {
+    let version = match session.execute("select version()", 1).await? {
+        ExecOutcome::Rows(set) => set.rows.into_iter().flatten().next().flatten(),
+        ExecOutcome::Command { .. } => None,
+    };
+    let version = version.ok_or_else(|| {
+        DriverError::new(ErrorKind::Server, "the server did not report its version")
+    })?;
+    Ok(ServerInfo {
+        product: "MySQL".to_owned(),
+        version,
+    })
+}

@@ -10,7 +10,7 @@
 
 use std::time::{Duration, Instant};
 
-use df_driver_api::{ConnectionConfig, Engine, ErrorKind, ExecOutcome, Session};
+use df_driver_api::{ConnectionConfig, Engine, ErrorKind, ExecOutcome, Session, SslMode};
 use df_driver_postgres::{PgSession, connect};
 
 async fn session() -> Option<PgSession> {
@@ -32,6 +32,7 @@ async fn connect_test(read_only: bool) -> Option<PgSession> {
         database: var("DF_TEST_PG_DB", "postgres"),
         user: Some(var("DF_TEST_PG_USER", "postgres")),
         read_only,
+        ssl_mode: SslMode::Disable,
     };
     let password = var("DF_TEST_PG_PASSWORD", "postgres");
     Some(connect(&config, Some(&password)).await.expect("connects"))

@@ -96,7 +96,7 @@ fn check_error(case: &Case, error: Option<&str>, failures: &mut Vec<String>) {
 fn check_limits(case: &Case, outcome: &OpOutcome, failures: &mut Vec<String>) {
     for (name, max) in &case.expect.limits {
         match outcome.measured.get(name) {
-            _ if !name.ends_with("_max") => {
+            _ if !is_upper_bound(name) => {
                 failures.push(format!("limit `{name}` has no known direction"))
             }
             None => failures.push(format!("limit `{name}` was not measured")),
@@ -106,6 +106,11 @@ fn check_limits(case: &Case, outcome: &OpOutcome, failures: &mut Vec<String>) {
             Some(_) => {}
         }
     }
+}
+
+/// `rows_max`, or with the size it applies to: `find_ms_max_for_1m_cells`.
+fn is_upper_bound(name: &str) -> bool {
+    name.ends_with("_max") || name.contains("_max_for_")
 }
 
 fn check_golden(

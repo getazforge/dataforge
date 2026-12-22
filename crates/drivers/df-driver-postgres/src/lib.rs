@@ -9,6 +9,7 @@ mod error;
 mod execute;
 mod params;
 mod server_info;
+mod tls;
 
 use std::sync::Arc;
 
