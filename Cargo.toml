@@ -16,6 +16,7 @@ df-driver-api = { path = "crates/drivers/df-driver-api" }
 df-driver-postgres = { path = "crates/drivers/df-driver-postgres" }
 df-sql = { path = "crates/sql/df-sql" }
 forge-secrets = { path = "crates/shared/forge-secrets" }
+forge-ssh = { path = "crates/shared/forge-ssh" }
 
 # External crates
 anyhow = "1"
@@ -26,6 +27,8 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 regex = "1"
 # `aws-lc-rs` is the crypto provider (P-02: rustls, never OpenSSL).
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+# `aws-lc-rs` as for rustls; russh offers no pure-Rust backend.
+russh = { version = "0.66", default-features = false, features = ["aws-lc-rs", "cipher-aes-ctr", "cipher-aes-gcm", "key-ecdsa", "key-rsa"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 serde_yaml = "0.9"

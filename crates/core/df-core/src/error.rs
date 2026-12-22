@@ -1,5 +1,6 @@
 use df_driver_api::{DriverError, Engine};
 use forge_secrets::SecretError;
+use forge_ssh::SshError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
@@ -7,6 +8,8 @@ pub enum CoreError {
     Driver(#[from] DriverError),
     #[error(transparent)]
     Secret(#[from] SecretError),
+    #[error(transparent)]
+    Ssh(#[from] SshError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error("no stored password for connection `{0}`")]
