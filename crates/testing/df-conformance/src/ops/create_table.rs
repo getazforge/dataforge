@@ -62,7 +62,7 @@ fn names(params: &Params<'_>, key: &str) -> Result<Vec<String>, OpError> {
         .collect())
 }
 
-fn column(params: &Params<'_>) -> Result<Column, OpError> {
+pub(super) fn column(params: &Params<'_>) -> Result<Column, OpError> {
     params.only(&["name", "type", "not_null"])?;
     Ok(Column {
         name: params.str("name")?.to_owned(),
