@@ -6,6 +6,7 @@ pub mod explain;
 pub mod lexer;
 pub mod params;
 pub mod quote;
+pub mod references;
 pub mod splitter;
 
 pub use params::{Placeholders, placeholders};
