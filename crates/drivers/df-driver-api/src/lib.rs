@@ -9,9 +9,9 @@ pub mod session;
 pub use catalog::{
     ColumnDefault, ColumnDefinition, ColumnInfo, ConstraintDefinition, ForeignKey, IndexDefinition,
     IndexInfo, KeyInfo, SchemaObjects, TableDefinition, TableDetails, TableEntry, TypeAttribute,
-    TypeDefinition, TypeKind,
+    TypeDefinition, TypeKind, ViewDefinition,
 };
-pub use config::{ConnectionConfig, Engine};
+pub use config::{ConnectionConfig, Engine, SslMode};
 pub use error::{DriverError, ErrorKind};
 pub use result::{Column, ExecOutcome, Row, RowSet};
 pub use session::{Canceller, Closer, RowStream, ServerInfo, Session};

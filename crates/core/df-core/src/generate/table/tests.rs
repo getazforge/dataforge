@@ -141,8 +141,16 @@ fn creates_referenced_tables_first_and_closes_cycles_afterwards() {
 #[test]
 fn unique_indexes_follow_their_table_and_the_rest_come_last() {
     let index = |unique, name: &str| IndexDefinition {
+        schema: "s".to_owned(),
+        name: name.to_owned(),
+        table: "a".to_owned(),
         unique,
-        statement: format!("CREATE INDEX {name} ON s.a USING btree (c)"),
+        method: "btree".to_owned(),
+        elements: "(c)".to_owned(),
+        comment: None,
+        tablespace: None,
+        clustered: false,
+        replica_identity: false,
     };
     let mut a = table("a", Vec::new());
     a.definition.indexes = vec![index(false, "plain"), index(true, "single")];
@@ -151,9 +159,9 @@ fn unique_indexes_follow_their_table_and_the_rest_come_last() {
         built,
         [
             "create table t.a (\n    c int\n)",
-            "CREATE INDEX single ON t.a USING btree (c)",
+            "create unique index single on t.a (c)",
             "create table t.b (\n    c int\n)",
-            "CREATE INDEX plain ON t.a USING btree (c)",
+            "create index plain on t.a (c)",
         ]
     );
 }

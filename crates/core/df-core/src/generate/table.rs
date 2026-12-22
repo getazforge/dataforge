@@ -5,6 +5,7 @@ use df_sql::ddl::{self, Column, Constraint, TableDesign};
 use df_sql::quote::{ident, qualified};
 
 use super::order::dependency_order;
+use crate::schema::create_statement;
 
 /// A table of the script, under the schema it was read from.
 pub struct Named<'a> {
@@ -57,7 +58,7 @@ pub fn statements(tables: &[Named<'_>], target_schema: &str) -> Vec<String> {
             ddl::add_constraint(target_schema, table.name, &key)
         }));
         for found in &table.definition.indexes {
-            let statement = retarget_index(&found.statement, table, target_schema);
+            let statement = create_statement(found, target_schema, found.unique);
             if found.unique {
                 statements.push(statement);
             } else {
@@ -121,12 +122,6 @@ fn constraint(table: &Named<'_>, found: &ConstraintDefinition, target_schema: &s
         name: found.name.clone(),
         definition,
     }
-}
-
-fn retarget_index(statement: &str, table: &Named<'_>, target_schema: &str) -> String {
-    let source = format!(" ON {} ", qualified(table.schema, table.name));
-    let target = format!(" ON {} ", qualified(target_schema, table.name));
-    statement.replacen(&source, &target, 1)
 }
 
 #[cfg(test)]

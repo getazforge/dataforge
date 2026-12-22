@@ -4,8 +4,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::{
-    Column, DriverError, ErrorKind, ExecOutcome, Row, SchemaObjects, TableDefinition, TableDetails,
-    TypeDefinition,
+    Column, DriverError, ErrorKind, ExecOutcome, IndexDefinition, Row, SchemaObjects,
+    TableDefinition, TableDetails, TypeDefinition, ViewDefinition,
 };
 
 /// One open connection. Statements on a session run one at a time; the core owns the
@@ -51,7 +51,7 @@ pub trait Session: Send + fmt::Debug {
         _schema: &str,
         _table: &str,
     ) -> Result<Option<TableDefinition>, DriverError> {
-        Err(no_definitions())
+        Err(unsupported("table definitions"))
     }
 
     /// The domains, composite types and enums of `schema`, by name.
@@ -59,7 +59,31 @@ pub trait Session: Send + fmt::Debug {
         &mut self,
         _schema: &str,
     ) -> Result<Vec<TypeDefinition>, DriverError> {
-        Err(no_definitions())
+        Err(unsupported("type definitions"))
+    }
+
+    /// `None` when `schema` has no index of that name.
+    async fn describe_index(
+        &mut self,
+        _schema: &str,
+        _index: &str,
+    ) -> Result<Option<IndexDefinition>, DriverError> {
+        Err(unsupported("index definitions"))
+    }
+
+    /// `None` when `schema` has no view of that name.
+    async fn describe_view(
+        &mut self,
+        _schema: &str,
+        _view: &str,
+    ) -> Result<Option<ViewDefinition>, DriverError> {
+        Err(unsupported("view definitions"))
+    }
+
+    /// The statement that recreates a function or procedure, named by its signature,
+    /// such as `schema.name(integer)`.
+    async fn routine_source(&mut self, _signature: &str) -> Result<String, DriverError> {
+        Err(unsupported("routine source"))
     }
 
     /// Cancels whatever the session is running; usable while `execute` is awaited.
@@ -80,10 +104,10 @@ pub trait Session: Send + fmt::Debug {
     async fn server_info(&mut self) -> Result<ServerInfo, DriverError>;
 }
 
-fn no_definitions() -> DriverError {
+fn unsupported(what: &str) -> DriverError {
     DriverError::new(
         ErrorKind::Unsupported,
-        "this driver cannot read object definitions",
+        format!("{what} are not supported by this driver"),
     )
 }
 

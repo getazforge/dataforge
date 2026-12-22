@@ -2,8 +2,11 @@
 //! never holds more than one page, the total is counted only on request, and the
 //! user's filter and sort run on the server. Edits wait in the tab until submitted.
 
+mod aggregate;
 mod dml;
 mod edit;
+pub mod find;
+mod related;
 mod sql;
 mod submit;
 #[cfg(test)]
@@ -13,11 +16,14 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use df_driver_api::{Canceller, Column, ColumnInfo, ExecOutcome, Row, RowSet, Session};
+use df_driver_api::{
+    Canceller, Column, ColumnInfo, Engine, ExecOutcome, ForeignKey, Row, RowSet, Session,
+};
 use df_sql::quote;
 
 use crate::export::{self, ExportOptions};
 use crate::{CoreError, TxMode, TxState};
+pub use aggregate::{Aggregate, aggregate};
 pub use dml::Dml;
 pub use edit::{Change, RowId, Value};
 use sql::TableQuery;
@@ -36,17 +42,22 @@ pub struct Window {
 #[derive(Debug)]
 pub struct TableGrid {
     session: Box<dyn Session>,
+    /// Decides the placeholders of the statements a submit sends.
+    engine: Engine,
     /// Already quoted.
     table: String,
     /// Primary-key column names.
     key: Vec<String>,
     columns: Vec<ColumnInfo>,
+    foreign_keys: Vec<ForeignKey>,
     /// Read with each row when the table has no primary key, to edit it by.
     locator: Option<String>,
     filter: String,
     order: String,
     page_size: usize,
     window: Window,
+    /// The statement that read the window.
+    shown_query: String,
     /// The locator of each window row, when there is a locator.
     locators: Vec<String>,
     pending: Vec<Change>,
@@ -54,19 +65,34 @@ pub struct TableGrid {
     state: TxState,
 }
 
-/// A page as read: the window and the locator of each of its rows.
+/// A page as read: the window, the statement that read it and the locator of each row.
 struct Page {
     window: Window,
+    query: String,
     locators: Vec<String>,
 }
 
 impl TableGrid {
-    /// Opens `schema.table` on its own session and shows the first page.
+    /// Opens `schema.table` on its own session, connected to an `engine` server, and
+    /// shows the first page.
     pub async fn open(
-        mut session: Box<dyn Session>,
+        session: Box<dyn Session>,
+        engine: Engine,
         schema: &str,
         table: &str,
         page_size: usize,
+    ) -> Result<Self, CoreError> {
+        Self::open_filtered(session, engine, schema, table, page_size, String::new()).await
+    }
+
+    /// Like [`Self::open`], with a WHERE already applied to the first page.
+    async fn open_filtered(
+        mut session: Box<dyn Session>,
+        engine: Engine,
+        schema: &str,
+        table: &str,
+        page_size: usize,
+        filter: String,
     ) -> Result<Self, CoreError> {
         let details = session.describe_table(schema, table).await?;
         if details.columns.is_empty() {
@@ -79,14 +105,17 @@ impl TableGrid {
         let locator = details.row_locator.filter(|_| key.is_empty());
         let mut grid = Self {
             session,
+            engine,
             table: quote::qualified(schema, table),
             key,
             columns: details.columns,
+            foreign_keys: details.foreign_keys,
             locator,
-            filter: String::new(),
+            filter,
             order: String::new(),
             page_size: page_size.max(1),
             window: Window::default(),
+            shown_query: String::new(),
             locators: Vec::new(),
             pending: Vec::new(),
             mode: TxMode::Auto,
@@ -108,6 +137,13 @@ impl TableGrid {
 
     pub fn order(&self) -> &str {
         &self.order
+    }
+
+    /// The statement that produced the window, with its LIMIT and OFFSET. A rejected
+    /// filter or sort does not change it. A last page read along the primary key is
+    /// read newest first, so its rows come back in the reverse of the window's.
+    pub fn shown_query(&self) -> &str {
+        &self.shown_query
     }
 
     /// The row counter, such as `1-500 of 501+` while the total is unknown.
@@ -201,6 +237,7 @@ impl TableGrid {
 
     fn show(&mut self, page: Page) {
         self.window = page.window;
+        self.shown_query = page.query;
         self.locators = page.locators;
     }
 
@@ -225,6 +262,7 @@ impl TableGrid {
                 first_row: offset,
                 has_more,
             },
+            query: sql,
             locators,
         })
     }
@@ -247,6 +285,7 @@ impl TableGrid {
                 first_row,
                 has_more: false,
             },
+            query: sql,
             locators,
         })
     }

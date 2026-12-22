@@ -172,6 +172,21 @@ impl<'a> Params<'a> {
             .collect()
     }
 
+    /// A list of `true` and `false`.
+    pub fn bools(&self, key: &str) -> Result<Vec<bool>, OpError> {
+        self.map
+            .get(key)
+            .ok_or_else(|| missing(key))?
+            .as_sequence()
+            .ok_or_else(|| wrong_type(key, "a list"))?
+            .iter()
+            .map(|item| {
+                item.as_bool()
+                    .ok_or_else(|| wrong_type(key, "a list of true or false"))
+            })
+            .collect()
+    }
+
     /// Whether the parameter is given at all.
     pub fn has(&self, key: &str) -> bool {
         self.map.contains_key(key)

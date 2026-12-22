@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, Column, ColumnInfo, DriverError, ErrorKind, ExecOutcome, KeyInfo, RowSet,
-    RowStream, SchemaObjects, ServerInfo, Session, TableDetails,
+    Canceller, Closer, Column, ColumnInfo, DriverError, Engine, ErrorKind, ExecOutcome, KeyInfo,
+    RowSet, RowStream, SchemaObjects, ServerInfo, Session, TableDetails,
 };
 
 use super::{Change, TableGrid};
@@ -149,7 +149,7 @@ async fn keyed(rows_affected: u64) -> TableGrid {
         rows_affected,
         sent: Vec::new(),
     };
-    let mut grid = TableGrid::open(Box::new(session), "s", "t", 10)
+    let mut grid = TableGrid::open(Box::new(session), Engine::Postgres, "s", "t", 10)
         .await
         .unwrap();
     grid.take_sent();
@@ -252,7 +252,7 @@ async fn a_keyless_table_edits_by_its_row_locator_or_not_at_all() {
         rows_affected: 1,
         sent: Vec::new(),
     };
-    let mut grid = TableGrid::open(Box::new(session), "s", "t", 10)
+    let mut grid = TableGrid::open(Box::new(session), Engine::Postgres, "s", "t", 10)
         .await
         .unwrap();
     assert_eq!(
@@ -274,7 +274,7 @@ async fn a_keyless_table_edits_by_its_row_locator_or_not_at_all() {
         rows_affected: 1,
         sent: Vec::new(),
     };
-    let mut grid = TableGrid::open(Box::new(session), "s", "t", 10)
+    let mut grid = TableGrid::open(Box::new(session), Engine::Postgres, "s", "t", 10)
         .await
         .unwrap();
     let refused = grid.edit_cell(0, "label", None).unwrap_err();
