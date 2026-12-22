@@ -4,6 +4,7 @@
 
 mod dml;
 mod edit;
+mod related;
 mod sql;
 mod submit;
 #[cfg(test)]
@@ -13,7 +14,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use df_driver_api::{Canceller, Column, ColumnInfo, ExecOutcome, Row, RowSet, Session};
+use df_driver_api::{Canceller, Column, ColumnInfo, ExecOutcome, ForeignKey, Row, RowSet, Session};
 use df_sql::quote;
 
 use crate::export::{self, ExportOptions};
@@ -41,6 +42,7 @@ pub struct TableGrid {
     /// Primary-key column names.
     key: Vec<String>,
     columns: Vec<ColumnInfo>,
+    foreign_keys: Vec<ForeignKey>,
     /// Read with each row when the table has no primary key, to edit it by.
     locator: Option<String>,
     filter: String,
@@ -63,10 +65,21 @@ struct Page {
 impl TableGrid {
     /// Opens `schema.table` on its own session and shows the first page.
     pub async fn open(
+        session: Box<dyn Session>,
+        schema: &str,
+        table: &str,
+        page_size: usize,
+    ) -> Result<Self, CoreError> {
+        Self::open_filtered(session, schema, table, page_size, String::new()).await
+    }
+
+    /// Like [`Self::open`], with a WHERE already applied to the first page.
+    async fn open_filtered(
         mut session: Box<dyn Session>,
         schema: &str,
         table: &str,
         page_size: usize,
+        filter: String,
     ) -> Result<Self, CoreError> {
         let details = session.describe_table(schema, table).await?;
         if details.columns.is_empty() {
@@ -82,8 +95,9 @@ impl TableGrid {
             table: quote::qualified(schema, table),
             key,
             columns: details.columns,
+            foreign_keys: details.foreign_keys,
             locator,
-            filter: String::new(),
+            filter,
             order: String::new(),
             page_size: page_size.max(1),
             window: Window::default(),
