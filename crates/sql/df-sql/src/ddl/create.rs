@@ -42,10 +42,7 @@ pub struct Index {
 
 /// Constraints are left unnamed, so the server names them by its own convention.
 pub fn create_table(design: &TableDesign) -> String {
-    let columns = design.columns.iter().map(|column| {
-        let not_null = if column.not_null { " not null" } else { "" };
-        format!("{} {}{not_null}", ident(&column.name), column.data_type)
-    });
+    let columns = design.columns.iter().map(column_definition);
     let primary_key = (!design.primary_key.is_empty())
         .then(|| format!("primary key ({})", names(&design.primary_key)));
     let foreign_keys = design.foreign_keys.iter().map(|key| {
@@ -82,6 +79,12 @@ pub fn create_index(schema: &str, table: &str, index: &Index) -> String {
         qualified(schema, table),
         names(&index.columns)
     )
+}
+
+/// A column as `create table` and `add column` declare it.
+pub(super) fn column_definition(column: &Column) -> String {
+    let not_null = if column.not_null { " not null" } else { "" };
+    format!("{} {}{not_null}", ident(&column.name), column.data_type)
 }
 
 fn names(columns: &[String]) -> String {
