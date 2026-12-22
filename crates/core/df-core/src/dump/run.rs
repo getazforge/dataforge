@@ -82,7 +82,7 @@ fn child(command: &ToolCommand, password: Option<&str>) -> Command {
 mod tests {
     use std::ffi::OsStr;
 
-    use df_driver_api::{ConnectionConfig, Engine};
+    use df_driver_api::{ConnectionConfig, Engine, SslMode};
     use forge_secrets::{MemoryStore, Secret, SecretRef};
 
     use super::*;
@@ -105,9 +105,11 @@ mod tests {
                 database: "shop".to_owned(),
                 user: Some("audit".to_owned()),
                 read_only: false,
+                ssl_mode: SslMode::Disable,
             },
             password: Some(reference),
             application_name: None,
+            ssh: None,
         };
         (profile, secrets)
     }

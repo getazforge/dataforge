@@ -1,5 +1,6 @@
 use df_driver_api::{DriverError, Engine};
 use forge_secrets::SecretError;
+use forge_ssh::SshError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
@@ -8,6 +9,8 @@ pub enum CoreError {
     #[error(transparent)]
     Secret(#[from] SecretError),
     #[error(transparent)]
+    Ssh(#[from] SshError),
+    #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error("no stored password for connection `{0}`")]
     MissingPassword(String),
@@ -15,6 +18,8 @@ pub enum CoreError {
     UnsupportedEngine(Engine),
     #[error("table {0} was not found")]
     TableNotFound(String),
+    #[error("{0} was not found")]
+    ObjectNotFound(String),
     #[error("row {0} is beyond the end of the table")]
     RowOutOfRange(u64),
     #[error("unexpected result: {0}")]
@@ -50,6 +55,10 @@ pub enum CoreError {
     NotEditable(String),
     #[error("column {0} does not exist in this table")]
     UnknownColumn(String),
+    #[error("column {0} is not part of a foreign key")]
+    NoForeignKey(String),
+    #[error("column {0} is NULL: the row references no other row")]
+    NullReference(String),
     /// Refused while editing, before anything is sent.
     #[error("`{value}` is not a value of {column}; choose one of: {labels}")]
     NotAnEnumLabel {

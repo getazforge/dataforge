@@ -1,0 +1,37 @@
+use std::path::PathBuf;
+
+use crate::UnknownHostKey;
+
+#[derive(Debug, thiserror::Error)]
+pub enum SshError {
+    /// A decision for the user: [`UnknownHostKey::accept`], then connect again.
+    #[error(
+        "the host key of {}:{} is unknown: {}",
+        .0.host, .0.port, .0.fingerprint()
+    )]
+    UnknownHostKey(Box<UnknownHostKey>),
+    #[error(
+        "WARNING: the host key of {host}:{port} has changed, so the connection is blocked. Someone may be intercepting it. Stored: {stored}. Offered: {offered}."
+    )]
+    HostKeyChanged {
+        host: String,
+        port: u16,
+        /// SHA-256 fingerprints.
+        stored: String,
+        offered: String,
+    },
+    #[error("known-hosts file {}: {reason}", path.display())]
+    KnownHosts { path: PathBuf, reason: String },
+    #[error("SSH key {}: {reason}", path.display())]
+    Key { path: PathBuf, reason: String },
+    #[error("the SSH server rejected the key for user {user}")]
+    AuthRejected { user: String },
+    #[error("the SSH server did not answer in time")]
+    Timeout,
+    #[error("SSH: {0}")]
+    Protocol(#[from] russh::Error),
+    #[error("the SSH server could not reach {target}: {reason}")]
+    Forward { target: String, reason: String },
+    #[error("cannot open the local end of the SSH tunnel: {0}")]
+    Listen(#[from] std::io::Error),
+}

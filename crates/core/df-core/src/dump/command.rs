@@ -111,7 +111,7 @@ fn shell_word(word: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use df_driver_api::Engine;
+    use df_driver_api::{Engine, SslMode};
 
     use super::*;
 
@@ -124,6 +124,7 @@ mod tests {
             database: "shop".to_owned(),
             user: Some("audit".to_owned()),
             read_only: false,
+            ssl_mode: SslMode::Disable,
         }
     }
 
