@@ -4,6 +4,7 @@
 
 mod cancel;
 mod close_tab;
+mod complete;
 mod connect;
 mod disconnect;
 mod drop_object;
@@ -93,6 +94,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
     match case.action.op.as_str() {
         "cancel" => cancel::run(env, case, &params).await,
         "close_tab" => close_tab::run(env, case, &params).await,
+        "complete" => complete::run(env, case, &params).await,
         "connect" => connect::run(env, case, &params).await,
         "disconnect" => disconnect::run(env, case, &params).await,
         "drop_object" => drop_object::run(env, case, &params).await,
