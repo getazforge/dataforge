@@ -13,6 +13,7 @@ mod grid_filter_sort;
 mod grid_goto_row;
 mod import;
 mod introspect;
+mod log_capture;
 mod object_actions;
 mod open_table;
 mod params;
@@ -63,7 +64,7 @@ pub struct OpOutcome {
     pub state_session: Option<Box<dyn Session>>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Check {
     pub ok: bool,
     pub detail: String,

@@ -1,19 +1,31 @@
 //! `run_statement`: run one statement in a query tab, with bound parameters or on a
-//! read-only connection.
+//! read-only connection. A case that names the connection `password` also checks what
+//! the run wrote to the log.
 
 use df_core::{CoreError, ParamValues, StatementResult, TxMode};
 use df_driver_api::ExecOutcome;
 
+use super::log_capture::LogCapture;
 use super::{Check, OpOutcome, OpResult, Params, open_query_tab, report_checks};
 use crate::case::Case;
 use crate::env::Env;
 
 pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
-    params.only(&["statement", "parameters", "read_only"])?;
+    params.only(&["statement", "parameters", "read_only", "password"])?;
     let values = params.values("parameters")?;
+    let statement = params.str("statement")?;
+    // Before the session opens, so that the connection is logged too.
+    let log = match params.opt_str("password")? {
+        Some(password) => Some(LogCapture::start(env, password)?),
+        None => None,
+    };
     let mut tab = open_query_tab(env, TxMode::Auto, params.bool("read_only", false)?).await?;
-    let result = tab.run_statement(params.str("statement")?, &values).await;
+    let result = tab.run_statement(statement, &values).await;
     let sent = tab.take_sent();
+    let secrets_kept_out = match &log {
+        Some(log) => Some(log.keeps_out(statement, &values)?),
+        None => None,
+    };
 
     let mut outcome = OpOutcome {
         error: result.outcome.as_ref().err().map(ToString::to_string),
@@ -27,6 +39,9 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
             Some(blocked_as_write(&result, &sent))
         }
         "zero rows" => Some(row_values(&result, &[])),
+        "after the run, no log file contains Cf_secret_9! or the connection password" => {
+            secrets_kept_out.clone()
+        }
         _ => {
             let value = line.strip_prefix("one row: ")?;
             Some(row_values(&result, &[value]))
