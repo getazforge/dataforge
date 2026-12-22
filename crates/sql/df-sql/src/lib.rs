@@ -3,6 +3,8 @@
 
 pub mod ddl;
 pub mod explain;
+pub mod format;
+pub mod keywords;
 pub mod lexer;
 pub mod params;
 pub mod quote;
