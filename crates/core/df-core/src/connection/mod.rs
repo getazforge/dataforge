@@ -2,9 +2,11 @@
 
 mod open_sessions;
 mod test_connection;
+mod tunnel;
 
 use df_driver_api::{ConnectionConfig, Engine, Session};
-use forge_secrets::{SecretRef, SecretStore};
+use forge_secrets::{Secret, SecretRef, SecretStore};
+use forge_ssh::SshConfig;
 
 use crate::CoreError;
 
@@ -19,6 +21,8 @@ pub struct ConnectionProfile {
     pub password: Option<SecretRef>,
     /// The name the sessions give the server; `None` for `DataForge`.
     pub application_name: Option<String>,
+    /// The bastion to go through; `config`'s host and port are then as it sees them.
+    pub ssh: Option<SshConfig>,
 }
 
 /// Opens a new session for `profile`, resolving its password from `secrets`.
@@ -26,24 +30,42 @@ pub async fn open_session(
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
 ) -> Result<Box<dyn Session>, CoreError> {
-    let password = match &profile.password {
-        Some(reference) => Some(
-            secrets
-                .get(reference)?
-                .ok_or_else(|| CoreError::MissingPassword(profile.config.name.clone()))?,
-        ),
-        None => None,
-    };
+    if let Some(ssh) = &profile.ssh {
+        return tunnel::open_tunneled(ssh, profile, secrets).await;
+    }
+    let password = password(profile, secrets)?;
     let password = password.as_deref().map(String::as_str);
-    match profile.config.engine {
-        Engine::Postgres => Ok(Box::new(
+    let session: Box<dyn Session> = match profile.config.engine {
+        Engine::Postgres => Box::new(
             df_driver_postgres::connect_as(
                 &profile.config,
                 password,
                 profile.application_name.as_deref(),
             )
             .await?,
-        )),
-        other => Err(CoreError::UnsupportedEngine(other)),
-    }
+        ),
+        other => return Err(CoreError::UnsupportedEngine(other)),
+    };
+    tracing::info!(
+        data_source = profile.config.name,
+        engine = %profile.config.engine,
+        host = profile.config.host,
+        port = profile.config.port,
+        "session connected"
+    );
+    Ok(session)
+}
+
+/// The profile's stored password; `None` when it connects without one.
+pub(crate) fn password(
+    profile: &ConnectionProfile,
+    secrets: &dyn SecretStore,
+) -> Result<Option<Secret>, CoreError> {
+    let Some(reference) = &profile.password else {
+        return Ok(None);
+    };
+    secrets
+        .get(reference)?
+        .map(Some)
+        .ok_or_else(|| CoreError::MissingPassword(profile.config.name.clone()))
 }

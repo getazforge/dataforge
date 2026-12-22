@@ -2,13 +2,45 @@
 //! recreated, and no other container is touched.
 
 use std::path::Path;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use tokio::process::Command;
 
+use super::sources::TLS_SERVICE;
+
 const PROJECT: &str = "dfaudit";
 
+/// The bastion that the SSH tunnel cases go through.
+const SSH_SERVICE: &str = "sshd";
+
+/// A new `pg-b` creates its database and loads its seeds before it listens on TCP, and a
+/// new bastion downloads its tunnelling mod before it listens at all.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Starts `service`, the TLS server that the `postgres-tls` cases connect to and the SSH
+/// bastion.
 pub(super) async fn ensure_running(compose_file: &Path, service: &str) -> Result<()> {
+    start(compose_file, service).await?;
+    start(compose_file, TLS_SERVICE).await?;
+    // Over TCP: the server that loads the seeds listens on the Unix socket only.
+    wait_until_ready(
+        TLS_SERVICE,
+        &["pg_isready", "-q", "-h", "127.0.0.1"],
+        "a certificate in $DFAUDIT_HOME/certs",
+    )
+    .await?;
+    start(compose_file, SSH_SERVICE).await?;
+    wait_until_ready(
+        SSH_SERVICE,
+        &["nc", "-z", "127.0.0.1", "2222"],
+        "a key pair in $DFAUDIT_HOME/ssh",
+    )
+    .await
+}
+
+async fn start(compose_file: &Path, service: &str) -> Result<()> {
     let container = format!("{PROJECT}-{service}");
     match container_running(&container).await? {
         Some(true) => Ok(()),
@@ -19,6 +51,35 @@ pub(super) async fn ensure_running(compose_file: &Path, service: &str) -> Result
                 .context("compose file path is not UTF-8")?;
             docker(&["compose", "-p", PROJECT, "-f", file, "up", "-d", service]).await
         }
+    }
+}
+
+/// Waits until `probe` succeeds inside the service's container.
+async fn wait_until_ready(service: &str, probe: &[&str], needs: &str) -> Result<()> {
+    let container = format!("{PROJECT}-{service}");
+    let started = Instant::now();
+    loop {
+        let ready = Command::new("docker")
+            .args(["exec", &container])
+            .args(probe)
+            // Some probes report success on every run.
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await
+            .context("running docker")?
+            .success();
+        if ready {
+            return Ok(());
+        }
+        let stopped = container_running(&container).await? != Some(true);
+        if stopped || started.elapsed() > STARTUP_TIMEOUT {
+            bail!(
+                "{container} is not accepting connections; it needs {needs} \
+                 (`docker logs {container}`)"
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
     }
 }
 

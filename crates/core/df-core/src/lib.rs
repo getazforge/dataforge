@@ -4,16 +4,22 @@
 //! The command/event boundary and the session actors arrive with the UI (after O-02);
 //! until then these types are driven directly, as the conformance harness does.
 
+pub mod completion;
 pub mod connection;
+pub mod diagnostics;
 pub mod diagram;
+pub mod dump;
 pub mod error;
 pub mod explorer;
 pub mod export;
 pub mod format;
+pub mod goto;
 pub mod grid;
 pub mod import;
+pub mod plan;
 pub mod query;
 pub mod schema;
+pub mod value_panel;
 
 pub use connection::{
     ConnectionProfile, OpenSessions, SessionId, SessionInfo, open_session, test_connection,
@@ -22,7 +28,9 @@ pub use df_driver_api::ServerInfo;
 pub use diagram::{Diagram, NodeAction, TableEdit};
 pub use error::CoreError;
 pub use explorer::Explorer;
+pub use forge_ssh::{SshConfig, SshError, UnknownHostKey};
 pub use format::Format;
+pub use goto::{ObjectIndex, ObjectKind, ObjectPath};
 pub use grid::TableGrid;
 pub use query::{
     CloseAnswer, CloseOutcome, ClosePrompt, OnError, ParamValues, QueryTab, ScriptMode, ScriptRun,
@@ -30,5 +38,6 @@ pub use query::{
 };
 pub use schema::{
     Column, ConfirmAnswer, Confirmation, ForeignKey, Index, ScriptConfirmation, TableAction,
-    TableChange, TableDesign,
+    TableChange, TableDesign, ViewChange,
 };
+pub use value_panel::ValuePanel;
