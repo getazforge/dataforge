@@ -26,7 +26,8 @@ impl fmt::Display for Aggregate {
 pub fn aggregate<'a>(cells: impl IntoIterator<Item = Option<&'a str>>) -> Aggregate {
     let mut count = 0;
     let mut sum = Some(Decimal::default());
-    for cell in cells.into_iter().flatten() {
+    for cell in cells {
+        let Some(cell) = cell else { continue };
         count += 1;
         sum = sum.and_then(|sum| sum.add(Decimal::parse(cell)?));
     }
@@ -46,39 +47,60 @@ struct Decimal {
 impl Decimal {
     /// An optionally negative number with an optional fraction, as the server prints
     /// integers and numerics.
+    ///
+    /// A plain loop over the bytes: this runs for every selected cell, and a debug
+    /// build does not inline iterator and `Option` adapters.
     fn parse(text: &str) -> Option<Self> {
-        let (sign, digits) = match text.strip_prefix('-') {
-            Some(digits) => (-1, digits),
-            None => (1, text),
+        let bytes = text.as_bytes();
+        let negative = bytes.first() == Some(&b'-');
+        let start = usize::from(negative);
+        let mut units = 0i128;
+        let mut point = None;
+        let mut at = start;
+        while at < bytes.len() {
+            match bytes[at] {
+                digit @ b'0'..=b'9' => {
+                    units = units.checked_mul(10)?.checked_add((digit - b'0') as i128)?;
+                }
+                b'.' if point.is_none() && at > start => point = Some(at),
+                _ => return None,
+            }
+            at += 1;
+        }
+        let scale = match point {
+            Some(point) => bytes.len() - point - 1,
+            None => 0,
         };
-        let (whole, fraction) = match digits.split_once('.') {
-            Some((_, "")) => return None,
-            Some(parts) => parts,
-            None => (digits, ""),
-        };
-        if whole.is_empty() {
+        // No digits at all, or a point with none after it.
+        if at == start || (point.is_some() && scale == 0) {
             return None;
         }
-        let units = whole
-            .bytes()
-            .chain(fraction.bytes())
-            .try_fold(0i128, |units, b| {
-                let digit = b.is_ascii_digit().then(|| i128::from(b - b'0'))?;
-                units.checked_mul(10)?.checked_add(digit)
-            })?;
         Some(Self {
-            units: sign * units,
-            scale: u32::try_from(fraction.len()).ok()?,
+            units: if negative { -units } else { units },
+            scale: u32::try_from(scale).ok()?,
         })
     }
 
+    /// The sum keeps the largest scale seen, so most cells already match it.
     fn add(self, other: Self) -> Option<Self> {
-        let scale = self.scale.max(other.scale);
-        let widen = |d: Self| d.units.checked_mul(10i128.checked_pow(scale - d.scale)?);
+        let scale = if other.scale > self.scale {
+            other.scale
+        } else {
+            self.scale
+        };
         Some(Self {
-            units: widen(self)?.checked_add(widen(other)?)?,
+            units: self.units_at(scale)?.checked_add(other.units_at(scale)?)?,
             scale,
         })
+    }
+
+    /// `units` written with `scale` decimals, which is never fewer than it has.
+    fn units_at(self, scale: u32) -> Option<i128> {
+        if scale == self.scale {
+            return Some(self.units);
+        }
+        self.units
+            .checked_mul(10i128.checked_pow(scale - self.scale)?)
     }
 }
 
@@ -104,6 +126,8 @@ mod tests {
     #[test]
     fn counts_and_sums_the_cells_that_hold_a_value() {
         let huge = "9".repeat(39);
+        // Fits as it is, but not with one more decimal.
+        let wide = "9".repeat(38);
         let cases: &[Case] = &[
             (&[Some("1.5"), Some("2.25")], 2, Some("3.75")),
             (
@@ -123,6 +147,27 @@ mod tests {
             (&[Some("")], 1, None),
             (&[Some("1.")], 1, None),
             (&[Some(&huge)], 1, None),
+            (&[Some("-")], 1, None),
+            (&[Some(".5")], 1, None),
+            (&[Some("-.5")], 1, None),
+            (&[Some("1.2.3")], 1, None),
+            // Scales that grow and shrink across the selection.
+            (
+                &[
+                    Some("1"),
+                    Some("0.5"),
+                    Some("2"),
+                    Some("0.125"),
+                    Some("0.5"),
+                ],
+                5,
+                Some("4.125"),
+            ),
+            // A negative cell after a wider one.
+            (&[Some("10.125"), Some("-3")], 2, Some("7.125")),
+            // Widening the sum, then widening a cell, overflows.
+            (&[Some(&wide), Some("0.1")], 2, None),
+            (&[Some("0.1"), Some(&wide)], 2, None),
         ];
         for &(cells, count, sum) in cases {
             let sum = sum.map(str::to_owned);

@@ -4,17 +4,22 @@
 
 mod cancel;
 mod close_tab;
+mod complete;
 mod connect;
 mod disconnect;
 mod drop_object;
+mod explain;
 mod export;
+mod goto_object;
 mod grid_aggregate;
 mod grid_edit;
 mod grid_filter_sort;
 mod grid_find;
 mod grid_goto_row;
+mod grid_navigate_related;
 mod grid_show_query;
 mod import;
+mod inspect;
 mod introspect;
 mod object_actions;
 mod open_table;
@@ -92,18 +97,23 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
     match case.action.op.as_str() {
         "cancel" => cancel::run(env, case, &params).await,
         "close_tab" => close_tab::run(env, case, &params).await,
+        "complete" => complete::run(env, case, &params).await,
         "connect" => connect::run(env, case, &params).await,
         "disconnect" => disconnect::run(env, case, &params).await,
         "drop_object" => drop_object::run(env, case, &params).await,
+        "explain" => explain::run(env, case, &params).await,
         "export" => export::run(env, case, &params).await,
+        "goto_object" => goto_object::run(env, case, &params).await,
         "grid_aggregate" => grid_aggregate::run(env, case, &params).await,
         "grid_edit" => grid_edit::run(env, case, &params).await,
         "grid_filter_sort" => grid_filter_sort::run(env, case, &params).await,
         "grid_find" => grid_find::run(env, case, &params).await,
         "grid_goto_row" => grid_goto_row::run(env, case, &params).await,
         "grid_show_query" => grid_show_query::run(env, case, &params).await,
+        "grid_navigate_related" => grid_navigate_related::run(env, case, &params).await,
         "import" => import::run(env, case, &params).await,
         "import_preview" => import::preview(env, case, &params).await,
+        "inspect" => inspect::run(env, case, &params).await,
         "introspect" => introspect::run(env, case, &params).await,
         "object_actions" => object_actions::run(env, case, &params).await,
         "open_table" => open_table::run(env, case, &params).await,
