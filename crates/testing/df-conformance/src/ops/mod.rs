@@ -16,6 +16,7 @@ mod introspect;
 mod object_actions;
 mod open_table;
 mod params;
+mod refactor;
 mod run_script;
 mod run_statement;
 mod test_connection;
@@ -101,6 +102,9 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "introspect" => introspect::run(env, case, &params).await,
         "object_actions" => object_actions::run(env, case, &params).await,
         "open_table" => open_table::run(env, case, &params).await,
+        "refactor_extract_cte" | "refactor_inline" | "refactor_rename" => {
+            refactor::run(env, case, &params).await
+        }
         "run_script" => run_script::run(env, case, &params).await,
         "run_statement" => run_statement::run(env, case, &params).await,
         "test_connection" => test_connection::run(env, case, &params).await,
