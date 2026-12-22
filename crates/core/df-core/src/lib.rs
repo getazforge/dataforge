@@ -7,6 +7,7 @@
 pub mod completion;
 pub mod connection;
 pub mod diagnostics;
+pub mod diagram;
 pub mod dump;
 pub mod error;
 pub mod explorer;
@@ -24,6 +25,7 @@ pub use connection::{
     ConnectionProfile, OpenSessions, SessionId, SessionInfo, open_session, test_connection,
 };
 pub use df_driver_api::ServerInfo;
+pub use diagram::{Diagram, NodeAction, TableEdit};
 pub use error::CoreError;
 pub use explorer::Explorer;
 pub use forge_ssh::{SshConfig, SshError, UnknownHostKey};
