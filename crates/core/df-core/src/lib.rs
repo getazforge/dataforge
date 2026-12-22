@@ -24,6 +24,6 @@ pub use query::{
     StatementResult, TxEnd, TxMode, TxState,
 };
 pub use schema::{
-    Column, ConfirmAnswer, Confirmation, CreateConfirmation, ForeignKey, Index, TableAction,
-    TableDesign,
+    Column, ConfirmAnswer, Confirmation, ForeignKey, Index, ScriptConfirmation, TableAction,
+    TableChange, TableDesign,
 };
