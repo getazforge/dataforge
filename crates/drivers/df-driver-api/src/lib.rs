@@ -7,9 +7,10 @@ pub mod result;
 pub mod session;
 
 pub use catalog::{
-    ColumnInfo, ForeignKey, IndexInfo, KeyInfo, SchemaObjects, TableDetails, TableEntry,
+    ColumnInfo, ForeignKey, IndexDefinition, IndexInfo, KeyInfo, SchemaObjects, TableDetails,
+    TableEntry, ViewDefinition,
 };
-pub use config::{ConnectionConfig, Engine};
+pub use config::{ConnectionConfig, Engine, SslMode};
 pub use error::{DriverError, ErrorKind};
 pub use result::{Column, ExecOutcome, Row, RowSet};
 pub use session::{Canceller, Closer, RowStream, ServerInfo, Session};

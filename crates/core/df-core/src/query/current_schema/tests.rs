@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use df_driver_api::{
     Canceller, Closer, ConnectionConfig, DriverError, Engine, ErrorKind, ExecOutcome, RowStream,
-    SchemaObjects, ServerInfo, Session, TableDetails,
+    SchemaObjects, ServerInfo, Session, SslMode, TableDetails,
 };
 
 use super::*;
@@ -96,6 +96,7 @@ fn tab(mode: TxMode) -> QueryTab {
         user: None,
         database: String::new(),
         read_only: false,
+        ssl_mode: SslMode::Disable,
     };
     QueryTab::new(Box::new(Scripted::default()), &config, mode)
 }
