@@ -9,6 +9,7 @@ mod connect;
 mod create_table;
 mod disconnect;
 mod drop_object;
+mod dump_restore;
 mod edit_routine_source;
 mod explain;
 mod export;
@@ -115,6 +116,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "drop_object" => drop_object::run(env, case, &params).await,
         "explain" => explain::run(env, case, &params).await,
         "edit_routine_source" => edit_routine_source::run(env, case, &params).await,
+        "dump_restore" => dump_restore::run(env, case, &params).await,
         "export" => export::run(env, case, &params).await,
         "goto_object" => goto_object::run(env, case, &params).await,
         "grid_aggregate" => grid_aggregate::run(env, case, &params).await,

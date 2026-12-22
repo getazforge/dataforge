@@ -26,6 +26,14 @@ pub enum CoreError {
     UnexpectedResult(String),
     #[error("the export was cancelled")]
     ExportCancelled,
+    #[error("could not start `{tool}`: {source}")]
+    ToolNotStarted {
+        tool: String,
+        source: std::io::Error,
+    },
+    /// An external tool ran and reported failure.
+    #[error("{0}")]
+    ToolFailed(Box<crate::dump::ToolRun>),
     #[error("line {line}: {reason}")]
     MalformedFile { line: u64, reason: String },
     #[error("{0}")]

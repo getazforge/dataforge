@@ -1,0 +1,175 @@
+//! Runs a tool as a child process, with no shell in between.
+
+use std::process::Stdio;
+
+use forge_secrets::SecretStore;
+use tokio::process::Command;
+
+use super::command::ToolCommand;
+use crate::connection::password;
+use crate::{ConnectionProfile, CoreError};
+
+/// One finished run of a tool, as shown to the user.
+#[derive(Clone, Debug)]
+pub struct ToolRun {
+    pub command_line: String,
+    /// `None` when a signal ended the process.
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl std::fmt::Display for ToolRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.exit_code {
+            Some(code) => write!(f, "`{}` exited with code {code}", self.command_line)?,
+            None => write!(f, "`{}` was stopped by a signal", self.command_line)?,
+        }
+        for output in [&self.stdout, &self.stderr] {
+            if !output.is_empty() {
+                write!(f, "\n{}", output.trim_end())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Runs `command` for `profile`. Dropping the future kills the tool.
+pub(super) async fn run(
+    command: ToolCommand,
+    profile: &ConnectionProfile,
+    secrets: &dyn SecretStore,
+) -> Result<ToolRun, CoreError> {
+    let engine = profile.config.engine;
+    if engine != df_driver_api::Engine::Postgres {
+        return Err(CoreError::UnsupportedEngine(engine));
+    }
+    let password = password(profile, secrets)?;
+    let mut child = child(&command, password.as_deref().map(String::as_str));
+    let output = child
+        .output()
+        .await
+        .map_err(|source| CoreError::ToolNotStarted {
+            tool: command.program.display().to_string(),
+            source,
+        })?;
+    let run = ToolRun {
+        command_line: command.shown(),
+        exit_code: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    };
+    if output.status.success() {
+        Ok(run)
+    } else {
+        Err(CoreError::ToolFailed(Box::new(run)))
+    }
+}
+
+fn child(command: &ToolCommand, password: Option<&str>) -> Command {
+    let mut child = Command::new(&command.program);
+    child
+        .args(&command.args)
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    if let Some(password) = password {
+        child.env("PGPASSWORD", password);
+    }
+    child
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+
+    use df_driver_api::{ConnectionConfig, Engine, SslMode};
+    use forge_secrets::{MemoryStore, Secret, SecretRef};
+
+    use super::*;
+    use crate::dump::{DumpFormat, DumpOptions, RestoreOptions, dump, restore};
+
+    const PASSWORD: &str = "s3cret-Pass";
+
+    fn profile() -> (ConnectionProfile, MemoryStore) {
+        let secrets = MemoryStore::default();
+        let reference = SecretRef::new("shop");
+        secrets
+            .set(&reference, Secret::new(PASSWORD.to_owned()))
+            .expect("the memory store accepts any secret");
+        let profile = ConnectionProfile {
+            config: ConnectionConfig {
+                name: "shop".to_owned(),
+                engine: Engine::Postgres,
+                host: "127.0.0.1".to_owned(),
+                port: 5432,
+                database: "shop".to_owned(),
+                user: Some("audit".to_owned()),
+                read_only: false,
+                ssl_mode: SslMode::Disable,
+            },
+            password: Some(reference),
+            application_name: None,
+            ssh: None,
+        };
+        (profile, secrets)
+    }
+
+    #[test]
+    fn the_password_goes_in_the_environment_only() {
+        let (profile, _) = profile();
+        let options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
+        let command = crate::dump::command::dump(&profile.config, &options);
+        let child = child(&command, Some(PASSWORD));
+        let child = child.as_std();
+        assert!(
+            child
+                .get_envs()
+                .any(|env| env == (OsStr::new("PGPASSWORD"), Some(OsStr::new(PASSWORD))))
+        );
+        assert!(
+            child
+                .get_args()
+                .all(|arg| !arg.to_string_lossy().contains(PASSWORD))
+        );
+        assert!(!command.shown().contains(PASSWORD));
+    }
+
+    #[tokio::test]
+    async fn a_non_zero_exit_is_an_error_carrying_the_output() {
+        let (profile, secrets) = profile();
+        let mut options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
+        // Cargo exists wherever tests run, and rejects pg_dump's arguments.
+        options.tool = env!("CARGO").into();
+        let Err(err) = dump(&profile, &secrets, &options).await else {
+            panic!("a bad argument must fail");
+        };
+        let shown = err.to_string();
+        let CoreError::ToolFailed(run) = err else {
+            panic!("expected a failed tool, got {shown}");
+        };
+        assert_ne!(run.exit_code, Some(0));
+        assert!(run.stderr.contains("--host"), "{}", run.stderr);
+        assert!(shown.contains(run.stderr.trim_end()));
+        assert!(!shown.contains(PASSWORD));
+    }
+
+    #[tokio::test]
+    async fn a_missing_tool_is_reported_by_name() {
+        let (profile, secrets) = profile();
+        let mut options = RestoreOptions::new(DumpFormat::Custom, "copy", "in.dump");
+        options.tool = "no-such-pg-restore".into();
+        let result = restore(&profile, &secrets, &options).await;
+        assert!(
+            matches!(result, Err(CoreError::ToolNotStarted { ref tool, .. }) if tool == "no-such-pg-restore")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_read_only_connection_refuses_to_restore() {
+        let (mut profile, secrets) = profile();
+        profile.config.read_only = true;
+        let options = RestoreOptions::new(DumpFormat::Plain, "copy", "in.sql");
+        let result = restore(&profile, &secrets, &options).await;
+        assert!(matches!(result, Err(CoreError::ReadOnly(_))));
+    }
+}

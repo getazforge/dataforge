@@ -7,6 +7,7 @@
 pub mod completion;
 pub mod connection;
 pub mod diagnostics;
+pub mod dump;
 pub mod error;
 pub mod explorer;
 pub mod export;
