@@ -33,6 +33,14 @@ select name, \"unique\", origin from pragma_index_list(?1, ?2) order by name";
 const INDEX_COLUMNS: &str = "\
 select name from pragma_index_info(?1, ?2) order by seqno";
 
+/// `wr` marks a `without rowid` table. SQLite compares names without case.
+const TABLE_KIND: &str = "\
+select type, wr from pragma_table_list
+where schema = ?1 collate nocase and name = ?2 collate nocase";
+
+/// The names of the hidden rowid; a real column of one of them hides it under that name.
+const ROWID_NAMES: [&str; 3] = ["rowid", "_rowid_", "oid"];
+
 pub(crate) async fn list_schemas(session: &mut SqliteSession) -> Result<Vec<String>, DriverError> {
     let rows = query(session, LIST_SCHEMAS, &[]).await?;
     Ok(rows.iter().map(|row| text(row, 0)).collect())
@@ -104,7 +112,31 @@ pub(crate) async fn describe_table(
         });
     }
     details.foreign_keys = foreign_keys(session, schema, table).await?;
+    details.row_locator = row_locator(session, schema, table, &columns).await?;
     Ok(details)
+}
+
+/// The name that selects the rowid of `table`, whose [`COLUMNS`] rows are `columns`.
+/// Only an ordinary table has one: not a view, a virtual table or `without rowid`.
+async fn row_locator(
+    session: &mut SqliteSession,
+    schema: &str,
+    table: &str,
+    columns: &[Row],
+) -> Result<Option<String>, DriverError> {
+    let kind = query(session, TABLE_KIND, &[schema, table]).await?;
+    if !kind
+        .iter()
+        .any(|row| text(row, 0) == "table" && text(row, 1) == "0")
+    {
+        return Ok(None);
+    }
+    let free = ROWID_NAMES.into_iter().find(|name| {
+        !columns
+            .iter()
+            .any(|column| text(column, 0).eq_ignore_ascii_case(name))
+    });
+    Ok(free.map(str::to_owned))
 }
 
 /// The primary key's columns in key order, from the rows of [`COLUMNS`].

@@ -26,7 +26,7 @@ pub struct TableDetails {
     pub keys: Vec<KeyInfo>,
     pub foreign_keys: Vec<ForeignKey>,
     pub indexes: Vec<IndexInfo>,
-    /// A hidden column that addresses one physical row (PostgreSQL's `ctid`), read with
+    /// A hidden column that addresses one row (PostgreSQL's `ctid`, SQLite's `rowid`), read with
     /// the rows of a table without a primary key so that one of two identical rows can
     /// be edited. `None` when the engine has none or it is not unique in the relation,
     /// as in a partitioned table.
