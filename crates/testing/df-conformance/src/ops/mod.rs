@@ -5,6 +5,7 @@
 mod cancel;
 mod close_tab;
 mod connect;
+mod disconnect;
 mod export;
 mod grid_filter_sort;
 mod grid_goto_row;
@@ -14,6 +15,7 @@ mod open_table;
 mod params;
 mod run_script;
 mod run_statement;
+mod test_connection;
 
 use std::collections::BTreeMap;
 
@@ -85,6 +87,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "cancel" => cancel::run(env, case, &params).await,
         "close_tab" => close_tab::run(env, case, &params).await,
         "connect" => connect::run(env, case, &params).await,
+        "disconnect" => disconnect::run(env, case, &params).await,
         "export" => export::run(env, case, &params).await,
         "grid_filter_sort" => grid_filter_sort::run(env, case, &params).await,
         "grid_goto_row" => grid_goto_row::run(env, case, &params).await,
@@ -94,6 +97,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "open_table" => open_table::run(env, case, &params).await,
         "run_script" => run_script::run(env, case, &params).await,
         "run_statement" => run_statement::run(env, case, &params).await,
+        "test_connection" => test_connection::run(env, case, &params).await,
         other => Err(OpError::Pending(format!(
             "operation `{other}` is not implemented yet"
         ))),
