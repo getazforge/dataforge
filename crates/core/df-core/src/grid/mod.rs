@@ -2,6 +2,7 @@
 //! never holds more than one page, the total is counted only on request, and the
 //! user's filter and sort run on the server. Edits wait in the tab until submitted.
 
+mod aggregate;
 mod dml;
 mod edit;
 mod sql;
@@ -18,6 +19,7 @@ use df_sql::quote;
 
 use crate::export::{self, ExportOptions};
 use crate::{CoreError, TxMode, TxState};
+pub use aggregate::{Aggregate, aggregate};
 pub use dml::Dml;
 pub use edit::{Change, RowId, Value};
 use sql::TableQuery;
