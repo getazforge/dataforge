@@ -2,12 +2,16 @@ use df_driver_api::{DriverError, Engine};
 use forge_secrets::SecretError;
 use forge_ssh::SshError;
 
+use crate::connection::ProfileError;
+
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
     #[error(transparent)]
     Driver(#[from] DriverError),
     #[error(transparent)]
     Secret(#[from] SecretError),
+    #[error(transparent)]
+    Profile(#[from] ProfileError),
     #[error(transparent)]
     Ssh(#[from] SshError),
     #[error(transparent)]
