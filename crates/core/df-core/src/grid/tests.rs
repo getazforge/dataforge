@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Column, ColumnInfo, DriverError, ErrorKind, ExecOutcome, KeyInfo, RowSet, RowStream,
-    SchemaObjects, Session, TableDetails,
+    Canceller, Closer, Column, ColumnInfo, DriverError, ErrorKind, ExecOutcome, KeyInfo, RowSet,
+    RowStream, SchemaObjects, ServerInfo, Session, TableDetails,
 };
 
 use super::{Change, TableGrid};
@@ -56,7 +56,11 @@ impl Session for Scripted {
     }
 
     fn canceller(&self) -> Arc<dyn Canceller> {
-        Arc::new(NoCancel)
+        Arc::new(Inert)
+    }
+
+    fn closer(&self) -> Arc<dyn Closer> {
+        Arc::new(Inert)
     }
 
     fn take_sent(&mut self) -> Vec<String> {
@@ -66,15 +70,32 @@ impl Session for Scripted {
     fn take_notices(&mut self) -> Vec<String> {
         Vec::new()
     }
+
+    async fn server_info(&mut self) -> Result<ServerInfo, DriverError> {
+        Ok(ServerInfo {
+            product: "Scripted".to_owned(),
+            version: "0".to_owned(),
+        })
+    }
 }
 
+/// Cancelling and closing do nothing: the scripted session never runs anything.
 #[derive(Debug)]
-struct NoCancel;
+struct Inert;
 
 #[async_trait]
-impl Canceller for NoCancel {
+impl Canceller for Inert {
     async fn cancel(&self) -> Result<(), DriverError> {
         Ok(())
+    }
+}
+
+#[async_trait]
+impl Closer for Inert {
+    async fn close(&self) {}
+
+    fn is_closed(&self) -> bool {
+        false
     }
 }
 
