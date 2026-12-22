@@ -117,6 +117,38 @@ impl<'a> Params<'a> {
             .collect()
     }
 
+    /// A list of mappings, each read like a set of parameters of its own.
+    pub fn list(&self, key: &str) -> Result<Vec<Params<'a>>, OpError> {
+        let items = self
+            .map
+            .get(key)
+            .ok_or_else(|| missing(key))?
+            .as_sequence()
+            .ok_or_else(|| wrong_type(key, "a list"))?;
+        items
+            .iter()
+            .map(|item| {
+                item.as_mapping()
+                    .map(Params::new)
+                    .ok_or_else(|| wrong_type(key, "a list of mappings"))
+            })
+            .collect()
+    }
+
+    /// The single `name: {..}` entry of a mapping that names what it holds.
+    pub fn tagged(&self) -> Result<(&'a str, Params<'a>), OpError> {
+        let mut entries = self.map.iter();
+        match (entries.next(), entries.next()) {
+            (Some((Value::String(name), Value::Mapping(map))), None) => {
+                Ok((name, Params::new(map)))
+            }
+            _ => Err(OpError::Failed(anyhow!(
+                "expected one `name: {{..}}` entry, got {:?}",
+                self.map
+            ))),
+        }
+    }
+
     pub fn strings(&self, key: &str) -> Result<Vec<&'a str>, OpError> {
         match self.map.get(key) {
             None => Ok(Vec::new()),
