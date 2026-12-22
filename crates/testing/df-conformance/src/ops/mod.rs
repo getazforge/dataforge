@@ -9,6 +9,7 @@ mod connect;
 mod create_table;
 mod disconnect;
 mod drop_object;
+mod edit_routine_source;
 mod explain;
 mod export;
 mod goto_object;
@@ -23,7 +24,9 @@ mod import;
 mod inspect;
 mod introspect;
 mod log_capture;
+mod modify_index;
 mod modify_table;
+mod modify_view;
 mod object_actions;
 mod open_table;
 mod open_value_panel;
@@ -111,6 +114,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "disconnect" => disconnect::run(env, case, &params).await,
         "drop_object" => drop_object::run(env, case, &params).await,
         "explain" => explain::run(env, case, &params).await,
+        "edit_routine_source" => edit_routine_source::run(env, case, &params).await,
         "export" => export::run(env, case, &params).await,
         "goto_object" => goto_object::run(env, case, &params).await,
         "grid_aggregate" => grid_aggregate::run(env, case, &params).await,
@@ -124,7 +128,9 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "import_preview" => import::preview(env, case, &params).await,
         "inspect" => inspect::run(env, case, &params).await,
         "introspect" => introspect::run(env, case, &params).await,
+        "modify_index" => modify_index::run(env, case, &params).await,
         "modify_table" => modify_table::run(env, case, &params).await,
+        "modify_view" => modify_view::run(env, case, &params).await,
         "object_actions" => object_actions::run(env, case, &params).await,
         "open_table" => open_table::run(env, case, &params).await,
         "open_value_panel" => open_value_panel::run(env, case, &params).await,
@@ -213,6 +219,24 @@ pub async fn open_query_tab(env: &Env, mode: TxMode, read_only: bool) -> Result<
 /// The first error of a run, as the app shows it.
 pub fn first_error(run: &ScriptRun) -> Option<String> {
     run.first_error().map(ToString::to_string)
+}
+
+/// The statements a single-transaction script run sent, written as its preview shows
+/// them: without the `begin` and `commit` or `rollback` around them.
+pub fn script_of(sent: &[String]) -> String {
+    let statements = match sent {
+        [first, statements @ .., last]
+            if first == "begin" && (last == "commit" || last == "rollback") =>
+        {
+            statements
+        }
+        _ => sent,
+    };
+    statements
+        .iter()
+        .map(|statement| format!("{statement};"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// What another session sees now, through the case's first state query, with the

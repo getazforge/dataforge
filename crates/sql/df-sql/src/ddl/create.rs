@@ -1,8 +1,9 @@
-//! `create table` and `create index` from a table design.
+//! `create table` and its indexes from a table design.
 //!
 //! Column types and check expressions are SQL the user writes: they pass through
 //! unchanged, neither quoted nor validated. Every name is quoted as needed.
 
+use super::index::create_index;
 use crate::quote::{ident, qualified};
 
 /// A table that does not exist yet.
@@ -71,14 +72,10 @@ pub fn create_table(design: &TableDesign) -> String {
     }
 }
 
-/// The index goes to the table's schema, so its name is bare.
-pub fn create_index(schema: &str, table: &str, index: &Index) -> String {
-    format!(
-        "create index {} on {} ({})",
-        ident(&index.name),
-        qualified(schema, table),
-        names(&index.columns)
-    )
+/// The non-unique `btree` index a table design asks for.
+pub fn create_design_index(schema: &str, table: &str, index: &Index) -> String {
+    let columns = format!("({})", names(&index.columns));
+    create_index(schema, table, &index.name, false, None, &columns)
 }
 
 /// A column as `create table` and `add column` declare it.
@@ -179,7 +176,7 @@ mod tests {
                 name: name.to_owned(),
                 columns: strings(columns),
             };
-            assert_eq!(create_index("s", "t", &index), expected);
+            assert_eq!(create_design_index("s", "t", &index), expected);
         }
     }
 }

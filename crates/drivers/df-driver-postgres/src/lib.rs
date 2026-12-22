@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, DriverError, ExecOutcome, RowStream, SchemaObjects, ServerInfo, Session,
-    TableDetails,
+    Canceller, Closer, DriverError, ExecOutcome, IndexDefinition, RowStream, SchemaObjects,
+    ServerInfo, Session, TableDetails, ViewDefinition,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_postgres::Client;
@@ -72,6 +72,26 @@ impl Session for PgSession {
         table: &str,
     ) -> Result<TableDetails, DriverError> {
         catalog::describe_table(self, schema, table).await
+    }
+
+    async fn describe_index(
+        &mut self,
+        schema: &str,
+        index: &str,
+    ) -> Result<Option<IndexDefinition>, DriverError> {
+        catalog::describe_index(self, schema, index).await
+    }
+
+    async fn describe_view(
+        &mut self,
+        schema: &str,
+        view: &str,
+    ) -> Result<Option<ViewDefinition>, DriverError> {
+        catalog::describe_view(self, schema, view).await
+    }
+
+    async fn routine_source(&mut self, signature: &str) -> Result<String, DriverError> {
+        catalog::routine_source(self, signature).await
     }
 
     fn canceller(&self) -> Arc<dyn Canceller> {
