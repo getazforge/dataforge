@@ -24,6 +24,7 @@ bytes = "1"
 jiff = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 regex = "1"
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "column_decltype"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 serde_yaml = "0.9"
