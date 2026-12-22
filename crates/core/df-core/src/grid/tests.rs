@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Column, ColumnInfo, DriverError, ErrorKind, ExecOutcome, KeyInfo, RowSet, RowStream,
-    SchemaObjects, Session, TableDetails,
+    Canceller, Closer, Column, ColumnInfo, DriverError, ErrorKind, ExecOutcome, KeyInfo, RowSet,
+    RowStream, SchemaObjects, ServerInfo, Session, TableDetails,
 };
 
 use super::{Change, TableGrid};
@@ -59,12 +59,32 @@ impl Session for Scripted {
         Arc::new(NoCancel)
     }
 
+    fn closer(&self) -> Arc<dyn Closer> {
+        Arc::new(NoClose)
+    }
+
     fn take_sent(&mut self) -> Vec<String> {
         std::mem::take(&mut self.sent)
     }
 
     fn take_notices(&mut self) -> Vec<String> {
         Vec::new()
+    }
+
+    async fn server_info(&mut self) -> Result<ServerInfo, DriverError> {
+        Err(DriverError::new(ErrorKind::Unsupported, "not scripted"))
+    }
+}
+
+#[derive(Debug)]
+struct NoClose;
+
+#[async_trait]
+impl Closer for NoClose {
+    async fn close(&self) {}
+
+    fn is_closed(&self) -> bool {
+        false
     }
 }
 
