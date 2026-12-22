@@ -24,12 +24,12 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     profile.application_name = Some(application_name.to_owned());
 
     let sessions = OpenSessions::default();
-    let open = || sessions.open(&profile, env.secrets.as_ref());
-    let mut tab = QueryTab::new(open().await?, &profile.config, TxMode::Auto);
+    let open = async |owner| sessions.open(&profile, env.secrets.as_ref(), owner).await;
+    let mut tab = QueryTab::new(open("console").await?, &profile.config, TxMode::Auto);
     let mode = ScriptMode::PerStatement(OnError::Stop);
     let ran = tab.run_script(SCRIPT, mode).await;
-    let grid = TableGrid::open(open().await?, "sales", "orders", 50).await?;
-    let mut explorer = Explorer::new(open().await?);
+    let grid = TableGrid::open(open("sales.orders").await?, "sales", "orders", 50).await?;
+    let mut explorer = Explorer::new(open("explorer").await?);
     explorer.schemas().await?;
     let window = grid.window().clone();
     let before = server_sessions(env, application_name).await?;
@@ -66,7 +66,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     Ok(outcome)
 }
 
-async fn server_sessions(env: &Env, application_name: &str) -> Result<String, OpError> {
+pub(super) async fn server_sessions(env: &Env, application_name: &str) -> Result<String, OpError> {
     let query = format!(
         "select count(*) from pg_stat_activity where application_name = {}",
         quote::literal(application_name)
@@ -75,7 +75,10 @@ async fn server_sessions(env: &Env, application_name: &str) -> Result<String, Op
 }
 
 /// The count once it reaches zero, or what is left at the deadline.
-async fn wait_for_no_sessions(env: &Env, application_name: &str) -> Result<String, OpError> {
+pub(super) async fn wait_for_no_sessions(
+    env: &Env,
+    application_name: &str,
+) -> Result<String, OpError> {
     let started = Instant::now();
     loop {
         let count = server_sessions(env, application_name).await?;

@@ -4,20 +4,42 @@
 
 mod cancel;
 mod close_tab;
+mod complete;
 mod connect;
+mod create_table;
+mod diagram;
 mod disconnect;
 mod drop_object;
+mod dump_restore;
+mod edit_routine_source;
+mod explain;
 mod export;
+mod goto_object;
+mod grid_aggregate;
 mod grid_edit;
 mod grid_filter_sort;
+mod grid_find;
 mod grid_goto_row;
+mod grid_navigate_related;
+mod grid_show_query;
 mod import;
+mod inspect;
 mod introspect;
+mod log_capture;
+mod modify_index;
+mod modify_table;
+mod modify_view;
 mod object_actions;
 mod open_table;
+mod open_value_panel;
 mod params;
+mod refactor;
+mod reformat;
 mod run_script;
 mod run_statement;
+mod run_twice;
+mod sessions;
+mod switch_schema;
 mod test_connection;
 
 use std::collections::BTreeMap;
@@ -63,7 +85,7 @@ pub struct OpOutcome {
     pub state_session: Option<Box<dyn Session>>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Check {
     pub ok: bool,
     pub detail: String,
@@ -89,20 +111,44 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
     match case.action.op.as_str() {
         "cancel" => cancel::run(env, case, &params).await,
         "close_tab" => close_tab::run(env, case, &params).await,
+        "complete" => complete::run(env, case, &params).await,
         "connect" => connect::run(env, case, &params).await,
+        "create_table" => create_table::run(env, case, &params).await,
+        "diagram_new_column" => diagram::new_column(env, case, &params).await,
+        "diagram_remove_node" => diagram::remove_node(env, case, &params).await,
         "disconnect" => disconnect::run(env, case, &params).await,
         "drop_object" => drop_object::run(env, case, &params).await,
+        "explain" => explain::run(env, case, &params).await,
+        "edit_routine_source" => edit_routine_source::run(env, case, &params).await,
+        "dump_restore" => dump_restore::run(env, case, &params).await,
         "export" => export::run(env, case, &params).await,
+        "goto_object" => goto_object::run(env, case, &params).await,
+        "grid_aggregate" => grid_aggregate::run(env, case, &params).await,
         "grid_edit" => grid_edit::run(env, case, &params).await,
         "grid_filter_sort" => grid_filter_sort::run(env, case, &params).await,
+        "grid_find" => grid_find::run(env, case, &params).await,
         "grid_goto_row" => grid_goto_row::run(env, case, &params).await,
+        "grid_show_query" => grid_show_query::run(env, case, &params).await,
+        "grid_navigate_related" => grid_navigate_related::run(env, case, &params).await,
         "import" => import::run(env, case, &params).await,
         "import_preview" => import::preview(env, case, &params).await,
+        "inspect" => inspect::run(env, case, &params).await,
         "introspect" => introspect::run(env, case, &params).await,
+        "modify_index" => modify_index::run(env, case, &params).await,
+        "modify_table" => modify_table::run(env, case, &params).await,
+        "modify_view" => modify_view::run(env, case, &params).await,
         "object_actions" => object_actions::run(env, case, &params).await,
         "open_table" => open_table::run(env, case, &params).await,
+        "open_value_panel" => open_value_panel::run(env, case, &params).await,
+        "reformat" => reformat::run(env, case, &params).await,
+        "refactor_extract_cte" | "refactor_inline" | "refactor_rename" => {
+            refactor::run(env, case, &params).await
+        }
         "run_script" => run_script::run(env, case, &params).await,
         "run_statement" => run_statement::run(env, case, &params).await,
+        "run_twice" => run_twice::run(env, case, &params).await,
+        "sessions" => sessions::run(env, case, &params).await,
+        "switch_schema" => switch_schema::run(env, case, &params).await,
         "test_connection" => test_connection::run(env, case, &params).await,
         other => Err(OpError::Pending(format!(
             "operation `{other}` is not implemented yet"
@@ -180,6 +226,24 @@ pub async fn open_query_tab(env: &Env, mode: TxMode, read_only: bool) -> Result<
 /// The first error of a run, as the app shows it.
 pub fn first_error(run: &ScriptRun) -> Option<String> {
     run.first_error().map(ToString::to_string)
+}
+
+/// The statements a single-transaction script run sent, written as its preview shows
+/// them: without the `begin` and `commit` or `rollback` around them.
+pub fn script_of(sent: &[String]) -> String {
+    let statements = match sent {
+        [first, statements @ .., last]
+            if first == "begin" && (last == "commit" || last == "rollback") =>
+        {
+            statements
+        }
+        _ => sent,
+    };
+    statements
+        .iter()
+        .map(|statement| format!("{statement};"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// What another session sees now, through the case's first state query, with the
