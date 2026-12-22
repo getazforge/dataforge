@@ -9,8 +9,14 @@ pub fn ident(name: &str) -> Cow<'_, str> {
     if is_plain_identifier(name) && !is_keyword(name) {
         Cow::Borrowed(name)
     } else {
-        Cow::Owned(format!("\"{}\"", name.replace('"', "\"\"")))
+        Cow::Owned(quoted_ident(name))
     }
+}
+
+/// `name` in quotes whether or not PostgreSQL needs them, for a server whose keywords
+/// are not PostgreSQL's.
+pub(crate) fn quoted_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
 }
 
 /// The name a quoted identifier stands for; `None` when `quoted` is not a whole one.
