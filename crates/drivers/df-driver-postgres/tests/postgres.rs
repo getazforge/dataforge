@@ -205,6 +205,8 @@ async fn lists_user_schemas_without_system_ones() {
     run(&mut s, "create temporary table df_it_tmp (id int)").await;
 
     let schemas = s.list_schemas().await.unwrap();
+    let system = s.list_system_schemas().await.unwrap();
+    assert_eq!(system, ["information_schema", "pg_catalog"]);
     run(&mut s, &format!("drop schema {schema} cascade")).await;
     assert!(schemas.contains(&schema), "{schemas:?}");
     assert!(schemas.contains(&"public".to_owned()), "{schemas:?}");

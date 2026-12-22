@@ -36,6 +36,12 @@ pub trait Session: Send + fmt::Debug {
     /// Names of the schemas a user browses, without the server's own system schemas.
     async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError>;
 
+    /// Names of the server's own schemas that a user may ask to browse too. Its
+    /// internal storage and temporary schemas are never among them.
+    async fn list_system_schemas(&mut self) -> Result<Vec<String>, DriverError> {
+        Ok(Vec::new())
+    }
+
     /// Names of the objects in `schema`, without column or source details.
     async fn list_schema(&mut self, schema: &str) -> Result<SchemaObjects, DriverError>;
 
