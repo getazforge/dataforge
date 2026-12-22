@@ -6,6 +6,7 @@ mod cancel;
 mod close_tab;
 mod complete;
 mod connect;
+mod create_table;
 mod disconnect;
 mod drop_object;
 mod explain;
@@ -22,6 +23,7 @@ mod import;
 mod inspect;
 mod introspect;
 mod log_capture;
+mod modify_table;
 mod object_actions;
 mod open_table;
 mod open_value_panel;
@@ -30,6 +32,7 @@ mod reformat;
 mod run_script;
 mod run_statement;
 mod run_twice;
+mod sessions;
 mod test_connection;
 
 use std::collections::BTreeMap;
@@ -103,6 +106,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "close_tab" => close_tab::run(env, case, &params).await,
         "complete" => complete::run(env, case, &params).await,
         "connect" => connect::run(env, case, &params).await,
+        "create_table" => create_table::run(env, case, &params).await,
         "disconnect" => disconnect::run(env, case, &params).await,
         "drop_object" => drop_object::run(env, case, &params).await,
         "explain" => explain::run(env, case, &params).await,
@@ -119,6 +123,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "import_preview" => import::preview(env, case, &params).await,
         "inspect" => inspect::run(env, case, &params).await,
         "introspect" => introspect::run(env, case, &params).await,
+        "modify_table" => modify_table::run(env, case, &params).await,
         "object_actions" => object_actions::run(env, case, &params).await,
         "open_table" => open_table::run(env, case, &params).await,
         "open_value_panel" => open_value_panel::run(env, case, &params).await,
@@ -126,6 +131,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "run_script" => run_script::run(env, case, &params).await,
         "run_statement" => run_statement::run(env, case, &params).await,
         "run_twice" => run_twice::run(env, case, &params).await,
+        "sessions" => sessions::run(env, case, &params).await,
         "test_connection" => test_connection::run(env, case, &params).await,
         other => Err(OpError::Pending(format!(
             "operation `{other}` is not implemented yet"

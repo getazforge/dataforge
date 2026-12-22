@@ -19,7 +19,9 @@ pub mod query;
 pub mod schema;
 pub mod value_panel;
 
-pub use connection::{ConnectionProfile, OpenSessions, open_session, test_connection};
+pub use connection::{
+    ConnectionProfile, OpenSessions, SessionId, SessionInfo, open_session, test_connection,
+};
 pub use df_driver_api::ServerInfo;
 pub use error::CoreError;
 pub use explorer::Explorer;
@@ -31,5 +33,8 @@ pub use query::{
     CloseAnswer, CloseOutcome, ClosePrompt, OnError, ParamValues, QueryTab, ScriptMode, ScriptRun,
     StatementResult, TxEnd, TxMode, TxState,
 };
-pub use schema::{ConfirmAnswer, Confirmation, TableAction};
+pub use schema::{
+    Column, ConfirmAnswer, Confirmation, ForeignKey, Index, ScriptConfirmation, TableAction,
+    TableChange, TableDesign,
+};
 pub use value_panel::ValuePanel;
