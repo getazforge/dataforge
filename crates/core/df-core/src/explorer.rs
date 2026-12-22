@@ -41,6 +41,11 @@ impl Explorer {
         Ok(&node.objects)
     }
 
+    /// The schema's objects if they are already loaded; nothing is asked of the server.
+    pub fn cached_schema(&self, schema: &str) -> Option<&SchemaObjects> {
+        self.schemas.get(schema).map(|node| &node.objects)
+    }
+
     /// The schemas whose objects are loaded, in no particular order.
     pub fn listed(&self) -> impl Iterator<Item = (&str, &SchemaObjects)> {
         self.schemas

@@ -1,21 +1,22 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use df_driver_api::{ConnectionConfig, DriverError, Engine, ErrorKind};
+use df_driver_api::{ConnectionConfig, DriverError, Engine, ErrorKind, SslMode};
 use futures_util::{StreamExt, stream};
 use tokio::sync::mpsc;
-use tokio_postgres::{AsyncMessage, NoTls};
+use tokio_postgres::AsyncMessage;
+use tokio_postgres::config::SslMode as PgSslMode;
 
 use crate::cancel::PgCanceller;
 use crate::close::PgCloser;
-use crate::{PgSession, error};
+use crate::{PgSession, error, tls};
 
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How a session names itself to the server when the connection does not say.
 const APPLICATION_NAME: &str = "DataForge";
 
-/// Opens a session. TLS is not supported yet: it arrives with DG-CON-010 (rustls, P-02).
+/// Opens a session.
 pub async fn connect(
     config: &ConnectionConfig,
     password: Option<&str>,
@@ -43,6 +44,11 @@ pub async fn connect_as(
         .port(config.port)
         .dbname(&config.database)
         .application_name(application_name.unwrap_or(APPLICATION_NAME))
+        // Always set: the library's own default is `prefer`.
+        .ssl_mode(match config.ssl_mode {
+            SslMode::Disable => PgSslMode::Disable,
+            SslMode::Require => PgSslMode::Require,
+        })
         .connect_timeout(CONNECT_TIMEOUT);
     if let Some(user) = &config.user {
         pg.user(user);
@@ -55,7 +61,8 @@ pub async fn connect_as(
         pg.options("-c default_transaction_read_only=on");
     }
 
-    let (client, mut connection) = pg.connect(NoTls).await.map_err(error::from_pg)?;
+    let tls = tls::connector()?;
+    let (client, mut connection) = pg.connect(tls.clone()).await.map_err(error::from_pg)?;
     let (notice_tx, notices) = mpsc::unbounded_channel();
     // The connection task ends when the client is dropped, the socket fails or the
     // session is closed; a failure surfaces as a closed-connection error on the next statement. It reads the
@@ -70,7 +77,7 @@ pub async fn connect_as(
         }
     });
 
-    let canceller = Arc::new(PgCanceller::new(client.cancel_token()));
+    let canceller = Arc::new(PgCanceller::new(client.cancel_token(), tls));
     let closer = Arc::new(PgCloser::new(canceller.clone(), task.abort_handle()));
     Ok(PgSession {
         client,
