@@ -5,6 +5,7 @@
 mod cancel;
 mod close_tab;
 mod connect;
+mod create_table;
 mod drop_object;
 mod export;
 mod grid_filter_sort;
@@ -87,6 +88,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "cancel" => cancel::run(env, case, &params).await,
         "close_tab" => close_tab::run(env, case, &params).await,
         "connect" => connect::run(env, case, &params).await,
+        "create_table" => create_table::run(env, case, &params).await,
         "drop_object" => drop_object::run(env, case, &params).await,
         "export" => export::run(env, case, &params).await,
         "grid_filter_sort" => grid_filter_sort::run(env, case, &params).await,
