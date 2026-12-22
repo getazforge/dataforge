@@ -26,6 +26,11 @@ pub struct TableDetails {
     pub keys: Vec<KeyInfo>,
     pub foreign_keys: Vec<ForeignKey>,
     pub indexes: Vec<IndexInfo>,
+    /// A hidden column that addresses one physical row (PostgreSQL's `ctid`), read with
+    /// the rows of a table without a primary key so that one of two identical rows can
+    /// be edited. `None` when the engine has none or it is not unique in the relation,
+    /// as in a partitioned table.
+    pub row_locator: Option<String>,
 }
 
 impl TableDetails {
@@ -39,6 +44,8 @@ pub struct ColumnInfo {
     pub name: String,
     pub type_name: String,
     pub nullable: bool,
+    /// The labels of an enum type, in their declared order; empty for other types.
+    pub enum_labels: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

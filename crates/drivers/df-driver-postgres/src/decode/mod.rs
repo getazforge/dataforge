@@ -56,6 +56,7 @@ fn decode(ty: &Type, bytes: &[u8]) -> DecodeResult {
         Type::JSONB => utf8(bytes.get(1..).unwrap_or_default()),
         Type::BYTEA => Ok(hex(bytes)),
         Type::UUID => Ok(uuid::Uuid::from_sql(ty, bytes)?.to_string()),
+        Type::TID => tid(bytes),
         // The same text PostgreSQL prints (with a space, not ISO's `T`); timestamptz
         // in UTC until the session time zone is applied in the grid.
         Type::DATE => Ok(Date::from_sql(ty, bytes)?.to_string()),
@@ -75,6 +76,18 @@ fn decode(ty: &Type, bytes: &[u8]) -> DecodeResult {
 
 fn utf8(bytes: &[u8]) -> DecodeResult {
     Ok(String::from_utf8_lossy(bytes).into_owned())
+}
+
+/// A row's physical address, `(block,offset)`: a 4-byte block and a 2-byte offset.
+fn tid(bytes: &[u8]) -> DecodeResult {
+    match bytes {
+        [b0, b1, b2, b3, o0, o1] => {
+            let block = u32::from_be_bytes([*b0, *b1, *b2, *b3]);
+            let offset = u16::from_be_bytes([*o0, *o1]);
+            Ok(format!("({block},{offset})"))
+        }
+        _ => Err("a tid is 6 bytes".into()),
+    }
 }
 
 /// The same `\x` hex form PostgreSQL prints by default.
@@ -111,6 +124,7 @@ mod tests {
         assert_eq!(to_text(&Type::TEXT, b"paid"), "paid");
         assert_eq!(to_text(&Type::JSONB, b"\x01{\"a\": 1}"), "{\"a\": 1}");
         assert_eq!(to_text(&Type::BYTEA, &[0xde, 0xad]), "\\xdead");
+        assert_eq!(to_text(&Type::TID, &[0, 0, 1, 0, 0, 7]), "(256,7)");
     }
 
     #[test]

@@ -117,6 +117,16 @@ impl<'a> Params<'a> {
             .collect()
     }
 
+    /// A nested mapping, such as `update: {key: ..., set: ...}`.
+    pub fn mapping(&self, key: &str) -> Result<Params<'a>, OpError> {
+        self.map
+            .get(key)
+            .ok_or_else(|| missing(key))?
+            .as_mapping()
+            .map(Params::new)
+            .ok_or_else(|| wrong_type(key, "a mapping"))
+    }
+
     /// A list of mappings, each read like a set of parameters of its own.
     pub fn list(&self, key: &str) -> Result<Vec<Params<'a>>, OpError> {
         let items = self
@@ -133,6 +143,38 @@ impl<'a> Params<'a> {
                     .ok_or_else(|| wrong_type(key, "a list of mappings"))
             })
             .collect()
+    }
+
+    /// Like [`Self::list`], but an absent parameter is an empty list.
+    pub fn mappings(&self, key: &str) -> Result<Vec<Params<'a>>, OpError> {
+        if self.has(key) {
+            self.list(key)
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
+    /// A list of non-negative numbers; empty when absent.
+    pub fn indexes(&self, key: &str) -> Result<Vec<usize>, OpError> {
+        let items = match self.map.get(key) {
+            None => return Ok(Vec::new()),
+            Some(value) => value
+                .as_sequence()
+                .ok_or_else(|| wrong_type(key, "a list"))?,
+        };
+        items
+            .iter()
+            .map(|item| {
+                item.as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| wrong_type(key, "a list of numbers"))
+            })
+            .collect()
+    }
+
+    /// Whether the parameter is given at all.
+    pub fn has(&self, key: &str) -> bool {
+        self.map.contains_key(key)
     }
 
     /// The single `name: {..}` entry of a mapping that names what it holds.

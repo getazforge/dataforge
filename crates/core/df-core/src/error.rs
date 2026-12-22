@@ -36,6 +36,24 @@ pub enum CoreError {
         "a transaction is already open: commit or roll it back before running a script in its own transaction"
     )]
     TransactionOpen,
+    #[error(
+        "table {0} has no primary key, and its rows cannot be told apart on the server: it is read-only in the grid"
+    )]
+    NotEditable(String),
+    #[error("column {0} does not exist in this table")]
+    UnknownColumn(String),
+    /// Refused while editing, before anything is sent.
+    #[error("`{value}` is not a value of {column}; choose one of: {labels}")]
+    NotAnEnumLabel {
+        column: String,
+        value: String,
+        labels: String,
+    },
+    /// Submitting stopped and nothing it sent was kept.
+    #[error(
+        "the row changed or was deleted since it was read: `{sql}` changed {rows} rows instead of 1, so nothing was saved"
+    )]
+    RowChanged { sql: String, rows: u64 },
 }
 
 impl CoreError {

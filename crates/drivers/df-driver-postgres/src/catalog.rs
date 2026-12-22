@@ -43,8 +43,16 @@ with t as (
   where n.nspname = $1 and c.relname = $2
 )";
 
+/// `ctid` names one row only in a plain table: a partitioned table repeats it across
+/// partitions, and a view has none.
+const IS_PLAIN_TABLE: &str = "\
+select c.relkind = 'r'
+from t join pg_catalog.pg_class c on c.oid = t.oid";
+
 const COLUMNS: &str = "\
-select a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), not a.attnotnull
+select a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), not a.attnotnull,
+  array(select e.enumlabel from pg_catalog.pg_enum e
+        where e.enumtypid = a.atttypid order by e.enumsortorder)::text[]
 from t join pg_catalog.pg_attribute a on a.attrelid = t.oid
 where a.attnum > 0 and not a.attisdropped
 order by a.attnum";
@@ -127,7 +135,13 @@ pub(crate) async fn describe_table(
             name: get(&row, 0)?,
             type_name: get(&row, 1)?,
             nullable: get(&row, 2)?,
+            enum_labels: get(&row, 3)?,
         });
+    }
+    for row in query(session, &format!("{TABLE_OID}\n{IS_PLAIN_TABLE}"), &params).await? {
+        if get::<bool>(&row, 0)? {
+            details.row_locator = Some("ctid".to_owned());
+        }
     }
     for row in query(session, &format!("{TABLE_OID}\n{CONSTRAINTS}"), &params).await? {
         add_constraint(&mut details, &row)?;

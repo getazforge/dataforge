@@ -1,18 +1,25 @@
 //! A table tab: a bounded window of rows over a table of any size (P-04). The window
 //! never holds more than one page, the total is counted only on request, and the
-//! user's filter and sort run on the server.
+//! user's filter and sort run on the server. Edits wait in the tab until submitted.
 
+mod dml;
+mod edit;
 mod sql;
+mod submit;
+#[cfg(test)]
+mod tests;
 
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use df_driver_api::{Canceller, Column, ExecOutcome, Row, RowSet, Session};
+use df_driver_api::{Canceller, Column, ColumnInfo, ExecOutcome, Row, RowSet, Session};
 use df_sql::quote;
 
-use crate::CoreError;
 use crate::export::{self, ExportOptions};
+use crate::{CoreError, TxMode, TxState};
+pub use dml::Dml;
+pub use edit::{Change, RowId, Value};
 use sql::TableQuery;
 
 /// The rows currently held by a table tab.
@@ -29,12 +36,28 @@ pub struct Window {
 #[derive(Debug)]
 pub struct TableGrid {
     session: Box<dyn Session>,
+    /// Already quoted.
     table: String,
+    /// Primary-key column names.
     key: Vec<String>,
+    columns: Vec<ColumnInfo>,
+    /// Read with each row when the table has no primary key, to edit it by.
+    locator: Option<String>,
     filter: String,
     order: String,
     page_size: usize,
     window: Window,
+    /// The locator of each window row, when there is a locator.
+    locators: Vec<String>,
+    pending: Vec<Change>,
+    mode: TxMode,
+    state: TxState,
+}
+
+/// A page as read: the window and the locator of each of its rows.
+struct Page {
+    window: Window,
+    locators: Vec<String>,
 }
 
 impl TableGrid {
@@ -51,23 +74,26 @@ impl TableGrid {
         }
         let key = details
             .primary_key()
-            .map(|k| {
-                k.columns
-                    .iter()
-                    .map(|c| quote::ident(c).into_owned())
-                    .collect()
-            })
+            .map(|k| k.columns.clone())
             .unwrap_or_default();
+        let locator = details.row_locator.filter(|_| key.is_empty());
         let mut grid = Self {
             session,
             table: quote::qualified(schema, table),
             key,
+            columns: details.columns,
+            locator,
             filter: String::new(),
             order: String::new(),
             page_size: page_size.max(1),
             window: Window::default(),
+            locators: Vec::new(),
+            pending: Vec::new(),
+            mode: TxMode::Auto,
+            state: TxState::Idle,
         };
-        grid.window = grid.fetch_page(0).await?;
+        let first = grid.fetch_page(0).await?;
+        grid.show(first);
         Ok(grid)
     }
 
@@ -105,7 +131,8 @@ impl TableGrid {
     pub async fn apply(&mut self, filter: &str, order: &str) -> Result<(), CoreError> {
         self.filter = filter.to_owned();
         self.order = order.to_owned();
-        self.window = self.fetch_page(0).await?;
+        let page = self.fetch_page(0).await?;
+        self.show(page);
         Ok(())
     }
 
@@ -113,16 +140,17 @@ impl TableGrid {
     /// last page. Nothing between the old and the new position is read.
     pub async fn goto_row(&mut self, row: u64) -> Result<(), CoreError> {
         let offset = row.saturating_sub(1);
-        let window = self.fetch_page(offset).await?;
-        if window.rows.is_empty() && offset > 0 {
+        let page = self.fetch_page(offset).await?;
+        let read = page.window.rows.len();
+        if read == 0 && offset > 0 {
             return Err(CoreError::RowOutOfRange(row));
         }
-        self.window = if window.rows.len() == self.page_size || offset == 0 {
-            window
+        let page = if read == self.page_size || offset == 0 {
+            page
         } else {
-            self.fetch_last_page(offset + window.rows.len() as u64)
-                .await?
+            self.fetch_last_page(offset + read as u64).await?
         };
+        self.show(page);
         Ok(())
     }
 
@@ -167,43 +195,82 @@ impl TableGrid {
             filter: &self.filter,
             order: &self.order,
             key: &self.key,
+            locator: self.locator.as_deref(),
         }
     }
 
+    fn show(&mut self, page: Page) {
+        self.window = page.window;
+        self.locators = page.locators;
+    }
+
+    /// Reads the window's page again, after its rows changed on the server.
+    async fn reload(&mut self) -> Result<(), CoreError> {
+        let page = self.fetch_page(self.window.first_row).await?;
+        self.show(page);
+        Ok(())
+    }
+
     /// One page from `offset`, asking for one extra row to learn whether more exist.
-    async fn fetch_page(&mut self, offset: u64) -> Result<Window, CoreError> {
+    async fn fetch_page(&mut self, offset: u64) -> Result<Page, CoreError> {
         let sql = self.query().page(offset, self.page_size + 1);
-        let RowSet {
-            columns, mut rows, ..
-        } = self.select(&sql, self.page_size + 1).await?;
+        let (columns, mut rows, mut locators) = self.read_rows(&sql, self.page_size + 1).await?;
         let has_more = rows.len() > self.page_size;
         rows.truncate(self.page_size);
-        Ok(Window {
-            columns,
-            rows,
-            first_row: offset,
-            has_more,
+        locators.truncate(self.page_size);
+        Ok(Page {
+            window: Window {
+                columns,
+                rows,
+                first_row: offset,
+                has_more,
+            },
+            locators,
         })
     }
 
     /// The last page of a table holding `total` rows.
-    async fn fetch_last_page(&mut self, total: u64) -> Result<Window, CoreError> {
+    async fn fetch_last_page(&mut self, total: u64) -> Result<Page, CoreError> {
         let Some(sql) = self.query().last_rows(self.page_size) else {
             return self
                 .fetch_page(total.saturating_sub(self.page_size as u64))
                 .await;
         };
-        let RowSet {
-            columns, mut rows, ..
-        } = self.select(&sql, self.page_size).await?;
+        let (columns, mut rows, mut locators) = self.read_rows(&sql, self.page_size).await?;
         rows.reverse();
+        locators.reverse();
         let first_row = total.saturating_sub(rows.len() as u64);
-        Ok(Window {
-            columns,
-            rows,
-            first_row,
-            has_more: false,
+        Ok(Page {
+            window: Window {
+                columns,
+                rows,
+                first_row,
+                has_more: false,
+            },
+            locators,
         })
+    }
+
+    /// The rows of a page query, with the leading locator column, if any, split off.
+    async fn read_rows(
+        &mut self,
+        sql: &str,
+        max_rows: usize,
+    ) -> Result<(Vec<Column>, Vec<Row>, Vec<String>), CoreError> {
+        let RowSet {
+            mut columns,
+            mut rows,
+            ..
+        } = self.select(sql, max_rows).await?;
+        if self.locator.is_none() || columns.is_empty() {
+            return Ok((columns, rows, Vec::new()));
+        }
+        columns.remove(0);
+        let locators = rows
+            .iter_mut()
+            .map(|row| row.remove(0).unwrap_or_default())
+            .collect();
+        Ok((columns, rows, locators))
     }
 
     async fn select(&mut self, sql: &str, max_rows: usize) -> Result<RowSet, CoreError> {
