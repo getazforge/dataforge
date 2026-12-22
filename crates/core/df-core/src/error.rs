@@ -15,6 +15,8 @@ pub enum CoreError {
     UnsupportedEngine(Engine),
     #[error("table {0} was not found")]
     TableNotFound(String),
+    #[error("schema {0} was not found")]
+    SchemaNotFound(String),
     #[error("DDL for {0} cannot be generated: only ordinary tables are supported")]
     NoDdl(String),
     #[error("row {0} is beyond the end of the table")]

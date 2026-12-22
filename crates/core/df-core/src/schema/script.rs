@@ -10,7 +10,7 @@ pub struct ScriptConfirmation {
 }
 
 impl ScriptConfirmation {
-    pub(super) fn new(statements: impl IntoIterator<Item = String>) -> Self {
+    pub(crate) fn new(statements: impl IntoIterator<Item = String>) -> Self {
         let script = statements
             .into_iter()
             .map(|statement| format!("{statement};"))
