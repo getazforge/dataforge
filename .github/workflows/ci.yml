@@ -97,8 +97,9 @@ jobs:
           echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
       # Starts the dfaudit-pg-a, dfaudit-pg-b and dfaudit-sshd containers from tests/conformance/env,
       # waits for their seeds, runs every case; pending cases do not fail the job,
-      # failures do.
-      - run: cargo run -p df-conformance
+      # failures do. Release build: the cases' time limits are targets for the shipped
+      # binary, and a debug build runs them several times slower.
+      - run: cargo run --release -p df-conformance
         env:
           # The `runner` context exists only at step level.
           DFAUDIT_HOME: ${{ runner.temp }}/dfaudit
