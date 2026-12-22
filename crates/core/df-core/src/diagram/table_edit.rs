@@ -1,7 +1,10 @@
 //! The modify-table editor as opened from a node: changes stay pending until the user
 //! applies their script or discards them.
 
+use df_driver_api::Engine;
+
 use super::{DiscardPrompt, Loss, Node};
+use crate::CoreError;
 use crate::schema::{Column, ScriptConfirmation, TableChange};
 
 /// The name and type a new column starts with, until the user edits them.
@@ -48,8 +51,8 @@ impl TableEdit {
     }
 
     /// Applying goes through the same confirmation as any other table change.
-    pub fn confirmation(&self) -> ScriptConfirmation {
-        ScriptConfirmation::modify_table(&self.schema, &self.table, &self.changes)
+    pub fn confirmation(&self, engine: Engine) -> Result<ScriptConfirmation, CoreError> {
+        ScriptConfirmation::modify_table(engine, &self.schema, &self.table, &self.changes)
     }
 
     /// What Cancel asks first: the editor opens with a change pending, so there is always

@@ -1,3 +1,4 @@
+use df_driver_api::Engine;
 use df_driver_api::{ColumnInfo, ForeignKey, TableDetails};
 
 use super::*;
@@ -148,7 +149,9 @@ fn a_new_column_is_pending_under_a_free_name() {
         };
         assert_eq!(edit.changes(), [TableChange::AddColumn(added)]);
         assert_eq!(
-            edit.confirmation().script(),
+            edit.confirmation(Engine::Postgres)
+                .expect("PostgreSQL adds columns")
+                .script(),
             format!("alter table s.t add column {expected} integer;")
         );
     }

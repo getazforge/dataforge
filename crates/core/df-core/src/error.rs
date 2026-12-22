@@ -63,6 +63,12 @@ pub enum CoreError {
         "table {0} has no primary key, and its rows cannot be told apart on the server: it is read-only in the grid"
     )]
     NotEditable(String),
+    /// Refused before anything is sent.
+    #[error("{engine} cannot {change} on an existing table")]
+    UnsupportedChange {
+        engine: Engine,
+        change: crate::schema::TableChange,
+    },
     #[error("column {0} does not exist in this table")]
     UnknownColumn(String),
     #[error("column {0} is not part of a foreign key")]
