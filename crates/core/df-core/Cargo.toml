@@ -15,6 +15,7 @@ serde_json.workspace = true
 forge-secrets.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
