@@ -1,6 +1,7 @@
 //! Query tabs: run statements, cancel them, and control transactions.
 
 mod close;
+mod current_schema;
 mod script;
 mod tab;
 mod transaction;
