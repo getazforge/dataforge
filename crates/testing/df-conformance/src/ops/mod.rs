@@ -95,6 +95,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "close_tab" => close_tab::run(env, case, &params).await,
         "connect" => connect::run(env, case, &params).await,
         "create_table" => create_table::run(env, case, &params).await,
+        "diagram_close" => diagram::close(case, &params),
         "diagram_new_column" => diagram::new_column(env, case, &params).await,
         "diagram_remove_node" => diagram::remove_node(env, case, &params).await,
         "disconnect" => disconnect::run(env, case, &params).await,
