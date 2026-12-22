@@ -41,6 +41,11 @@ impl Explorer {
         Ok(&node.objects)
     }
 
+    /// The schema's objects if they are already loaded; nothing is asked of the server.
+    pub fn cached_schema(&self, schema: &str) -> Option<&SchemaObjects> {
+        self.schemas.get(schema).map(|node| &node.objects)
+    }
+
     /// Columns, keys and indexes of a table, loaded when the table is first expanded.
     pub async fn table(&mut self, schema: &str, table: &str) -> Result<&TableDetails, CoreError> {
         let node = load_schema(&mut self.schemas, self.session.as_mut(), schema).await?;

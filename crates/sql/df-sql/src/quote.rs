@@ -6,11 +6,24 @@ use std::borrow::Cow;
 /// Quotes `name` only when PostgreSQL needs it, like the server's `quote_ident()`,
 /// so generated SQL stays as readable as what a person would type.
 pub fn ident(name: &str) -> Cow<'_, str> {
-    if is_plain_identifier(name) && !KEYWORDS_NEEDING_QUOTES.contains(&name) {
+    if is_plain_identifier(name) && !is_keyword(name) {
         Cow::Borrowed(name)
     } else {
         Cow::Owned(format!("\"{}\"", name.replace('"', "\"\"")))
     }
+}
+
+/// The name a quoted identifier stands for; `None` when `quoted` is not a whole one.
+pub fn unquote_ident(quoted: &str) -> Option<String> {
+    let inner = quoted.strip_prefix('"')?.strip_suffix('"')?;
+    // Inside, a quote only comes doubled.
+    let closed = inner.split("\"\"").all(|piece| !piece.contains('"'));
+    closed.then(|| inner.replace("\"\"", "\""))
+}
+
+/// Whether the lower-case `word` must be quoted to be used as a name.
+pub(crate) fn is_keyword(word: &str) -> bool {
+    KEYWORDS_NEEDING_QUOTES.contains(&word)
 }
 
 /// `schema.name` with each part quoted as needed.
@@ -247,6 +260,21 @@ mod tests {
         assert_eq!(ident("user"), "\"user\"");
         assert_eq!(ident("1abc"), "\"1abc\"");
         assert_eq!(ident(""), "\"\"");
+    }
+
+    #[test]
+    fn unquotes_only_whole_quoted_identifiers() {
+        let cases = [
+            ("\"Orders\"", Some("Orders")),
+            ("\"we\"\"ird\"", Some("we\"ird")),
+            ("\"open", None),
+            ("\"open\"\"", None),
+            ("\"", None),
+            ("plain", None),
+        ];
+        for (quoted, name) in cases {
+            assert_eq!(unquote_ident(quoted).as_deref(), name, "{quoted}");
+        }
     }
 
     #[test]
