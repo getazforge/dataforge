@@ -15,6 +15,7 @@ mod dump_restore;
 mod edit_routine_source;
 mod explain;
 mod export;
+mod generate_ddl;
 mod goto_object;
 mod grid_aggregate;
 mod grid_edit;
@@ -131,6 +132,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "edit_routine_source" => edit_routine_source::run(env, case, &params).await,
         "dump_restore" => dump_restore::run(env, case, &params).await,
         "export" => export::run(env, case, &params).await,
+        "generate_ddl" => generate_ddl::run(env, case, &params).await,
         "goto_object" => goto_object::run(env, case, &params).await,
         "grid_aggregate" => grid_aggregate::run(env, case, &params).await,
         "grid_edit" => grid_edit::run(env, case, &params).await,

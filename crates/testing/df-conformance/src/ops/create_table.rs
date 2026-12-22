@@ -39,6 +39,7 @@ fn design(params: &Params<'_>) -> Result<TableDesign, OpError> {
         foreign_keys: items(params, "foreign_keys", foreign_key)?,
         checks: items(params, "checks", check)?,
         indexes: items(params, "indexes", index)?,
+        constraints: Vec::new(),
     })
 }
 

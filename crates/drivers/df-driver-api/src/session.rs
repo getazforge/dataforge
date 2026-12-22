@@ -4,8 +4,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::{
-    Column, DriverError, ErrorKind, ExecOutcome, IndexDefinition, Row, SchemaObjects, TableDetails,
-    ViewDefinition,
+    Column, DriverError, ErrorKind, ExecOutcome, IndexDefinition, Row, SchemaObjects,
+    TableDefinition, TableDetails, TypeDefinition, ViewDefinition,
 };
 
 /// One open connection. Statements on a session run one at a time; the core owns the
@@ -44,6 +44,23 @@ pub trait Session: Send + fmt::Debug {
         schema: &str,
         table: &str,
     ) -> Result<TableDetails, DriverError>;
+
+    /// What DDL generation reads about one table; `None` when there is no such table.
+    async fn table_definition(
+        &mut self,
+        _schema: &str,
+        _table: &str,
+    ) -> Result<Option<TableDefinition>, DriverError> {
+        Err(unsupported("table definitions"))
+    }
+
+    /// The domains, composite types and enums of `schema`, by name.
+    async fn type_definitions(
+        &mut self,
+        _schema: &str,
+    ) -> Result<Vec<TypeDefinition>, DriverError> {
+        Err(unsupported("type definitions"))
+    }
 
     /// `None` when `schema` has no index of that name.
     async fn describe_index(

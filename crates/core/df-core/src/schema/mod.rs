@@ -12,6 +12,7 @@ mod view;
 pub use actions::{Confirmation, TableAction};
 pub use alter::TableChange;
 pub use df_sql::ddl::{Column, ForeignKey, Index, TableDesign};
+pub(crate) use index::create_statement;
 pub use script::ScriptConfirmation;
 pub use view::ViewChange;
 

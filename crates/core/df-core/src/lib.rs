@@ -14,6 +14,7 @@ pub mod error;
 pub mod explorer;
 pub mod export;
 pub mod format;
+pub mod generate;
 pub mod goto;
 pub mod grid;
 pub mod import;
@@ -35,6 +36,7 @@ pub use error::CoreError;
 pub use explorer::Explorer;
 pub use forge_ssh::{SshConfig, SshError, UnknownHostKey};
 pub use format::Format;
+pub use generate::{schema_ddl, table_ddl};
 pub use goto::{ObjectIndex, ObjectKind, ObjectPath};
 pub use grid::TableGrid;
 pub use query::{
