@@ -7,6 +7,7 @@ mod close_tab;
 mod connect;
 mod disconnect;
 mod drop_object;
+mod dump_restore;
 mod export;
 mod grid_edit;
 mod grid_filter_sort;
@@ -92,6 +93,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "connect" => connect::run(env, case, &params).await,
         "disconnect" => disconnect::run(env, case, &params).await,
         "drop_object" => drop_object::run(env, case, &params).await,
+        "dump_restore" => dump_restore::run(env, case, &params).await,
         "export" => export::run(env, case, &params).await,
         "grid_edit" => grid_edit::run(env, case, &params).await,
         "grid_filter_sort" => grid_filter_sort::run(env, case, &params).await,
