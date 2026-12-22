@@ -119,6 +119,7 @@ pub struct ConstraintDefinition {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IndexDefinition {
+    pub name: String,
     pub unique: bool,
     /// The whole `CREATE INDEX` statement, with a schema-qualified table.
     pub statement: String,

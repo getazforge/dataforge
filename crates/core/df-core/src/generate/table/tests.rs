@@ -141,6 +141,7 @@ fn creates_referenced_tables_first_and_closes_cycles_afterwards() {
 #[test]
 fn unique_indexes_follow_their_table_and_the_rest_come_last() {
     let index = |unique, name: &str| IndexDefinition {
+        name: name.to_owned(),
         unique,
         statement: format!("CREATE INDEX {name} ON s.a USING btree (c)"),
     };

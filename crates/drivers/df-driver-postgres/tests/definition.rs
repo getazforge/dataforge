@@ -107,6 +107,7 @@ async fn defines_a_table_by_what_recreates_it() {
     );
     assert_eq!(table.indexes.len(), 1, "{:?}", table.indexes);
     assert!(!table.indexes[0].unique);
+    assert_eq!(table.indexes[0].name, "t_lower_idx");
     assert!(
         table.indexes[0]
             .statement

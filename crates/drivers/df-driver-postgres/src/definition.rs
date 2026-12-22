@@ -49,7 +49,7 @@ where con.contype in ('p', 'u', 'x', 'c', 'f')
 order by pg_catalog.strpos('puxcf', con.contype::text), con.conname";
 
 const INDEXES: &str = "\
-select ix.indisunique, pg_catalog.pg_get_indexdef(ix.indexrelid)
+select ic.relname, ix.indisunique, pg_catalog.pg_get_indexdef(ix.indexrelid)
 from t join pg_catalog.pg_index ix on ix.indrelid = t.oid
 join pg_catalog.pg_class ic on ic.oid = ix.indexrelid
 where ix.indisvalid and not exists (
@@ -139,8 +139,9 @@ pub(crate) async fn table(
     }
     for row in of_table(session, INDEXES, &params).await? {
         definition.indexes.push(IndexDefinition {
-            unique: get(&row, 0)?,
-            statement: get(&row, 1)?,
+            name: get(&row, 0)?,
+            unique: get(&row, 1)?,
+            statement: get(&row, 2)?,
         });
     }
     Ok(Some(definition))
