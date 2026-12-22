@@ -4,6 +4,7 @@
 
 mod cancel;
 mod close_tab;
+mod compare_structure;
 mod connect;
 mod create_table;
 mod disconnect;
@@ -93,6 +94,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
     match case.action.op.as_str() {
         "cancel" => cancel::run(env, case, &params).await,
         "close_tab" => close_tab::run(env, case, &params).await,
+        "compare_structure" => compare_structure::run(env, case, &params).await,
         "connect" => connect::run(env, case, &params).await,
         "create_table" => create_table::run(env, case, &params).await,
         "disconnect" => disconnect::run(env, case, &params).await,
