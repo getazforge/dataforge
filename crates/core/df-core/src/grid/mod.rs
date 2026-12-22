@@ -5,6 +5,7 @@
 mod aggregate;
 mod dml;
 mod edit;
+pub mod find;
 mod related;
 mod sql;
 mod submit;
