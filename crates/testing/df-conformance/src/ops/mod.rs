@@ -13,6 +13,7 @@ mod grid_filter_sort;
 mod grid_goto_row;
 mod import;
 mod introspect;
+mod keymap;
 mod object_actions;
 mod open_table;
 mod params;
@@ -99,6 +100,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "import" => import::run(env, case, &params).await,
         "import_preview" => import::preview(env, case, &params).await,
         "introspect" => introspect::run(env, case, &params).await,
+        "keymap_compare" => keymap::run(case, &params),
         "object_actions" => object_actions::run(env, case, &params).await,
         "open_table" => open_table::run(env, case, &params).await,
         "run_script" => run_script::run(env, case, &params).await,
