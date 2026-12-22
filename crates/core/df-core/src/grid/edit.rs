@@ -39,7 +39,7 @@ impl TableGrid {
     pub fn preview(&self) -> Vec<Dml> {
         self.pending
             .iter()
-            .map(|change| dml::statement(&self.table, change))
+            .map(|change| dml::statement(self.engine, &self.table, change))
             .collect()
     }
 

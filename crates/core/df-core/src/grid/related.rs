@@ -30,6 +30,7 @@ impl TableGrid {
         )?;
         TableGrid::open_filtered(
             session,
+            self.engine,
             &key.referenced_schema,
             &key.referenced_table,
             self.page_size,

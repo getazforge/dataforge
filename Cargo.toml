@@ -15,6 +15,7 @@ df-core = { path = "crates/core/df-core" }
 df-driver-api = { path = "crates/drivers/df-driver-api" }
 df-driver-mysql = { path = "crates/drivers/df-driver-mysql" }
 df-driver-postgres = { path = "crates/drivers/df-driver-postgres" }
+df-driver-sqlite = { path = "crates/drivers/df-driver-sqlite" }
 df-sql = { path = "crates/sql/df-sql" }
 forge-log = { path = "crates/shared/forge-log" }
 forge-secrets = { path = "crates/shared/forge-secrets" }

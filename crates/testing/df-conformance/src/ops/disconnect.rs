@@ -28,7 +28,8 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     let mut tab = QueryTab::new(open("console").await?, &profile.config, TxMode::Auto);
     let mode = ScriptMode::PerStatement(OnError::Stop);
     let ran = tab.run_script(SCRIPT, mode).await;
-    let grid = TableGrid::open(open("sales.orders").await?, "sales", "orders", 50).await?;
+    let engine = profile.config.engine;
+    let grid = TableGrid::open(open("sales.orders").await?, engine, "sales", "orders", 50).await?;
     let mut explorer = Explorer::new(open("explorer").await?);
     explorer.schemas().await?;
     let window = grid.window().clone();

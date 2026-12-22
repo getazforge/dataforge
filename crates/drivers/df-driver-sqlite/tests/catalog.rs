@@ -7,6 +7,7 @@ mod common;
 
 use common::{TestDb, run};
 use df_driver_api::{ForeignKey, IndexInfo, KeyInfo, Session};
+use df_driver_sqlite::SqliteSession;
 
 fn names(values: &[&str]) -> Vec<String> {
     values.iter().map(|&v| v.to_owned()).collect()
@@ -133,7 +134,7 @@ async fn describes_a_table_with_keys_foreign_keys_and_indexes() {
             },
         ]
     );
-    assert_eq!(details.row_locator, None);
+    assert_eq!(details.row_locator.as_deref(), Some("rowid"));
     assert!(!session.take_sent().is_empty());
 }
 
@@ -158,4 +159,56 @@ async fn keeps_a_composite_primary_key_in_key_order() {
     let child = session.describe_table("main", "c").await.unwrap();
     assert_eq!(child.foreign_keys[0].columns, ["x", "y"]);
     assert_eq!(child.foreign_keys[0].referenced_columns, ["b", "a"]);
+}
+
+/// The row locator `describe_table` reports for `name` after running `ddl`.
+async fn locator(session: &mut SqliteSession, ddl: &str, name: &str) -> Option<String> {
+    run(session, ddl).await;
+    session
+        .describe_table("main", name)
+        .await
+        .unwrap()
+        .row_locator
+}
+
+#[tokio::test]
+async fn a_without_rowid_table_has_no_row_locator() {
+    let db = TestDb::new("without-rowid");
+    let mut session = db.connect().await;
+    let ddl = "create table w (id text primary key) without rowid";
+    assert_eq!(locator(&mut session, ddl, "w").await, None);
+}
+
+#[tokio::test]
+async fn columns_hide_the_rowid_name_by_name() {
+    let db = TestDb::new("shadowed");
+    let mut session = db.connect().await;
+    let one = "create table one (RowID text)";
+    assert_eq!(
+        locator(&mut session, one, "one").await.as_deref(),
+        Some("_rowid_")
+    );
+    let two = "create table two (rowid, _ROWID_)";
+    assert_eq!(
+        locator(&mut session, two, "two").await.as_deref(),
+        Some("oid")
+    );
+    let all = "create table three (rowid, _rowid_, oid as (rowid))";
+    assert_eq!(locator(&mut session, all, "three").await, None);
+}
+
+#[tokio::test]
+async fn only_an_ordinary_table_has_a_row_locator() {
+    let db = TestDb::new("not-ordinary");
+    let mut session = db.connect().await;
+    let table = "create table t (a)";
+    // Table names are compared without case.
+    assert_eq!(
+        locator(&mut session, table, "T").await.as_deref(),
+        Some("rowid")
+    );
+    let view = "create view v as select a from t";
+    assert_eq!(locator(&mut session, view, "v").await, None);
+    let virtual_table = "create virtual table f using fts5(body)";
+    assert_eq!(locator(&mut session, virtual_table, "f").await, None);
 }

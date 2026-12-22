@@ -502,6 +502,7 @@ dependencies = [
  "async-trait",
  "df-driver-api",
  "df-driver-postgres",
+ "df-driver-sqlite",
  "df-sql",
  "forge-secrets",
  "forge-ssh",

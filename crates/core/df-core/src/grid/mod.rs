@@ -16,7 +16,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use df_driver_api::{Canceller, Column, ColumnInfo, ExecOutcome, ForeignKey, Row, RowSet, Session};
+use df_driver_api::{
+    Canceller, Column, ColumnInfo, Engine, ExecOutcome, ForeignKey, Row, RowSet, Session,
+};
 use df_sql::quote;
 
 use crate::export::{self, ExportOptions};
@@ -40,6 +42,8 @@ pub struct Window {
 #[derive(Debug)]
 pub struct TableGrid {
     session: Box<dyn Session>,
+    /// Decides the placeholders of the statements a submit sends.
+    engine: Engine,
     /// Already quoted.
     table: String,
     /// Primary-key column names.
@@ -69,19 +73,22 @@ struct Page {
 }
 
 impl TableGrid {
-    /// Opens `schema.table` on its own session and shows the first page.
+    /// Opens `schema.table` on its own session, connected to an `engine` server, and
+    /// shows the first page.
     pub async fn open(
         session: Box<dyn Session>,
+        engine: Engine,
         schema: &str,
         table: &str,
         page_size: usize,
     ) -> Result<Self, CoreError> {
-        Self::open_filtered(session, schema, table, page_size, String::new()).await
+        Self::open_filtered(session, engine, schema, table, page_size, String::new()).await
     }
 
     /// Like [`Self::open`], with a WHERE already applied to the first page.
     async fn open_filtered(
         mut session: Box<dyn Session>,
+        engine: Engine,
         schema: &str,
         table: &str,
         page_size: usize,
@@ -98,6 +105,7 @@ impl TableGrid {
         let locator = details.row_locator.filter(|_| key.is_empty());
         let mut grid = Self {
             session,
+            engine,
             table: quote::qualified(schema, table),
             key,
             columns: details.columns,

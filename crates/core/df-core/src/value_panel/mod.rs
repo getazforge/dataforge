@@ -4,7 +4,7 @@
 
 use std::fmt::Write as _;
 
-use df_driver_api::{ExecOutcome, Row, Session};
+use df_driver_api::{Engine, ExecOutcome, Row, Session};
 use df_sql::quote;
 
 use crate::CoreError;
@@ -45,6 +45,7 @@ struct Cell {
     row: RowId,
 }
 
+// The chunk and size SQL is PostgreSQL's, and so are the placeholders.
 impl Cell {
     /// The chunk starting `offset` units into the value.
     fn chunk(&self, offset: u64) -> String {
@@ -67,11 +68,16 @@ impl Cell {
             format!("length({column}::text)")
         };
         let list = format!("{size}, {}", self.chunk(0));
-        Dml::select_row(&list, &self.table, &self.row)
+        Dml::select_row(Engine::Postgres, &list, &self.table, &self.row)
     }
 
     fn chunk_statement(&self, offset: u64) -> Dml {
-        Dml::select_row(&self.chunk(offset), &self.table, &self.row)
+        Dml::select_row(
+            Engine::Postgres,
+            &self.chunk(offset),
+            &self.table,
+            &self.row,
+        )
     }
 }
 
