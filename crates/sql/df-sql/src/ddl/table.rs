@@ -1,5 +1,4 @@
-//! Statements that change a table as a whole. Schema and names are unquoted, as the
-//! catalog stores them.
+//! Statements that change a table as a whole.
 
 use crate::quote::{ident, qualified};
 

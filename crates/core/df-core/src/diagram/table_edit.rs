@@ -1,0 +1,68 @@
+//! The modify-table editor as opened from a node: changes stay pending until the user
+//! applies their script or discards them.
+
+use super::Node;
+use crate::schema::{Column, ScriptConfirmation, TableChange};
+
+/// The name and type a new column starts with, until the user edits them.
+const NEW_COLUMN_NAME: &str = "column_name";
+const NEW_COLUMN_TYPE: &str = "integer";
+
+#[derive(Debug)]
+pub struct TableEdit {
+    schema: String,
+    table: String,
+    changes: Vec<TableChange>,
+}
+
+/// The question asked before pending changes are dropped.
+#[derive(Debug, PartialEq, Eq)]
+pub struct DiscardPrompt {
+    pub question: &'static str,
+}
+
+impl TableEdit {
+    pub(super) fn with_new_column(schema: &str, node: &Node) -> Self {
+        let taken = |name: &str| node.columns.iter().any(|column| column.name == name);
+        let mut name = NEW_COLUMN_NAME.to_owned();
+        let mut suffix = 0;
+        while taken(&name) {
+            suffix += 1;
+            name = format!("{NEW_COLUMN_NAME}_{suffix}");
+        }
+        Self {
+            schema: schema.to_owned(),
+            table: node.table.clone(),
+            changes: vec![TableChange::AddColumn(Column {
+                name,
+                data_type: NEW_COLUMN_TYPE.to_owned(),
+                not_null: false,
+            })],
+        }
+    }
+
+    pub fn schema(&self) -> &str {
+        &self.schema
+    }
+
+    pub fn table(&self) -> &str {
+        &self.table
+    }
+
+    pub fn changes(&self) -> &[TableChange] {
+        &self.changes
+    }
+
+    /// Applying goes through the same confirmation as any other table change.
+    pub fn confirmation(&self) -> ScriptConfirmation {
+        ScriptConfirmation::modify_table(&self.schema, &self.table, &self.changes)
+    }
+
+    /// What Cancel asks first: the editor opens with a change pending, so there is always
+    /// something to lose. Nothing is dropped until the caller drops the edit.
+    pub fn cancel(&self) -> DiscardPrompt {
+        DiscardPrompt {
+            question: "Discard pending changes?",
+        }
+    }
+}

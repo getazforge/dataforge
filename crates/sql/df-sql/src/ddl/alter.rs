@@ -1,0 +1,120 @@
+//! Statements that change the columns and constraints of an existing table, one change
+//! each. Column types and check expressions pass through unchanged, as in `create`.
+
+use super::create::{Column, column_definition};
+use crate::quote::{ident, qualified};
+
+pub fn rename_column(schema: &str, table: &str, name: &str, new_name: &str) -> String {
+    let change = format!("rename column {} to {}", ident(name), ident(new_name));
+    alter_table(schema, table, &change)
+}
+
+pub fn add_column(schema: &str, table: &str, column: &Column) -> String {
+    let change = format!("add column {}", column_definition(column));
+    alter_table(schema, table, &change)
+}
+
+pub fn retype_column(schema: &str, table: &str, name: &str, data_type: &str) -> String {
+    let change = format!("alter column {} type {data_type}", ident(name));
+    alter_table(schema, table, &change)
+}
+
+pub fn drop_column(schema: &str, table: &str, name: &str) -> String {
+    alter_table(schema, table, &format!("drop column {}", ident(name)))
+}
+
+/// The constraint is left unnamed, so the server names it by its own convention.
+pub fn add_check(schema: &str, table: &str, expression: &str) -> String {
+    alter_table(schema, table, &format!("add check ({expression})"))
+}
+
+fn alter_table(schema: &str, table: &str, change: &str) -> String {
+    format!("alter table {} {change}", qualified(schema, table))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn column(name: &str, data_type: &str, not_null: bool) -> Column {
+        Column {
+            name: name.to_owned(),
+            data_type: data_type.to_owned(),
+            not_null,
+        }
+    }
+
+    #[test]
+    fn renames_a_column() {
+        let cases = [
+            (
+                ("s", "t", "old_name", "new_name"),
+                "alter table s.t rename column old_name to new_name",
+            ),
+            (
+                ("Sales", "order", "user", "a\"b"),
+                "alter table \"Sales\".\"order\" rename column \"user\" to \"a\"\"b\"",
+            ),
+        ];
+        for ((schema, table, name, new_name), expected) in cases {
+            assert_eq!(rename_column(schema, table, name, new_name), expected);
+        }
+    }
+
+    #[test]
+    fn adds_a_column() {
+        let cases = [
+            (
+                column("added", "date", false),
+                "alter table s.t add column added date",
+            ),
+            (
+                column("Full Name", "varchar(10)", true),
+                "alter table s.t add column \"Full Name\" varchar(10) not null",
+            ),
+        ];
+        for (column, expected) in cases {
+            assert_eq!(add_column("s", "t", &column), expected);
+        }
+    }
+
+    #[test]
+    fn retypes_a_column() {
+        let cases = [
+            ("n", "bigint", "alter table s.t alter column n type bigint"),
+            (
+                "Total",
+                "numeric(10, 2)",
+                "alter table s.t alter column \"Total\" type numeric(10, 2)",
+            ),
+        ];
+        for (name, data_type, expected) in cases {
+            assert_eq!(retype_column("s", "t", name, data_type), expected);
+        }
+    }
+
+    #[test]
+    fn drops_a_column() {
+        let cases = [
+            ("gone", "alter table s.t drop column gone"),
+            ("select", "alter table s.t drop column \"select\""),
+        ];
+        for (name, expected) in cases {
+            assert_eq!(drop_column("s", "t", name), expected);
+        }
+    }
+
+    #[test]
+    fn adds_an_unnamed_check() {
+        let cases = [
+            (("s", "t", "n >= 0"), "alter table s.t add check (n >= 0)"),
+            (
+                ("s", "My Table", "\"A\" <> ''"),
+                "alter table s.\"My Table\" add check (\"A\" <> '')",
+            ),
+        ];
+        for ((schema, table, expression), expected) in cases {
+            assert_eq!(add_check(schema, table, expression), expected);
+        }
+    }
+}

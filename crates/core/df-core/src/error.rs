@@ -1,5 +1,6 @@
 use df_driver_api::{DriverError, Engine};
 use forge_secrets::SecretError;
+use forge_ssh::SshError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
@@ -8,6 +9,8 @@ pub enum CoreError {
     #[error(transparent)]
     Secret(#[from] SecretError),
     #[error(transparent)]
+    Ssh(#[from] SshError),
+    #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error("no stored password for connection `{0}`")]
     MissingPassword(String),
@@ -15,12 +18,22 @@ pub enum CoreError {
     UnsupportedEngine(Engine),
     #[error("table {0} was not found")]
     TableNotFound(String),
+    #[error("{0} was not found")]
+    ObjectNotFound(String),
     #[error("row {0} is beyond the end of the table")]
     RowOutOfRange(u64),
     #[error("unexpected result: {0}")]
     UnexpectedResult(String),
     #[error("the export was cancelled")]
     ExportCancelled,
+    #[error("could not start `{tool}`: {source}")]
+    ToolNotStarted {
+        tool: String,
+        source: std::io::Error,
+    },
+    /// An external tool ran and reported failure.
+    #[error("{0}")]
+    ToolFailed(Box<crate::dump::ToolRun>),
     #[error("line {line}: {reason}")]
     MalformedFile { line: u64, reason: String },
     #[error("{0}")]
@@ -36,12 +49,20 @@ pub enum CoreError {
         "a transaction is already open: commit or roll it back before running a script in its own transaction"
     )]
     TransactionOpen,
+    #[error("schema {0} does not exist")]
+    UnknownSchema(String),
+    #[error("a transaction is open: commit or roll it back before switching the schema")]
+    SchemaSwitchInTransaction,
     #[error(
         "table {0} has no primary key, and its rows cannot be told apart on the server: it is read-only in the grid"
     )]
     NotEditable(String),
     #[error("column {0} does not exist in this table")]
     UnknownColumn(String),
+    #[error("column {0} is not part of a foreign key")]
+    NoForeignKey(String),
+    #[error("column {0} is NULL: the row references no other row")]
+    NullReference(String),
     /// Refused while editing, before anything is sent.
     #[error("`{value}` is not a value of {column}; choose one of: {labels}")]
     NotAnEnumLabel {

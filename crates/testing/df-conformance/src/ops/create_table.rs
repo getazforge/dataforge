@@ -1,0 +1,96 @@
+//! `create_table`: create a table from its design, through its confirmation.
+
+use df_core::{Column, ConfirmAnswer, ForeignKey, Index, ScriptConfirmation, TableDesign, TxMode};
+
+use super::{OpError, OpOutcome, OpResult, Params, first_error, open_query_tab, split_table};
+use crate::case::Case;
+use crate::env::Env;
+
+pub async fn run(env: &Env, _case: &Case, params: &Params<'_>) -> OpResult {
+    let design = design(params)?;
+    let mut tab = open_query_tab(env, TxMode::Auto, false).await?;
+
+    let run = ScriptConfirmation::create_table(&design)
+        .answer(ConfirmAnswer::Run, &mut tab)
+        .await;
+
+    Ok(OpOutcome {
+        error: run.as_ref().and_then(first_error),
+        sent: tab.take_sent(),
+        ..OpOutcome::default()
+    })
+}
+
+fn design(params: &Params<'_>) -> Result<TableDesign, OpError> {
+    params.only(&[
+        "table",
+        "columns",
+        "primary_key",
+        "foreign_keys",
+        "indexes",
+        "checks",
+    ])?;
+    let (schema, table) = split_table(params.str("table")?)?;
+    Ok(TableDesign {
+        schema: schema.to_owned(),
+        table: table.to_owned(),
+        columns: items(params, "columns", column)?,
+        primary_key: names(params, "primary_key")?,
+        foreign_keys: items(params, "foreign_keys", foreign_key)?,
+        checks: items(params, "checks", check)?,
+        indexes: items(params, "indexes", index)?,
+    })
+}
+
+/// A list of mappings the case may leave out.
+fn items<T>(
+    params: &Params<'_>,
+    key: &str,
+    read: fn(&Params<'_>) -> Result<T, OpError>,
+) -> Result<Vec<T>, OpError> {
+    if params.is_unset(key) {
+        return Ok(Vec::new());
+    }
+    params.list(key)?.iter().map(read).collect()
+}
+
+fn names(params: &Params<'_>, key: &str) -> Result<Vec<String>, OpError> {
+    Ok(params
+        .strings(key)?
+        .into_iter()
+        .map(str::to_owned)
+        .collect())
+}
+
+pub(super) fn column(params: &Params<'_>) -> Result<Column, OpError> {
+    params.only(&["name", "type", "not_null"])?;
+    Ok(Column {
+        name: params.str("name")?.to_owned(),
+        data_type: params.str("type")?.to_owned(),
+        not_null: params.bool("not_null", false)?,
+    })
+}
+
+fn foreign_key(params: &Params<'_>) -> Result<ForeignKey, OpError> {
+    params.only(&["columns", "references", "ref_columns"])?;
+    let (schema, table) = split_table(params.str("references")?)?;
+    Ok(ForeignKey {
+        columns: names(params, "columns")?,
+        ref_schema: schema.to_owned(),
+        ref_table: table.to_owned(),
+        ref_columns: names(params, "ref_columns")?,
+    })
+}
+
+fn index(params: &Params<'_>) -> Result<Index, OpError> {
+    params.only(&["name", "columns"])?;
+    Ok(Index {
+        name: params.str("name")?.to_owned(),
+        columns: names(params, "columns")?,
+    })
+}
+
+fn check(params: &Params<'_>) -> Result<String, OpError> {
+    params.only(&["expression"])?;
+    Ok(params.str("expression")?.to_owned())
+}
