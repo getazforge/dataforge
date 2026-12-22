@@ -1,0 +1,57 @@
+use df_driver_api::Engine;
+
+/// The engines a connection URL can name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UrlEngine {
+    Postgres,
+    MySql,
+    MariaDb,
+}
+
+impl UrlEngine {
+    pub fn engine(self) -> Engine {
+        match self {
+            Self::Postgres => Engine::Postgres,
+            Self::MySql => Engine::MySql,
+            Self::MariaDb => Engine::MariaDb,
+        }
+    }
+
+    pub fn default_port(self) -> u16 {
+        match self {
+            Self::Postgres => 5432,
+            Self::MySql | Self::MariaDb => 3306,
+        }
+    }
+
+    /// The scheme DataForge writes.
+    pub(super) fn scheme(self) -> &'static str {
+        match self {
+            Self::Postgres => "postgres",
+            Self::MySql => "mysql",
+            Self::MariaDb => "mariadb",
+        }
+    }
+
+    /// The engine of a scheme, in any letter case.
+    pub(super) fn from_scheme(scheme: &str) -> Option<Self> {
+        match scheme.to_ascii_lowercase().as_str() {
+            "postgres" | "postgresql" => Some(Self::Postgres),
+            "mysql" => Some(Self::MySql),
+            "mariadb" => Some(Self::MariaDb),
+            _ => None,
+        }
+    }
+}
+
+/// What a connection URL says. There is no password: a URL that carries one is
+/// rejected.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConnectionFields {
+    pub engine: UrlEngine,
+    pub host: String,
+    pub port: u16,
+    /// Empty when the URL names none.
+    pub database: String,
+    pub user: Option<String>,
+}

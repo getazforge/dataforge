@@ -1515,6 +1515,7 @@ dependencies = [
  "df-sql",
  "forge-secrets",
  "forge-ssh",
+ "percent-encoding",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",

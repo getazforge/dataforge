@@ -6,6 +6,7 @@
 
 pub mod completion;
 pub mod connection;
+pub mod connection_form;
 pub mod diagnostics;
 pub mod diagram;
 pub mod dump;

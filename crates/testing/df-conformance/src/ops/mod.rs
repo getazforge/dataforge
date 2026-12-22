@@ -6,6 +6,7 @@ mod cancel;
 mod close_tab;
 mod complete;
 mod connect;
+mod connection_form;
 mod create_table;
 mod diagram;
 mod disconnect;
@@ -116,6 +117,9 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "create_table" => create_table::run(env, case, &params).await,
         "diagram_new_column" => diagram::new_column(env, case, &params).await,
         "diagram_remove_node" => diagram::remove_node(env, case, &params).await,
+        "connection_form" => connection_form::form(case, &params),
+        "data_source_from_url" => connection_form::from_url(case, &params),
+        "explorer_paste" => connection_form::paste(case, &params),
         "disconnect" => disconnect::run(env, case, &params).await,
         "drop_object" => drop_object::run(env, case, &params).await,
         "explain" => explain::run(env, case, &params).await,
