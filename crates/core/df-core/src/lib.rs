@@ -26,4 +26,7 @@ pub use query::{
     CloseAnswer, CloseOutcome, ClosePrompt, OnError, ParamValues, QueryTab, ScriptMode, ScriptRun,
     StatementResult, TxEnd, TxMode, TxState,
 };
-pub use schema::{ConfirmAnswer, Confirmation, TableAction};
+pub use schema::{
+    Column, ConfirmAnswer, Confirmation, ForeignKey, Index, ScriptConfirmation, TableAction,
+    TableChange, TableDesign,
+};
