@@ -23,6 +23,7 @@ pub use connection::{ConnectionProfile, OpenSessions, open_session, test_connect
 pub use df_driver_api::ServerInfo;
 pub use error::CoreError;
 pub use explorer::Explorer;
+pub use forge_ssh::{SshConfig, SshError, UnknownHostKey};
 pub use format::Format;
 pub use goto::{ObjectIndex, ObjectKind, ObjectPath};
 pub use grid::TableGrid;

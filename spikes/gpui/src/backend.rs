@@ -158,6 +158,7 @@ impl Core {
                 },
                 password: Some(SecretRef::new(SOURCE)),
                 application_name: None,
+                ssh: None,
             },
             secrets,
             explorer: Mutex::default(),

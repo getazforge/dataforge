@@ -2,9 +2,11 @@
 
 mod open_sessions;
 mod test_connection;
+mod tunnel;
 
 use df_driver_api::{ConnectionConfig, Engine, Session};
 use forge_secrets::{SecretRef, SecretStore};
+use forge_ssh::SshConfig;
 
 use crate::CoreError;
 
@@ -19,6 +21,8 @@ pub struct ConnectionProfile {
     pub password: Option<SecretRef>,
     /// The name the sessions give the server; `None` for `DataForge`.
     pub application_name: Option<String>,
+    /// The bastion to go through; `config`'s host and port are then as it sees them.
+    pub ssh: Option<SshConfig>,
 }
 
 /// Opens a new session for `profile`, resolving its password from `secrets`.
@@ -26,6 +30,9 @@ pub async fn open_session(
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
 ) -> Result<Box<dyn Session>, CoreError> {
+    if let Some(ssh) = &profile.ssh {
+        return tunnel::open_tunneled(ssh, profile, secrets).await;
+    }
     let password = match &profile.password {
         Some(reference) => Some(
             secrets

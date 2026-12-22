@@ -59,5 +59,6 @@ fn postgres_profile(name: &str, port: u16, ssl_mode: SslMode) -> ConnectionProfi
         },
         password: Some(SecretRef::new(name)),
         application_name: None,
+        ssh: None,
     }
 }
