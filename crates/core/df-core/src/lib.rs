@@ -11,6 +11,7 @@ pub mod error;
 pub mod explorer;
 pub mod export;
 pub mod format;
+pub mod goto;
 pub mod grid;
 pub mod import;
 pub mod plan;
@@ -22,6 +23,7 @@ pub use df_driver_api::ServerInfo;
 pub use error::CoreError;
 pub use explorer::Explorer;
 pub use format::Format;
+pub use goto::{ObjectIndex, ObjectKind, ObjectPath};
 pub use grid::TableGrid;
 pub use query::{
     CloseAnswer, CloseOutcome, ClosePrompt, OnError, ParamValues, QueryTab, ScriptMode, ScriptRun,

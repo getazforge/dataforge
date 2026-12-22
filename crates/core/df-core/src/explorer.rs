@@ -46,6 +46,13 @@ impl Explorer {
         self.schemas.get(schema).map(|node| &node.objects)
     }
 
+    /// The schemas whose objects are loaded, in no particular order.
+    pub fn listed(&self) -> impl Iterator<Item = (&str, &SchemaObjects)> {
+        self.schemas
+            .iter()
+            .map(|(name, node)| (name.as_str(), &node.objects))
+    }
+
     /// Columns, keys and indexes of a table, loaded when the table is first expanded.
     pub async fn table(&mut self, schema: &str, table: &str) -> Result<&TableDetails, CoreError> {
         let node = load_schema(&mut self.schemas, self.session.as_mut(), schema).await?;

@@ -10,6 +10,7 @@ mod disconnect;
 mod drop_object;
 mod explain;
 mod export;
+mod goto_object;
 mod grid_aggregate;
 mod grid_edit;
 mod grid_filter_sort;
@@ -101,6 +102,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "drop_object" => drop_object::run(env, case, &params).await,
         "explain" => explain::run(env, case, &params).await,
         "export" => export::run(env, case, &params).await,
+        "goto_object" => goto_object::run(env, case, &params).await,
         "grid_aggregate" => grid_aggregate::run(env, case, &params).await,
         "grid_edit" => grid_edit::run(env, case, &params).await,
         "grid_filter_sort" => grid_filter_sort::run(env, case, &params).await,
