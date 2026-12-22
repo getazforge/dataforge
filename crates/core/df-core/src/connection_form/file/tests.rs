@@ -99,7 +99,8 @@ fn a_file_that_cannot_be_read_is_an_error_naming_it() {
     }
 }
 
-#[cfg(unix)]
+// APFS refuses file names that are not UTF-8, so on macOS such a path cannot exist.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn a_database_whose_path_is_not_text_is_an_error() {
     use std::ffi::OsStr;
