@@ -1,9 +1,17 @@
-//! Fixtures the seeds do not provide (D-04). Each is created by the harness and
-//! dropped when the measurement is done.
+//! Fixtures the seeds do not provide (D-04), created by the harness.
 
 use anyhow::Result;
 
 use super::Native;
+
+/// The keyless table the audit left in `catalog`, which EXP-005 counts among the
+/// schema's tables. It stays: the case checks the count after its operation, and every
+/// run has to see the same schema.
+pub async fn create_audit_demo(native: &Native) -> Result<()> {
+    native
+        .batch("create table if not exists catalog.audit_demo (id bigint, label text)")
+        .await
+}
 
 /// Schema holding `TEN_K_TABLES` empty tables, for the EXP-001 expansion limit.
 pub const TEN_K_SCHEMA: &str = "cf_10k";
