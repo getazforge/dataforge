@@ -12,6 +12,7 @@ mod grid_edit;
 mod grid_filter_sort;
 mod grid_goto_row;
 mod import;
+mod inspect;
 mod introspect;
 mod object_actions;
 mod open_table;
@@ -98,6 +99,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "grid_goto_row" => grid_goto_row::run(env, case, &params).await,
         "import" => import::run(env, case, &params).await,
         "import_preview" => import::preview(env, case, &params).await,
+        "inspect" => inspect::run(env, case, &params).await,
         "introspect" => introspect::run(env, case, &params).await,
         "object_actions" => object_actions::run(env, case, &params).await,
         "open_table" => open_table::run(env, case, &params).await,
