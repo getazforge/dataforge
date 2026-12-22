@@ -9,6 +9,7 @@ mod create_table;
 mod disconnect;
 mod drop_object;
 mod export;
+mod generate_ddl;
 mod grid_edit;
 mod grid_filter_sort;
 mod grid_goto_row;
@@ -97,6 +98,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "disconnect" => disconnect::run(env, case, &params).await,
         "drop_object" => drop_object::run(env, case, &params).await,
         "export" => export::run(env, case, &params).await,
+        "generate_ddl" => generate_ddl::run(env, case, &params).await,
         "grid_edit" => grid_edit::run(env, case, &params).await,
         "grid_filter_sort" => grid_filter_sort::run(env, case, &params).await,
         "grid_goto_row" => grid_goto_row::run(env, case, &params).await,
