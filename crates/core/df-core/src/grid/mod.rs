@@ -47,6 +47,8 @@ pub struct TableGrid {
     order: String,
     page_size: usize,
     window: Window,
+    /// The statement that read the window.
+    shown_query: String,
     /// The locator of each window row, when there is a locator.
     locators: Vec<String>,
     pending: Vec<Change>,
@@ -54,9 +56,10 @@ pub struct TableGrid {
     state: TxState,
 }
 
-/// A page as read: the window and the locator of each of its rows.
+/// A page as read: the window, the statement that read it and the locator of each row.
 struct Page {
     window: Window,
+    query: String,
     locators: Vec<String>,
 }
 
@@ -87,6 +90,7 @@ impl TableGrid {
             order: String::new(),
             page_size: page_size.max(1),
             window: Window::default(),
+            shown_query: String::new(),
             locators: Vec::new(),
             pending: Vec::new(),
             mode: TxMode::Auto,
@@ -108,6 +112,13 @@ impl TableGrid {
 
     pub fn order(&self) -> &str {
         &self.order
+    }
+
+    /// The statement that produced the window, with its LIMIT and OFFSET. A rejected
+    /// filter or sort does not change it. A last page read along the primary key is
+    /// read newest first, so its rows come back in the reverse of the window's.
+    pub fn shown_query(&self) -> &str {
+        &self.shown_query
     }
 
     /// The row counter, such as `1-500 of 501+` while the total is unknown.
@@ -201,6 +212,7 @@ impl TableGrid {
 
     fn show(&mut self, page: Page) {
         self.window = page.window;
+        self.shown_query = page.query;
         self.locators = page.locators;
     }
 
@@ -225,6 +237,7 @@ impl TableGrid {
                 first_row: offset,
                 has_more,
             },
+            query: sql,
             locators,
         })
     }
@@ -247,6 +260,7 @@ impl TableGrid {
                 first_row,
                 has_more: false,
             },
+            query: sql,
             locators,
         })
     }
