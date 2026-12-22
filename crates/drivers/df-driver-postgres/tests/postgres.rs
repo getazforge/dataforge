@@ -306,6 +306,36 @@ async fn reads_the_definitions_to_edit() {
 }
 
 #[tokio::test]
+async fn reads_index_elements_behind_quoted_and_partitioned_prefixes() {
+    let Some(mut s) = session().await else { return };
+    let schema = format!("Df It Idx {}", std::process::id());
+    let quoted = format!("\"{schema}\"");
+    run(&mut s, &format!("drop schema if exists {quoted} cascade")).await;
+    for ddl in [
+        "create schema {s}",
+        "create table {s}.\"Order Items\" (\"Unit Price\" int)",
+        "create unique index \"By Price\" on {s}.\"Order Items\" (\"Unit Price\")",
+        "create table {s}.\"Sales Log\" (at date, total int) partition by range (at)",
+        "create table {s}.\"Sales 2025\" partition of {s}.\"Sales Log\" \
+         for values from ('2025-01-01') to ('2026-01-01')",
+        "create index \"By Day\" on {s}.\"Sales Log\" (at desc) where total > 0",
+    ] {
+        run(&mut s, &ddl.replace("{s}", &quoted)).await;
+    }
+
+    let plain = s.describe_index(&schema, "By Price").await;
+    let partitioned = s.describe_index(&schema, "By Day").await;
+    run(&mut s, &format!("drop schema {quoted} cascade")).await;
+
+    let plain = plain.unwrap().unwrap();
+    assert_eq!(plain.table, "Order Items");
+    assert_eq!(plain.elements, "(\"Unit Price\")");
+    let partitioned = partitioned.unwrap().unwrap();
+    assert_eq!(partitioned.table, "Sales Log");
+    assert_eq!(partitioned.elements, "(at DESC) WHERE (total > 0)");
+}
+
+#[tokio::test]
 async fn describes_enum_labels_and_the_row_locator() {
     let Some(mut s) = session().await else { return };
     let schema = format!("df_it_loc_{}", std::process::id());
