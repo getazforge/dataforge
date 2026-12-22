@@ -8,7 +8,7 @@ use forge_secrets::{SecretRef, SecretStore};
 
 use crate::CoreError;
 
-pub use open_sessions::OpenSessions;
+pub use open_sessions::{OpenSessions, SessionId, SessionInfo};
 pub use test_connection::test_connection;
 
 /// A saved connection: the configuration plus a reference to its password, never the
