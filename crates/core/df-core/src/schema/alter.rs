@@ -6,6 +6,7 @@ use df_driver_api::Engine;
 use df_sql::ddl::{self, Column};
 
 use super::ScriptConfirmation;
+use super::dialect::Dialect;
 use crate::CoreError;
 
 /// One change the user made to a table. Names are unquoted; types and check expressions
@@ -21,8 +22,8 @@ pub enum TableChange {
 
 impl TableChange {
     /// SQLite's `alter table` can rename, add and drop columns, and nothing else.
-    fn is_native_to(&self, engine: Engine) -> bool {
-        engine != Engine::Sqlite
+    fn is_native_to(&self, dialect: Dialect) -> bool {
+        dialect != Dialect::Sqlite
             || !matches!(self, Self::RetypeColumn { .. } | Self::AddCheck { .. })
     }
 }
@@ -54,7 +55,8 @@ impl ScriptConfirmation {
         table: &str,
         changes: &[TableChange],
     ) -> Result<Self, CoreError> {
-        if let Some(change) = changes.iter().find(|change| !change.is_native_to(engine)) {
+        let dialect = Dialect::of(engine)?;
+        if let Some(change) = changes.iter().find(|change| !change.is_native_to(dialect)) {
             return Err(CoreError::UnsupportedChange {
                 engine,
                 change: change.clone(),
