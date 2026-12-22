@@ -1,13 +1,17 @@
 //! The connection form and its URL: `connection_form` edits a form, while
-//! `data_source_from_url` and `explorer_paste` propose a data source. None of them
-//! touches a server.
+//! `data_source_from_url`, `explorer_paste` and `data_source_copy_paste` propose a
+//! data source. None of them touches a server.
 
+use anyhow::Context;
 use df_core::connection_form::{
-    ConnectionFields, ConnectionForm, DataSourceDraft, UrlEngine, UrlError, draft_from_clipboard,
+    ConnectionFields, ConnectionForm, DataSourceDraft, UrlEngine, UrlError, copy_data_source,
+    draft_from_clipboard,
 };
+use forge_secrets::SecretStore;
 
 use super::{Check, OpError, OpOutcome, OpResult, Params, report_checks};
 use crate::case::Case;
+use crate::env::Env;
 
 pub fn form(case: &Case, params: &Params<'_>) -> OpResult {
     params.only(&["engine", "steps"])?;
@@ -122,6 +126,70 @@ pub fn paste(case: &Case, params: &Params<'_>) -> OpResult {
                 same && shown.as_deref() == Some(line),
                 format!("app offers: {offered:?}"),
             ))
+        }
+        _ => None,
+    });
+    Ok(OpOutcome {
+        report,
+        ..OpOutcome::default()
+    })
+}
+
+pub fn copy_paste(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
+    params.only(&["source"])?;
+    let profile = env.profile(params.str("source")?)?;
+    let config = &profile.config;
+    let reference = profile
+        .password
+        .as_ref()
+        .context("the data source has no password to leave out")?;
+    let password = env
+        .secrets
+        .get(reference)?
+        .context("the data source's password is not in the store")?;
+    let user = config
+        .user
+        .as_deref()
+        .context("the data source has no user")?;
+
+    let text = copy_data_source(config).context("the data source cannot be copied")?;
+    let pasted = draft_from_clipboard(&text, &[&config.name]);
+    // Spelled out here rather than asked of the model under test.
+    let url = format!(
+        "postgres://{user}@{}:{}/{}",
+        config.host, config.port, config.database
+    );
+
+    let report = report_checks(case, |line| match line {
+        "clipboard text contains engine, URL and user name and does not contain the password" => {
+            let holds = [&config.engine.to_string(), &url, user]
+                .iter()
+                .all(|part| text.contains(*part));
+            let leaks = text.contains(password.as_str());
+            // A leaking text is not echoed into the report.
+            let shown = if leaks {
+                "the password is in the clipboard text".to_owned()
+            } else {
+                format!("clipboard holds: {text:?}")
+            };
+            Some(Check::new(holds && !leaks, shown))
+        }
+        "paste opens a new data source named `pg-a [2]` with the password empty" => {
+            // Naming every member keeps this from compiling if the draft gains a
+            // password.
+            let ok = pasted.as_ref().is_some_and(|draft| {
+                let DataSourceDraft {
+                    name,
+                    fields,
+                    read_only,
+                } = draft;
+                name == "pg-a [2]"
+                    && fields.user.as_deref() == Some(user)
+                    && *read_only == config.read_only
+                    && !format!("{draft:?}").contains(password.as_str())
+            });
+            let shown = pasted.as_ref().map(|draft| &draft.name);
+            Some(Check::new(ok, format!("app opens: {shown:?}")))
         }
         _ => None,
     });
