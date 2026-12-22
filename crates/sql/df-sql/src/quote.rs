@@ -24,6 +24,34 @@ pub fn literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
+/// The literal to compare a column of type `type_name` (as the catalog writes it) with
+/// `value`, the server's text for it. Integer and `numeric` values are written bare.
+/// Everything else is a string literal, which the server reads as the column's type:
+/// that includes floating point, where a bare `0.1` compares as `double precision`
+/// and misses a `real` 0.1, and `NaN`, which has no bare form.
+pub fn typed_literal(value: &str, type_name: &str) -> String {
+    if is_exact_numeric_type(type_name) && is_decimal_number(value) {
+        value.to_owned()
+    } else {
+        literal(value)
+    }
+}
+
+fn is_exact_numeric_type(type_name: &str) -> bool {
+    matches!(type_name, "smallint" | "integer" | "bigint" | "numeric")
+        || (type_name.starts_with("numeric(") && type_name.ends_with(')'))
+}
+
+/// `-12`, `0.50`: an optional minus, digits and an optional fraction.
+fn is_decimal_number(value: &str) -> bool {
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    let unsigned = value.strip_prefix('-').unwrap_or(value);
+    match unsigned.split_once('.') {
+        Some((whole, fraction)) => digits(whole) && digits(fraction),
+        None => digits(unsigned),
+    }
+}
+
 fn is_plain_identifier(name: &str) -> bool {
     let mut chars = name.chars();
     chars
@@ -224,5 +252,28 @@ mod tests {
     #[test]
     fn doubles_single_quotes_in_literals() {
         assert_eq!(literal("it's"), "'it''s'");
+    }
+
+    #[test]
+    fn writes_only_exact_numbers_bare() {
+        let cases = [
+            ("7920", "bigint", "7920"),
+            ("-3", "smallint", "-3"),
+            ("42", "integer", "42"),
+            ("12.50", "numeric(14,2)", "12.50"),
+            ("0.5", "numeric", "0.5"),
+            ("NaN", "numeric", "'NaN'"),
+            ("0.1", "real", "'0.1'"),
+            ("7920", "text", "'7920'"),
+            ("7920", "integer[]", "'7920'"),
+            ("1 or true", "integer", "'1 or true'"),
+            ("", "integer", "''"),
+            ("-", "integer", "'-'"),
+            ("1.", "numeric", "'1.'"),
+            ("--1", "integer", "'--1'"),
+        ];
+        for (value, type_name, expected) in cases {
+            assert_eq!(typed_literal(value, type_name), expected, "{type_name}");
+        }
     }
 }
