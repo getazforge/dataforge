@@ -1,0 +1,119 @@
+//! MySQL driver on `mysql_async`, running in-process on the core's Tokio runtime.
+
+mod cancel;
+mod close;
+mod connect;
+mod decode;
+mod error;
+mod execute;
+mod link;
+mod server_info;
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use df_driver_api::{
+    Canceller, Closer, DriverError, ErrorKind, ExecOutcome, RowStream, SchemaObjects, ServerInfo,
+    Session, TableDetails,
+};
+use mysql_async::Conn;
+
+use link::Link;
+
+pub use connect::connect;
+
+pub struct MySqlSession {
+    /// `None` once the session was closed or the connection lost.
+    conn: Option<Conn>,
+    /// What the canceller and the closer share with the session.
+    link: Arc<Link>,
+    sent: Vec<String>,
+}
+
+// `Conn`'s own `Debug` prints its options, password included.
+impl std::fmt::Debug for MySqlSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MySqlSession").finish_non_exhaustive()
+    }
+}
+
+impl Drop for MySqlSession {
+    fn drop(&mut self) {
+        self.link.mark_closed();
+    }
+}
+
+#[async_trait]
+impl Session for MySqlSession {
+    async fn execute_with_params(
+        &mut self,
+        sql: &str,
+        params: &[Option<String>],
+        max_rows: usize,
+    ) -> Result<ExecOutcome, DriverError> {
+        let (conn, link) = link::live(&mut self.conn, &self.link)?;
+        link.start_statement();
+        self.sent.push(sql.to_owned());
+        let outcome = link
+            .guard(execute::run(conn, sql, params, max_rows))
+            .await?;
+        // An interrupted `sleep()` succeeds instead of failing. A command that succeeded
+        // did change the data, so it is reported as done.
+        match outcome {
+            ExecOutcome::Rows(_) if link.cancel_requested() => Err(error::cancelled()),
+            outcome => Ok(outcome),
+        }
+    }
+
+    async fn scan(&mut self, sql: &str) -> Result<Box<dyn RowStream + '_>, DriverError> {
+        let (conn, link) = link::live(&mut self.conn, &self.link)?;
+        link.start_statement();
+        self.sent.push(sql.to_owned());
+        let stream = link.guard(execute::scan(conn, link, sql)).await?;
+        Ok(Box::new(stream))
+    }
+
+    async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError> {
+        Err(no_catalog())
+    }
+
+    async fn list_schema(&mut self, _schema: &str) -> Result<SchemaObjects, DriverError> {
+        Err(no_catalog())
+    }
+
+    async fn describe_table(
+        &mut self,
+        _schema: &str,
+        _table: &str,
+    ) -> Result<TableDetails, DriverError> {
+        Err(no_catalog())
+    }
+
+    fn canceller(&self) -> Arc<dyn Canceller> {
+        self.link.clone()
+    }
+
+    fn closer(&self) -> Arc<dyn Closer> {
+        self.link.clone()
+    }
+
+    fn take_sent(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.sent)
+    }
+
+    /// MySQL does not push messages: warnings have to be asked for with `show warnings`.
+    fn take_notices(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+
+    async fn server_info(&mut self) -> Result<ServerInfo, DriverError> {
+        server_info::read(self).await
+    }
+}
+
+fn no_catalog() -> DriverError {
+    DriverError::new(
+        ErrorKind::Unsupported,
+        "the MySQL driver cannot browse the catalog yet",
+    )
+}

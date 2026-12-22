@@ -13,6 +13,7 @@ publish = false
 # Internal crates
 df-core = { path = "crates/core/df-core" }
 df-driver-api = { path = "crates/drivers/df-driver-api" }
+df-driver-mysql = { path = "crates/drivers/df-driver-mysql" }
 df-driver-postgres = { path = "crates/drivers/df-driver-postgres" }
 df-sql = { path = "crates/sql/df-sql" }
 forge-log = { path = "crates/shared/forge-log" }
@@ -24,6 +25,7 @@ async-trait = "0.1"
 bytes = "1"
 jiff = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust"] }
 regex = "1"
 # `aws-lc-rs` is the crypto provider (P-02: rustls, never OpenSSL).
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
