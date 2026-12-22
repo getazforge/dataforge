@@ -63,6 +63,14 @@ impl Session for Scripted {
         Arc::new(Inert)
     }
 
+    fn closer(&self) -> Arc<dyn Closer> {
+        unimplemented!("grid editing never closes its session")
+    }
+
+    async fn server_info(&mut self) -> Result<ServerInfo, DriverError> {
+        Err(DriverError::new(ErrorKind::Unsupported, "not scripted"))
+    }
+
     fn take_sent(&mut self) -> Vec<String> {
         std::mem::take(&mut self.sent)
     }
