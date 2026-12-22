@@ -73,8 +73,22 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100
       - uses: Swatinem/rust-cache@v2
-      # Starts the dfaudit-pg-a container from tests/conformance/env, waits for its
-      # seeds, runs every case; pending cases do not fail the job, failures do.
+      # pg-b serves TLS with a self-signed certificate, which the compose file reads here.
+      - run: |
+          mkdir -p "$DFAUDIT_HOME/certs"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost \
+            -keyout "$DFAUDIT_HOME/certs/server.key" -out "$DFAUDIT_HOME/certs/server.crt"
+        env:
+          DFAUDIT_HOME: ${{ runner.temp }}/dfaudit
+      # The SSH bastion authorises this key; the tunnel case logs in with it.
+      - run: |
+          mkdir -p "$DFAUDIT_HOME/ssh"
+          ssh-keygen -q -t ed25519 -N "" -C dfaudit -f "$DFAUDIT_HOME/ssh/id_ed25519"
+        env:
+          DFAUDIT_HOME: ${{ runner.temp }}/dfaudit
+      # Starts the dfaudit-pg-a, dfaudit-pg-b and dfaudit-sshd containers from tests/conformance/env,
+      # waits for their seeds, runs every case; pending cases do not fail the job,
+      # failures do.
       - run: cargo run -p df-conformance
         env:
           # The `runner` context exists only at step level.
