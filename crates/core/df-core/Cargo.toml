@@ -13,6 +13,7 @@ df-driver-postgres.workspace = true
 df-sql.workspace = true
 serde_json.workspace = true
 forge-secrets.workspace = true
+percent-encoding.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 

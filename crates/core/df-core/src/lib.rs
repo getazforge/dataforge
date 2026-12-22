@@ -5,6 +5,7 @@
 //! until then these types are driven directly, as the conformance harness does.
 
 pub mod connection;
+pub mod connection_form;
 pub mod error;
 pub mod explorer;
 pub mod export;
