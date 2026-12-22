@@ -8,11 +8,12 @@ fn fields(
     user: Option<&str>,
 ) -> ConnectionFields {
     ConnectionFields {
-        engine,
+        engine: engine.engine(),
         host: host.to_owned(),
         port,
         database: database.to_owned(),
         user: user.map(str::to_owned),
+        path: String::new(),
     }
 }
 
@@ -103,7 +104,7 @@ fn writes_the_native_form_which_reads_back_the_same() {
         ),
     ];
     for (fields, url) in table {
-        assert_eq!(fields.to_url(), url);
+        assert_eq!(fields.to_url().as_deref(), Some(url));
         assert_eq!(url.parse(), Ok(fields), "{url}");
     }
 }

@@ -10,7 +10,8 @@
 
 use df_driver_api::ConnectionConfig;
 
-use super::{ConnectionFields, DataSourceDraft, UrlEngine};
+use super::draft::free_name;
+use super::{ConnectionFields, DataSourceDraft};
 
 /// The first line of a copied data source, by which a paste recognises it.
 const MARKER: &str = "# DataForge data source";
@@ -20,19 +21,19 @@ const MARKER: &str = "# DataForge data source";
 /// that has no connection URL.
 pub fn copy_data_source(config: &ConnectionConfig) -> Option<String> {
     let fields = ConnectionFields {
-        engine: UrlEngine::from_engine(config.engine)?,
+        engine: config.engine,
         host: config.host.clone(),
         port: config.port,
         database: config.database.clone(),
         user: config.user.clone(),
+        path: String::new(),
     };
+    let url = fields.to_url()?;
     // A line break in the name would start a line of its own.
     let name = config.name.replace(char::is_control, " ");
     Some(format!(
-        "{MARKER}\nname: {name}\nengine: {}\nurl: {}\nread-only: {}\n",
-        config.engine,
-        fields.to_url(),
-        config.read_only
+        "{MARKER}\nname: {name}\nengine: {}\nurl: {url}\nread-only: {}\n",
+        config.engine, config.read_only
     ))
 }
 
@@ -61,7 +62,7 @@ fn parse_copy(text: &str) -> Option<DataSourceDraft> {
     let engine = value("engine")?;
     let fields: ConnectionFields = value("url")?.parse().ok()?;
     let read_only = value("read-only")?.parse().ok()?;
-    if lines.next().is_some() || name.is_empty() || engine != fields.engine.engine().to_string() {
+    if lines.next().is_some() || name.is_empty() || engine != fields.engine.to_string() {
         return None;
     }
     Some(DataSourceDraft {
@@ -69,21 +70,6 @@ fn parse_copy(text: &str) -> Option<DataSourceDraft> {
         fields,
         read_only,
     })
-}
-
-/// `name`, or else the first of `name [2]`, `name [3]`, … that is not taken.
-fn free_name(name: String, taken: &[&str]) -> String {
-    if !taken.contains(&name.as_str()) {
-        return name;
-    }
-    let mut n = 2_usize;
-    loop {
-        let candidate = format!("{name} [{n}]");
-        if !taken.contains(&candidate.as_str()) {
-            return candidate;
-        }
-        n += 1;
-    }
 }
 
 #[cfg(test)]

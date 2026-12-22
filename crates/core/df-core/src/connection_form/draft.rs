@@ -4,7 +4,8 @@ use super::{ConnectionFields, UrlError};
 /// no password.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataSourceDraft {
-    /// From a URL, `database@host`, or the host alone when it names no database.
+    /// From a URL, `database@host`, or the host alone when it names no database. From
+    /// a file, its name without the extension.
     pub name: String,
     pub fields: ConnectionFields,
     pub read_only: bool,
@@ -22,6 +23,21 @@ impl DataSourceDraft {
             fields,
             read_only: false,
         })
+    }
+}
+
+/// `name`, or else the first of `name [2]`, `name [3]`, … that is not taken.
+pub(super) fn free_name(name: String, taken: &[&str]) -> String {
+    if !taken.contains(&name.as_str()) {
+        return name;
+    }
+    let mut n = 2_usize;
+    loop {
+        let candidate = format!("{name} [{n}]");
+        if !taken.contains(&candidate.as_str()) {
+            return candidate;
+        }
+        n += 1;
     }
 }
 

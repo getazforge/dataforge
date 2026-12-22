@@ -28,7 +28,7 @@ fn a_copy_pastes_back_as_the_same_data_source() {
                 let draft = draft_from_clipboard(&text, &[]).expect("the copy is recognised");
                 assert_eq!(draft.name, config.name, "{text}");
                 assert_eq!(draft.read_only, read_only, "{text}");
-                assert_eq!(draft.fields.engine.engine(), engine, "{text}");
+                assert_eq!(draft.fields.engine, engine, "{text}");
                 assert_eq!(draft.fields.host, config.host, "{text}");
                 assert_eq!(draft.fields.port, config.port, "{text}");
                 assert_eq!(draft.fields.database, config.database, "{text}");
