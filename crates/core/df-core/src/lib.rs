@@ -6,15 +6,19 @@
 
 pub mod completion;
 pub mod connection;
+pub mod connection_form;
 pub mod diagnostics;
+pub mod diagram;
 pub mod dump;
 pub mod error;
 pub mod explorer;
 pub mod export;
 pub mod format;
+pub mod generate;
 pub mod goto;
 pub mod grid;
 pub mod import;
+pub mod keymap;
 pub mod plan;
 pub mod query;
 pub mod schema;
@@ -24,10 +28,15 @@ pub use connection::{
     ConnectionProfile, OpenSessions, SessionId, SessionInfo, open_session, test_connection,
 };
 pub use df_driver_api::ServerInfo;
+pub use diagram::{
+    Diagram, DiagramCloseOutcome, DiscardAnswer, DiscardPrompt, Loss, NodeAction, Note, Position,
+    TableEdit,
+};
 pub use error::CoreError;
 pub use explorer::Explorer;
 pub use forge_ssh::{SshConfig, SshError, UnknownHostKey};
 pub use format::Format;
+pub use generate::{schema_ddl, table_ddl};
 pub use goto::{ObjectIndex, ObjectKind, ObjectPath};
 pub use grid::TableGrid;
 pub use query::{

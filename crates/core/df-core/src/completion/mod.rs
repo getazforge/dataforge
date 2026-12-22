@@ -1,10 +1,12 @@
 //! What the editor offers at the caret (DG-EDT-004): the columns of a table after its
-//! alias or its name and a dot, and the tables to join after `join`.
+//! alias or its name and a dot, the tables to join after `join`, and the tables to read
+//! after `from`.
 
+mod from;
 mod join;
 
 use df_sql::quote;
-use df_sql::references::{join_site, qualifier_at, table_references};
+use df_sql::references::{from_site, join_site, qualifier_at, table_references};
 use df_sql::statement_at;
 
 use crate::{CoreError, Explorer};
@@ -28,16 +30,22 @@ pub enum SuggestionKind {
 }
 
 /// The suggestions for a caret at byte `caret` of `text`. After `join`, the tables that a
-/// foreign key connects to the query, then the other tables of its schemas. After a dot,
-/// the columns in table order, or none when the word before it does not stand for a table
-/// of the statement. Both come from the explorer's cache, which loads on first use.
+/// foreign key connects to the query, then the other tables of its schemas and of
+/// `current_schema`. After `from`, the tables of every schema. In both, those of
+/// `current_schema`, the tab's, come first. After a dot, the columns in table order, or
+/// none when the word before it does not stand for a table of the statement. All come
+/// from the explorer's cache, which loads on first use.
 pub async fn complete(
     text: &str,
     caret: usize,
+    current_schema: Option<&str>,
     explorer: &mut Explorer,
 ) -> Result<Vec<Suggestion>, CoreError> {
     if let Some(site) = join_site(text, caret) {
-        return join::suggest(&site, explorer).await;
+        return join::suggest(&site, current_schema, explorer).await;
+    }
+    if from_site(text, caret) {
+        return from::suggest(current_schema, explorer).await;
     }
     let Some((schema, table)) = table_before_dot(text, caret) else {
         return Ok(Vec::new());
@@ -54,6 +62,11 @@ pub async fn complete(
             insert: quote::ident(&column.name).into_owned(),
         })
         .collect())
+}
+
+/// A sort key: `false`, which sorts first, for a table of the current schema.
+fn outside(schema: &str, current_schema: Option<&str>) -> bool {
+    current_schema != Some(schema)
 }
 
 /// The `(schema, table)` that the word before the dot stands for in the caret's

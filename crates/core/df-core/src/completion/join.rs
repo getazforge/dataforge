@@ -4,7 +4,7 @@ use df_driver_api::ForeignKey;
 use df_sql::quote;
 use df_sql::references::{JoinSite, TableReference};
 
-use super::{Suggestion, SuggestionKind};
+use super::{Suggestion, SuggestionKind, outside};
 use crate::{CoreError, Explorer};
 
 struct Table {
@@ -21,22 +21,27 @@ struct Source<'a> {
 
 pub(super) async fn suggest(
     site: &JoinSite,
+    current_schema: Option<&str>,
     explorer: &mut Explorer,
 ) -> Result<Vec<Suggestion>, CoreError> {
-    let tables = load(&site.tables, explorer).await?;
-    Ok(offer(site, &tables))
+    let tables = load(&site.tables, current_schema, explorer).await?;
+    Ok(offer(site, current_schema, &tables))
 }
 
-/// Every table of the schemas the query names. A key that points into the query belongs
+/// Every table of the schemas the query names and of the current one. A key that points into the query belongs
 /// to the other table, so all of them have to be described.
 async fn load(
     references: &[TableReference],
+    current_schema: Option<&str>,
     explorer: &mut Explorer,
 ) -> Result<Vec<Table>, CoreError> {
+    let named = references
+        .iter()
+        .filter_map(|r| Some(r.schema.as_ref()?.name.as_str()));
     let mut schemas: Vec<&str> = Vec::new();
-    for schema in references.iter().filter_map(|r| r.schema.as_ref()) {
-        if !schemas.contains(&schema.name.as_str()) {
-            schemas.push(&schema.name);
+    for schema in named.chain(current_schema) {
+        if !schemas.contains(&schema) {
+            schemas.push(schema);
         }
     }
     let mut tables = Vec::new();
@@ -55,7 +60,7 @@ async fn load(
     Ok(tables)
 }
 
-fn offer(site: &JoinSite, tables: &[Table]) -> Vec<Suggestion> {
+fn offer(site: &JoinSite, current_schema: Option<&str>, tables: &[Table]) -> Vec<Suggestion> {
     // A table written without its schema depends on the search path, so it is left out.
     let sources: Vec<Source<'_>> = site
         .tables
@@ -93,19 +98,26 @@ fn offer(site: &JoinSite, tables: &[Table]) -> Vec<Suggestion> {
             }
         }
     }
-    // Stable: tables the query does not have yet move ahead of those it already joins.
+    // Stable: tables the query does not have yet move ahead of those it already joins,
+    // and within each group those of the current schema lead.
     joins.sort_by_key(|(schema, name, _)| {
-        sources
+        let joined = sources
             .iter()
-            .any(|s| s.table.schema == *schema && s.table.name == *name)
+            .any(|s| s.table.schema == *schema && s.table.name == *name);
+        (joined, outside(schema, current_schema))
     });
 
-    let others = tables.iter().filter(|table| {
-        !joins
-            .iter()
-            .any(|(schema, name, _)| table.schema == *schema && table.name == *name)
-    });
+    let mut others: Vec<&Table> = tables
+        .iter()
+        .filter(|table| {
+            !joins
+                .iter()
+                .any(|(schema, name, _)| table.schema == *schema && table.name == *name)
+        })
+        .collect();
+    others.sort_by_key(|table| outside(&table.schema, current_schema));
     let others: Vec<Suggestion> = others
+        .into_iter()
         .map(|table| Suggestion {
             name: table.name.clone(),
             kind: SuggestionKind::Table,

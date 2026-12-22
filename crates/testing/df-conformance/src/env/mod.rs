@@ -43,6 +43,7 @@ impl Env {
                 "the PostgreSQL seed is missing; recreate the dfaudit stack (see tests/conformance/README.md)"
             );
         }
+        fixtures::create_audit_demo(&native).await?;
         let work_dir = work_dir();
         std::fs::create_dir_all(&work_dir)?;
         Ok(Self {

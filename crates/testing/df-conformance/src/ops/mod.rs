@@ -6,13 +6,16 @@ mod cancel;
 mod close_tab;
 mod complete;
 mod connect;
+mod connection_form;
 mod create_table;
+mod diagram;
 mod disconnect;
 mod drop_object;
 mod dump_restore;
 mod edit_routine_source;
 mod explain;
 mod export;
+mod generate_ddl;
 mod goto_object;
 mod grid_aggregate;
 mod grid_edit;
@@ -24,6 +27,7 @@ mod grid_show_query;
 mod import;
 mod inspect;
 mod introspect;
+mod keymap;
 mod log_capture;
 mod modify_index;
 mod modify_table;
@@ -37,13 +41,15 @@ mod reformat;
 mod run_script;
 mod run_statement;
 mod run_twice;
+mod save_connection;
 mod sessions;
+mod switch_schema;
 mod test_connection;
 
 use std::collections::BTreeMap;
 
 use df_core::{QueryTab, ScriptRun, TableGrid, TxMode};
-use df_driver_api::Session;
+use df_driver_api::{Engine, Session};
 
 use crate::case::Case;
 use crate::env::Env;
@@ -112,12 +118,21 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "complete" => complete::run(env, case, &params).await,
         "connect" => connect::run(env, case, &params).await,
         "create_table" => create_table::run(env, case, &params).await,
+        "diagram_close" => diagram::close(case, &params),
+        "diagram_new_column" => diagram::new_column(env, case, &params).await,
+        "diagram_remove_node" => diagram::remove_node(env, case, &params).await,
+        "connection_form" => connection_form::form(case, &params),
+        "data_source_from_url" => connection_form::from_url(case, &params),
+        "data_source_from_file" => connection_form::from_file(case, &params),
+        "data_source_copy_paste" => connection_form::copy_paste(env, case, &params),
+        "explorer_paste" => connection_form::paste(case, &params),
         "disconnect" => disconnect::run(env, case, &params).await,
         "drop_object" => drop_object::run(env, case, &params).await,
         "explain" => explain::run(env, case, &params).await,
         "edit_routine_source" => edit_routine_source::run(env, case, &params).await,
         "dump_restore" => dump_restore::run(env, case, &params).await,
         "export" => export::run(env, case, &params).await,
+        "generate_ddl" => generate_ddl::run(env, case, &params).await,
         "goto_object" => goto_object::run(env, case, &params).await,
         "grid_aggregate" => grid_aggregate::run(env, case, &params).await,
         "grid_edit" => grid_edit::run(env, case, &params).await,
@@ -133,6 +148,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "modify_index" => modify_index::run(env, case, &params).await,
         "modify_table" => modify_table::run(env, case, &params).await,
         "modify_view" => modify_view::run(env, case, &params).await,
+        "keymap_compare" => keymap::run(case, &params),
         "object_actions" => object_actions::run(env, case, &params).await,
         "open_table" => open_table::run(env, case, &params).await,
         "open_value_panel" => open_value_panel::run(env, case, &params).await,
@@ -144,6 +160,8 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "run_statement" => run_statement::run(env, case, &params).await,
         "run_twice" => run_twice::run(env, case, &params).await,
         "sessions" => sessions::run(env, case, &params).await,
+        "switch_schema" => switch_schema::run(env, case, &params).await,
+        "save_connection" => save_connection::run(env, case, &params).await,
         "test_connection" => test_connection::run(env, case, &params).await,
         other => Err(OpError::Pending(format!(
             "operation `{other}` is not implemented yet"
@@ -207,7 +225,9 @@ pub async fn open_grid(
     page_size: usize,
 ) -> Result<TableGrid, OpError> {
     let (schema, name) = split_table(table)?;
-    Ok(TableGrid::open(session, schema, name, page_size).await?)
+    // The harness runs no other engine yet.
+    let engine = Engine::Postgres;
+    Ok(TableGrid::open(session, engine, schema, name, page_size).await?)
 }
 
 /// A query tab on the default data source, named after it.

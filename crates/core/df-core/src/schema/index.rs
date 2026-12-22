@@ -19,8 +19,6 @@ impl ScriptConfirmation {
             table,
             ..
         } = index;
-        let method = (index.method != "btree").then_some(index.method.as_str());
-        let elements = ddl::lowercase_keywords(&index.elements);
         let restore = [
             index
                 .comment
@@ -40,12 +38,19 @@ impl ScriptConfirmation {
         Self::new(
             [
                 ddl::drop_index(schema, name),
-                ddl::create_index(schema, table, name, unique, method, &elements),
+                create_statement(index, schema, unique),
             ]
             .into_iter()
             .chain(restore.into_iter().flatten()),
         )
     }
+}
+
+/// The statement that creates `index` on its table's namesake in `schema`.
+pub(crate) fn create_statement(index: &IndexDefinition, schema: &str, unique: bool) -> String {
+    let method = (index.method != "btree").then_some(index.method.as_str());
+    let elements = ddl::lowercase_keywords(&index.elements);
+    ddl::create_index(schema, &index.table, &index.name, unique, method, &elements)
 }
 
 #[cfg(test)]

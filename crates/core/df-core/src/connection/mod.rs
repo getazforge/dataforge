@@ -1,6 +1,7 @@
 //! Connection profiles and the sessions opened from them.
 
 mod open_sessions;
+mod profiles;
 mod test_connection;
 mod tunnel;
 
@@ -11,6 +12,7 @@ use forge_ssh::SshConfig;
 use crate::CoreError;
 
 pub use open_sessions::{OpenSessions, SessionId, SessionInfo};
+pub use profiles::{PasswordStorage, ProfileError, ProfileStore, SavedProfile};
 pub use test_connection::test_connection;
 pub(crate) use tunnel::through;
 
