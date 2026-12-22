@@ -16,7 +16,7 @@ use forge_secrets::MemoryStore;
 pub use native::{Native, TextRows};
 
 /// Engines whose cases this harness can run today; the others are reported pending.
-pub const SUPPORTED_ENGINES: &[&str] = &["postgres"];
+pub const SUPPORTED_ENGINES: &[&str] = &["postgres", "postgres-tls"];
 
 #[derive(Debug)]
 pub struct Env {
