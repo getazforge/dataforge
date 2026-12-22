@@ -73,6 +73,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100
       - uses: Swatinem/rust-cache@v2
+      # The dump and restore cases run pg_dump, which refuses a server newer than
+      # itself: the runner's client can be older than the postgres:17 container.
+      - name: Install the PostgreSQL 17 client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
       # Starts the dfaudit-pg-a container from tests/conformance/env, waits for its
       # seeds, runs every case; pending cases do not fail the job, failures do.
       - run: cargo run -p df-conformance
