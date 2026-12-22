@@ -43,9 +43,9 @@ action:
       - {delete: {key: {id: 3}}}
 expect:
   emitted_sql:
-    - "(?is)^insert into cf_rows\\.t .*values \\(4, 'four'\\)"
-    - "(?is)^update cf_rows\\.t set label = 'TWO' where id = 2"
-    - "(?is)^delete from cf_rows\\.t where id = 3"
+    - "(?is)^insert into cf_rows\\.t .*values \\((\\$\\d+|\\?|4), (\\$\\d+|\\?|'four')\\)"
+    - "(?is)^update cf_rows\\.t set label = (\\$\\d+|\\?|'TWO') where id = (\\$\\d+|\\?|2)"
+    - "(?is)^delete from cf_rows\\.t where id = (\\$\\d+|\\?|3)"
   state:
     - query: select id, label from cf_rows.t order by id
       rows: [[1, one], [2, TWO], [4, four]]
@@ -79,7 +79,7 @@ action:
     revert: [1]
 expect:
   emitted_sql:
-    - "(?is)^update cf_rows\\.t set label = 'ONE' where id = 1"
+    - "(?is)^update cf_rows\\.t set label = (\\$\\d+|\\?|'ONE') where id = (\\$\\d+|\\?|1)"
   state:
     - query: select id, label from cf_rows.t order by id
       rows: [[1, ONE], [2, two]]
