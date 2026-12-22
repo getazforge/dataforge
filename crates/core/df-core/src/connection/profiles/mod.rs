@@ -2,6 +2,7 @@
 //! file holds the configuration and the secret reference, never the password (P-06).
 
 mod file;
+mod manage;
 #[cfg(test)]
 mod tests;
 
@@ -45,6 +46,12 @@ pub enum ProfileError {
         path: PathBuf,
         source: serde_json::Error,
     },
+    #[error("there is no connection called `{0}`")]
+    NotFound(String),
+    #[error("there is already a connection called `{0}`")]
+    NameTaken(String),
+    #[error("the copy of connection `{0}` needs a secret reference of its own")]
+    SharedSecretReference(String),
     #[error(transparent)]
     Secret(#[from] SecretError),
     #[error("no password for connection `{0}`")]
