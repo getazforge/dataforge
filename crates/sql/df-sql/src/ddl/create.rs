@@ -17,6 +17,15 @@ pub struct TableDesign {
     /// Boolean expressions, one per check constraint.
     pub checks: Vec<String>,
     pub indexes: Vec<Index>,
+    /// Constraints given whole, as the catalog prints them.
+    pub constraints: Vec<Constraint>,
+}
+
+/// A named constraint; `definition` is SQL such as `UNIQUE (name)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Constraint {
+    pub name: String,
+    pub definition: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,7 +49,8 @@ pub struct Index {
     pub columns: Vec<String>,
 }
 
-/// Constraints are left unnamed, so the server names them by its own convention.
+/// The designed keys and checks are left unnamed, so the server names them by its own
+/// convention.
 pub fn create_table(design: &TableDesign) -> String {
     let columns = design.columns.iter().map(column_definition);
     let primary_key = (!design.primary_key.is_empty())
@@ -57,10 +67,12 @@ pub fn create_table(design: &TableDesign) -> String {
         .checks
         .iter()
         .map(|expression| format!("check ({expression})"));
+    let constraints = design.constraints.iter().map(constraint_definition);
     let elements: Vec<String> = columns
         .chain(primary_key)
         .chain(foreign_keys)
         .chain(checks)
+        .chain(constraints)
         .collect();
 
     let name = qualified(&design.schema, &design.table);
@@ -85,6 +97,14 @@ pub fn create_index(schema: &str, table: &str, index: &Index) -> String {
 pub(super) fn column_definition(column: &Column) -> String {
     let not_null = if column.not_null { " not null" } else { "" };
     format!("{} {}{not_null}", ident(&column.name), column.data_type)
+}
+
+pub(super) fn constraint_definition(constraint: &Constraint) -> String {
+    format!(
+        "constraint {} {}",
+        ident(&constraint.name),
+        constraint.definition
+    )
 }
 
 fn names(columns: &[String]) -> String {
@@ -162,6 +182,21 @@ mod tests {
         for (design, expected) in cases {
             assert_eq!(create_table(&design), expected);
         }
+    }
+
+    #[test]
+    fn lists_whole_constraints_by_name() {
+        let design = TableDesign {
+            constraints: vec![Constraint {
+                name: "T key".to_owned(),
+                definition: "UNIQUE (a)".to_owned(),
+            }],
+            ..design("s", "t", vec![column("a", "int", false)])
+        };
+        assert_eq!(
+            create_table(&design),
+            "create table s.t (\n    a int,\n    constraint \"T key\" UNIQUE (a)\n)"
+        );
     }
 
     #[test]

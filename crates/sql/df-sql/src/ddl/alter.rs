@@ -1,7 +1,7 @@
 //! Statements that change the columns and constraints of an existing table, one change
 //! each. Column types and check expressions pass through unchanged, as in `create`.
 
-use super::create::{Column, column_definition};
+use super::create::{Column, Constraint, column_definition, constraint_definition};
 use crate::quote::{ident, qualified};
 
 pub fn rename_column(schema: &str, table: &str, name: &str, new_name: &str) -> String {
@@ -26,6 +26,11 @@ pub fn drop_column(schema: &str, table: &str, name: &str) -> String {
 /// The constraint is left unnamed, so the server names it by its own convention.
 pub fn add_check(schema: &str, table: &str, expression: &str) -> String {
     alter_table(schema, table, &format!("add check ({expression})"))
+}
+
+pub fn add_constraint(schema: &str, table: &str, constraint: &Constraint) -> String {
+    let change = format!("add {}", constraint_definition(constraint));
+    alter_table(schema, table, &change)
 }
 
 fn alter_table(schema: &str, table: &str, change: &str) -> String {
@@ -102,6 +107,18 @@ mod tests {
         for (name, expected) in cases {
             assert_eq!(drop_column("s", "t", name), expected);
         }
+    }
+
+    #[test]
+    fn adds_a_named_constraint() {
+        let constraint = Constraint {
+            name: "t_a_fkey".to_owned(),
+            definition: "FOREIGN KEY (a) REFERENCES s.u(id)".to_owned(),
+        };
+        assert_eq!(
+            add_constraint("s", "t", &constraint),
+            "alter table s.t add constraint t_a_fkey FOREIGN KEY (a) REFERENCES s.u(id)"
+        );
     }
 
     #[test]
