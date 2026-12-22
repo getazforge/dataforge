@@ -18,11 +18,13 @@ pub type ParamValues = BTreeMap<String, Option<String>>;
 /// A query tab: one session, its transaction mode and state.
 #[derive(Debug)]
 pub struct QueryTab {
-    session: Box<dyn Session>,
+    pub(super) session: Box<dyn Session>,
     connection: String,
     read_only: bool,
     mode: TxMode,
     state: TxState,
+    /// The schema last switched to; `None` while the server's default applies.
+    pub(super) current_schema: Option<String>,
 }
 
 /// One statement of a run: its output entry.
@@ -49,6 +51,7 @@ impl QueryTab {
             read_only: connection.read_only,
             mode,
             state: TxState::Idle,
+            current_schema: None,
         }
     }
 

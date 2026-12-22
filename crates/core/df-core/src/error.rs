@@ -49,6 +49,10 @@ pub enum CoreError {
         "a transaction is already open: commit or roll it back before running a script in its own transaction"
     )]
     TransactionOpen,
+    #[error("schema {0} does not exist")]
+    UnknownSchema(String),
+    #[error("a transaction is open: commit or roll it back before switching the schema")]
+    SchemaSwitchInTransaction,
     #[error(
         "table {0} has no primary key, and its rows cannot be told apart on the server: it is read-only in the grid"
     )]

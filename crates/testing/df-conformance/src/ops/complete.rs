@@ -27,7 +27,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
 
     let mut explorer = Explorer::new(open_session(env, None).await?);
     // This first call loads the catalog; the timed ones find it cached.
-    let suggestions = complete(text, caret, &mut explorer).await?;
+    let suggestions = complete(text, caret, None, &mut explorer).await?;
     let p95 = p95_ms(text, caret, &mut explorer).await?;
     let mut sent = explorer.take_sent();
 
@@ -59,7 +59,7 @@ async fn p95_ms(text: &str, caret: usize, explorer: &mut Explorer) -> Result<f64
     let mut times = Vec::with_capacity(TIMED_CALLS);
     for _ in 0..TIMED_CALLS {
         let started = Instant::now();
-        complete(text, caret, explorer).await?;
+        complete(text, caret, None, explorer).await?;
         times.push(started.elapsed().as_secs_f64() * 1000.0);
     }
     times.sort_by(f64::total_cmp);

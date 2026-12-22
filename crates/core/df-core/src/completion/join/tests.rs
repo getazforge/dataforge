@@ -91,7 +91,7 @@ fn offers_joins_before_the_other_tables() {
     let tables = shop();
     for (sql, joins, others) in cases {
         let site = join_site(sql, sql.len()).expect("a join is being written");
-        let suggestions = offer(&site, &tables);
+        let suggestions = offer(&site, None, &tables);
         let (joined, plain): (Vec<_>, Vec<_>) = suggestions
             .iter()
             .partition(|s| s.kind == SuggestionKind::Join);
@@ -115,7 +115,32 @@ fn quotes_names_that_need_it() {
     let sql = "select * from \"S\".\"Order\" \"O\" join ";
     let site = join_site(sql, sql.len()).expect("a join is being written");
     assert_eq!(
-        offer(&site, &tables)[0].insert,
+        offer(&site, None, &tables)[0].insert,
         "\"S\".\"user\" u on \"O\".\"User\" = u.\"Id\""
     );
+}
+
+#[test]
+fn ranks_the_current_schema_first() {
+    let tables = [
+        table("a.items", &[(&["order_id"], "a.orders", &["id"])]),
+        table("a.orders", &[]),
+        table("b.items", &[(&["order_id"], "a.orders", &["id"])]),
+        table("b.orders", &[]),
+    ];
+    // The current schema, then what is offered, joins first.
+    let cases = [
+        (None, "a.items b.items a.orders b.orders"),
+        (Some("a"), "a.items b.items a.orders b.orders"),
+        (Some("b"), "b.items a.items b.orders a.orders"),
+    ];
+    let sql = "select * from a.orders o join ";
+    let site = join_site(sql, sql.len()).expect("a join is being written");
+    for (current, expected) in cases {
+        let offered: Vec<String> = offer(&site, current, &tables)
+            .iter()
+            .filter_map(|s| s.insert.split_whitespace().next().map(str::to_owned))
+            .collect();
+        assert_eq!(offered.join(" "), expected, "{current:?}");
+    }
 }
