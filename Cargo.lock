@@ -148,6 +148,7 @@ dependencies = [
  "df-driver-postgres",
  "df-sql",
  "forge-secrets",
+ "serde",
  "serde_json",
  "thiserror",
  "tokio",

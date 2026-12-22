@@ -1,6 +1,7 @@
 //! Connection profiles and the sessions opened from them.
 
 mod open_sessions;
+mod profiles;
 mod test_connection;
 
 use df_driver_api::{ConnectionConfig, Engine, Session};
@@ -9,6 +10,7 @@ use forge_secrets::{SecretRef, SecretStore};
 use crate::CoreError;
 
 pub use open_sessions::OpenSessions;
+pub use profiles::{PasswordStorage, ProfileError, ProfileStore, SavedProfile};
 pub use test_connection::test_connection;
 
 /// A saved connection: the configuration plus a reference to its password, never the
