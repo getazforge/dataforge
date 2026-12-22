@@ -1,6 +1,6 @@
-//! Finds the tables a SQL text names, for marking the ones that do not exist. It reads
-//! tokens, not a syntax tree, so it works on half-typed text, and when it cannot tell
-//! that a name is a table it leaves the name out.
+//! Finds the tables a SQL text names and their aliases, for marking the ones that do not
+//! exist and for completion. It reads tokens, not a syntax tree, so it works on
+//! half-typed text, and when it cannot tell that a name is a table it leaves the name out.
 
 use std::ops::Range;
 
@@ -11,6 +11,7 @@ use crate::quote;
 pub struct TableReference {
     pub schema: Option<NamePart>,
     pub table: NamePart,
+    pub alias: Option<NamePart>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,19 +22,17 @@ pub struct NamePart {
     pub span: Range<usize>,
 }
 
+/// Unreserved words that can follow a table name, so they are not its alias.
+const CLAUSES_AFTER_TABLE: &[&str] = &["set", "overriding"];
+
 /// The names after `from`, `join`, `update`, `insert into` and `merge into`, in order.
 pub fn table_references(sql: &str) -> Vec<TableReference> {
-    let mut tokens = tokenize(sql);
-    tokens.retain(|token| !token.kind.is_trivia());
-    let words = Words {
-        source: sql,
-        tokens: &tokens,
-    };
+    let words = Words::new(sql);
     let mut found = Vec::new();
     // One flag per open parenthesis: whether a `select` or `delete` appeared at that
     // depth. Without one, `from` belongs to a function, as in `extract(year from x)`.
     let mut queries = vec![false];
-    for (at, token) in tokens.iter().enumerate() {
+    for (at, token) in words.tokens.iter().enumerate() {
         match token.kind {
             TokenKind::OpenParen => queries.push(false),
             TokenKind::CloseParen if queries.len() > 1 => {
@@ -59,18 +58,40 @@ pub fn table_references(sql: &str) -> Vec<TableReference> {
             Some("update") if words.starts_statement(at) => words.name_at(at + 1),
             _ => None,
         };
-        found.extend(reference.map(|(reference, _)| reference));
+        found.extend(reference.map(|(mut reference, end)| {
+            reference.alias = words.alias_at(end);
+            reference
+        }));
     }
     found
+}
+
+/// The word before the dot when `caret`, a byte offset, sits right after `<word>.`: an
+/// alias or a table name whose columns are being typed.
+pub fn qualifier_at(sql: &str, caret: usize) -> Option<NamePart> {
+    let words = Words::new(sql);
+    let dot = words
+        .tokens
+        .iter()
+        .position(|token| token.span.end == caret && token.text(sql) == ".")?;
+    words
+        .part(dot.checked_sub(1)?)
+        .filter(|word| word.span.end == words.tokens[dot].span.start)
 }
 
 /// The significant tokens of a text.
 struct Words<'a> {
     source: &'a str,
-    tokens: &'a [Token],
+    tokens: Vec<Token>,
 }
 
-impl Words<'_> {
+impl<'a> Words<'a> {
+    fn new(source: &'a str) -> Self {
+        let mut tokens = tokenize(source);
+        tokens.retain(|token| !token.kind.is_trivia());
+        Self { source, tokens }
+    }
+
     /// The bare word at `at`, lower-cased.
     fn keyword(&self, at: usize) -> Option<String> {
         self.tokens
@@ -121,6 +142,7 @@ impl Words<'_> {
             let reference = TableReference {
                 schema: None,
                 table: first,
+                alias: None,
             };
             return Some((reference, at + 1));
         }
@@ -132,8 +154,20 @@ impl Words<'_> {
         let reference = TableReference {
             schema: Some(first),
             table,
+            alias: None,
         };
         Some((reference, at + 3))
+    }
+
+    /// `[as] alias` starting at `at`, the token after a table name.
+    fn alias_at(&self, mut at: usize) -> Option<NamePart> {
+        if self.is(Some(at), &["as"]) {
+            at += 1;
+        }
+        let is_clause = self.keyword(at).is_some_and(|word| {
+            quote::is_keyword(&word) || CLAUSES_AFTER_TABLE.contains(&word.as_str())
+        });
+        if is_clause { None } else { self.part(at) }
     }
 
     fn part(&self, at: usize) -> Option<NamePart> {
@@ -250,6 +284,67 @@ mod tests {
         ];
         for (sql, expected) in cases {
             assert_eq!(names(sql), *expected, "{sql}");
+        }
+    }
+
+    #[test]
+    fn keeps_the_alias_of_each_table() {
+        let cases: &[(&str, &[Option<&str>])] = &[
+            ("select c. from catalog.categories c", &[Some("c")]),
+            ("select * from catalog.categories AS C", &[Some("C")]),
+            (
+                "select * from s.t \"The T\" where 1 = 1",
+                &[Some("\"The T\"")],
+            ),
+            ("select * from s.t as \"x\", s.u", &[Some("\"x\"")]),
+            (
+                "select * from s.t a left join s.u on a.id = 1",
+                &[Some("a"), None],
+            ),
+            ("update s.t set a = 1", &[None]),
+            ("update s.t x set a = 1", &[Some("x")]),
+            ("insert into s.t as x (a) values (1)", &[Some("x")]),
+            (
+                "insert into s.t overriding system value values (1)",
+                &[None],
+            ),
+            ("select * from s.t where a = 1", &[None]),
+            ("select * from s.t as", &[None]),
+            ("select * from s.t \"open", &[None]),
+        ];
+        for (sql, expected) in cases {
+            let aliases: Vec<Option<&str>> = table_references(sql)
+                .into_iter()
+                .map(|r| r.alias.map(|alias| &sql[alias.span]))
+                .collect();
+            assert_eq!(aliases, *expected, "{sql}");
+        }
+    }
+
+    #[test]
+    fn tells_the_word_before_the_dot_at_the_caret() {
+        // `|` marks the caret.
+        let cases = [
+            ("select c.| from catalog.categories c", Some("c")),
+            ("select * from t where T.|", Some("t")),
+            ("select \"My T\".|", Some("My T")),
+            ("select catalog.categories.|", Some("categories")),
+            ("select c|. from t c", None),
+            ("select c.na|me from t c", None),
+            ("select c. |from t c", None),
+            ("select c .| from t c", None),
+            ("select c|", None),
+            ("select .|", None),
+            ("select 1.|", None),
+            ("select 'c.|'", None),
+            ("select 1 -- c.|", None),
+            ("|", None),
+        ];
+        for (marked, expected) in cases {
+            let caret = marked.find('|').expect("every case marks its caret");
+            let sql = marked.replacen('|', "", 1);
+            let name = qualifier_at(&sql, caret).map(|part| part.name);
+            assert_eq!(name.as_deref(), expected, "{marked}");
         }
     }
 
