@@ -174,6 +174,7 @@ impl QueryTab {
         params: &[Option<String>],
     ) -> Result<ExecOutcome, CoreError> {
         let effect = effect_of(statement);
+        let started = Instant::now();
         let outcome = match self.begin_if_manual(effect).await {
             Ok(()) => {
                 self.session
@@ -183,6 +184,20 @@ impl QueryTab {
             Err(err) => Err(err),
         };
         self.state = next_state(self.state, effect, outcome.is_ok());
+        // The server's error is left out: it can quote bound values and row data.
+        let rows = match &outcome {
+            Ok(ExecOutcome::Rows(set)) => Some(set.rows.len() as u64),
+            Ok(ExecOutcome::Command { rows_affected }) => Some(*rows_affected),
+            Err(_) => None,
+        };
+        tracing::info!(
+            statement = statement.text,
+            elapsed = ?started.elapsed(),
+            rows,
+            failed = outcome.is_err(),
+            bound.values = ?params,
+            "statement run"
+        );
         Ok(outcome?)
     }
 
