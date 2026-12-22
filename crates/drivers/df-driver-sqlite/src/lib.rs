@@ -1,0 +1,94 @@
+//! SQLite driver on `rusqlite` with the bundled library. Each connection lives on a
+//! thread of its own (P-03) and the async session talks to it through channels.
+
+mod catalog;
+mod connect;
+mod decode;
+mod error;
+mod execute;
+mod link;
+mod server_info;
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use df_driver_api::{
+    Canceller, Closer, DriverError, ExecOutcome, RowStream, SchemaObjects, ServerInfo, Session,
+    TableDetails,
+};
+
+use link::Link;
+
+pub use connect::connect;
+
+#[derive(Debug)]
+pub struct SqliteSession {
+    /// What the canceller and the closer share with the session.
+    link: Arc<Link>,
+    sent: Vec<String>,
+}
+
+impl Drop for SqliteSession {
+    fn drop(&mut self) {
+        self.link.shut();
+    }
+}
+
+#[async_trait]
+impl Session for SqliteSession {
+    async fn execute_with_params(
+        &mut self,
+        sql: &str,
+        params: &[Option<String>],
+        max_rows: usize,
+    ) -> Result<ExecOutcome, DriverError> {
+        self.sent.push(sql.to_owned());
+        let (sql, params) = (sql.to_owned(), params.to_vec());
+        self.link
+            .call(move |conn| execute::run(conn, &sql, &params, max_rows))
+            .await
+    }
+
+    async fn scan(&mut self, sql: &str) -> Result<Box<dyn RowStream + '_>, DriverError> {
+        self.sent.push(sql.to_owned());
+        let stream = execute::scan(&self.link, sql.to_owned()).await?;
+        Ok(Box::new(stream))
+    }
+
+    async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError> {
+        catalog::list_schemas(self).await
+    }
+
+    async fn list_schema(&mut self, schema: &str) -> Result<SchemaObjects, DriverError> {
+        catalog::list_schema(self, schema).await
+    }
+
+    async fn describe_table(
+        &mut self,
+        schema: &str,
+        table: &str,
+    ) -> Result<TableDetails, DriverError> {
+        catalog::describe_table(self, schema, table).await
+    }
+
+    fn canceller(&self) -> Arc<dyn Canceller> {
+        self.link.clone()
+    }
+
+    fn closer(&self) -> Arc<dyn Closer> {
+        self.link.clone()
+    }
+
+    fn take_sent(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.sent)
+    }
+
+    /// SQLite sends no messages beside results and errors.
+    fn take_notices(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+
+    async fn server_info(&mut self) -> Result<ServerInfo, DriverError> {
+        server_info::read(self).await
+    }
+}

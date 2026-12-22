@@ -2,14 +2,13 @@
 //! dropped first, columns change before the indexes and new tables that use them, and
 //! tables and columns are dropped last.
 
-use df_driver_api::{ColumnDefault, IndexDefinition, TableDefinition};
-use df_sql::ddl::{self, Index};
-use df_sql::quote::{ident, qualified};
+use df_driver_api::{ColumnDefault, TableDefinition};
+use df_sql::ddl;
 
 use super::{Comparison, Difference};
 use crate::generate::order::dependency_order;
 use crate::generate::table::{self, Named};
-use crate::schema::ScriptConfirmation;
+use crate::schema::{ScriptConfirmation, create_statement};
 
 impl Comparison {
     /// The statements that turn the target into the origin. Those that drop a table, a
@@ -73,16 +72,16 @@ impl Comparison {
                 } else {
                     ddl::drop_not_null(schema, table, name)
                 }),
-                Difference::MissingIndex { table, index } => {
-                    create_indexes.push(create_index(schema, table, index));
+                Difference::MissingIndex { index, .. } => {
+                    create_indexes.push(create_statement(index, schema, index.unique));
                 }
                 Difference::ExtraIndex { name, .. } => {
                     drop_indexes.push(ddl::drop_index(schema, name));
                 }
-                Difference::ChangedIndex { table, index } => {
+                Difference::ChangedIndex { index, .. } => {
                     if destructive {
                         drop_indexes.push(ddl::drop_index(schema, &index.name));
-                        create_indexes.push(create_index(schema, table, index));
+                        create_indexes.push(create_statement(index, schema, index.unique));
                     }
                 }
             }
@@ -133,38 +132,4 @@ fn drop_tables(schema: &str, tables: &[(&String, &TableDefinition)]) -> Vec<Stri
         .rev()
         .map(|index| ddl::drop_table(schema, tables[index].0, false, false))
         .collect()
-}
-
-/// An index on plain columns is written by the builder, as a person would write it; any
-/// other one as the server prints it.
-fn create_index(schema: &str, table: &str, index: &IndexDefinition) -> String {
-    let plain = || {
-        let head = format!(
-            "CREATE INDEX {} ON {} USING btree (",
-            ident(&index.name),
-            qualified(schema, table)
-        );
-        let columns = index.statement.strip_prefix(&head)?.strip_suffix(')')?;
-        Some(Index {
-            name: index.name.clone(),
-            columns: columns
-                .split(", ")
-                .map(column_name)
-                .collect::<Option<_>>()?,
-        })
-    };
-    match plain() {
-        Some(plain) => ddl::create_index(schema, table, &plain),
-        None => index.statement.clone(),
-    }
-}
-
-/// The name `text` stands for, when it is one column and nothing else: an expression or
-/// a sort option does not survive quoting it back.
-fn column_name(text: &str) -> Option<String> {
-    let name = match text.strip_prefix('"').and_then(|t| t.strip_suffix('"')) {
-        Some(quoted) => quoted.replace("\"\"", "\""),
-        None => text.to_owned(),
-    };
-    (ident(&name) == text).then_some(name)
 }

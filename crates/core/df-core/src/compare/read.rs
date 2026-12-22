@@ -94,6 +94,7 @@ pub(super) fn move_to(definition: &mut TableDefinition, from: &str, to: &str) {
         }
     }
     for index in &mut definition.indexes {
-        rewrite(&mut index.statement);
+        to.clone_into(&mut index.schema);
+        rewrite(&mut index.elements);
     }
 }

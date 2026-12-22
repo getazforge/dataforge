@@ -20,12 +20,19 @@ fn defaulted(type_name: &str, default: ColumnDefault) -> ColumnDefinition {
     }
 }
 
-/// An index as the server prints it, on table `t` of the target.
-fn index(name: &str, rest: &str) -> IndexDefinition {
+/// A `btree` index on table `t` of the target, as the catalog describes it.
+fn index(name: &str, elements: &str) -> IndexDefinition {
     IndexDefinition {
+        schema: "b".to_owned(),
         name: name.to_owned(),
+        table: "t".to_owned(),
         unique: false,
-        statement: format!("CREATE INDEX {name} ON b.t USING {rest}"),
+        method: "btree".to_owned(),
+        elements: elements.to_owned(),
+        comment: None,
+        tablespace: None,
+        clustered: false,
+        replica_identity: false,
     }
 }
 
@@ -163,9 +170,9 @@ fn scripts_each_kind_of_column_difference() {
 #[test]
 fn scripts_each_kind_of_index_difference() {
     let t = |indexes: &[IndexDefinition]| vec![table("t", &[], indexes)];
-    let plain = || index("i", "btree (name, \"Full Name\")");
-    let descending = || index("i", "btree (name DESC)");
-    let expression = || index("e", "btree (lower(name)) WHERE (name IS NOT NULL)");
+    let plain = || index("i", "(name, \"Full Name\")");
+    let descending = || index("i", "(name DESC)");
+    let expression = || index("e", "(lower(name)) WHERE (name IS NOT NULL)");
     check(vec![
         ("same", t(&[plain()]), t(&[plain()]), &[], &[]),
         (
@@ -176,16 +183,16 @@ fn scripts_each_kind_of_index_difference() {
             &["create index i on b.t (name, \"Full Name\")"],
         ),
         (
-            "missing index the builder cannot write",
+            "missing expression and sorted indexes",
             t(&[expression(), descending()]),
             t(&[]),
             &[
-                "CREATE INDEX e ON b.t USING btree (lower(name)) WHERE (name IS NOT NULL)",
-                "CREATE INDEX i ON b.t USING btree (name DESC)",
+                "create index e on b.t (lower(name)) where (name is not null)",
+                "create index i on b.t (name desc)",
             ],
             &[
-                "CREATE INDEX e ON b.t USING btree (lower(name)) WHERE (name IS NOT NULL)",
-                "CREATE INDEX i ON b.t USING btree (name DESC)",
+                "create index e on b.t (lower(name)) where (name is not null)",
+                "create index i on b.t (name desc)",
             ],
         ),
         ("extra", t(&[]), t(&[plain()]), &[], &["drop index b.i"]),
@@ -194,10 +201,7 @@ fn scripts_each_kind_of_index_difference() {
             t(&[descending()]),
             t(&[plain()]),
             &[],
-            &[
-                "drop index b.i",
-                "CREATE INDEX i ON b.t USING btree (name DESC)",
-            ],
+            &["drop index b.i", "create index i on b.t (name desc)"],
         ),
     ]);
 }
@@ -247,9 +251,9 @@ fn an_origin_definition_reads_as_one_of_the_target() {
             Expression("'red'::a.color".to_owned()),
         )],
         &[IndexDefinition {
-            name: "i".to_owned(),
+            schema: "a".to_owned(),
             unique: true,
-            statement: "CREATE UNIQUE INDEX i ON a.t USING btree (c)".to_owned(),
+            ..index("i", "(c) WHERE (c <> 'red'::a.color)")
         }],
     );
     definition.constraints.push(ConstraintDefinition {
@@ -263,9 +267,10 @@ fn an_origin_definition_reads_as_one_of_the_target() {
         definition.columns[0].default,
         Expression("'red'::b.color".to_owned())
     );
+    assert_eq!(definition.indexes[0].schema, "b");
     assert_eq!(
-        definition.indexes[0].statement,
-        "CREATE UNIQUE INDEX i ON b.t USING btree (c)"
+        definition.indexes[0].elements,
+        "(c) WHERE (c <> 'red'::b.color)"
     );
     assert_eq!(
         definition.constraints[0].definition,

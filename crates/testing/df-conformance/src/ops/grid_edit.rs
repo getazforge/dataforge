@@ -186,7 +186,7 @@ fn row_index(window: &Window, target: &Target) -> Result<usize, OpError> {
 }
 
 /// The first window row whose cells show `values`.
-fn find_row(window: &Window, values: &ParamValues) -> Option<usize> {
+pub(super) fn find_row(window: &Window, values: &ParamValues) -> Option<usize> {
     window.rows.iter().position(|row| {
         values.iter().all(|(column, value)| {
             let index = window.columns.iter().position(|c| c.name == *column);

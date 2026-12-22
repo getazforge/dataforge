@@ -4,7 +4,9 @@
 // Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use df_driver_api::{ColumnDefault, ConnectionConfig, Engine, Session, TypeDefinition, TypeKind};
+use df_driver_api::{
+    ColumnDefault, ConnectionConfig, Engine, Session, SslMode, TypeDefinition, TypeKind,
+};
 use df_driver_postgres::{PgSession, connect};
 
 async fn session() -> Option<PgSession> {
@@ -22,6 +24,7 @@ async fn session() -> Option<PgSession> {
         database: var("DF_TEST_PG_DB", "postgres"),
         user: Some(var("DF_TEST_PG_USER", "postgres")),
         read_only: false,
+        ssl_mode: SslMode::Disable,
     };
     let password = var("DF_TEST_PG_PASSWORD", "postgres");
     Some(connect(&config, Some(&password)).await.expect("connects"))
@@ -107,11 +110,19 @@ async fn defines_a_table_by_what_recreates_it() {
     );
     assert_eq!(table.indexes.len(), 1, "{:?}", table.indexes);
     assert!(!table.indexes[0].unique);
-    assert_eq!(table.indexes[0].name, "t_lower_idx");
+    let index = &table.indexes[0];
+    assert_eq!(
+        (
+            index.schema.as_str(),
+            index.table.as_str(),
+            index.name.as_str()
+        ),
+        (schema.as_str(), "t", "t_lower_idx")
+    );
     assert!(
-        table.indexes[0]
-            .statement
-            .contains(&format!(" ON {schema}.t "))
+        index.elements.contains("lower(label)"),
+        "{}",
+        index.elements
     );
 }
 

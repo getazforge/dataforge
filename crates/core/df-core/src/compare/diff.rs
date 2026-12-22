@@ -91,7 +91,7 @@ fn indexes(
                 table: table(),
                 index: wanted.clone(),
             }),
-            Some(current) if current.statement != wanted.statement => {
+            Some(current) if definition(current) != definition(wanted) => {
                 found.push(Difference::ChangedIndex {
                     table: table(),
                     index: wanted.clone(),
@@ -107,4 +107,9 @@ fn indexes(
         table: table(),
         name: index.name.clone(),
     }));
+}
+
+/// What an index is made of. Its comment, tablespace and table settings are not compared.
+fn definition(index: &IndexDefinition) -> (bool, &str, &str) {
+    (index.unique, &index.method, &index.elements)
 }

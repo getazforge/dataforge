@@ -2,14 +2,14 @@
 //! constraints, index definitions) is printed by the server.
 
 use df_driver_api::{
-    ColumnDefault, ColumnDefinition, ConstraintDefinition, DriverError, IndexDefinition,
-    TableDefinition, TypeAttribute, TypeDefinition, TypeKind,
+    ColumnDefault, ColumnDefinition, ConstraintDefinition, DriverError, TableDefinition,
+    TypeAttribute, TypeDefinition, TypeKind,
 };
 use tokio_postgres::Row;
 use tokio_postgres::types::ToSql;
 
 use crate::PgSession;
-use crate::catalog::{TABLE_OID, get, query};
+use crate::catalog::{TABLE_OID, describe_index, get, query};
 
 const IS_ORDINARY: &str = "\
 select c.relkind = 'r'
@@ -48,8 +48,9 @@ left join pg_catalog.pg_namespace rn on rn.oid = rc.relnamespace
 where con.contype in ('p', 'u', 'x', 'c', 'f')
 order by pg_catalog.strpos('puxcf', con.contype::text), con.conname";
 
+/// Only the names: each index is then read by `describe_index`.
 const INDEXES: &str = "\
-select ic.relname, ix.indisunique, pg_catalog.pg_get_indexdef(ix.indexrelid)
+select ic.relname
 from t join pg_catalog.pg_index ix on ix.indrelid = t.oid
 join pg_catalog.pg_class ic on ic.oid = ix.indexrelid
 where ix.indisvalid and not exists (
@@ -138,11 +139,10 @@ pub(crate) async fn table(
         });
     }
     for row in of_table(session, INDEXES, &params).await? {
-        definition.indexes.push(IndexDefinition {
-            name: get(&row, 0)?,
-            unique: get(&row, 1)?,
-            statement: get(&row, 2)?,
-        });
+        let name: String = get(&row, 0)?;
+        definition
+            .indexes
+            .extend(describe_index(session, schema, &name).await?);
     }
     Ok(Some(definition))
 }

@@ -16,7 +16,7 @@ use forge_secrets::MemoryStore;
 pub use native::{Native, TextRows};
 
 /// Engines whose cases this harness can run today; the others are reported pending.
-pub const SUPPORTED_ENGINES: &[&str] = &["postgres"];
+pub const SUPPORTED_ENGINES: &[&str] = &["postgres", "postgres-tls"];
 
 #[derive(Debug)]
 pub struct Env {
@@ -43,6 +43,7 @@ impl Env {
                 "the PostgreSQL seed is missing; recreate the dfaudit stack (see tests/conformance/README.md)"
             );
         }
+        fixtures::create_audit_demo(&native).await?;
         let work_dir = work_dir();
         std::fs::create_dir_all(&work_dir)?;
         Ok(Self {

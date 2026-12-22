@@ -26,7 +26,7 @@ pub struct TableDetails {
     pub keys: Vec<KeyInfo>,
     pub foreign_keys: Vec<ForeignKey>,
     pub indexes: Vec<IndexInfo>,
-    /// A hidden column that addresses one physical row (PostgreSQL's `ctid`), read with
+    /// A hidden column that addresses one row (PostgreSQL's `ctid`, SQLite's `rowid`), read with
     /// the rows of a table without a primary key so that one of two identical rows can
     /// be edited. `None` when the engine has none or it is not unique in the relation,
     /// as in a partitioned table.
@@ -68,6 +68,40 @@ pub struct ForeignKey {
 pub struct IndexInfo {
     pub name: String,
     pub unique: bool,
+}
+
+/// What it takes to recreate an index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexDefinition {
+    pub schema: String,
+    pub name: String,
+    /// The indexed table, in the index's schema.
+    pub table: String,
+    pub unique: bool,
+    /// The access method, such as `btree`.
+    pub method: String,
+    /// The server's text after the access method: the column list and any clause that
+    /// follows it (`include`, `with`, `where`).
+    pub elements: String,
+    pub comment: Option<String>,
+    /// `None` for the database's default tablespace.
+    pub tablespace: Option<String>,
+    /// The table's `cluster` command orders it by this index.
+    pub clustered: bool,
+    /// The index identifies rows for logical replication.
+    pub replica_identity: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ViewDefinition {
+    pub schema: String,
+    pub name: String,
+    /// The view's query, as the server prints it.
+    pub source: String,
+    pub comment: Option<String>,
+    /// `name=value` settings such as `security_invoker=true`; replacing a view drops
+    /// the ones the new statement does not repeat.
+    pub options: Vec<String>,
 }
 
 /// What it takes to create a table again. Expressions, types and definitions are SQL
@@ -115,14 +149,6 @@ pub struct ConstraintDefinition {
     pub definition: String,
     /// Schema and table a foreign key points to.
     pub references: Option<(String, String)>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IndexDefinition {
-    pub name: String,
-    pub unique: bool,
-    /// The whole `CREATE INDEX` statement, with a schema-qualified table.
-    pub statement: String,
 }
 
 /// A domain, composite or enum type.
