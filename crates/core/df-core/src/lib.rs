@@ -11,6 +11,7 @@ pub mod export;
 pub mod format;
 pub mod grid;
 pub mod import;
+pub mod plan;
 pub mod query;
 pub mod schema;
 
