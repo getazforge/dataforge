@@ -1,6 +1,6 @@
 //! `create_table`: create a table from its design, through its confirmation.
 
-use df_core::{Column, ConfirmAnswer, CreateConfirmation, ForeignKey, Index, TableDesign, TxMode};
+use df_core::{Column, ConfirmAnswer, ForeignKey, Index, ScriptConfirmation, TableDesign, TxMode};
 
 use super::{OpError, OpOutcome, OpResult, Params, first_error, open_query_tab, split_table};
 use crate::case::Case;
@@ -10,7 +10,7 @@ pub async fn run(env: &Env, _case: &Case, params: &Params<'_>) -> OpResult {
     let design = design(params)?;
     let mut tab = open_query_tab(env, TxMode::Auto, false).await?;
 
-    let run = CreateConfirmation::new(&design)
+    let run = ScriptConfirmation::create_table(&design)
         .answer(ConfirmAnswer::Run, &mut tab)
         .await;
 

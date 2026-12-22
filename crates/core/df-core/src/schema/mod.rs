@@ -3,10 +3,11 @@
 
 mod actions;
 mod create;
+mod script;
 
 pub use actions::{Confirmation, TableAction};
-pub use create::CreateConfirmation;
 pub use df_sql::ddl::{Column, ForeignKey, Index, TableDesign};
+pub use script::ScriptConfirmation;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConfirmAnswer {
