@@ -11,15 +11,9 @@ use crate::case::Case;
 use crate::env::Env;
 
 pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
-    params.only(&["statement", "cancel_after_ms", "after_ms", "then"])?;
+    params.only(&["statement", "after_ms", "then"])?;
     let statement = params.str("statement")?;
-    // Cases name the delay either way.
-    let delay_key = if params.is_unset("after_ms") {
-        "cancel_after_ms"
-    } else {
-        "after_ms"
-    };
-    let delay = Duration::from_millis(params.u64(delay_key)?);
+    let delay = Duration::from_millis(params.u64("after_ms")?);
     let then = params.opt_str("then")?.unwrap_or("select 1");
     let mut tab = open_query_tab(env, TxMode::Auto, false).await?;
     let mode = ScriptMode::PerStatement(OnError::Stop);

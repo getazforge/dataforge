@@ -22,7 +22,7 @@ engine: postgres
 title: Stop cancels the running statement on the server and the same session keeps working
 action:
   op: cancel
-  params: {statement: "select pg_sleep(30)", cancel_after_ms: 500, then: "select 1"}
+  params: {statement: "select pg_sleep(30)", after_ms: 500, then: "select 1"}
 expect:
   error: "57014"
   report:
