@@ -5,7 +5,7 @@
 use std::ops::Range;
 
 use crate::lexer::{Token, TokenKind, tokenize};
-use crate::quote;
+use crate::{quote, statement_at};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableReference {
@@ -20,6 +20,18 @@ pub struct NamePart {
     pub name: String,
     /// Byte range in the source, quotes included.
     pub span: Range<usize>,
+}
+
+/// Where a table can be typed after `join`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoinSite {
+    /// The tables the join's `on` condition can name, in the order written.
+    pub tables: Vec<TableReference>,
+    /// Every name the statement uses on its own (aliases, tables, columns), which a new
+    /// alias must avoid.
+    pub names_in_use: Vec<String>,
+    /// `false` after `cross join` and `natural join`, which do not allow `on`.
+    pub takes_on: bool,
 }
 
 /// Unreserved words that can follow a table name, so they are not its alias.
@@ -64,6 +76,33 @@ pub fn table_references(sql: &str) -> Vec<TableReference> {
         }));
     }
     found
+}
+
+/// The join being written when `caret`, a byte offset, comes after `join` and a space.
+pub fn join_site(sql: &str, caret: usize) -> Option<JoinSite> {
+    let spaced = tokenize(sql).iter().any(|token| {
+        token.kind == TokenKind::Whitespace && token.span.start < caret && caret <= token.span.end
+    });
+    let words = Words::new(sql);
+    let join = words.tokens.iter().rposition(|t| t.span.end < caret)?;
+    if !spaced || !words.is(Some(join), &["join"]) {
+        return None;
+    }
+    let statement = statement_at(sql, words.tokens[join].span.start)?;
+    let in_statement = Words::new(statement.text);
+    let names_in_use = (0..in_statement.tokens.len())
+        .filter(|at| !in_statement.symbol(at + 1, "."))
+        .filter_map(|at| in_statement.part(at))
+        .map(|part| part.name)
+        .collect();
+    // `natural left outer join` has the word three places back.
+    let takes_on =
+        !(join.saturating_sub(3)..join).any(|at| words.is(Some(at), &["cross", "natural"]));
+    Some(JoinSite {
+        tables: words.tables_joined_at(join),
+        names_in_use,
+        takes_on,
+    })
 }
 
 /// The word before the dot when `caret`, a byte offset, sits right after `<word>.`: an
@@ -121,6 +160,39 @@ impl<'a> Words<'a> {
             self.tokens[before].kind,
             TokenKind::Semicolon | TokenKind::OpenParen | TokenKind::CloseParen
         ) || self.is(Some(before), &["explain", "analyze", "verbose"])
+    }
+
+    /// The tables of the `from` item that the `join` at `join` extends. It reads back to
+    /// `from`, or to a comma: `join` binds tighter, so earlier items are out of reach.
+    fn tables_joined_at(&self, join: usize) -> Vec<TableReference> {
+        let mut tables = Vec::new();
+        let mut depth = 0;
+        for at in (0..join).rev() {
+            match self.tokens[at].kind {
+                TokenKind::CloseParen => depth += 1,
+                TokenKind::OpenParen if depth > 0 => depth -= 1,
+                TokenKind::OpenParen | TokenKind::Semicolon => break,
+                _ if depth > 0 => {}
+                _ => {
+                    let first = self.symbol(at, ",")
+                        || (self.is(Some(at), &["from"])
+                            && !self.is(at.checked_sub(1), &["distinct"]))
+                        // `delete ... using t`, not `join t using (id)`.
+                        || (self.is(Some(at), &["using"]) && !self.symbol(at + 1, "("));
+                    if first || self.is(Some(at), &["join"]) {
+                        tables.extend(self.source_at(at + 1).map(|(mut reference, end)| {
+                            reference.alias = self.alias_at(end);
+                            reference
+                        }));
+                    }
+                    if first {
+                        break;
+                    }
+                }
+            }
+        }
+        tables.reverse();
+        tables
     }
 
     /// A table in a `from` or `join`, where a name before `(` is a function call.
@@ -204,6 +276,63 @@ mod tests {
 
     fn names(sql: &str) -> Vec<String> {
         read(sql).into_iter().map(|(name, _)| name).collect()
+    }
+
+    #[test]
+    fn finds_the_tables_a_join_can_refer_to() {
+        // `|` marks the caret; `None` when no join is being written there.
+        let cases: &[(&str, Option<&str>)] = &[
+            ("select * from s.a a join |", Some("s.a")),
+            ("select * from s.a LEFT OUTER JOIN |", Some("s.a")),
+            (
+                "select * from s.a join s.b on a.x = b.x inner join |",
+                Some("s.a s.b"),
+            ),
+            (
+                "select * from s.a join s.b using (x) join |",
+                Some("s.a s.b"),
+            ),
+            ("select * from s.z, s.a join |", Some("s.a")),
+            ("select * from (select * from s.z) q join |", Some("")),
+            (
+                "select * from s.z where x in (select y from s.a join |)",
+                Some("s.a"),
+            ),
+            (
+                "select * from s.a join s.b on a.x is distinct from b.x join |",
+                Some("s.a s.b"),
+            ),
+            ("delete from s.z using s.a join |", Some("s.a")),
+            ("select * from s.z; select * from s.a join |", Some("s.a")),
+            ("select * from s.a join| ", None),
+            ("select * from s.a join s.b |", None),
+            ("select * from s.a join -- |", None),
+            ("select * from s.a |", None),
+        ];
+        for (marked, expected) in cases {
+            let caret = marked.find('|').expect("every case marks its caret");
+            let text = marked.replacen('|', "", 1);
+            let tables = join_site(&text, caret).map(|site| {
+                site.tables
+                    .iter()
+                    .filter_map(|r| Some(format!("{}.{}", r.schema.as_ref()?.name, r.table.name)))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            });
+            assert_eq!(tables.as_deref(), *expected, "{marked}");
+        }
+    }
+
+    #[test]
+    fn a_join_site_lists_the_names_in_use_and_whether_on_is_allowed() {
+        let sql = "select c.id from s.a o, (select 1) as \"Q\" cross join ";
+        let site = join_site(sql, sql.len()).expect("a join is being written");
+        assert!(!site.takes_on);
+        assert!(site.names_in_use.contains(&"o".to_string()));
+        assert!(site.names_in_use.contains(&"Q".to_string()));
+        assert!(!site.names_in_use.contains(&"c".to_string()));
+        let sql = "select * from s.a natural left outer join ";
+        assert!(join_site(sql, sql.len()).is_some_and(|site| !site.takes_on));
     }
 
     #[test]
