@@ -1,7 +1,10 @@
-//! What the editor offers at the caret. For now, the columns of a table after its alias
-//! or its name and a dot (DG-EDT-004).
+//! What the editor offers at the caret (DG-EDT-004): the columns of a table after its
+//! alias or its name and a dot, and the tables to join after `join`.
 
-use df_sql::references::{qualifier_at, table_references};
+mod join;
+
+use df_sql::quote;
+use df_sql::references::{join_site, qualifier_at, table_references};
 use df_sql::statement_at;
 
 use crate::{CoreError, Explorer};
@@ -9,17 +12,33 @@ use crate::{CoreError, Explorer};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Suggestion {
     pub name: String,
-    pub type_name: String,
+    pub kind: SuggestionKind,
+    /// The text that accepting the suggestion puts at the caret.
+    pub insert: String,
 }
 
-/// The suggestions for a caret at byte `caret` of `text`, in table order; none when the
-/// word before the dot does not stand for a table of the statement. The columns come
-/// from the explorer's cache, which loads them on first use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SuggestionKind {
+    Column {
+        type_name: String,
+    },
+    /// A table with its alias and the `on` condition of a foreign key.
+    Join,
+    Table,
+}
+
+/// The suggestions for a caret at byte `caret` of `text`. After `join`, the tables that a
+/// foreign key connects to the query, then the other tables of its schemas. After a dot,
+/// the columns in table order, or none when the word before it does not stand for a table
+/// of the statement. Both come from the explorer's cache, which loads on first use.
 pub async fn complete(
     text: &str,
     caret: usize,
     explorer: &mut Explorer,
 ) -> Result<Vec<Suggestion>, CoreError> {
+    if let Some(site) = join_site(text, caret) {
+        return join::suggest(&site, explorer).await;
+    }
     let Some((schema, table)) = table_before_dot(text, caret) else {
         return Ok(Vec::new());
     };
@@ -29,7 +48,10 @@ pub async fn complete(
         .iter()
         .map(|column| Suggestion {
             name: column.name.clone(),
-            type_name: column.type_name.clone(),
+            kind: SuggestionKind::Column {
+                type_name: column.type_name.clone(),
+            },
+            insert: quote::ident(&column.name).into_owned(),
         })
         .collect())
 }
