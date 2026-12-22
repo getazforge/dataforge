@@ -6,11 +6,13 @@ mod cancel;
 mod close_tab;
 mod connect;
 mod disconnect;
+mod drop_object;
 mod export;
 mod grid_filter_sort;
 mod grid_goto_row;
 mod import;
 mod introspect;
+mod object_actions;
 mod open_table;
 mod params;
 mod run_script;
@@ -88,12 +90,14 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "close_tab" => close_tab::run(env, case, &params).await,
         "connect" => connect::run(env, case, &params).await,
         "disconnect" => disconnect::run(env, case, &params).await,
+        "drop_object" => drop_object::run(env, case, &params).await,
         "export" => export::run(env, case, &params).await,
         "grid_filter_sort" => grid_filter_sort::run(env, case, &params).await,
         "grid_goto_row" => grid_goto_row::run(env, case, &params).await,
         "import" => import::run(env, case, &params).await,
         "import_preview" => import::preview(env, case, &params).await,
         "introspect" => introspect::run(env, case, &params).await,
+        "object_actions" => object_actions::run(env, case, &params).await,
         "open_table" => open_table::run(env, case, &params).await,
         "run_script" => run_script::run(env, case, &params).await,
         "run_statement" => run_statement::run(env, case, &params).await,

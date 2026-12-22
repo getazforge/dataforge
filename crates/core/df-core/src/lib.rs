@@ -12,6 +12,7 @@ pub mod format;
 pub mod grid;
 pub mod import;
 pub mod query;
+pub mod schema;
 
 pub use connection::{ConnectionProfile, OpenSessions, open_session, test_connection};
 pub use df_driver_api::ServerInfo;
@@ -23,3 +24,4 @@ pub use query::{
     CloseAnswer, CloseOutcome, ClosePrompt, OnError, ParamValues, QueryTab, ScriptMode, ScriptRun,
     StatementResult, TxEnd, TxMode, TxState,
 };
+pub use schema::{ConfirmAnswer, Confirmation, TableAction};
