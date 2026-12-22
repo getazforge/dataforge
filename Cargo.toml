@@ -13,18 +13,27 @@ publish = false
 # Internal crates
 df-core = { path = "crates/core/df-core" }
 df-driver-api = { path = "crates/drivers/df-driver-api" }
+df-driver-mysql = { path = "crates/drivers/df-driver-mysql" }
 df-driver-postgres = { path = "crates/drivers/df-driver-postgres" }
 df-driver-sqlite = { path = "crates/drivers/df-driver-sqlite" }
 df-sql = { path = "crates/sql/df-sql" }
+forge-log = { path = "crates/shared/forge-log" }
 forge-secrets = { path = "crates/shared/forge-secrets" }
+forge-ssh = { path = "crates/shared/forge-ssh" }
 
 # External crates
 anyhow = "1"
 async-trait = "0.1"
 bytes = "1"
 jiff = "1"
+percent-encoding = "2"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust"] }
 regex = "1"
+# `aws-lc-rs` is the crypto provider (P-02: rustls, never OpenSSL).
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+# `aws-lc-rs` as for rustls; russh offers no pure-Rust backend.
+russh = { version = "0.66", default-features = false, features = ["aws-lc-rs", "cipher-aes-ctr", "cipher-aes-gcm", "key-ecdsa", "key-rsa"] }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "column_decltype"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
@@ -32,6 +41,12 @@ serde_yaml = "0.9"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "process", "sync", "fs", "io-util"] }
 tokio-postgres = { version = "0.7", features = ["with-jiff-1", "with-uuid-1"] }
+tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["aws-lc-rs"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-appender = "0.2"
+# No default features: the `log` bridge would write dependencies' records, which carry
+# server messages, past the redaction rule.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 uuid = "1"
 zeroize = "1"
 

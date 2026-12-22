@@ -8,7 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use df_core::TableGrid;
-use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, Session};
+use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, Session, SslMode};
 use df_driver_sqlite::{SqliteSession, connect};
 
 async fn session(path: &str) -> SqliteSession {
@@ -20,6 +20,7 @@ async fn session(path: &str) -> SqliteSession {
         database: path.to_owned(),
         user: None,
         read_only: false,
+        ssl_mode: SslMode::Disable,
     };
     connect(&config).await.unwrap()
 }

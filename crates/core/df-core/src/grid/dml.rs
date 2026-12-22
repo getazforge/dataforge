@@ -4,7 +4,7 @@
 use df_driver_api::Engine;
 use df_sql::quote;
 
-use super::edit::{Change, Value};
+use super::edit::{Change, RowId, Value};
 
 /// A statement ready to send: what the DML preview lists is exactly what is sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,13 +14,25 @@ pub struct Dml {
     pub params: Vec<Value>,
 }
 
+impl Dml {
+    /// `select {list}` from the one row of `table` (already quoted) that `row` names.
+    pub(crate) fn select_row(engine: Engine, list: &str, table: &str, row: &RowId) -> Self {
+        let mut binder = Binder::new(engine);
+        let filter = binder.row_filter(row);
+        Self {
+            sql: format!("select {list} from {table} where {filter}"),
+            params: binder.params,
+        }
+    }
+}
+
 /// The statement for `change` on `table`, which is already quoted.
 pub(super) fn statement(engine: Engine, table: &str, change: &Change) -> Dml {
     let mut binder = Binder::new(engine);
     let sql = match change {
         Change::Update { row, set } => {
             let set = binder.pairs(set.iter().map(|(c, v)| (c, v.clone())), ", ");
-            let filter = binder.pairs(row.0.iter().map(|(c, v)| (c, Some(v.clone()))), " and ");
+            let filter = binder.row_filter(row);
             format!("update {table} set {set} where {filter}")
         }
         Change::Insert { values } if values.is_empty() => {
@@ -36,7 +48,7 @@ pub(super) fn statement(engine: Engine, table: &str, change: &Change) -> Dml {
             )
         }
         Change::Delete { row } => {
-            let filter = binder.pairs(row.0.iter().map(|(c, v)| (c, Some(v.clone()))), " and ");
+            let filter = binder.row_filter(row);
             format!("delete from {table} where {filter}")
         }
     };
@@ -68,6 +80,12 @@ impl Binder {
     fn bind(&mut self, value: &Value) -> String {
         self.params.push(value.clone());
         format!("{}{}", self.sigil, self.params.len())
+    }
+
+    /// The condition that finds the row `row` names.
+    fn row_filter(&mut self, row: &RowId) -> String {
+        let pairs = row.0.iter().map(|(c, v)| (c, Some(v.clone())));
+        self.pairs(pairs, " and ")
     }
 
     /// `column = placeholder` for each pair, joined by `separator`.

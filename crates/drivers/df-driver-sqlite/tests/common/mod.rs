@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Session};
+use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Session, SslMode};
 use df_driver_sqlite::{SqliteSession, connect};
 
 pub struct TestDb {
@@ -29,6 +29,7 @@ impl TestDb {
             database: self.dir.join("test.db").to_str().unwrap().to_owned(),
             user: None,
             read_only: false,
+            ssl_mode: SslMode::Disable,
         }
     }
 

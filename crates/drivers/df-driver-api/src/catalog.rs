@@ -69,3 +69,37 @@ pub struct IndexInfo {
     pub name: String,
     pub unique: bool,
 }
+
+/// What it takes to recreate an index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexDefinition {
+    pub schema: String,
+    pub name: String,
+    /// The indexed table, in the index's schema.
+    pub table: String,
+    pub unique: bool,
+    /// The access method, such as `btree`.
+    pub method: String,
+    /// The server's text after the access method: the column list and any clause that
+    /// follows it (`include`, `with`, `where`).
+    pub elements: String,
+    pub comment: Option<String>,
+    /// `None` for the database's default tablespace.
+    pub tablespace: Option<String>,
+    /// The table's `cluster` command orders it by this index.
+    pub clustered: bool,
+    /// The index identifies rows for logical replication.
+    pub replica_identity: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ViewDefinition {
+    pub schema: String,
+    pub name: String,
+    /// The view's query, as the server prints it.
+    pub source: String,
+    pub comment: Option<String>,
+    /// `name=value` settings such as `security_invoker=true`; replacing a view drops
+    /// the ones the new statement does not repeat.
+    pub options: Vec<String>,
+}
