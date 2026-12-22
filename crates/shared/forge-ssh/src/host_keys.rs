@@ -1,7 +1,7 @@
 //! Host keys, checked against the application's own known-hosts file. The user's
 //! `~/.ssh/known_hosts` is neither read nor written.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -89,15 +89,21 @@ pub(crate) fn stored_first(
 
 fn stored_keys(known_hosts: &Path, host: &str, port: u16) -> Result<Vec<PublicKey>, SshError> {
     // The parser reads any file it cannot open as empty, which would turn a changed key
-    // into an unknown one: only a file that does not exist yet is empty.
-    match File::open(known_hosts) {
-        Err(err) if err.kind() != ErrorKind::NotFound => Err(unreadable(known_hosts, err)),
-        _ => Ok(known_host_keys_path(host, port, known_hosts)
-            .map_err(|err| unreadable(known_hosts, err))?
-            .into_iter()
-            .map(|(_line, key)| key)
-            .collect()),
+    // into an unknown one: only a file that does not exist yet is empty. The path is
+    // looked at before it is opened, as Windows can report a directory opened as a file
+    // as not found.
+    match fs::metadata(known_hosts) {
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(unreadable(known_hosts, err)),
+        Ok(found) if !found.is_file() => return Err(unreadable(known_hosts, "not a file")),
+        Ok(_) => {}
     }
+    File::open(known_hosts).map_err(|err| unreadable(known_hosts, err))?;
+    Ok(known_host_keys_path(host, port, known_hosts)
+        .map_err(|err| unreadable(known_hosts, err))?
+        .into_iter()
+        .map(|(_line, key)| key)
+        .collect())
 }
 
 fn fingerprint(key: &PublicKey) -> String {
@@ -113,8 +119,6 @@ fn unreadable(path: &Path, reason: impl ToString) -> SshError {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
 
     // Public keys generated for these tests.
@@ -187,13 +191,29 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_cannot_be_read_is_not_an_empty_one() {
-        // A directory where the file should be.
-        let result = verify(&std::env::temp_dir(), "bastion", 2222, &key(ED25519));
+    fn a_directory_is_not_an_empty_file() {
+        let path = known_hosts("directory");
+        let Err(SshError::UnknownHostKey(unknown)) = verify(&path, "bastion", 2222, &key(ED25519))
+        else {
+            panic!("expected an unknown key");
+        };
+        fs::create_dir(&path).unwrap();
+
+        // With and without a trailing separator, which the temp directory has on Windows.
+        for directory in [path.clone(), path.join("")] {
+            let result = verify(&directory, "bastion", 2222, &key(ED25519));
+            assert!(
+                matches!(result, Err(SshError::KnownHosts { .. })),
+                "{result:?}"
+            );
+        }
+        let accepted = unknown.accept();
         assert!(
-            matches!(result, Err(SshError::KnownHosts { .. })),
-            "{result:?}"
+            matches!(accepted, Err(SshError::KnownHosts { .. })),
+            "{accepted:?}"
         );
+
+        fs::remove_dir(path).unwrap();
     }
 
     #[test]
