@@ -5,6 +5,7 @@
 //! until then these types are driven directly, as the conformance harness does.
 
 pub mod connection;
+pub mod diagram;
 pub mod error;
 pub mod explorer;
 pub mod export;
@@ -18,6 +19,7 @@ pub use connection::{
     ConnectionProfile, OpenSessions, SessionId, SessionInfo, open_session, test_connection,
 };
 pub use df_driver_api::ServerInfo;
+pub use diagram::{Diagram, NodeAction, TableEdit};
 pub use error::CoreError;
 pub use explorer::Explorer;
 pub use format::Format;
