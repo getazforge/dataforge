@@ -39,6 +39,7 @@ mod reformat;
 mod run_script;
 mod run_statement;
 mod run_twice;
+mod save_connection;
 mod sessions;
 mod switch_schema;
 mod test_connection;
@@ -153,6 +154,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "run_twice" => run_twice::run(env, case, &params).await,
         "sessions" => sessions::run(env, case, &params).await,
         "switch_schema" => switch_schema::run(env, case, &params).await,
+        "save_connection" => save_connection::run(env, case, &params).await,
         "test_connection" => test_connection::run(env, case, &params).await,
         other => Err(OpError::Pending(format!(
             "operation `{other}` is not implemented yet"

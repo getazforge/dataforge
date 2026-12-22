@@ -12,6 +12,7 @@ async-trait.workspace = true
 df-driver-api.workspace = true
 df-driver-postgres.workspace = true
 df-sql.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 forge-secrets.workspace = true
 forge-ssh.workspace = true
