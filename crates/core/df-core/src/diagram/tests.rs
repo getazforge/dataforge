@@ -43,7 +43,7 @@ fn diagram(tables: &[&str], keys: Keys<'_>) -> Diagram {
             ((*table).to_owned(), details)
         })
         .collect();
-    Diagram::new("s", described)
+    Diagram::from_tables("s", described)
 }
 
 fn names(diagram: &Diagram) -> Vec<&str> {
@@ -138,7 +138,7 @@ fn a_new_column_is_pending_under_a_free_name() {
             columns: existing.iter().map(|name| column(name)).collect(),
             ..TableDetails::default()
         };
-        let edit = Diagram::new("s", vec![("t".to_owned(), details)])
+        let edit = Diagram::from_tables("s", vec![("t".to_owned(), details)])
             .new_column("t")
             .expect("the diagram has `t`");
         let added = Column {
@@ -152,4 +152,86 @@ fn a_new_column_is_pending_under_a_free_name() {
             format!("alter table s.t add column {expected} integer;")
         );
     }
+}
+
+#[derive(Debug)]
+enum Change {
+    Move(&'static str, usize, usize),
+    Note(&'static str),
+}
+
+/// `a` opens at (0, 0) and `b` at (1, 0).
+fn changed(changes: &[Change]) -> Diagram {
+    let mut built = diagram(&["a", "b"], &[]);
+    for change in changes {
+        match *change {
+            Change::Move(table, column, row) => {
+                assert!(built.move_node(table, Position { column, row }));
+            }
+            Change::Note(text) => built.add_note(text, Position { column: 0, row: 1 }),
+        }
+    }
+    built
+}
+
+fn positions(diagram: &Diagram) -> Vec<Position> {
+    diagram.nodes().iter().map(|n| n.position).collect()
+}
+
+fn asks(lost: Vec<Loss>) -> DiagramCloseOutcome {
+    DiagramCloseOutcome::NeedsAnswer(DiscardPrompt {
+        question: "Discard unsaved layout changes?",
+        lost,
+    })
+}
+
+#[test]
+fn closing_asks_only_for_what_would_be_lost() {
+    let moved = |table: &str| Loss::MovedNode(table.to_owned());
+    let note = |text: &str| Loss::Note(text.to_owned());
+    let cases: [(&[Change], Vec<Loss>); 6] = [
+        (&[], vec![]),
+        (&[Change::Move("a", 3, 2)], vec![moved("a")]),
+        (&[Change::Move("a", 3, 2), Change::Move("a", 0, 0)], vec![]),
+        (&[Change::Move("b", 1, 0)], vec![]),
+        (&[Change::Note("n")], vec![note("n")]),
+        (
+            &[Change::Note("n"), Change::Move("b", 2, 2)],
+            vec![moved("b"), note("n")],
+        ),
+    ];
+    for (changes, lost) in cases {
+        let expected = if lost.is_empty() {
+            DiagramCloseOutcome::Closed
+        } else {
+            asks(lost)
+        };
+        assert_eq!(changed(changes).close(None), expected, "{changes:?}");
+    }
+}
+
+#[test]
+fn cancel_keeps_the_layout_and_discard_throws_it_away() {
+    let changes = [Change::Move("a", 3, 2), Change::Note("n")];
+    let mut built = changed(&changes);
+    let prompt = built.close(None);
+
+    let stayed = built.close(Some(DiscardAnswer::Cancel));
+    assert_eq!(stayed, DiagramCloseOutcome::StayedOpen);
+    assert_eq!(positions(&built), positions(&changed(&changes)));
+    assert_eq!(built.notes(), changed(&changes).notes());
+    assert_eq!(built.close(None), prompt);
+
+    let discarded = built.close(Some(DiscardAnswer::Discard));
+    assert_eq!(discarded, DiagramCloseOutcome::Closed);
+    assert_eq!(positions(&built), positions(&changed(&[])));
+    assert_eq!(built.notes(), []);
+    assert_eq!(built.close(None), DiagramCloseOutcome::Closed);
+}
+
+#[test]
+fn moving_a_node_the_diagram_does_not_have_changes_nothing() {
+    let mut built = changed(&[]);
+    assert!(!built.move_node("missing", Position { column: 5, row: 5 }));
+    assert_eq!(built.close(None), DiagramCloseOutcome::Closed);
 }

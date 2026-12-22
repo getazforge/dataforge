@@ -1,7 +1,7 @@
 //! The modify-table editor as opened from a node: changes stay pending until the user
 //! applies their script or discards them.
 
-use super::Node;
+use super::{DiscardPrompt, Loss, Node};
 use crate::schema::{Column, ScriptConfirmation, TableChange};
 
 /// The name and type a new column starts with, until the user edits them.
@@ -13,12 +13,6 @@ pub struct TableEdit {
     schema: String,
     table: String,
     changes: Vec<TableChange>,
-}
-
-/// The question asked before pending changes are dropped.
-#[derive(Debug, PartialEq, Eq)]
-pub struct DiscardPrompt {
-    pub question: &'static str,
 }
 
 impl TableEdit {
@@ -63,6 +57,12 @@ impl TableEdit {
     pub fn cancel(&self) -> DiscardPrompt {
         DiscardPrompt {
             question: "Discard pending changes?",
+            lost: self
+                .changes
+                .iter()
+                .cloned()
+                .map(Loss::TableChange)
+                .collect(),
         }
     }
 }
