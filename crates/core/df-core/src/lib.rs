@@ -13,7 +13,9 @@ pub mod grid;
 pub mod import;
 pub mod query;
 
-pub use connection::{ConnectionProfile, OpenSessions, open_session, test_connection};
+pub use connection::{
+    ConnectionProfile, OpenSessions, SessionId, SessionInfo, open_session, test_connection,
+};
 pub use df_driver_api::ServerInfo;
 pub use error::CoreError;
 pub use explorer::Explorer;
