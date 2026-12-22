@@ -4,19 +4,26 @@ use df_driver_api::{ColumnDefault, Session, TableDefinition};
 use df_sql::requalify;
 
 use super::{Comparison, diff};
-use crate::CoreError;
 use crate::generate::read_tables;
+use crate::{CoreError, TxState};
 
 type Tables = Vec<(String, TableDefinition)>;
 
-/// Compares the tables of two schemas. `session` must have no transaction open: the
-/// schemas are read in a read-only one with an empty search path, so that the server
-/// qualifies every name outside `pg_catalog` on both sides alike.
+/// Compares the tables of two schemas. They are read in a read-only transaction with
+/// an empty search path, so that the server qualifies every name outside `pg_catalog`
+/// on both sides alike.
+///
+/// `tx_state` is the transaction of `session`. An open one is refused: the `rollback`
+/// that ends the read would discard its work.
 pub async fn compare_schemas(
     session: &mut dyn Session,
+    tx_state: TxState,
     origin: &str,
     target: &str,
 ) -> Result<Comparison, CoreError> {
+    if tx_state.is_open() {
+        return Err(CoreError::CompareInTransaction);
+    }
     let schemas = session.list_schemas().await?;
     if let Some(missing) = [origin, target]
         .into_iter()

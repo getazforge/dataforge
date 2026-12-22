@@ -75,4 +75,6 @@ pub struct Comparison {
 }
 
 #[cfg(test)]
+mod read_tests;
+#[cfg(test)]
 mod tests;

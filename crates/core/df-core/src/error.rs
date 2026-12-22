@@ -40,6 +40,8 @@ pub enum CoreError {
         "a transaction is already open: commit or roll it back before running a script in its own transaction"
     )]
     TransactionOpen,
+    #[error("a transaction is open: commit or roll it back before comparing schemas")]
+    CompareInTransaction,
     #[error(
         "table {0} has no primary key, and its rows cannot be told apart on the server: it is read-only in the grid"
     )]

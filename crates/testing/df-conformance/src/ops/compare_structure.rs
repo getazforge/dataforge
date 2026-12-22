@@ -2,7 +2,7 @@
 //! migration script through its confirmation.
 
 use anyhow::anyhow;
-use df_core::{ConfirmAnswer, TxMode};
+use df_core::{ConfirmAnswer, TxMode, TxState};
 
 use super::{
     Check, OpError, OpOutcome, OpResult, Params, first_error, open_query_tab, open_session,
@@ -15,7 +15,9 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     params.only(&["origin", "target", "apply"])?;
     let (origin, target) = (params.str("origin")?, params.str("target")?);
     let mut session = open_session(env, None).await?;
-    let comparison = df_core::compare_schemas(session.as_mut(), origin, target).await?;
+    // The session was just opened: nothing is open on it.
+    let comparison =
+        df_core::compare_schemas(session.as_mut(), TxState::Idle, origin, target).await?;
     let read = session.take_sent();
     if !params.bool("apply", false)? {
         return Ok(OpOutcome {
