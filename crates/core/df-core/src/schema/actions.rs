@@ -1,8 +1,8 @@
-//! Actions on a table from the database tree. Each one is shown as the exact statement
-//! it will run, and nothing is sent until the user confirms it.
+//! Actions on an existing table from the database tree.
 
 use df_sql::ddl;
 
+use super::ConfirmAnswer;
 use crate::query::{ParamValues, QueryTab, StatementResult};
 
 /// What the user asked to do with a table.
@@ -30,12 +30,6 @@ pub enum TableAction {
 #[derive(Debug)]
 pub struct Confirmation {
     statement: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConfirmAnswer {
-    Run,
-    Cancel,
 }
 
 impl TableAction {

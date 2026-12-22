@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use df_driver_api::{
-    ColumnInfo, DriverError, ForeignKey, IndexInfo, KeyInfo, SchemaObjects, TableDetails,
-    TableEntry,
+    ColumnInfo, DriverError, ErrorKind, ForeignKey, IndexDefinition, IndexInfo, KeyInfo,
+    SchemaObjects, TableDetails, TableEntry, ViewDefinition,
 };
 use tokio_postgres::Row;
 use tokio_postgres::types::ToSql;
@@ -78,6 +78,35 @@ select ic.relname, ix.indisunique
 from t join pg_catalog.pg_index ix on ix.indrelid = t.oid
 join pg_catalog.pg_class ic on ic.oid = ix.indexrelid
 order by ic.relname";
+
+/// `pg_get_indexdef` renders columns, expressions, operator classes and predicates.
+/// The second definition column rebuilds everything up to the access method the way the
+/// server writes it (a partitioned index says `ON ONLY`), for `index_elements` to cut off.
+const INDEX_DEFINITION: &str = "\
+select c.relname, t.relname, ix.indisunique, am.amname,
+  pg_catalog.pg_get_indexdef(c.oid),
+  pg_catalog.format('CREATE %sINDEX %I ON %s%I.%I USING %I ',
+    case when ix.indisunique then 'UNIQUE ' else '' end, c.relname,
+    case when c.relkind = 'I' then 'ONLY ' else '' end, n.nspname, t.relname, am.amname),
+  pg_catalog.obj_description(c.oid, 'pg_class'), ts.spcname::text,
+  ix.indisclustered, ix.indisreplident
+from pg_catalog.pg_index ix
+join pg_catalog.pg_class c on c.oid = ix.indexrelid
+join pg_catalog.pg_class t on t.oid = ix.indrelid
+join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+join pg_catalog.pg_am am on am.oid = c.relam
+left join pg_catalog.pg_tablespace ts on ts.oid = c.reltablespace
+where n.nspname = $1 and c.relname = $2";
+
+const VIEW_DEFINITION: &str = "\
+select pg_catalog.pg_get_viewdef(c.oid, true), pg_catalog.obj_description(c.oid, 'pg_class'),
+  coalesce(c.reloptions, '{}')
+from pg_catalog.pg_class c
+join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+where n.nspname = $1 and c.relname = $2 and c.relkind = 'v'";
+
+const ROUTINE_SOURCE: &str = "\
+select pg_catalog.pg_get_functiondef($1::text::pg_catalog.regprocedure)";
 
 pub(crate) async fn list_schemas(session: &mut PgSession) -> Result<Vec<String>, DriverError> {
     query(session, LIST_SCHEMAS, &[])
@@ -155,6 +184,75 @@ pub(crate) async fn describe_table(
     Ok(details)
 }
 
+pub(crate) async fn describe_index(
+    session: &mut PgSession,
+    schema: &str,
+    index: &str,
+) -> Result<Option<IndexDefinition>, DriverError> {
+    let rows = query(session, INDEX_DEFINITION, &[&schema, &index]).await?;
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    let (definition, prefix): (&str, &str) = (get(row, 4)?, get(row, 5)?);
+    Ok(Some(IndexDefinition {
+        schema: schema.to_owned(),
+        name: get(row, 0)?,
+        table: get(row, 1)?,
+        unique: get(row, 2)?,
+        method: get(row, 3)?,
+        elements: index_elements(index, definition, prefix)?,
+        comment: get(row, 6)?,
+        tablespace: get(row, 7)?,
+        clustered: get(row, 8)?,
+        replica_identity: get(row, 9)?,
+    }))
+}
+
+/// What follows `prefix` in an index definition: the column list and its clauses. A
+/// definition written any other way is refused, since cutting it would garble them.
+fn index_elements(index: &str, definition: &str, prefix: &str) -> Result<String, DriverError> {
+    let elements = definition.strip_prefix(prefix).ok_or_else(|| {
+        DriverError::new(
+            ErrorKind::Server,
+            format!(
+                "cannot read index `{index}`: its definition `{definition}` \
+                 does not start with `{prefix}`"
+            ),
+        )
+    })?;
+    Ok(elements.to_owned())
+}
+
+pub(crate) async fn describe_view(
+    session: &mut PgSession,
+    schema: &str,
+    view: &str,
+) -> Result<Option<ViewDefinition>, DriverError> {
+    let rows = query(session, VIEW_DEFINITION, &[&schema, &view]).await?;
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    Ok(Some(ViewDefinition {
+        schema: schema.to_owned(),
+        name: view.to_owned(),
+        source: get(row, 0)?,
+        comment: get(row, 1)?,
+        options: get(row, 2)?,
+    }))
+}
+
+pub(crate) async fn routine_source(
+    session: &mut PgSession,
+    signature: &str,
+) -> Result<String, DriverError> {
+    let rows = query(session, ROUTINE_SOURCE, &[&signature]).await?;
+    // A select without `from` returns one row, or the server raised an error.
+    let row = rows.first().ok_or_else(|| {
+        DriverError::new(ErrorKind::Server, format!("no source for `{signature}`"))
+    })?;
+    get(row, 0)
+}
+
 fn add_constraint(details: &mut TableDetails, row: &Row) -> Result<(), DriverError> {
     let (name, kind, columns): (String, String, Vec<String>) =
         (get(row, 0)?, get(row, 1)?, get(row, 2)?);
@@ -194,4 +292,57 @@ fn get<'a, T: tokio_postgres::types::FromSql<'a>>(
     index: usize,
 ) -> Result<T, DriverError> {
     row.try_get(index).map_err(error::from_pg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::index_elements;
+
+    #[test]
+    fn index_elements_are_what_follows_the_prefix() {
+        for (definition, prefix, elements) in [
+            (
+                "CREATE INDEX i ON s.t USING btree (a DESC) WHERE (a > 0)",
+                "CREATE INDEX i ON s.t USING btree ",
+                "(a DESC) WHERE (a > 0)",
+            ),
+            (
+                "CREATE UNIQUE INDEX i ON ONLY s.t USING btree (at)",
+                "CREATE UNIQUE INDEX i ON ONLY s.t USING btree ",
+                "(at)",
+            ),
+            (
+                r#"CREATE INDEX "By ""A""" ON "My Schema"."Order" USING btree ("A b")"#,
+                r#"CREATE INDEX "By ""A""" ON "My Schema"."Order" USING btree "#,
+                r#"("A b")"#,
+            ),
+        ] {
+            let read = index_elements("i", definition, prefix).map_err(|e| e.message);
+            assert_eq!(read, Ok(elements.to_owned()), "{definition}");
+        }
+    }
+
+    #[test]
+    fn a_definition_with_another_prefix_is_refused() {
+        for (definition, prefix) in [
+            (
+                "CREATE INDEX i ON ONLY s.t USING btree (a)",
+                "CREATE INDEX i ON s.t USING btree ",
+            ),
+            (
+                r#"CREATE INDEX "I" ON s.t USING btree (a)"#,
+                "CREATE INDEX I ON s.t USING btree ",
+            ),
+            ("", "CREATE INDEX i ON s.t USING btree "),
+        ] {
+            let message = index_elements("By A", definition, prefix).map_err(|e| e.message);
+            assert_eq!(
+                message,
+                Err(format!(
+                    "cannot read index `By A`: its definition `{definition}` \
+                     does not start with `{prefix}`"
+                ))
+            );
+        }
+    }
 }

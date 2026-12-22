@@ -2,8 +2,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use df_driver_api::{ConnectionConfig, Engine};
+use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::{MemoryStore, Secret, SecretRef, SecretStore};
+use forge_ssh::SshConfig;
 
 use super::*;
 
@@ -62,9 +63,11 @@ fn saved(name: &str, storage: PasswordStorage) -> SavedProfile {
                 database: "shop".into(),
                 user: Some("audit".into()),
                 read_only: true,
+                ssl_mode: SslMode::Disable,
             },
             password: Some(SecretRef::new("ref-1")),
             application_name: Some("reports".into()),
+            ssh: None,
         },
         storage,
     }
@@ -105,6 +108,23 @@ fn keychain_passwords_survive_a_restart_and_stay_out_of_the_files() {
     let password = store.password(&loaded, no_prompt).unwrap().unwrap();
     assert_eq!(password.as_str(), "pw-keychain");
     assert!(fixture.files().iter().all(|f| !f.contains("pw-keychain")));
+}
+
+#[test]
+fn tls_and_the_ssh_bastion_survive_a_restart() {
+    let fixture = Fixture::new("transport");
+    let mut profile = saved("tunnelled", PasswordStorage::Never);
+    profile.profile.config.ssl_mode = SslMode::Require;
+    profile.profile.ssh = Some(SshConfig {
+        host: "bastion.example".into(),
+        port: 2222,
+        user: "jump".into(),
+        key_file: PathBuf::from("keys/id_ed25519"),
+        known_hosts: PathBuf::from("known_hosts"),
+    });
+    fixture.open().save(&profile, None).unwrap();
+
+    assert_eq!(fixture.open().load("tunnelled").unwrap(), profile);
 }
 
 #[test]

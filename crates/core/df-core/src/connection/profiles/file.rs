@@ -5,8 +5,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use df_driver_api::{ConnectionConfig, Engine};
+use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::SecretRef;
+use forge_ssh::SshConfig;
 use serde::{Deserialize, Serialize};
 
 use super::{PasswordStorage, ProfileError, SavedProfile};
@@ -22,6 +23,8 @@ struct ProfileFile {
     password_storage: PasswordStorage,
     password_ref: Option<String>,
     application_name: Option<String>,
+    #[serde(with = "ssh_option")]
+    ssh: Option<SshConfig>,
 }
 
 // The serialised shape of the driver contract's types lives here, not in the contract.
@@ -36,6 +39,43 @@ struct ConfigShape {
     database: String,
     user: Option<String>,
     read_only: bool,
+    #[serde(with = "SslModeShape")]
+    ssl_mode: SslMode,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "SslMode", rename_all = "lowercase")]
+enum SslModeShape {
+    Disable,
+    Require,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "SshConfig")]
+struct SshShape {
+    host: String,
+    port: u16,
+    user: String,
+    key_file: PathBuf,
+    known_hosts: PathBuf,
+}
+
+// serde's `remote` covers the type itself, not an `Option` of it.
+mod ssh_option {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::{SshConfig, SshShape};
+
+    #[derive(Serialize, Deserialize)]
+    struct Wrapped(#[serde(with = "SshShape")] SshConfig);
+
+    pub fn serialize<S: Serializer>(ssh: &Option<SshConfig>, out: S) -> Result<S::Ok, S::Error> {
+        ssh.clone().map(Wrapped).serialize(out)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Option<SshConfig>, D::Error> {
+        Ok(Option::<Wrapped>::deserialize(input)?.map(|Wrapped(ssh)| ssh))
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -101,6 +141,7 @@ pub(super) fn read(path: &Path) -> Result<SavedProfile, ProfileError> {
             config: file.config,
             password: file.password_ref.map(SecretRef::new),
             application_name: file.application_name,
+            ssh: file.ssh,
         },
         storage: file.password_storage,
     })
@@ -120,6 +161,7 @@ pub(super) fn write(path: &Path, saved: &SavedProfile) -> Result<(), ProfileErro
             .as_ref()
             .map(|reference| reference.id().to_owned()),
         application_name: profile.application_name.clone(),
+        ssh: profile.ssh.clone(),
     };
     // Unique among this process's writes and other processes'.
     let temporary = path.with_extension(format!(

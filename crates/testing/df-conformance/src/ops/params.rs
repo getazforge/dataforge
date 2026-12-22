@@ -172,6 +172,21 @@ impl<'a> Params<'a> {
             .collect()
     }
 
+    /// A list of `true` and `false`.
+    pub fn bools(&self, key: &str) -> Result<Vec<bool>, OpError> {
+        self.map
+            .get(key)
+            .ok_or_else(|| missing(key))?
+            .as_sequence()
+            .ok_or_else(|| wrong_type(key, "a list"))?
+            .iter()
+            .map(|item| {
+                item.as_bool()
+                    .ok_or_else(|| wrong_type(key, "a list of true or false"))
+            })
+            .collect()
+    }
+
     /// Whether the parameter is given at all.
     pub fn has(&self, key: &str) -> bool {
         self.map.contains_key(key)
@@ -179,13 +194,22 @@ impl<'a> Params<'a> {
 
     /// The single `name: {..}` entry of a mapping that names what it holds.
     pub fn tagged(&self) -> Result<(&'a str, Params<'a>), OpError> {
-        let mut entries = self.map.iter();
-        match (entries.next(), entries.next()) {
-            (Some((Value::String(name), Value::Mapping(map))), None) => {
-                Ok((name, Params::new(map)))
-            }
+        match self.entry()? {
+            (name, Value::Mapping(map)) => Ok((name, Params::new(map))),
             _ => Err(OpError::Failed(anyhow!(
                 "expected one `name: {{..}}` entry, got {:?}",
+                self.map
+            ))),
+        }
+    }
+
+    /// The single `name: value` entry of such a mapping, whatever the value is.
+    pub fn entry(&self) -> Result<(&'a str, &'a Value), OpError> {
+        let mut entries = self.map.iter();
+        match (entries.next(), entries.next()) {
+            (Some((Value::String(name), value)), None) => Ok((name, value)),
+            _ => Err(OpError::Failed(anyhow!(
+                "expected one `name: ..` entry, got {:?}",
                 self.map
             ))),
         }
