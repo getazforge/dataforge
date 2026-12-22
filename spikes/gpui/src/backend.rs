@@ -156,6 +156,7 @@ impl Core {
                     read_only: false,
                 },
                 password: Some(SecretRef::new(SOURCE)),
+                application_name: None,
             },
             secrets,
             explorer: Mutex::default(),

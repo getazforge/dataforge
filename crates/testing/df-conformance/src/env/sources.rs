@@ -52,5 +52,6 @@ fn postgres_profile(name: &str, port: u16) -> ConnectionProfile {
             read_only: false,
         },
         password: Some(SecretRef::new(name)),
+        application_name: None,
     }
 }

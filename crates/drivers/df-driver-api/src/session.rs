@@ -45,6 +45,10 @@ pub trait Session: Send + fmt::Debug {
     /// Cancels whatever the session is running; usable while `execute` is awaited.
     fn canceller(&self) -> Arc<dyn Canceller>;
 
+    /// Ends the session from outside; usable while the session is busy or owned
+    /// elsewhere, which is how a data source is disconnected.
+    fn closer(&self) -> Arc<dyn Closer>;
+
     /// Every statement sent to the server since the last call, user and catalog
     /// statements alike, in order.
     fn take_sent(&mut self) -> Vec<String>;
@@ -52,6 +56,16 @@ pub trait Session: Send + fmt::Debug {
     /// Messages the server sent while running statements (PostgreSQL `NOTICE`,
     /// `WARNING`, `INFO`) since the last call, in order, as their text.
     fn take_notices(&mut self) -> Vec<String>;
+
+    async fn server_info(&mut self) -> Result<ServerInfo, DriverError>;
+}
+
+/// What the server says it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerInfo {
+    /// Product name, such as `PostgreSQL`.
+    pub product: String,
+    pub version: String,
 }
 
 /// The rows of a running statement. The server sends the next rows only as they are
@@ -67,4 +81,14 @@ pub trait RowStream: Send {
 #[async_trait]
 pub trait Canceller: Send + Sync + fmt::Debug {
     async fn cancel(&self) -> Result<(), DriverError>;
+}
+
+#[async_trait]
+pub trait Closer: Send + Sync + fmt::Debug {
+    /// Stops whatever the session is running and drops its connection; the server rolls
+    /// back an open transaction. Later statements on the session fail.
+    async fn close(&self);
+
+    /// Whether the connection is gone, closed here or lost.
+    fn is_closed(&self) -> bool;
 }

@@ -12,4 +12,4 @@ pub use catalog::{
 pub use config::{ConnectionConfig, Engine};
 pub use error::{DriverError, ErrorKind};
 pub use result::{Column, ExecOutcome, Row, RowSet};
-pub use session::{Canceller, RowStream, Session};
+pub use session::{Canceller, Closer, RowStream, ServerInfo, Session};

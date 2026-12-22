@@ -14,7 +14,8 @@ pub mod import;
 pub mod query;
 pub mod schema;
 
-pub use connection::{ConnectionProfile, open_session};
+pub use connection::{ConnectionProfile, OpenSessions, open_session, test_connection};
+pub use df_driver_api::ServerInfo;
 pub use error::CoreError;
 pub use explorer::Explorer;
 pub use format::Format;
