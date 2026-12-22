@@ -14,6 +14,7 @@ publish = false
 df-core = { path = "crates/core/df-core" }
 df-driver-api = { path = "crates/drivers/df-driver-api" }
 df-driver-postgres = { path = "crates/drivers/df-driver-postgres" }
+df-driver-sqlite = { path = "crates/drivers/df-driver-sqlite" }
 df-sql = { path = "crates/sql/df-sql" }
 forge-secrets = { path = "crates/shared/forge-secrets" }
 

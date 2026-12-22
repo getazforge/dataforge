@@ -18,6 +18,7 @@ tokio.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
+df-driver-sqlite.workspace = true
 
 [lints]
 workspace = true
