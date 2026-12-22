@@ -28,6 +28,7 @@ mod object_actions;
 mod open_table;
 mod open_value_panel;
 mod params;
+mod refactor;
 mod reformat;
 mod run_script;
 mod run_statement;
@@ -128,6 +129,9 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "open_table" => open_table::run(env, case, &params).await,
         "open_value_panel" => open_value_panel::run(env, case, &params).await,
         "reformat" => reformat::run(env, case, &params).await,
+        "refactor_extract_cte" | "refactor_inline" | "refactor_rename" => {
+            refactor::run(env, case, &params).await
+        }
         "run_script" => run_script::run(env, case, &params).await,
         "run_statement" => run_statement::run(env, case, &params).await,
         "run_twice" => run_twice::run(env, case, &params).await,

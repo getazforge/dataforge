@@ -8,6 +8,7 @@ pub mod keywords;
 pub mod lexer;
 pub mod params;
 pub mod quote;
+pub mod refactor;
 pub mod references;
 pub mod splitter;
 
