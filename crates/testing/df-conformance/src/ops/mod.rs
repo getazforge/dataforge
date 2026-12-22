@@ -5,6 +5,7 @@
 mod cancel;
 mod close_tab;
 mod connect;
+mod connection_form;
 mod disconnect;
 mod drop_object;
 mod export;
@@ -90,6 +91,9 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "cancel" => cancel::run(env, case, &params).await,
         "close_tab" => close_tab::run(env, case, &params).await,
         "connect" => connect::run(env, case, &params).await,
+        "connection_form" => connection_form::form(case, &params),
+        "data_source_from_url" => connection_form::from_url(case, &params),
+        "explorer_paste" => connection_form::paste(case, &params),
         "disconnect" => disconnect::run(env, case, &params).await,
         "drop_object" => drop_object::run(env, case, &params).await,
         "export" => export::run(env, case, &params).await,
