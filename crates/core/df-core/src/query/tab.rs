@@ -18,11 +18,13 @@ pub type ParamValues = BTreeMap<String, Option<String>>;
 /// A query tab: one session, its transaction mode and state.
 #[derive(Debug)]
 pub struct QueryTab {
-    session: Box<dyn Session>,
+    pub(super) session: Box<dyn Session>,
     connection: String,
     read_only: bool,
     mode: TxMode,
     state: TxState,
+    /// The schema last switched to; `None` while the server's default applies.
+    pub(super) current_schema: Option<String>,
 }
 
 /// One statement of a run: its output entry.
@@ -49,6 +51,7 @@ impl QueryTab {
             read_only: connection.read_only,
             mode,
             state: TxState::Idle,
+            current_schema: None,
         }
     }
 
@@ -74,6 +77,17 @@ impl QueryTab {
             text: sql,
         };
         self.run_one(&statement, 1, values).await
+    }
+
+    /// Runs `sql` and reads every row instead of a first batch, for results that are
+    /// wrong when cut short, such as a query plan.
+    pub(crate) async fn run_to_end(&mut self, sql: &str) -> StatementResult {
+        let statement = df_sql::Statement {
+            span: 0..sql.len(),
+            text: sql,
+        };
+        self.run_up_to(&statement, 1, &ParamValues::new(), usize::MAX)
+            .await
     }
 
     pub async fn commit(&mut self) -> Result<(), DriverError> {
@@ -124,9 +138,20 @@ impl QueryTab {
         line: usize,
         values: &ParamValues,
     ) -> StatementResult {
+        self.run_up_to(statement, line, values, FIRST_BATCH_ROWS)
+            .await
+    }
+
+    async fn run_up_to(
+        &mut self,
+        statement: &df_sql::Statement<'_>,
+        line: usize,
+        values: &ParamValues,
+        max_rows: usize,
+    ) -> StatementResult {
         let started = Instant::now();
         let outcome = match self.prepare(statement, values) {
-            Ok((sql, params)) => self.send(statement, &sql, &params).await,
+            Ok((sql, params)) => self.send(statement, &sql, &params, max_rows).await,
             Err(refused) => Err(refused),
         };
         StatementResult {
@@ -172,17 +197,33 @@ impl QueryTab {
         statement: &df_sql::Statement<'_>,
         sql: &str,
         params: &[Option<String>],
+        max_rows: usize,
     ) -> Result<ExecOutcome, CoreError> {
         let effect = effect_of(statement);
+        let started = Instant::now();
         let outcome = match self.begin_if_manual(effect).await {
             Ok(()) => {
                 self.session
-                    .execute_with_params(sql, params, FIRST_BATCH_ROWS)
+                    .execute_with_params(sql, params, max_rows)
                     .await
             }
             Err(err) => Err(err),
         };
         self.state = next_state(self.state, effect, outcome.is_ok());
+        // The server's error is left out: it can quote bound values and row data.
+        let rows = match &outcome {
+            Ok(ExecOutcome::Rows(set)) => Some(set.rows.len() as u64),
+            Ok(ExecOutcome::Command { rows_affected }) => Some(*rows_affected),
+            Err(_) => None,
+        };
+        tracing::info!(
+            statement = statement.text,
+            elapsed = ?started.elapsed(),
+            rows,
+            failed = outcome.is_err(),
+            bound.values = ?params,
+            "statement run"
+        );
         Ok(outcome?)
     }
 
