@@ -23,7 +23,7 @@ mod test_connection;
 use std::collections::BTreeMap;
 
 use df_core::{QueryTab, ScriptRun, TableGrid, TxMode};
-use df_driver_api::Session;
+use df_driver_api::{Engine, Session};
 
 use crate::case::Case;
 use crate::env::Env;
@@ -166,7 +166,9 @@ pub async fn open_grid(
     page_size: usize,
 ) -> Result<TableGrid, OpError> {
     let (schema, name) = split_table(table)?;
-    Ok(TableGrid::open(session, schema, name, page_size).await?)
+    // The harness runs no other engine yet.
+    let engine = Engine::Postgres;
+    Ok(TableGrid::open(session, engine, schema, name, page_size).await?)
 }
 
 /// A query tab on the default data source, named after it.

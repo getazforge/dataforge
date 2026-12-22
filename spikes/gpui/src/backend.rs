@@ -203,7 +203,9 @@ impl Core {
         let mut grid = self.grid.lock().await;
         // Close the previous table's session before opening the next one.
         *grid = None;
-        let opened = TableGrid::open(self.session().await?, schema, table, PAGE_SIZE).await?;
+        let session = self.session().await?;
+        let engine = self.profile.config.engine;
+        let opened = TableGrid::open(session, engine, schema, table, PAGE_SIZE).await?;
         Ok(grid.insert(opened).window().clone())
     }
 
