@@ -13,6 +13,8 @@ use crate::CoreError;
 pub struct Explorer {
     session: Box<dyn Session>,
     schemas: HashMap<String, SchemaNode>,
+    /// The names the last [`Self::schemas`] call returned.
+    names: Option<Vec<String>>,
 }
 
 #[derive(Debug)]
@@ -27,12 +29,23 @@ impl Explorer {
         Self {
             session,
             schemas: HashMap::new(),
+            names: None,
         }
     }
 
     /// The tree's top level, read from the server on every call so it is always current.
     pub async fn schemas(&mut self) -> Result<Vec<String>, CoreError> {
-        Ok(self.session.list_schemas().await?)
+        let names = self.session.list_schemas().await?;
+        self.names = Some(names.clone());
+        Ok(names)
+    }
+
+    /// The schema names as last listed, so completion does not ask on every keystroke.
+    pub async fn cached_schemas(&mut self) -> Result<Vec<String>, CoreError> {
+        match &self.names {
+            Some(names) => Ok(names.clone()),
+            None => self.schemas().await,
+        }
     }
 
     /// The schema's objects, loaded on first use.
