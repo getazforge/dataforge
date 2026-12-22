@@ -80,14 +80,8 @@ pub fn table_references(sql: &str) -> Vec<TableReference> {
 
 /// The join being written when `caret`, a byte offset, comes after `join` and a space.
 pub fn join_site(sql: &str, caret: usize) -> Option<JoinSite> {
-    let spaced = tokenize(sql).iter().any(|token| {
-        token.kind == TokenKind::Whitespace && token.span.start < caret && caret <= token.span.end
-    });
     let words = Words::new(sql);
-    let join = words.tokens.iter().rposition(|t| t.span.end < caret)?;
-    if !spaced || !words.is(Some(join), &["join"]) {
-        return None;
-    }
+    let join = words.spaced_word_before(caret, "join")?;
     let statement = statement_at(sql, words.tokens[join].span.start)?;
     let in_statement = Words::new(statement.text);
     let names_in_use = (0..in_statement.tokens.len())
@@ -103,6 +97,15 @@ pub fn join_site(sql: &str, caret: usize) -> Option<JoinSite> {
         names_in_use,
         takes_on,
     })
+}
+
+/// Whether `caret`, a byte offset, comes after the `from` of a query and a space, where
+/// its first table is typed.
+pub fn from_site(sql: &str, caret: usize) -> bool {
+    let words = Words::new(sql);
+    words
+        .spaced_word_before(caret, "from")
+        .is_some_and(|from| words.belongs_to_query(from))
 }
 
 /// The word before the dot when `caret`, a byte offset, sits right after `<word>.`: an
@@ -148,6 +151,36 @@ impl<'a> Words<'a> {
         self.tokens
             .get(at)
             .is_some_and(|t| t.text(self.source) == symbol)
+    }
+
+    /// The index of `word` when only whitespace, at least some, separates it from `caret`.
+    fn spaced_word_before(&self, caret: usize, word: &str) -> Option<usize> {
+        let at = self.tokens.iter().rposition(|t| t.span.end < caret)?;
+        let spaced = tokenize(self.source).iter().any(|token| {
+            token.kind == TokenKind::Whitespace
+                && token.span.start < caret
+                && caret <= token.span.end
+        });
+        (spaced && self.is(Some(at), &[word])).then_some(at)
+    }
+
+    /// Whether the `from` at `from` is a clause of a `select` or `delete`, not part of
+    /// `extract(year from x)` or `is distinct from`.
+    fn belongs_to_query(&self, from: usize) -> bool {
+        if self.is(from.checked_sub(1), &["distinct"]) {
+            return false;
+        }
+        let mut depth = 0;
+        for at in (0..from).rev() {
+            match self.tokens[at].kind {
+                TokenKind::CloseParen => depth += 1,
+                TokenKind::OpenParen if depth > 0 => depth -= 1,
+                TokenKind::OpenParen | TokenKind::Semicolon => break,
+                _ if depth == 0 && self.is(Some(at), &["select", "delete"]) => return true,
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Whether the word at `at` begins a statement, which tells `update t` apart from
@@ -320,6 +353,30 @@ mod tests {
                     .join(" ")
             });
             assert_eq!(tables.as_deref(), *expected, "{marked}");
+        }
+    }
+
+    #[test]
+    fn tells_when_the_first_table_of_a_from_is_being_typed() {
+        // `|` marks the caret.
+        let cases = [
+            ("select * from |", true),
+            ("SELECT count(*) FROM\n|", true),
+            ("delete from |", true),
+            ("select (select 1), x from |", true),
+            ("select * from s.a where x in (select y from |)", true),
+            ("select * from| ", false),
+            ("select * from s.a |", false),
+            ("select * from -- |", false),
+            ("select extract(year from |", false),
+            ("select a is distinct from |", false),
+            ("copy s.t from |", false),
+            ("select 1; copy s.t from |", false),
+        ];
+        for (marked, expected) in cases {
+            let caret = marked.find('|').expect("every case marks its caret");
+            let sql = marked.replacen('|', "", 1);
+            assert_eq!(from_site(&sql, caret), expected, "{marked}");
         }
     }
 
