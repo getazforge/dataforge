@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Column, ColumnInfo, DriverError, ErrorKind, ExecOutcome, KeyInfo, RowSet, RowStream,
-    SchemaObjects, Session, TableDetails,
+    Canceller, Closer, Column, ColumnInfo, DriverError, ErrorKind, ExecOutcome, KeyInfo, RowSet,
+    RowStream, SchemaObjects, ServerInfo, Session, TableDetails,
 };
 
 use super::{Change, TableGrid};
@@ -57,6 +57,14 @@ impl Session for Scripted {
 
     fn canceller(&self) -> Arc<dyn Canceller> {
         Arc::new(NoCancel)
+    }
+
+    fn closer(&self) -> Arc<dyn Closer> {
+        unimplemented!("grid editing never closes its session")
+    }
+
+    async fn server_info(&mut self) -> Result<ServerInfo, DriverError> {
+        Err(DriverError::new(ErrorKind::Unsupported, "not scripted"))
     }
 
     fn take_sent(&mut self) -> Vec<String> {
