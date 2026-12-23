@@ -29,6 +29,7 @@ pub mod schema;
 #[cfg(test)]
 mod test_session;
 pub mod value_panel;
+pub mod workspace;
 
 pub use compare::{Comparison, Difference, compare_schemas};
 pub use connection::{
@@ -56,3 +57,4 @@ pub use schema::{
     ScriptConfirmation, TableChange, TableDesign, ViewChange,
 };
 pub use value_panel::ValuePanel;
+pub use workspace::{Caret, SavedTab, WorkspaceError, WorkspaceStore};
