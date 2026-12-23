@@ -6,6 +6,8 @@ mod scan;
 
 use std::ops::Range;
 
+pub use scan::is_word_continue;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TokenKind {
     Whitespace,

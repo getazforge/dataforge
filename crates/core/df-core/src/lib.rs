@@ -11,6 +11,7 @@ pub mod connection_form;
 pub mod diagnostics;
 pub mod diagram;
 pub mod dump;
+pub mod editor;
 pub mod error;
 pub mod explorer;
 pub mod export;

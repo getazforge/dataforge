@@ -14,6 +14,7 @@ mod disconnect;
 mod drop_object;
 mod dump_restore;
 mod edit_routine_source;
+mod editor;
 mod explain;
 mod export;
 mod generate_ddl;
@@ -133,6 +134,13 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "explain" => explain::run(env, case, &params).await,
         "edit_routine_source" => edit_routine_source::run(env, case, &params).await,
         "dump_restore" => dump_restore::run(env, case, &params).await,
+        "editor_find"
+        | "editor_replace_all"
+        | "editor_toggle_line_comment"
+        | "editor_duplicate_line"
+        | "editor_toggle_case"
+        | "editor_select_all_occurrences"
+        | "editor_join_lines" => editor::run(case, &params),
         "export" => export::run(env, case, &params).await,
         "generate_ddl" => generate_ddl::run(env, case, &params).await,
         "goto_object" => goto_object::run(env, case, &params).await,
