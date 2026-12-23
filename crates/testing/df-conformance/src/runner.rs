@@ -192,7 +192,7 @@ mod tests {
         };
         assert!(needs("mysql", "connect"));
         assert!(needs("none", "list_drivers"));
-        assert!(!needs("mysql", "create_table"), "pending, so never run");
+        assert!(!needs("mysql", "grid_edit"), "pending, so never run");
         assert!(!needs("postgres", "connect"));
     }
 }
