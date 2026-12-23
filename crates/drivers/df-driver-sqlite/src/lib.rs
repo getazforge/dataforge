@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, DriverError, ExecOutcome, RowStream, SchemaObjects, ServerInfo, Session,
-    TableDetails,
+    Canceller, Closer, DriverError, ExecOutcome, Param, RowStream, SchemaObjects, ServerInfo,
+    Session, TableDetails,
 };
 
 use link::Link;
@@ -43,7 +43,7 @@ impl Session for SqliteSession {
     async fn execute_with_params(
         &mut self,
         sql: &str,
-        params: &[Option<String>],
+        params: &[Option<Param>],
         max_rows: usize,
     ) -> Result<ExecOutcome, DriverError> {
         self.sent.push(sql.to_owned());

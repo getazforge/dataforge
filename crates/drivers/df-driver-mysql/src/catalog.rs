@@ -2,7 +2,7 @@
 //! Listing a database reads names only; columns, keys and indexes load when a table is
 //! described.
 
-use df_driver_api::{DriverError, ExecOutcome, Row, SchemaObjects, Session, TableEntry};
+use df_driver_api::{DriverError, ExecOutcome, Param, Row, SchemaObjects, Session, TableEntry};
 
 use crate::MySqlSession;
 
@@ -34,7 +34,7 @@ pub(crate) async fn list_schema(
     session: &mut MySqlSession,
     schema: &str,
 ) -> Result<SchemaObjects, DriverError> {
-    let params = [Some(schema.to_owned())];
+    let params = [Some(Param::Text(schema.to_owned()))];
     let mut objects = SchemaObjects::default();
     for row in query(session, RELATIONS, &params).await? {
         let name = text(&row, 0);
@@ -59,7 +59,7 @@ pub(crate) async fn list_schema(
 pub(crate) async fn query(
     session: &mut MySqlSession,
     sql: &str,
-    params: &[Option<String>],
+    params: &[Option<Param>],
 ) -> Result<Vec<Row>, DriverError> {
     match session.execute_with_params(sql, params, usize::MAX).await? {
         ExecOutcome::Rows(set) => Ok(set.rows),

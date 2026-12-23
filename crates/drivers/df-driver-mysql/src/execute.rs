@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use df_driver_api::{Column, DriverError, ErrorKind, ExecOutcome, Row, RowSet, RowStream};
+use df_driver_api::{Column, DriverError, ErrorKind, ExecOutcome, Param, Row, RowSet, RowStream};
 use futures_util::StreamExt;
 use mysql_async::prelude::{Protocol, Queryable};
 use mysql_async::{
@@ -20,7 +20,7 @@ const NOT_PREPARABLE: u16 = 1295;
 pub(crate) async fn run(
     conn: &mut Conn,
     sql: &str,
-    params: &[Option<String>],
+    params: &[Option<Param>],
     max_rows: usize,
 ) -> Result<ExecOutcome, DriverError> {
     let unprepared = match conn.prep(sql).await {
@@ -54,13 +54,17 @@ fn check_params(statement: &Statement, supplied: usize) -> Result<(), DriverErro
     Err(error::from_mysql(mismatch.into()))
 }
 
-fn bound(params: &[Option<String>]) -> Params {
+fn bound(params: &[Option<Param>]) -> Params {
     if params.is_empty() {
         return Params::Empty;
     }
     let values = params
         .iter()
-        .map(|p| p.as_deref().map_or(Value::NULL, Value::from))
+        .map(|p| match p {
+            None => Value::NULL,
+            Some(Param::Text(text)) => Value::from(text.as_str()),
+            Some(Param::Bytes(bytes)) => Value::Bytes(bytes.clone()),
+        })
         .collect();
     Params::Positional(values)
 }

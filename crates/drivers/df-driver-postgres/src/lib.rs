@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, DriverError, ExecOutcome, IndexDefinition, RowStream, SchemaObjects,
+    Canceller, Closer, DriverError, ExecOutcome, IndexDefinition, Param, RowStream, SchemaObjects,
     SequenceDefinition, ServerInfo, Session, TableDefinition, TableDetails, TypeDefinition,
     ViewDefinition,
 };
@@ -51,7 +51,7 @@ impl Session for PgSession {
     async fn execute_with_params(
         &mut self,
         sql: &str,
-        params: &[Option<String>],
+        params: &[Option<Param>],
         max_rows: usize,
     ) -> Result<ExecOutcome, DriverError> {
         self.record(sql);

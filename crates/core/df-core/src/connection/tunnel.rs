@@ -75,7 +75,7 @@ impl<T: fmt::Debug + Send> Session for TunneledSession<T> {
     async fn execute_with_params(
         &mut self,
         sql: &str,
-        params: &[Option<String>],
+        params: &[Option<df_driver_api::Param>],
         max_rows: usize,
     ) -> Result<ExecOutcome, DriverError> {
         self.inner.execute_with_params(sql, params, max_rows).await
@@ -208,7 +208,7 @@ mod forwarding {
         async fn execute_with_params(
             &mut self,
             sql: &str,
-            params: &[Option<String>],
+            params: &[Option<df_driver_api::Param>],
             max: usize,
         ) -> Result<ExecOutcome, DriverError> {
             echo(format!("execute_with_params {sql} {params:?} {max}"))

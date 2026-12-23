@@ -2,8 +2,8 @@
 //! are bound as parameters and never quoted into the text.
 
 use df_driver_api::{
-    ColumnInfo, DriverError, ExecOutcome, ForeignKey, IndexInfo, KeyInfo, Row, SchemaObjects,
-    Session, TableDetails, TableEntry,
+    ColumnInfo, DriverError, ExecOutcome, ForeignKey, IndexInfo, KeyInfo, Param, Row,
+    SchemaObjects, Session, TableDetails, TableEntry,
 };
 
 use crate::SqliteSession;
@@ -199,7 +199,10 @@ async fn query(
     sql: &str,
     params: &[&str],
 ) -> Result<Vec<Row>, DriverError> {
-    let params: Vec<Option<String>> = params.iter().map(|&p| Some(p.to_owned())).collect();
+    let params: Vec<_> = params
+        .iter()
+        .map(|&p| Some(Param::Text(p.to_owned())))
+        .collect();
     match session
         .execute_with_params(sql, &params, usize::MAX)
         .await?

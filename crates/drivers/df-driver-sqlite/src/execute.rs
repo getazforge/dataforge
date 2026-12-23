@@ -1,5 +1,6 @@
 use async_trait::async_trait;
-use df_driver_api::{Column, DriverError, ErrorKind, ExecOutcome, Row, RowSet, RowStream};
+use df_driver_api::{Column, DriverError, ErrorKind, ExecOutcome, Param, Row, RowSet, RowStream};
+use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Rows, Statement, params_from_iter};
 use tokio::sync::oneshot;
 
@@ -10,7 +11,7 @@ use crate::{decode, error};
 pub(crate) fn run(
     conn: &Connection,
     sql: &str,
-    params: &[Option<String>],
+    params: &[Option<Param>],
     max_rows: usize,
 ) -> Result<ExecOutcome, DriverError> {
     let mut statement = match conn.prepare(sql) {
@@ -24,7 +25,7 @@ pub(crate) fn run(
         // no row, such as `create table`; the running total tells them apart.
         let before = conn.total_changes();
         let changes = statement
-            .execute(params_from_iter(params))
+            .execute(params_from_iter(params.iter().map(bound)))
             .map_err(error::from_sqlite)?;
         let rows_affected = if conn.total_changes() == before {
             0
@@ -36,9 +37,18 @@ pub(crate) fn run(
     read_rows(&mut statement, params, max_rows).map(ExecOutcome::Rows)
 }
 
+/// `param` as SQLite stores it: text stays text and bytes are a blob.
+fn bound(param: &Option<Param>) -> ValueRef<'_> {
+    match param {
+        None => ValueRef::Null,
+        Some(Param::Text(text)) => ValueRef::Text(text.as_bytes()),
+        Some(Param::Bytes(bytes)) => ValueRef::Blob(bytes),
+    }
+}
+
 fn read_rows(
     statement: &mut Statement<'_>,
-    params: &[Option<String>],
+    params: &[Option<Param>],
     max_rows: usize,
 ) -> Result<RowSet, DriverError> {
     let mut result = RowSet {
@@ -50,7 +60,7 @@ fn read_rows(
     let readonly = statement.readonly();
     let width = result.columns.len();
     let mut rows = statement
-        .query(params_from_iter(params))
+        .query(params_from_iter(params.iter().map(bound)))
         .map_err(error::from_sqlite)?;
     while let Some(row) = rows.next().map_err(error::from_sqlite)? {
         if result.rows.len() < max_rows {

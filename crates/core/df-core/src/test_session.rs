@@ -27,7 +27,7 @@ impl Session for Scripted {
     async fn execute_with_params(
         &mut self,
         sql: &str,
-        _params: &[Option<String>],
+        _params: &[Option<df_driver_api::Param>],
         _max_rows: usize,
     ) -> Result<ExecOutcome, DriverError> {
         self.sent.push(sql.to_owned());

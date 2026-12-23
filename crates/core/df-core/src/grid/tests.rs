@@ -5,7 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use df_driver_api::{
     Canceller, Closer, Column, ColumnInfo, DriverError, Engine, ErrorKind, ExecOutcome, KeyInfo,
-    RowSet, RowStream, SchemaObjects, ServerInfo, Session, TableDetails,
+    Param, RowSet, RowStream, SchemaObjects, ServerInfo, Session, TableDetails,
 };
 
 use super::{Change, TableGrid};
@@ -29,7 +29,7 @@ impl Session for Scripted {
     async fn execute_with_params(
         &mut self,
         sql: &str,
-        _params: &[Option<String>],
+        _params: &[Option<df_driver_api::Param>],
         _max_rows: usize,
     ) -> Result<ExecOutcome, DriverError> {
         self.sent.push(sql.to_owned());
@@ -181,7 +181,11 @@ async fn edits_of_a_row_merge_and_each_change_reverts_alone() {
     );
     assert_eq!(
         preview[0].params,
-        [Some("y".into()), None, Some("1".into())]
+        [
+            Some(Param::Text("y".into())),
+            None,
+            Some(Param::Text("1".into()))
+        ]
     );
 
     assert!(matches!(grid.revert(1), Some(Change::Delete { .. })));
@@ -270,7 +274,7 @@ async fn a_keyless_table_edits_by_its_row_locator_or_not_at_all() {
     grid.edit_cell(1, "label", Some("one".into())).unwrap();
     let preview = grid.preview();
     assert_eq!(preview[0].sql, "update s.t set label = $1 where ctid = $2");
-    assert_eq!(preview[0].params[1].as_deref(), Some("(0,2)"));
+    assert_eq!(preview[0].params[1], Some(Param::Text("(0,2)".into())));
 
     let session = Scripted {
         details: TableDetails {
