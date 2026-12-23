@@ -5,6 +5,7 @@ mod catalog;
 mod close;
 mod connect;
 mod decode;
+mod describe;
 mod error;
 mod execute;
 mod link;
@@ -88,10 +89,10 @@ impl Session for MySqlSession {
 
     async fn describe_table(
         &mut self,
-        _schema: &str,
-        _table: &str,
+        schema: &str,
+        table: &str,
     ) -> Result<TableDetails, DriverError> {
-        Err(no_catalog())
+        describe::describe_table(self, schema, table).await
     }
 
     fn canceller(&self) -> Arc<dyn Canceller> {
@@ -119,6 +120,6 @@ impl Session for MySqlSession {
 fn no_catalog() -> DriverError {
     DriverError::new(
         ErrorKind::Unsupported,
-        "the MySQL driver cannot browse the catalog yet",
+        "the MySQL driver cannot list a schema's objects yet",
     )
 }

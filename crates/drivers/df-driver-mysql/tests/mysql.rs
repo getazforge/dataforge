@@ -318,3 +318,116 @@ async fn close_stops_a_busy_session_and_refuses_later_statements() {
     let err = s.execute("select 1", 1).await.unwrap_err();
     assert_eq!(err.kind, ErrorKind::Connection);
 }
+
+/// Two tables of this test run, dropped whether or not they were left by an earlier one.
+async fn drop_described(s: &mut MySqlSession, child: &str, parent: &str) {
+    run(s, &format!("drop table if exists {child}")).await;
+    run(s, &format!("drop table if exists {parent}")).await;
+}
+
+#[tokio::test]
+async fn a_text_parameter_finds_exactly_its_bigint_row() {
+    let Some(mut s) = session().await else { return };
+    run(
+        &mut s,
+        "create temporary table df_it_big (id bigint primary key)",
+    )
+    .await;
+    // Neighbours that are the same number as a double.
+    run(
+        &mut s,
+        "insert into df_it_big values (9007199254740992), (9007199254740993)",
+    )
+    .await;
+    let sql = "delete from df_it_big where id = ?";
+    let params = [Some("9007199254740993".to_owned())];
+    let deleted = s.execute_with_params(sql, &params, 0).await.unwrap();
+    assert_eq!(deleted, ExecOutcome::Command { rows_affected: 1 });
+    let left = one(&mut s, "select id from df_it_big").await;
+    assert_eq!(left.as_deref(), Some("9007199254740992"));
+}
+
+#[tokio::test]
+async fn describes_a_keyed_table() {
+    let Some(mut s) = session().await else { return };
+    let database = var("DF_TEST_MYSQL_DB", "shop");
+    let parent = format!("df_it_parent_{}", std::process::id());
+    let child = format!("df_it_child_{}", std::process::id());
+    drop_described(&mut s, &child, &parent).await;
+    run(
+        &mut s,
+        &format!("create table {parent} (a int, b int, primary key (b, a))"),
+    )
+    .await;
+    // The unique key and the foreign key share a name, which MySQL allows.
+    run(
+        &mut s,
+        &format!(
+            "create table {child} (id int auto_increment primary key, a int not null, \
+             b int, state enum('new', 'it''s', 'a\\\\b') not null, label varchar(20), \
+             unique key `{child}_ref` (label), key by_state (state), key by_ref (b, a), \
+             constraint `{child}_ref` foreign key (b, a) references {parent} (b, a))"
+        ),
+    )
+    .await;
+
+    let details = s.describe_table(&database, &child).await.unwrap();
+    drop_described(&mut s, &child, &parent).await;
+
+    let columns: Vec<(&str, &str, bool)> = details
+        .columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.type_name.as_str(), c.nullable))
+        .collect();
+    assert_eq!(columns[0], ("id", "int", false));
+    assert_eq!(columns[1], ("a", "int", false));
+    assert_eq!(columns[2], ("b", "int", true));
+    assert_eq!(columns[4], ("label", "varchar(20)", true));
+    assert_eq!(details.columns[3].enum_labels, ["new", "it's", "a\\b"]);
+    let keys: Vec<(bool, Vec<&str>)> = details
+        .keys
+        .iter()
+        .map(|k| (k.primary, k.columns.iter().map(String::as_str).collect()))
+        .collect();
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    assert!(keys.contains(&(true, vec!["id"])), "{keys:?}");
+    assert!(keys.contains(&(false, vec!["label"])), "{keys:?}");
+    let [foreign] = details.foreign_keys.as_slice() else {
+        panic!("{:?}", details.foreign_keys);
+    };
+    assert_eq!(foreign.columns, ["b", "a"]);
+    assert_eq!(foreign.referenced_schema, database);
+    assert_eq!(foreign.referenced_table, parent);
+    assert_eq!(foreign.referenced_columns, ["b", "a"]);
+    let indexes: Vec<(&str, bool)> = details
+        .indexes
+        .iter()
+        .map(|i| (i.name.as_str(), i.unique))
+        .collect();
+    assert!(indexes.contains(&("PRIMARY", true)), "{indexes:?}");
+    assert!(indexes.contains(&("by_state", false)), "{indexes:?}");
+    assert_eq!(details.row_locator, None);
+}
+
+#[tokio::test]
+async fn a_keyless_table_has_no_key_and_no_row_locator() {
+    let Some(mut s) = session().await else { return };
+    let database = var("DF_TEST_MYSQL_DB", "shop");
+    let table = format!("df_it_keyless_{}", std::process::id());
+    run(&mut s, &format!("drop table if exists {table}")).await;
+    run(
+        &mut s,
+        &format!("create table {table} (label varchar(20), qty int)"),
+    )
+    .await;
+
+    let details = s.describe_table(&database, &table).await.unwrap();
+    run(&mut s, &format!("drop table {table}")).await;
+
+    assert_eq!(details.columns.len(), 2);
+    assert_eq!(details.keys, []);
+    assert_eq!(details.primary_key(), None);
+    assert_eq!(details.row_locator, None);
+    let missing = s.describe_table(&database, &table).await.unwrap();
+    assert_eq!(missing.columns, []);
+}
