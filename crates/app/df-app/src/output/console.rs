@@ -81,6 +81,27 @@ impl ConsoleOutput {
         .detach();
     }
 
+    /// Logs something done outside a run; a failure brings the messages on screen.
+    pub fn record_action(&mut self, action: &str, error: Option<String>, cx: &mut Context<Self>) {
+        let failed = error.is_some();
+        let logged = self.log.entries().len();
+        self.log.record_action(SystemTime::now(), action, error);
+        self.list_entries_from(logged);
+        if failed {
+            self.select(View::Messages, cx);
+        }
+        cx.notify();
+    }
+
+    /// Adds the log's entries from `logged` on to the list, and reveals the last.
+    fn list_entries_from(&mut self, logged: usize) {
+        let added = self.log.entries().len() - logged;
+        self.list.splice(logged..logged, added);
+        if added > 0 {
+            self.list.scroll_to_reveal_item(logged + added - 1);
+        }
+    }
+
     /// A run's rows replace the result tabs; one without rows leaves them.
     fn finish(&mut self, sql: &str, answer: Result<RunReport, String>, cx: &mut Context<Self>) {
         self.running -= 1;
@@ -107,11 +128,7 @@ impl ConsoleOutput {
             }
             Err(error) => self.log.record_failure(SystemTime::now(), sql, error),
         }
-        let added = self.log.entries().len() - logged;
-        self.list.splice(logged..logged, added);
-        if added > 0 {
-            self.list.scroll_to_reveal_item(logged + added - 1);
-        }
+        self.list_entries_from(logged);
         self.select(view, cx);
     }
 

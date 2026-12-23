@@ -1,24 +1,23 @@
+mod completions;
+#[cfg(test)]
+mod tests;
+mod transaction;
+
 use std::rc::Rc;
 
-use anyhow::Result;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
-use gpui_kit::component::input::{CompletionProvider, Editor, EditorState, Rope, RopeExt};
+use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::{IconName, Sizable, h_flex, v_flex};
 use gpui_kit::*;
+
+use df_core::{TxMode, TxState};
 
 use crate::backend::Backend;
 use crate::dev_source;
 use crate::output::ConsoleOutput;
-use lsp_types::{
-    CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit,
-    TextEdit,
-};
-
-const KEYWORDS: [&str; 16] = [
-    "select", "from", "where", "group", "by", "order", "limit", "insert", "into", "values",
-    "update", "set", "delete", "join", "left", "commit",
-];
+use completions::SqlCompletions;
+pub use transaction::tx_badge;
 
 /// The name the console goes by in a captured layout. Its number, saved next to it,
 /// tells the consoles apart.
@@ -27,8 +26,8 @@ pub const PANEL_NAME: &str = "ConsolePanel";
 /// The close button of the console's tab was clicked.
 pub struct CloseRequested;
 
-/// A run was sent to the console's session.
-pub struct RunStarted;
+/// The console has something new in its output to put on screen.
+pub struct ShowOutput;
 
 /// What a console opened for a script starts with.
 pub struct Script {
@@ -39,6 +38,7 @@ pub struct Script {
 /// SQL console: a highlighted editor with keyword completion. Run sends the statement
 /// under the caret, or the selection, to the console's own session, and Run script the
 /// whole text; both fill the console's output. Stop cancels its run on the server.
+/// In manual mode, Commit and Roll back end the transaction.
 pub struct ConsolePanel {
     number: u64,
     /// `None` for a console named after its number.
@@ -46,6 +46,9 @@ pub struct ConsolePanel {
     editor: Entity<EditorState>,
     backend: Backend,
     output: Entity<ConsoleOutput>,
+    /// As the console's session last reported them.
+    mode: TxMode,
+    tx_state: TxState,
 }
 
 impl ConsolePanel {
@@ -77,6 +80,8 @@ impl ConsolePanel {
             editor,
             backend,
             output,
+            mode: TxMode::Auto,
+            tx_state: TxState::Idle,
         }
     }
 
@@ -127,14 +132,16 @@ impl ConsolePanel {
 
     fn run(&mut self, sql: String, cx: &mut Context<Self>) {
         let answer = self.backend.run(self.number, &sql);
+        let answer = self.learning_tx_state(answer, cx);
         self.output
             .update(cx, |output, cx| output.await_run(sql, answer, cx));
-        cx.emit(RunStarted);
+        cx.emit(ShowOutput);
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         h_flex()
             .gap_2()
+            .items_center()
             .px_2()
             .py_1()
             .child(
@@ -157,67 +164,15 @@ impl ConsolePanel {
                     .label("Stop")
                     .on_click(cx.listener(|this, _, _, _| this.backend.stop(this.number))),
             )
+            .child(self.transaction_controls(cx))
     }
-}
-
-#[derive(Debug)]
-struct SqlCompletions;
-
-impl CompletionProvider for SqlCompletions {
-    fn completions(
-        &self,
-        text: &Rope,
-        offset: usize,
-        _: CompletionContext,
-        _: &mut Window,
-        _: &mut App,
-    ) -> Task<Result<CompletionResponse>> {
-        let start = word_start(text, offset);
-        let prefix = text.slice(start..offset).to_string().to_lowercase();
-        if prefix.is_empty() {
-            return Task::ready(Ok(CompletionResponse::Array(vec![])));
-        }
-        let range = lsp_types::Range::new(
-            text.offset_to_position(start),
-            text.offset_to_position(offset),
-        );
-        let items = KEYWORDS
-            .iter()
-            .filter(|keyword| keyword.starts_with(&prefix))
-            .map(|keyword| CompletionItem {
-                label: keyword.to_string(),
-                kind: Some(CompletionItemKind::KEYWORD),
-                text_edit: Some(CompletionTextEdit::Edit(TextEdit::new(
-                    range,
-                    keyword.to_string(),
-                ))),
-                ..Default::default()
-            })
-            .collect();
-        Task::ready(Ok(CompletionResponse::Array(items)))
-    }
-
-    fn is_completion_trigger(&self, _: usize, new_text: &str, _: &mut App) -> bool {
-        new_text.chars().all(|c| c.is_alphanumeric() || c == '_')
-    }
-}
-
-/// Byte offset where the identifier ending at `offset` starts.
-fn word_start(text: &Rope, offset: usize) -> usize {
-    let before = text.slice(0..offset).to_string();
-    before
-        .char_indices()
-        .rev()
-        .take_while(|(_, c)| c.is_alphanumeric() || *c == '_')
-        .last()
-        .map_or(offset, |(ix, _)| ix)
 }
 
 impl EventEmitter<PanelEvent> for ConsolePanel {}
 
 impl EventEmitter<CloseRequested> for ConsolePanel {}
 
-impl EventEmitter<RunStarted> for ConsolePanel {}
+impl EventEmitter<ShowOutput> for ConsolePanel {}
 
 /// Focusing a console, as clicking its tab does, puts the caret in its editor.
 impl Focusable for ConsolePanel {

@@ -15,6 +15,8 @@ pub enum Outcome {
         more: bool,
     },
     Affected(u64),
+    /// Done, with no rows to count, as a commit.
+    Done,
     Failed(String),
 }
 
@@ -60,10 +62,16 @@ impl MessagesLog {
     /// Adds the entry of a run that failed before any statement, as a refused
     /// connection does.
     pub fn record_failure(&mut self, started: SystemTime, sql: &str, error: String) {
+        self.record_action(started, sql, Some(error));
+    }
+
+    /// Adds the entry of something done outside a run, such as a commit, with the
+    /// error when it failed.
+    pub fn record_action(&mut self, started: SystemTime, action: &str, error: Option<String>) {
         self.entries.push(LogEntry {
             started,
-            statement: first_line(sql),
-            outcome: Outcome::Failed(error),
+            statement: first_line(action),
+            outcome: error.map_or(Outcome::Done, Outcome::Failed),
             elapsed: None,
             notices: Vec::new(),
             summary: None,
@@ -126,13 +134,13 @@ pub fn row_count(outcome: &Outcome) -> Option<String> {
     match outcome {
         Outcome::Rows { count, more } => Some(rows(*count as u64, if *more { "+" } else { "" })),
         Outcome::Affected(count) => Some(format!("{} affected", rows(*count, ""))),
-        Outcome::Failed(_) => None,
+        Outcome::Done | Outcome::Failed(_) => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use df_core::{CoreError, ScriptRun};
+    use df_core::{CoreError, ScriptRun, TxState};
     use df_driver_api::RowSet;
 
     use super::*;
@@ -160,6 +168,7 @@ mod tests {
                 not_run,
                 transaction: None,
             },
+            tx_state: TxState::Idle,
         }
     }
 
