@@ -53,6 +53,14 @@ pub struct Index {
 /// The designed keys and checks are left unnamed, so the server names them by its own
 /// convention.
 pub fn create_table(design: &TableDesign) -> String {
+    table_statement(design, |key| qualified(&key.ref_schema, &key.ref_table))
+}
+
+/// `create table`, with the referenced table of each foreign key written by `referenced`.
+pub(super) fn table_statement(
+    design: &TableDesign,
+    referenced: impl Fn(&ForeignKey) -> String,
+) -> String {
     let columns = design.columns.iter().map(column_definition);
     let primary_key = (!design.primary_key.is_empty())
         .then(|| format!("primary key ({})", names(&design.primary_key)));
@@ -60,7 +68,7 @@ pub fn create_table(design: &TableDesign) -> String {
         format!(
             "foreign key ({}) references {} ({})",
             names(&key.columns),
-            qualified(&key.ref_schema, &key.ref_table),
+            referenced(key),
             names(&key.ref_columns)
         )
     });
@@ -104,7 +112,7 @@ pub(super) fn constraint_definition(constraint: &Constraint) -> String {
     )
 }
 
-fn names(columns: &[String]) -> String {
+pub(super) fn names(columns: &[String]) -> String {
     columns
         .iter()
         .map(|column| ident(column))

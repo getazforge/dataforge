@@ -1,8 +1,12 @@
 //! Changing the columns and constraints of an existing table.
 
+use std::fmt;
+
+use df_driver_api::Engine;
 use df_sql::ddl::{self, Column};
 
 use super::ScriptConfirmation;
+use crate::CoreError;
 
 /// One change the user made to a table. Names are unquoted; types and check expressions
 /// are SQL the user writes.
@@ -15,15 +19,52 @@ pub enum TableChange {
     AddCheck { expression: String },
 }
 
+impl TableChange {
+    /// SQLite's `alter table` can rename, add and drop columns, and nothing else.
+    fn is_native_to(&self, engine: Engine) -> bool {
+        engine != Engine::Sqlite
+            || !matches!(self, Self::RetypeColumn { .. } | Self::AddCheck { .. })
+    }
+}
+
+/// The change as an error names it.
+impl fmt::Display for TableChange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::RenameColumn { name, new_name } => {
+                write!(f, "rename column {name} to {new_name}")
+            }
+            Self::AddColumn(column) => write!(f, "add column {}", column.name),
+            Self::RetypeColumn { name, data_type } => {
+                write!(f, "change the type of column {name} to {data_type}")
+            }
+            Self::DropColumn { name } => write!(f, "drop column {name}"),
+            Self::AddCheck { expression } => write!(f, "add check ({expression})"),
+        }
+    }
+}
+
 impl ScriptConfirmation {
     /// One statement per change, in the order given: a change after a rename uses the
-    /// new name.
-    pub fn modify_table(schema: &str, table: &str, changes: &[TableChange]) -> Self {
-        Self::new(
+    /// new name. A change the engine cannot make to an existing table refuses the whole
+    /// script, so nothing of it is sent.
+    pub fn modify_table(
+        engine: Engine,
+        schema: &str,
+        table: &str,
+        changes: &[TableChange],
+    ) -> Result<Self, CoreError> {
+        if let Some(change) = changes.iter().find(|change| !change.is_native_to(engine)) {
+            return Err(CoreError::UnsupportedChange {
+                engine,
+                change: change.clone(),
+            });
+        }
+        Ok(Self::new(
             changes
                 .iter()
                 .map(|change| statement(schema, table, change)),
-        )
+        ))
     }
 }
 
@@ -38,5 +79,39 @@ fn statement(schema: &str, table: &str, change: &TableChange) -> String {
         }
         TableChange::DropColumn { name } => ddl::drop_column(schema, table, name),
         TableChange::AddCheck { expression } => ddl::add_check(schema, table, expression),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_what_sqlite_cannot_alter_and_names_it() {
+        let rename = TableChange::RenameColumn {
+            name: "a".to_owned(),
+            new_name: "b".to_owned(),
+        };
+        let cases = [
+            (
+                TableChange::RetypeColumn {
+                    name: "n".to_owned(),
+                    data_type: "bigint".to_owned(),
+                },
+                "SQLite cannot change the type of column n to bigint on an existing table",
+            ),
+            (
+                TableChange::AddCheck {
+                    expression: "n >= 0".to_owned(),
+                },
+                "SQLite cannot add check (n >= 0) on an existing table",
+            ),
+        ];
+        for (change, message) in cases {
+            let changes = [rename.clone(), change];
+            let refused = ScriptConfirmation::modify_table(Engine::Sqlite, "main", "t", &changes);
+            assert_eq!(refused.expect_err("refused").to_string(), message);
+            assert!(ScriptConfirmation::modify_table(Engine::Postgres, "s", "t", &changes).is_ok());
+        }
     }
 }
