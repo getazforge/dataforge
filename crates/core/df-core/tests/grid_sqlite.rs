@@ -16,6 +16,7 @@ async fn session(path: &str) -> SqliteSession {
         name: "test".to_owned(),
         engine: Engine::Sqlite,
         host: String::new(),
+        host_addr: None,
         port: 0,
         database: path.to_owned(),
         user: None,

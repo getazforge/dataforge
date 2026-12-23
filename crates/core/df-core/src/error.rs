@@ -28,6 +28,8 @@ pub enum CoreError {
     NoDdl(String),
     #[error("{0} was not found")]
     ObjectNotFound(String),
+    #[error("{0} is a materialized view: its query cannot be replaced")]
+    NotReplaceable(String),
     #[error("row {0} is beyond the end of the table")]
     RowOutOfRange(u64),
     #[error("unexpected result: {0}")]

@@ -1,17 +1,19 @@
-//! SSL modes. The `require` and `verify-full` tests need a server with TLS (locally the
+//! SSL modes. The `require`, `verify-ca` and `verify-full` tests need a server with TLS (locally the
 //! `dfaudit-pg-b` container) and run when `DF_TEST_PG_TLS_PORT` is set; the refusal test
 //! needs one without TLS and runs like the other driver tests, when `DF_TEST_PG_PORT` is
 //! set.
 //!
-//! `verify-full` trusts that server's certificate, `certs/server.crt` under
-//! `DFAUDIT_HOME` (by default `~/.cache/dataforge-audit`), and connects to
-//! `DF_TEST_PG_TLS_HOST` (`localhost`), a name the certificate has to carry.
+//! `verify-ca` and `verify-full` trust that server's certificate, `certs/server.crt` under
+//! `DFAUDIT_HOME` (by default `~/.cache/dataforge-audit`). They dial 127.0.0.1.
+//! `verify-full` checks the name `DF_TEST_PG_TLS_HOST` (`localhost`), which the
+//! certificate has to carry and which need not resolve.
 //!
 //! The other variables are those of `postgres.rs`.
 
 // Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -29,6 +31,7 @@ fn config(port: u16, ssl_mode: SslMode) -> ConnectionConfig {
         name: "test".into(),
         engine: Engine::Postgres,
         host: var("DF_TEST_PG_HOST", "127.0.0.1"),
+        host_addr: None,
         port,
         database: var("DF_TEST_PG_DB", "postgres"),
         user: Some(var("DF_TEST_PG_USER", "postgres")),
@@ -56,7 +59,7 @@ async fn tls_session() -> Option<PgSession> {
     Some(session.expect("connects over TLS"))
 }
 
-async fn assert_encrypted(mut s: PgSession) {
+async fn assert_encrypted(s: &mut PgSession) {
     use df_driver_api::Session as _;
     let sql = "select ssl from pg_stat_ssl where pid = pg_backend_pid()";
     let ExecOutcome::Rows(set) = s.execute(sql, 1).await.unwrap() else {
@@ -67,10 +70,10 @@ async fn assert_encrypted(mut s: PgSession) {
 
 #[tokio::test]
 async fn require_encrypts_the_session() {
-    let Some(s) = tls_session().await else {
+    let Some(mut s) = tls_session().await else {
         return;
     };
-    assert_encrypted(s).await;
+    assert_encrypted(&mut s).await;
 }
 
 fn server_certificate() -> PathBuf {
@@ -82,20 +85,32 @@ fn server_certificate() -> PathBuf {
 }
 
 /// `None`, with the test skipped, when there is no TLS server to verify.
-async fn verify_full(host: &str, root_cert: PathBuf) -> Option<Result<PgSession, DriverError>> {
+async fn connect_as(host: &str, mode: SslMode) -> Option<Result<PgSession, DriverError>> {
     let Ok(port) = std::env::var("DF_TEST_PG_TLS_PORT") else {
         eprintln!("DF_TEST_PG_TLS_PORT is not set; skipping");
         return None;
     };
-    let mode = SslMode::VerifyFull {
-        root_cert: Some(root_cert),
-    };
     let config = ConnectionConfig {
         host: host.to_owned(),
+        host_addr: Some(Ipv4Addr::LOCALHOST.into()),
         ..config(port.parse().expect("a port number"), mode)
     };
     let password = var("DF_TEST_PG_PASSWORD", "postgres");
     Some(connect(&config, Some(&password)).await)
+}
+
+async fn verify_full(host: &str, root_cert: PathBuf) -> Option<Result<PgSession, DriverError>> {
+    let root_cert = Some(root_cert);
+    connect_as(host, SslMode::VerifyFull { root_cert }).await
+}
+
+async fn verify_ca(host: &str, root_cert: PathBuf) -> Option<Result<PgSession, DriverError>> {
+    let root_cert = Some(root_cert);
+    connect_as(host, SslMode::VerifyCa { root_cert }).await
+}
+
+fn other_certificate() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/other-ca.crt")
 }
 
 fn tls_host() -> String {
@@ -107,13 +122,15 @@ async fn verify_full_accepts_the_server_whose_certificate_is_the_ca_file() {
     let Some(result) = verify_full(&tls_host(), server_certificate()).await else {
         return;
     };
-    assert_encrypted(result.expect("the certificate is trusted")).await;
+    let mut s = result.expect("the certificate is trusted");
+    assert_encrypted(&mut s).await;
+    // The cancel request opens its own connection: it needs the address and the name too.
+    assert_cancels(s).await;
 }
 
 #[tokio::test]
 async fn verify_full_refuses_a_certificate_of_another_authority() {
-    let other = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/other-ca.crt");
-    let Some(result) = verify_full(&tls_host(), other).await else {
+    let Some(result) = verify_full(&tls_host(), other_certificate()).await else {
         return;
     };
     let err = result.unwrap_err();
@@ -123,23 +140,47 @@ async fn verify_full_refuses_a_certificate_of_another_authority() {
 
 #[tokio::test]
 async fn verify_full_refuses_a_host_the_certificate_does_not_name() {
-    let Some(result) = verify_full("127.0.0.1", server_certificate()).await else {
+    let Some(result) = verify_full("db.invalid", server_certificate()).await else {
         return;
     };
     let err = result.unwrap_err();
     assert_eq!(err.kind, ErrorKind::Connection);
     assert!(
-        err.message.contains("not for the host name `127.0.0.1`"),
+        err.message.contains("not for the host name `db.invalid`"),
         "{err}"
     );
 }
 
 #[tokio::test]
-async fn cancel_works_over_tls() {
-    use df_driver_api::Session as _;
-    let Some(mut s) = tls_session().await else {
+async fn verify_ca_accepts_a_name_the_certificate_does_not_carry() {
+    let Some(result) = verify_ca("db.invalid", server_certificate()).await else {
         return;
     };
+    let mut s = result.expect("the certificate is trusted");
+    assert_encrypted(&mut s).await;
+    assert_cancels(s).await;
+}
+
+#[tokio::test]
+async fn verify_ca_refuses_a_certificate_of_another_authority() {
+    let Some(result) = verify_ca("db.invalid", other_certificate()).await else {
+        return;
+    };
+    let err = result.unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Connection);
+    assert!(err.message.contains("certificate is not trusted"), "{err}");
+}
+
+#[tokio::test]
+async fn cancel_works_over_tls() {
+    let Some(s) = tls_session().await else {
+        return;
+    };
+    assert_cancels(s).await;
+}
+
+async fn assert_cancels(mut s: PgSession) {
+    use df_driver_api::Session as _;
     let canceller = s.canceller();
     let cancel = tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(200)).await;

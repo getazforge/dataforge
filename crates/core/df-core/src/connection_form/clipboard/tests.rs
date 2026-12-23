@@ -12,6 +12,7 @@ fn config(engine: Engine, user: Option<&str>) -> ConnectionConfig {
         name: "pg-a".to_owned(),
         engine,
         host: "127.0.0.1".to_owned(),
+        host_addr: None,
         port: 55432,
         database: "shop".to_owned(),
         user: user.map(str::to_owned),
@@ -251,7 +252,7 @@ fn refuses_a_copy_whose_tls_line_is_missing_or_unknown() {
         "",
         "tls: \n",
         "tls: prefer\n",
-        "tls: verify-ca\n",
+        "tls: verify-ca\ntls-root-cert: \n",
         "tls: verify-full\ntls-root-cert: \n",
         "tls: verify-full\ntls-root-cert=ca.crt\n",
         "tls: require\ntls-root-cert: ca.crt\n",
@@ -265,9 +266,18 @@ fn refuses_a_copy_whose_tls_line_is_missing_or_unknown() {
 }
 
 #[test]
-fn verify_full_and_its_ca_file_paste_back() {
-    for root_cert in [None, Some(PathBuf::from("certs/CA: año .crt "))] {
-        let ssl_mode = SslMode::VerifyFull { root_cert };
+fn verifying_modes_and_their_ca_file_paste_back() {
+    let path = PathBuf::from("certs/CA: año .crt ");
+    for ssl_mode in [
+        SslMode::VerifyCa { root_cert: None },
+        SslMode::VerifyCa {
+            root_cert: Some(path.clone()),
+        },
+        SslMode::VerifyFull { root_cert: None },
+        SslMode::VerifyFull {
+            root_cert: Some(path),
+        },
+    ] {
         for ssh in [None, Some(bastion())] {
             let source = ConnectionProfile {
                 ssh,
@@ -286,13 +296,19 @@ fn verify_full_and_its_ca_file_paste_back() {
 #[test]
 fn a_ca_file_that_would_not_paste_back_is_not_copied() {
     for path in ["", "ca\n.crt", "ca\r.crt"] {
-        let config = ConnectionConfig {
-            ssl_mode: SslMode::VerifyFull {
-                root_cert: Some(PathBuf::from(path)),
+        let root_cert = Some(PathBuf::from(path));
+        for ssl_mode in [
+            SslMode::VerifyCa {
+                root_cert: root_cert.clone(),
             },
-            ..config(Engine::Postgres, None)
-        };
-        assert_eq!(copy_data_source(&profile(config)), None, "{path:?}");
+            SslMode::VerifyFull { root_cert },
+        ] {
+            let config = ConnectionConfig {
+                ssl_mode,
+                ..config(Engine::Postgres, None)
+            };
+            assert_eq!(copy_data_source(&profile(config)), None, "{path:?}");
+        }
     }
 }
 

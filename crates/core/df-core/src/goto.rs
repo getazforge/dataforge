@@ -316,6 +316,10 @@ mod tests {
 
     /// The bound of EXP-009, over five connections of 20 000 objects each.
     #[test]
+    #[cfg_attr(
+        debug_assertions,
+        ignore = "the bound is for the release build, which conformance case EXP-009 runs"
+    )]
     fn search_of_100k_objects_in_five_connections_is_fast() {
         // One of each connection's objects is the schema itself.
         let objects = tables((1..20_000).map(|i| format!("synthetic_table_{i:05}")));

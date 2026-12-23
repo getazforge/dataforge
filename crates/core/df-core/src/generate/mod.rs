@@ -1,4 +1,5 @@
-//! DDL generated from the catalog: the script of one table, or of a whole schema.
+//! DDL generated from the catalog: the script of one table, of one view, or of a whole
+//! schema.
 //!
 //! A schema script creates its types, then its tables, so that no foreign key points to
 //! a table created later, then their indexes. Views, routines, triggers, sequences,
@@ -7,6 +8,9 @@
 pub(crate) mod order;
 pub(crate) mod table;
 mod types;
+mod view;
+
+pub use view::view_ddl;
 
 use df_driver_api::{Engine, Session, TableDefinition};
 

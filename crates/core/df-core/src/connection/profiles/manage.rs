@@ -4,6 +4,16 @@ use forge_secrets::SecretRef;
 
 use super::{ProfileError, ProfileStore, SavedProfile, file};
 
+impl SavedProfile {
+    /// The same profile as `name`. One that uses a password gets `reference`.
+    pub(crate) fn copy_as(&self, name: &str, reference: SecretRef) -> Self {
+        let mut copy = self.clone();
+        copy.profile.config.name = name.to_owned();
+        copy.profile.password = copy.profile.password.map(|_| reference);
+        copy
+    }
+}
+
 impl ProfileStore {
     /// Forgets the profile's password and removes its file.
     pub fn delete(&self, name: &str) -> Result<(), ProfileError> {
@@ -39,24 +49,27 @@ impl ProfileStore {
         new_name: &str,
         new_reference: SecretRef,
     ) -> Result<(), ProfileError> {
-        let mut copy = self.existing(name)?;
-        if file::exists(&file::path(&self.directory, new_name))? {
+        let original = self.existing(name)?;
+        if self.contains(new_name)? {
             return Err(ProfileError::NameTaken(new_name.to_owned()));
         }
-        let password = match &copy.profile.password {
+        let password = match &original.profile.password {
             Some(reference) if *reference == new_reference => {
                 return Err(ProfileError::SharedSecretReference(name.to_owned()));
             }
             Some(reference) => self.remembered(reference)?,
             None => None,
         };
-        copy.profile.config.name = new_name.to_owned();
-        copy.profile.password = copy.profile.password.map(|_| new_reference);
-        self.save(&copy, password)
+        self.save(&original.copy_as(new_name, new_reference), password)
+    }
+
+    /// Whether a profile is saved as `name`, readable or not.
+    pub(crate) fn contains(&self, name: &str) -> Result<bool, ProfileError> {
+        file::exists(&file::path(&self.directory, name))
     }
 
     fn existing(&self, name: &str) -> Result<SavedProfile, ProfileError> {
-        if !file::exists(&file::path(&self.directory, name))? {
+        if !self.contains(name)? {
             return Err(ProfileError::NotFound(name.to_owned()));
         }
         self.load(name)
