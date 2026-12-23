@@ -141,6 +141,10 @@ fn tls_and_the_ssh_bastion_survive_a_restart() {
     });
     for ssl_mode in [
         SslMode::Require,
+        SslMode::VerifyCa { root_cert: None },
+        SslMode::VerifyCa {
+            root_cert: Some(PathBuf::from("certs/my ca.crt")),
+        },
         SslMode::VerifyFull { root_cert: None },
         SslMode::VerifyFull {
             root_cert: Some(PathBuf::from("certs/my ca.crt")),

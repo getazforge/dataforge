@@ -105,7 +105,11 @@ mod tests {
         // A listener that is never served: a connection attempt would wait in its queue.
         let listener = TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
-        for ssl_mode in [SslMode::Require, SslMode::VerifyFull { root_cert: None }] {
+        for ssl_mode in [
+            SslMode::Require,
+            SslMode::VerifyCa { root_cert: None },
+            SslMode::VerifyFull { root_cert: None },
+        ] {
             let config = ConnectionConfig {
                 name: "test".to_owned(),
                 engine: Engine::MySql,

@@ -48,10 +48,11 @@ pub(super) async fn run(
         return Err(CoreError::UnsupportedEngine(engine));
     }
     // Without the file libpq would look for one of its own, which the driver never does.
-    if profile.config.ssl_mode == (SslMode::VerifyFull { root_cert: None }) {
+    let mode = &profile.config.ssl_mode;
+    if let SslMode::VerifyCa { root_cert: None } | SslMode::VerifyFull { root_cert: None } = mode {
         return Err(CoreError::Driver(DriverError::new(
             ErrorKind::Unsupported,
-            "verify-full needs a CA file: system root certificates are not supported yet",
+            format!("{mode} needs a CA file: system root certificates are not supported yet"),
         )));
     }
     let password = password(profile, secrets)?;
@@ -101,7 +102,10 @@ fn child(command: &ToolCommand, config: &ConnectionConfig, password: Option<&str
         // One inherited from our own environment would send the tool elsewhere.
         None => child.env_remove("PGHOSTADDR"),
     };
-    if let SslMode::VerifyFull {
+    if let SslMode::VerifyCa {
+        root_cert: Some(path),
+    }
+    | SslMode::VerifyFull {
         root_cert: Some(path),
     } = &config.ssl_mode
     {
@@ -176,12 +180,16 @@ mod tests {
         let (profile, _) = profile();
         let options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
         let command = crate::dump::command::dump(&profile.config, &options);
+        let verify_ca = SslMode::VerifyCa {
+            root_cert: Some("certs/my ca.crt".into()),
+        };
         let verify_full = SslMode::VerifyFull {
             root_cert: Some("certs/my ca.crt".into()),
         };
         for (ssl_mode, expected, root_cert) in [
             (SslMode::Disable, "disable", None),
             (SslMode::Require, "require", None),
+            (verify_ca, "verify-ca", Some("certs/my ca.crt")),
             (verify_full, "verify-full", Some("certs/my ca.crt")),
         ] {
             let config = ConnectionConfig {
@@ -255,15 +263,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn verify_full_without_a_ca_file_starts_no_tool() {
+    async fn verifying_without_a_ca_file_starts_no_tool() {
         let (mut profile, secrets) = profile();
-        profile.config.ssl_mode = SslMode::VerifyFull { root_cert: None };
         let mut options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
         options.tool = "no-such-pg-dump".into();
-        let result = dump(&profile, &secrets, &options).await;
-        assert!(
-            matches!(result, Err(CoreError::Driver(ref err)) if err.kind == ErrorKind::Unsupported)
-        );
+        for ssl_mode in [
+            SslMode::VerifyCa { root_cert: None },
+            SslMode::VerifyFull { root_cert: None },
+        ] {
+            profile.config.ssl_mode = ssl_mode;
+            let result = dump(&profile, &secrets, &options).await;
+            assert!(
+                matches!(result, Err(CoreError::Driver(ref err)) if err.kind == ErrorKind::Unsupported)
+            );
+        }
     }
 
     #[tokio::test]
