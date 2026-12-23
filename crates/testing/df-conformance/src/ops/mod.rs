@@ -220,6 +220,15 @@ pub async fn open_session(
 /// Rows per page when a case does not say: the first batch of a table tab.
 pub const DEFAULT_PAGE_SIZE: usize = 500;
 
+/// A case's table as schema and name. A SQLite case names a table of the file itself
+/// without its schema, `main`.
+pub fn table_of(engine: Engine, table: &str) -> Result<(&str, &str), OpError> {
+    match engine {
+        Engine::Sqlite if !table.contains('.') => Ok(("main", table)),
+        _ => split_table(table),
+    }
+}
+
 /// A table tab on an already open session of the case's engine.
 pub async fn open_grid(
     env: &Env,
@@ -228,11 +237,7 @@ pub async fn open_grid(
     page_size: usize,
 ) -> Result<TableGrid, OpError> {
     let engine = env.default_profile().config.engine;
-    // A SQLite case names a table of the file itself without its schema, `main`.
-    let (schema, name) = match engine {
-        Engine::Sqlite if !table.contains('.') => ("main", table),
-        _ => split_table(table)?,
-    };
+    let (schema, name) = table_of(engine, table)?;
     Ok(TableGrid::open(session, engine, schema, name, page_size).await?)
 }
 
