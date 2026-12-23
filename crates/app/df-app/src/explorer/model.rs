@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use df_core::ObjectKind;
+use df_core::{ObjectKind, ObjectPath};
 use df_driver_api::SchemaObjects;
 use gpui_kit::component::tree::TreeItem;
 use gpui_kit::*;
@@ -41,6 +41,16 @@ impl Node {
     }
 }
 
+impl From<&ObjectPath> for Node {
+    fn from(path: &ObjectPath) -> Self {
+        Self {
+            kind: path.kind.clone(),
+            schema: path.schema.clone(),
+            name: path.name.clone(),
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Schema {
     name: String,
@@ -75,6 +85,25 @@ impl TreeModel {
         {
             node.objects = Some(objects);
         }
+    }
+
+    /// The schemas whose objects are listed.
+    pub fn listed(&self) -> impl Iterator<Item = (&str, &SchemaObjects)> {
+        let schemas = self.schemas.iter().flatten().flatten();
+        schemas.filter_map(|schema| {
+            let objects = schema.objects.as_ref()?.as_ref().ok()?;
+            Some((schema.name.as_str(), objects))
+        })
+    }
+
+    /// Records the ancestors of the object's node as expanded and returns its id; the
+    /// first one for overloads, which share a name.
+    pub fn reveal(&mut self, node: &Node) -> Option<SharedString> {
+        let items = self.items();
+        let mut path = path_to(&items, &|id| self.nodes.get(id) == Some(node))?;
+        let id = path.pop()?;
+        self.expanded.extend(path);
+        Some(id)
     }
 
     fn is_listed(&self, schema: &str) -> bool {
@@ -136,6 +165,21 @@ impl TreeModel {
         let expanded = self.expanded.contains(&item.id);
         item.expanded(expanded)
     }
+}
+
+/// The ids from a root down to the first item that `wanted` accepts.
+fn path_to(
+    items: &[TreeItem],
+    wanted: &impl Fn(&SharedString) -> bool,
+) -> Option<Vec<SharedString>> {
+    items.iter().find_map(|item| {
+        if wanted(&item.id) {
+            return Some(vec![item.id.clone()]);
+        }
+        let mut path = path_to(&item.children, wanted)?;
+        path.insert(0, item.id.clone());
+        Some(path)
+    })
 }
 
 fn schema_children(schema: &Schema, nodes: &mut HashMap<SharedString, Node>) -> Vec<TreeItem> {

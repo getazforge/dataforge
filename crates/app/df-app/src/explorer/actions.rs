@@ -1,15 +1,15 @@
-//! What the commands of an object's menu do.
+//! What the commands on an object do, chosen from its menu or from the palette.
 
 use df_core::DbObject;
 use df_core::ObjectAction;
 use df_core::commands::Command;
+use df_core::keymap::Action;
 use df_sql::quote;
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::dialog::DialogId;
 use gpui_kit::*;
 
 use super::confirm::{ConfirmEvent, ConfirmView};
-use super::menu::Run;
 use super::model::Node;
 use super::{ExplorerPanel, NewQueryRequested};
 
@@ -17,19 +17,59 @@ pub(super) struct OpenConfirmation {
     _events: Subscription,
 }
 
+/// How a command runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Run {
+    OpenData,
+    NewQuery,
+    CopyName,
+    CopyQualifiedName,
+    Refresh,
+    /// Confirm the command's statement, then run it.
+    Confirm,
+}
+
+impl Run {
+    /// `None` for a command the app cannot run yet.
+    pub(super) fn of(command: &Command) -> Option<Self> {
+        if command.is_destructive() {
+            return Some(Self::Confirm);
+        }
+        let id = command.id();
+        if id == Action::OpenData.id() {
+            Some(Self::OpenData)
+        } else if id == Action::Refresh.id() {
+            Some(Self::Refresh)
+        } else {
+            match id {
+                "new_query" => Some(Self::NewQuery),
+                "copy_name" => Some(Self::CopyName),
+                "copy_qualified_name" => Some(Self::CopyQualifiedName),
+                _ => None,
+            }
+        }
+    }
+}
+
+/// Whether [`ExplorerPanel::run_command`] does anything with `command` on `node`.
+pub fn can_run(command: &Command, node: &Node) -> bool {
+    command.applies_to(&node.kind) && Run::of(command).is_some()
+}
+
 impl ExplorerPanel {
-    pub(super) fn run(
+    /// Runs a command on an object. Does nothing unless [`can_run`].
+    pub fn run_command(
         &mut self,
-        run: Run,
         command: &'static Command,
         node: &Node,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(run) = Run::of(command).filter(|_| can_run(command, node)) else {
+            return;
+        };
         match run {
-            Run::OpenData => self.output.update(cx, |output, cx| {
-                output.open_table(&node.schema, &node.name, cx)
-            }),
+            Run::OpenData => self.open_data(node, cx),
             Run::NewQuery => cx.emit(NewQueryRequested),
             Run::CopyName => copy(node.name.clone(), cx),
             Run::CopyQualifiedName => copy(quote::qualified(&node.schema, &node.name), cx),

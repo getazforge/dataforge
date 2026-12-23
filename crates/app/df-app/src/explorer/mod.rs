@@ -3,8 +3,9 @@ mod confirm;
 mod menu;
 mod model;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
+use df_core::ObjectIndex;
 use df_driver_api::Engine;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::component::list::ListItem;
@@ -14,6 +15,8 @@ use gpui_kit::*;
 use crate::backend::Backend;
 use crate::output::OutputPanel;
 use actions::OpenConfirmation;
+pub use actions::can_run;
+pub use model::Node;
 use model::TreeModel;
 
 /// New query was chosen on an object.
@@ -26,6 +29,8 @@ pub struct ExplorerPanel {
     backend: Backend,
     output: Entity<OutputPanel>,
     model: TreeModel,
+    /// The objects of the listed schemas, rebuilt when a listing changes.
+    index: ObjectIndex,
     /// The engine whose syntax confirmed statements are written in.
     engine: Engine,
     /// The last dialog opened by a destructive command.
@@ -50,6 +55,7 @@ impl ExplorerPanel {
             TreeEvent::Collapsed(id) => this.model.collapse(id),
         });
         let this = Self {
+            index: index(&model),
             focus_handle: cx.focus_handle(),
             tree,
             backend,
@@ -91,20 +97,73 @@ impl ExplorerPanel {
         .detach();
     }
 
-    /// Changes the model and rebuilds the tree from it.
+    /// Changes what the model lists, and rebuilds the tree and the index from it.
     fn update_model(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut TreeModel)) {
         change(&mut self.model);
-        let items = self.model.items();
-        self.tree.update(cx, |tree, cx| tree.set_items(items, cx));
+        self.index = index(&self.model);
+        let selected = self
+            .tree
+            .read(cx)
+            .selected_item()
+            .map(|item| item.id.clone());
+        self.rebuild_tree(selected, cx);
+        cx.notify();
     }
 
-    fn open(&mut self, id: &SharedString, cx: &mut Context<Self>) {
-        if let Some(node) = self.model.node(id).filter(|node| node.opens()) {
+    /// Replacing the tree's items drops its selection, so it is given again.
+    fn rebuild_tree(&mut self, selected: Option<SharedString>, cx: &mut Context<Self>) {
+        let items = self.model.items();
+        self.tree.update(cx, |tree, cx| {
+            tree.set_items(items, cx);
+            let ix = selected.and_then(|id| tree.index_of(&id));
+            tree.set_selected_index(ix, cx);
+        });
+    }
+
+    /// What can be searched without asking the server.
+    pub fn index(&self) -> &ObjectIndex {
+        &self.index
+    }
+
+    /// The object selected in the tree; `None` also for a group or a placeholder.
+    pub fn selected_node(&self, cx: &App) -> Option<&Node> {
+        let item = self.tree.read(cx).selected_item()?;
+        self.model.node(&item.id)
+    }
+
+    /// Expands the object's schema and folder, selects it and scrolls to it.
+    pub fn reveal(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.model.reveal(node) else {
+            return;
+        };
+        self.rebuild_tree(Some(id), cx);
+        self.tree.update(cx, |tree, cx| {
+            if let Some(ix) = tree.selected_index() {
+                tree.scroll_to_item(ix, ScrollStrategy::Center);
+            }
+            tree.focus(window, cx);
+        });
+    }
+
+    /// Opens a table or view in the output dock.
+    pub fn open_data(&mut self, node: &Node, cx: &mut Context<Self>) {
+        if node.opens() {
             self.output.update(cx, |output, cx| {
                 output.open_table(&node.schema, &node.name, cx)
             });
         }
     }
+
+    fn open(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+        if let Some(node) = self.model.node(id).cloned() {
+            self.open_data(&node, cx);
+        }
+    }
+}
+
+fn index(model: &TreeModel) -> ObjectIndex {
+    // One data source until the app has several, so its label tells nothing apart.
+    ObjectIndex::new([("", model.listed())])
 }
 
 impl EventEmitter<PanelEvent> for ExplorerPanel {}

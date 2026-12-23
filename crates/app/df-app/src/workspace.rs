@@ -12,6 +12,7 @@ use crate::dev_source;
 use crate::editor_area::EditorArea;
 use crate::explorer::{ExplorerPanel, NewQueryRequested};
 use crate::output::OutputPanel;
+use crate::palette::{self, OpenCommands, OpenObjects, PaletteHost};
 use crate::status_bar::StatusLine;
 use crate::toolbar::toolbar;
 
@@ -27,6 +28,10 @@ pub struct Workspace {
     editors: Entity<EditorArea>,
     output: Entity<OutputPanel>,
     status_line: Entity<StatusLine>,
+    palette: Entity<PaletteHost>,
+    /// Holds the focus when nothing else does, so that the shortcuts still arrive.
+    focus_handle: FocusHandle,
+    _focus_lost: Subscription,
     _observe_toolbar_state: [Subscription; 2],
     _new_query: Subscription,
 }
@@ -72,7 +77,16 @@ impl Workspace {
             cx.observe(&editors, |_, _, cx| cx.notify()),
         ];
 
+        palette::bind_keys(cx);
+        let palette =
+            cx.new(|_| PaletteHost::new(dock_area.clone(), explorer.clone(), editors.clone()));
+
+        let focus_lost = cx.on_focus_lost(window, Self::keep_focus);
+
         Self {
+            palette,
+            focus_handle: cx.focus_handle(),
+            _focus_lost: focus_lost,
             dock_area,
             _dock_skin: dock_skin,
             explorer,
@@ -81,6 +95,20 @@ impl Workspace {
             status_line,
             _observe_toolbar_state: observe_toolbar_state,
             _new_query: new_query,
+        }
+    }
+
+    /// Takes the focus when the element that had it leaves the window, as a panel of
+    /// a closed dock does, so that the shortcuts still arrive. A closing dialog is not
+    /// inside the workspace, and gives its focus back by itself.
+    fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let inside = window
+            .focus_lost_restore_target(cx)
+            .is_some_and(|target| self.focus_handle.contains(&target, window));
+        if inside {
+            window.focus(&self.focus_handle, cx);
+            // GPUI does not redraw for focus moved by a focus-lost listener.
+            window.defer(cx, |window, _| window.refresh());
         }
     }
 
@@ -144,6 +172,16 @@ impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .size_full()
+            .key_context(palette::CONTEXT)
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &OpenCommands, window, cx| {
+                this.palette
+                    .update(cx, |palette, cx| palette.open("", window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &OpenObjects, window, cx| {
+                this.palette
+                    .update(cx, |palette, cx| palette.open("@", window, cx));
+            }))
             .child(toolbar(&self.dock_area, &self.editors, cx))
             .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
             .child(self.status_line.clone())

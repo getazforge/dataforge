@@ -22,6 +22,13 @@ from the core's command registry; the commands the app cannot run yet are disabl
 Truncate and Rename open a dialog with the statement to be run, and send it on a session
 of the explorer's own. While it runs, the dialog's Cancel stops it on the server.
 
+The keymap's Find action chord opens the command palette, and Find object opens it with
+`@` typed. Without the `@` it lists the core's commands; those on an object apply to the
+explorer's selection, and those the app cannot run are disabled. After `@` it searches the
+objects of the schemas the explorer has listed, never the server: Enter shows the object in
+the tree and Ctrl+Enter opens a table's or view's data. Recently used commands are kept
+only while the window lives.
+
 `Workspace::layout` captures the dock sizes, which docks are open, and the editor
 area's tabs and splits, and `Workspace::restore` applies them. The layout is not written
 to disk yet, and it carries neither a console's text nor its output.

@@ -3,12 +3,13 @@
 
 use df_core::ObjectKind;
 use df_core::commands::{self, Command};
-use df_core::keymap::{Action, Keymap};
+use df_core::keymap::Keymap;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::*;
 
 use super::ExplorerPanel;
+use super::actions::Run;
 use super::model::Node;
 
 #[derive(Debug)]
@@ -31,40 +32,6 @@ pub fn entries(kind: &ObjectKind) -> Vec<Entry> {
         }
     }
     entries
-}
-
-/// What choosing a command does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Run {
-    OpenData,
-    NewQuery,
-    CopyName,
-    CopyQualifiedName,
-    Refresh,
-    /// Confirm the command's statement, then run it.
-    Confirm,
-}
-
-impl Run {
-    /// `None` for a command the app cannot run yet.
-    pub fn of(command: &Command) -> Option<Self> {
-        if command.is_destructive() {
-            return Some(Self::Confirm);
-        }
-        let id = command.id();
-        if id == Action::OpenData.id() {
-            Some(Self::OpenData)
-        } else if id == Action::Refresh.id() {
-            Some(Self::Refresh)
-        } else {
-            match id {
-                "new_query" => Some(Self::NewQuery),
-                "copy_name" => Some(Self::CopyName),
-                "copy_qualified_name" => Some(Self::CopyQualifiedName),
-                _ => None,
-            }
-        }
-    }
 }
 
 /// Fills `menu` with the commands of `node`.
@@ -100,7 +67,7 @@ fn item(
     let chord = command
         .chord(&Keymap::base())
         .map(|chord| SharedString::from(chord.to_string()));
-    let run = Run::of(command);
+    let runnable = Run::of(command).is_some();
     let (node, panel) = (node.clone(), panel.clone());
     PopupMenuItem::element(move |_, cx| {
         h_flex()
@@ -117,14 +84,12 @@ fn item(
             )
     })
     .accessibility_label(command.title())
-    .disabled(run.is_none())
+    .disabled(!runnable)
     .on_click(move |_, window, cx| {
-        if let Some(run) = run {
-            // The explorer is gone only while the window closes.
-            let _ = panel.update(cx, |panel, cx| {
-                panel.run(run, command, &node, window, cx);
-            });
-        }
+        // The explorer is gone only while the window closes.
+        let _ = panel.update(cx, |panel, cx| {
+            panel.run_command(command, &node, window, cx);
+        });
     })
 }
 
@@ -134,7 +99,8 @@ mod tests {
     use df_core::ObjectKind;
     use df_core::commands;
 
-    use super::{Entry, Run, entries};
+    use super::{Entry, entries};
+    use crate::explorer::actions::Run;
 
     fn kinds() -> [ObjectKind; 6] {
         [
