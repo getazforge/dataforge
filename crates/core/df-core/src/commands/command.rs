@@ -101,7 +101,7 @@ impl Command {
     }
 
     /// A destructive command is confirmed with the SQL it will run before anything is
-    /// sent: see [`Command::table_action`].
+    /// sent: see [`Command::object_action`].
     pub fn is_destructive(&self) -> bool {
         self.destructive.is_some()
     }

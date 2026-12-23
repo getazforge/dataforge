@@ -4,7 +4,9 @@
 mod alter;
 mod create;
 mod index;
+mod object;
 mod routine;
+mod schema;
 pub mod sqlite;
 mod table;
 mod types;
@@ -22,6 +24,10 @@ pub use index::{
     set_index_tablespace,
 };
 pub use routine::{lowercase_keywords, without_terminator};
+pub use schema::{drop_schema, rename_schema};
 pub use table::{drop_table, rename_table, truncate_table};
 pub use types::{create_composite, create_domain, create_enum, create_schema};
-pub use view::{comment_on_view, replace_view};
+pub use view::{
+    comment_on_view, drop_materialized_view, drop_view, rename_materialized_view, rename_view,
+    replace_view,
+};

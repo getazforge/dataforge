@@ -9,7 +9,7 @@ use std::borrow::Cow;
 
 use super::alter::{add_column_with, drop_column_with, rename_column_with};
 use super::create::{Column, ForeignKey, Index, TableDesign, names, table_statement};
-use super::table::{drop_statement, rename_statement};
+use super::object::{drop_statement, rename_statement};
 use crate::quote::{qualified_with, quoted_ident};
 
 /// A foreign key stays within its table's schema, so the referenced table is bare. One
@@ -42,7 +42,13 @@ pub fn drop_column(schema: &str, table: &str, name: &str) -> String {
 }
 
 pub fn drop_table(schema: &str, name: &str, if_exists: bool) -> String {
-    drop_statement(&qualified_with(quote, schema, name), if_exists)
+    let name = qualified_with(quote, schema, name);
+    drop_statement("table", &name, if_exists, false)
+}
+
+pub fn drop_view(schema: &str, name: &str, if_exists: bool) -> String {
+    let name = qualified_with(quote, schema, name);
+    drop_statement("view", &name, if_exists, false)
 }
 
 /// SQLite has no `truncate`. A `delete` fires the table's delete triggers, and its foreign
@@ -53,7 +59,8 @@ pub fn truncate_table(schema: &str, name: &str) -> String {
 
 /// The table stays in its schema: `new_name` is a bare name.
 pub fn rename_table(schema: &str, name: &str, new_name: &str) -> String {
-    rename_statement(&qualified_with(quote, schema, name), &quote(new_name))
+    let name = qualified_with(quote, schema, name);
+    rename_statement("table", &name, &quote(new_name))
 }
 
 fn quote(name: &str) -> Cow<'_, str> {

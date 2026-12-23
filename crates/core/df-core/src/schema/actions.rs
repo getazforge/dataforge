@@ -1,4 +1,4 @@
-//! Actions on an existing table from the database tree.
+//! Actions on an existing object from the database tree.
 
 use df_driver_api::Engine;
 use df_sql::{Dialect, ddl};
@@ -8,12 +8,20 @@ use super::dialect;
 use crate::CoreError;
 use crate::query::{ParamValues, QueryTab, StatementResult};
 
-/// What the user asked to do with a table.
+/// An object an action is on, named as the catalog stores it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TableAction {
+pub enum DbObject {
+    Schema { name: String },
+    Table { schema: String, name: String },
+    View { schema: String, name: String },
+    MaterializedView { schema: String, name: String },
+}
+
+/// What the user asked to do with an object.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ObjectAction {
     Drop {
-        schema: String,
-        table: String,
+        object: DbObject,
         if_exists: bool,
         cascade: bool,
     },
@@ -22,11 +30,8 @@ pub enum TableAction {
         table: String,
         restart_identity: bool,
     },
-    Rename {
-        schema: String,
-        table: String,
-        new_name: String,
-    },
+    /// The object stays where it is: `new_name` is a bare name.
+    Rename { object: DbObject, new_name: String },
 }
 
 /// The confirmation of an action: the statement the user is asked about.
@@ -35,44 +40,82 @@ pub struct Confirmation {
     statement: String,
 }
 
-impl TableAction {
-    /// The statement in `engine`'s syntax. An engine without DDL, or an option its syntax
-    /// lacks, is refused, so nothing is sent.
+impl ObjectAction {
+    /// The statement in `engine`'s syntax. An engine without DDL, or an object or option
+    /// its syntax lacks, is refused, so nothing is sent.
     pub fn preview(&self, engine: Engine) -> Result<Confirmation, CoreError> {
         let dialect = dialect::of(engine)?;
-        let unsupported = |option| Err(CoreError::UnsupportedOption { engine, option });
         let statement = match self {
             Self::Drop {
-                schema,
-                table,
+                object,
                 if_exists,
                 cascade,
-            } => match dialect {
-                Dialect::Postgres => ddl::drop_table(schema, table, *if_exists, *cascade),
-                Dialect::Sqlite if *cascade => return unsupported("cascade"),
-                Dialect::Sqlite => ddl::sqlite::drop_table(schema, table, *if_exists),
-            },
+            } => drop_statement(dialect, object, *if_exists, *cascade),
             Self::Truncate {
                 schema,
                 table,
                 restart_identity,
             } => match dialect {
-                Dialect::Postgres => ddl::truncate_table(schema, table, *restart_identity),
+                Dialect::Postgres => Ok(ddl::truncate_table(schema, table, *restart_identity)),
                 // Restarting it would take a second statement, on `sqlite_sequence`.
-                Dialect::Sqlite if *restart_identity => return unsupported("restart identity"),
-                Dialect::Sqlite => ddl::sqlite::truncate_table(schema, table),
+                Dialect::Sqlite if *restart_identity => Err("restart identity"),
+                Dialect::Sqlite => Ok(ddl::sqlite::truncate_table(schema, table)),
             },
-            Self::Rename {
-                schema,
-                table,
-                new_name,
-            } => match dialect {
-                Dialect::Postgres => ddl::rename_table(schema, table, new_name),
-                Dialect::Sqlite => ddl::sqlite::rename_table(schema, table, new_name),
-            },
-        };
+            Self::Rename { object, new_name } => rename_statement(dialect, object, new_name),
+        }
+        .map_err(|option| CoreError::UnsupportedOption { engine, option })?;
         Ok(Confirmation { statement })
     }
+}
+
+/// `Err` is what `dialect` lacks.
+fn drop_statement(
+    dialect: Dialect,
+    object: &DbObject,
+    if_exists: bool,
+    cascade: bool,
+) -> Result<String, &'static str> {
+    Ok(match dialect {
+        Dialect::Postgres => match object {
+            DbObject::Schema { name } => ddl::drop_schema(name, if_exists, cascade),
+            DbObject::Table { schema, name } => ddl::drop_table(schema, name, if_exists, cascade),
+            DbObject::View { schema, name } => ddl::drop_view(schema, name, if_exists, cascade),
+            DbObject::MaterializedView { schema, name } => {
+                ddl::drop_materialized_view(schema, name, if_exists, cascade)
+            }
+        },
+        Dialect::Sqlite => match object {
+            DbObject::Schema { .. } => return Err("drop schema"),
+            DbObject::MaterializedView { .. } => return Err("drop materialized view"),
+            DbObject::Table { .. } | DbObject::View { .. } if cascade => return Err("cascade"),
+            DbObject::Table { schema, name } => ddl::sqlite::drop_table(schema, name, if_exists),
+            DbObject::View { schema, name } => ddl::sqlite::drop_view(schema, name, if_exists),
+        },
+    })
+}
+
+/// `Err` is what `dialect` lacks.
+fn rename_statement(
+    dialect: Dialect,
+    object: &DbObject,
+    new_name: &str,
+) -> Result<String, &'static str> {
+    Ok(match dialect {
+        Dialect::Postgres => match object {
+            DbObject::Schema { name } => ddl::rename_schema(name, new_name),
+            DbObject::Table { schema, name } => ddl::rename_table(schema, name, new_name),
+            DbObject::View { schema, name } => ddl::rename_view(schema, name, new_name),
+            DbObject::MaterializedView { schema, name } => {
+                ddl::rename_materialized_view(schema, name, new_name)
+            }
+        },
+        Dialect::Sqlite => match object {
+            DbObject::Schema { .. } => return Err("rename schema"),
+            DbObject::View { .. } => return Err("rename view"),
+            DbObject::MaterializedView { .. } => return Err("rename materialized view"),
+            DbObject::Table { schema, name } => ddl::sqlite::rename_table(schema, name, new_name),
+        },
+    })
 }
 
 impl Confirmation {
@@ -101,27 +144,52 @@ impl Confirmation {
 mod tests {
     use super::*;
 
-    fn drop(table: &str, if_exists: bool, cascade: bool) -> TableAction {
-        TableAction::Drop {
+    fn table(name: &str) -> DbObject {
+        DbObject::Table {
             schema: "main".to_owned(),
-            table: table.to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    fn view(name: &str) -> DbObject {
+        DbObject::View {
+            schema: "main".to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    fn materialized_view(name: &str) -> DbObject {
+        DbObject::MaterializedView {
+            schema: "main".to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    fn schema(name: &str) -> DbObject {
+        DbObject::Schema {
+            name: name.to_owned(),
+        }
+    }
+
+    fn drop(object: DbObject, if_exists: bool, cascade: bool) -> ObjectAction {
+        ObjectAction::Drop {
+            object,
             if_exists,
             cascade,
         }
     }
 
-    fn truncate(table: &str, restart_identity: bool) -> TableAction {
-        TableAction::Truncate {
+    fn truncate(table: &str, restart_identity: bool) -> ObjectAction {
+        ObjectAction::Truncate {
             schema: "main".to_owned(),
             table: table.to_owned(),
             restart_identity,
         }
     }
 
-    fn rename(table: &str, new_name: &str) -> TableAction {
-        TableAction::Rename {
-            schema: "main".to_owned(),
-            table: table.to_owned(),
+    fn rename(object: DbObject, new_name: &str) -> ObjectAction {
+        ObjectAction::Rename {
+            object,
             new_name: new_name.to_owned(),
         }
     }
@@ -131,17 +199,17 @@ mod tests {
     fn writes_each_action_in_the_engine_syntax() {
         let cases = [
             (
-                drop("t", false, false),
+                drop(table("t"), false, false),
                 "drop table main.t",
                 Ok(r#"drop table "main"."t""#),
             ),
             (
-                drop("My \"T\"", true, false),
+                drop(table("My \"T\""), true, false),
                 r#"drop table if exists main."My ""T""""#,
                 Ok(r#"drop table if exists "main"."My ""T""""#),
             ),
             (
-                drop("t", false, true),
+                drop(table("t"), false, true),
                 "drop table main.t cascade",
                 Err("`cascade` is not supported on SQLite"),
             ),
@@ -162,17 +230,52 @@ mod tests {
                 Err("`restart identity` is not supported on SQLite"),
             ),
             (
-                rename("t", "u"),
+                rename(table("t"), "u"),
                 "alter table main.t rename to u",
                 Ok(r#"alter table "main"."t" rename to "u""#),
             ),
             (
-                rename("order", "New Name"),
+                rename(table("order"), "New Name"),
                 r#"alter table main."order" rename to "New Name""#,
                 Ok(r#"alter table "main"."order" rename to "New Name""#),
             ),
+            (
+                drop(view("My View"), true, false),
+                r#"drop view if exists main."My View""#,
+                Ok(r#"drop view if exists "main"."My View""#),
+            ),
+            (
+                drop(view("v"), false, true),
+                "drop view main.v cascade",
+                Err("`cascade` is not supported on SQLite"),
+            ),
+            (
+                rename(view("v"), "w"),
+                "alter view main.v rename to w",
+                Err("`rename view` is not supported on SQLite"),
+            ),
+            (
+                drop(materialized_view("m"), false, false),
+                "drop materialized view main.m",
+                Err("`drop materialized view` is not supported on SQLite"),
+            ),
+            (
+                rename(materialized_view("m"), "n"),
+                "alter materialized view main.m rename to n",
+                Err("`rename materialized view` is not supported on SQLite"),
+            ),
+            (
+                drop(schema("Sales"), false, true),
+                r#"drop schema "Sales" cascade"#,
+                Err("`drop schema` is not supported on SQLite"),
+            ),
+            (
+                rename(schema("s"), "New Name"),
+                r#"alter schema s rename to "New Name""#,
+                Err("`rename schema` is not supported on SQLite"),
+            ),
         ];
-        let preview = |action: &TableAction, engine| {
+        let preview = |action: &ObjectAction, engine| {
             action
                 .preview(engine)
                 .map(|confirmation| confirmation.statement)

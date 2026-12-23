@@ -48,12 +48,12 @@ mod tests {
             (
                 ObjectKind::View,
                 "open_data new_query | copy_name copy_qualified_name | generate_ddl \
-                 | export | refresh",
+                 | export | refresh rename | drop",
             ),
             (
                 ObjectKind::MaterializedView,
                 "open_data new_query | copy_name copy_qualified_name | generate_ddl \
-                 | export | refresh",
+                 | export | refresh rename | drop",
             ),
             (
                 ObjectKind::Routine,
@@ -61,7 +61,7 @@ mod tests {
             ),
             (
                 ObjectKind::Schema,
-                "new_query | copy_name | generate_ddl | refresh",
+                "new_query | copy_name | generate_ddl | refresh rename | drop",
             ),
         ];
         for (kind, expected) in cases {
