@@ -1,6 +1,5 @@
 mod delegate;
 mod pages;
-mod synthetic;
 
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::component::table::{DataTable, TableState};
@@ -8,19 +7,17 @@ use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::backend::Backend;
-pub use delegate::{GridDelegate, Status};
-pub use synthetic::ROWS;
+use delegate::{GridDelegate, Status};
 
 pub struct GridPanel {
     focus_handle: FocusHandle,
-    pub table: Entity<TableState<GridDelegate>>,
+    table: Entity<TableState<GridDelegate>>,
     _observe_table: Subscription,
 }
 
 impl GridPanel {
-    /// `backend` is `None` in synthetic mode.
-    pub fn new(backend: Option<Backend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let delegate = backend.map_or_else(GridDelegate::synthetic, GridDelegate::live);
+    pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let delegate = GridDelegate::new(backend);
         let table = cx.new(|cx| TableState::new(delegate, window, cx));
         // The status line above the table follows the delegate.
         let observe_table = cx.observe(&table, |_, _, cx| cx.notify());
@@ -43,6 +40,15 @@ impl GridPanel {
             state.delegate_mut().run(sql, cx);
             state.refresh(cx);
         });
+    }
+
+    /// The error shown above the table.
+    #[cfg(test)]
+    pub fn error(&self, cx: &App) -> Option<String> {
+        match &self.table.read(cx).delegate().status {
+            Status::Error(message) => Some(message.clone()),
+            _ => None,
+        }
     }
 
     fn status_line(&self, cx: &App) -> impl IntoElement {

@@ -1,7 +1,4 @@
-mod live;
-mod synthetic;
-
-use std::time::{Duration, Instant};
+mod model;
 
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::component::list::ListItem;
@@ -10,48 +7,27 @@ use gpui_kit::*;
 
 use crate::backend::Backend;
 use crate::grid::GridPanel;
-use live::LiveTree;
+use model::TreeModel;
 
-/// The database explorer: the real database through the core, or a synthetic tree
-/// of 100 010 nodes for the benchmarks.
+/// The database explorer: the schemas, and each one's objects, through the core.
 pub struct ExplorerPanel {
     focus_handle: FocusHandle,
-    pub tree: Entity<TreeState>,
-    pub build_time: Duration,
-    live: Option<Live>,
-}
-
-struct Live {
+    tree: Entity<TreeState>,
     backend: Backend,
     grid: Entity<GridPanel>,
-    model: LiveTree,
+    model: TreeModel,
     _tree_events: Subscription,
 }
 
 impl ExplorerPanel {
-    pub fn synthetic(cx: &mut Context<Self>) -> Self {
-        let started = Instant::now();
-        let tree = cx.new(|cx| TreeState::new(cx).items(synthetic::items()));
-        Self {
-            focus_handle: cx.focus_handle(),
-            tree,
-            build_time: started.elapsed(),
-            live: None,
-        }
-    }
-
     /// Lists the schemas now; a schema's objects when it is expanded. Clicking a
     /// table or view opens it in `grid`.
-    pub fn live(backend: Backend, grid: Entity<GridPanel>, cx: &mut Context<Self>) -> Self {
-        let mut model = LiveTree::default();
+    pub fn new(backend: Backend, grid: Entity<GridPanel>, cx: &mut Context<Self>) -> Self {
+        let mut model = TreeModel::default();
         let tree = cx.new(|cx| TreeState::new(cx).items(model.items()));
         let tree_events = cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| match event {
             TreeEvent::Expanded(id) => this.expanded(id, cx),
-            TreeEvent::Collapsed(id) => {
-                if let Some(live) = &mut this.live {
-                    live.model.collapse(id);
-                }
-            }
+            TreeEvent::Collapsed(id) => this.model.collapse(id),
         });
         let schemas = backend.schemas();
         cx.spawn(async move |this, cx| {
@@ -64,49 +40,18 @@ impl ExplorerPanel {
         Self {
             focus_handle: cx.focus_handle(),
             tree,
-            build_time: Duration::ZERO,
-            live: Some(Live {
-                backend,
-                grid,
-                model,
-                _tree_events: tree_events,
-            }),
+            backend,
+            grid,
+            model,
+            _tree_events: tree_events,
         }
     }
 
-    pub fn node_count() -> usize {
-        synthetic::NODES
-    }
-
-    pub fn schema_names(&self) -> Vec<String> {
-        let names = self.live.as_ref().map(|live| live.model.schema_names());
-        names
-            .unwrap_or_default()
-            .into_iter()
-            .map(str::to_owned)
-            .collect()
-    }
-
-    pub fn is_listed(&self, schema: &str) -> bool {
-        self.live
-            .as_ref()
-            .is_some_and(|live| live.model.is_listed(schema))
-    }
-
-    /// Expands a schema as a click on it would.
-    pub fn expand_schema(&mut self, schema: &str, cx: &mut Context<Self>) {
-        self.expanded(&LiveTree::schema_id(schema), cx);
-        self.update_model(cx, |_| {});
-    }
-
     fn expanded(&mut self, id: &SharedString, cx: &mut Context<Self>) {
-        let Some(live) = &mut self.live else {
+        let Some(schema) = self.model.expand(id) else {
             return;
         };
-        let Some(schema) = live.model.expand(id) else {
-            return;
-        };
-        let objects = live.backend.schema(&schema);
+        let objects = self.backend.schema(&schema);
         cx.spawn(async move |this, cx| {
             let objects = objects.await;
             this.update(cx, |this, cx| {
@@ -116,22 +61,16 @@ impl ExplorerPanel {
         .detach();
     }
 
-    /// Changes the live model and rebuilds the tree from it.
-    fn update_model(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut LiveTree)) {
-        let Some(live) = &mut self.live else {
-            return;
-        };
-        change(&mut live.model);
-        let items = live.model.items();
+    /// Changes the model and rebuilds the tree from it.
+    fn update_model(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut TreeModel)) {
+        change(&mut self.model);
+        let items = self.model.items();
         self.tree.update(cx, |tree, cx| tree.set_items(items, cx));
     }
 
     fn open(&mut self, id: &SharedString, cx: &mut Context<Self>) {
-        let Some(live) = &self.live else {
-            return;
-        };
-        if let Some((schema, table)) = live.model.openable(id) {
-            live.grid
+        if let Some((schema, table)) = self.model.openable(id) {
+            self.grid
                 .update(cx, |grid, cx| grid.open_table(schema, table, cx));
         }
     }
