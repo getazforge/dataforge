@@ -130,7 +130,7 @@ impl TableGrid {
         &self.window
     }
 
-    /// The WHERE text as typed; it stays editable even when the server rejected it.
+    /// The WHERE the window was read with, as typed.
     pub fn filter(&self) -> &str {
         &self.filter
     }
@@ -163,11 +163,18 @@ impl TableGrid {
     }
 
     /// Applies a WHERE and ORDER BY and goes back to the first page. On failure the
-    /// window keeps its rows and the typed clauses are kept for editing.
+    /// grid keeps its previous clauses and rows.
     pub async fn apply(&mut self, filter: &str, order: &str) -> Result<(), CoreError> {
+        let query = TableQuery {
+            filter,
+            order,
+            ..self.query()
+        };
+        let sql = query.page(0, self.page_size + 1);
+        // The clauses are stored only once the server has accepted them.
+        let page = self.read_page(sql, 0).await?;
         self.filter = filter.to_owned();
         self.order = order.to_owned();
-        let page = self.fetch_page(0).await?;
         self.show(page);
         Ok(())
     }
@@ -248,9 +255,15 @@ impl TableGrid {
         Ok(())
     }
 
-    /// One page from `offset`, asking for one extra row to learn whether more exist.
+    /// One page from `offset` with the tab's clauses.
     async fn fetch_page(&mut self, offset: u64) -> Result<Page, CoreError> {
         let sql = self.query().page(offset, self.page_size + 1);
+        self.read_page(sql, offset).await
+    }
+
+    /// Reads the page `sql` selects from `offset`; it asks for one row more than a
+    /// page holds, to learn whether more exist.
+    async fn read_page(&mut self, sql: String, offset: u64) -> Result<Page, CoreError> {
         let (columns, mut rows, mut locators) = self.read_rows(&sql, self.page_size + 1).await?;
         let has_more = rows.len() > self.page_size;
         rows.truncate(self.page_size);
