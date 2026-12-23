@@ -24,6 +24,10 @@ use tokio_postgres::Client;
 
 pub use connect::{connect, connect_as};
 
+/// The driver's name and version, as this build has them.
+pub const NAME: &str = env!("CARGO_PKG_NAME");
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[derive(Debug)]
 pub struct PgSession {
     client: Client,
