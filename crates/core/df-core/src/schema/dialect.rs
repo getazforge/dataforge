@@ -11,18 +11,19 @@ pub(super) fn of(engine: Engine) -> Result<Dialect, CoreError> {
     match engine {
         Engine::Postgres => Ok(Dialect::Postgres),
         Engine::Sqlite => Ok(Dialect::Sqlite),
-        Engine::MySql | Engine::MariaDb | Engine::SqlServer | Engine::MongoDb | Engine::Redis => {
+        Engine::MySql => Ok(Dialect::MySql),
+        Engine::MariaDb | Engine::SqlServer | Engine::MongoDb | Engine::Redis => {
             Err(CoreError::UnsupportedDdl(engine))
         }
     }
 }
 
 /// For what only PostgreSQL can do: reading its catalog, and the view, index and
-/// routine scripts, which SQLite does not take as they are written.
+/// routine scripts, which no other engine takes as they are written.
 pub(crate) fn postgres_only(engine: Engine) -> Result<(), CoreError> {
     match of(engine)? {
         Dialect::Postgres => Ok(()),
-        Dialect::Sqlite => Err(CoreError::UnsupportedDdl(engine)),
+        Dialect::Sqlite | Dialect::MySql => Err(CoreError::UnsupportedDdl(engine)),
     }
 }
 
@@ -40,7 +41,6 @@ mod tests {
     #[test]
     fn refuses_every_change_on_an_engine_without_ddl_and_names_it() {
         let cases = [
-            (Engine::MySql, "MySQL"),
             (Engine::MariaDb, "MariaDB"),
             (Engine::SqlServer, "SQL Server"),
             (Engine::MongoDb, "MongoDB"),
@@ -62,6 +62,40 @@ mod tests {
             for refusal in refusals {
                 assert_eq!(refusal.expect("refused").to_string(), message);
             }
+        }
+    }
+
+    #[test]
+    fn mysql_creates_and_modifies_tables_and_nothing_else() {
+        assert!(ScriptConfirmation::create_table(Engine::MySql, &TableDesign::default()).is_ok());
+        assert!(ScriptConfirmation::modify_table(Engine::MySql, "s", "t", &[]).is_ok());
+
+        let table = || DbObject::Table {
+            schema: "s".to_owned(),
+            name: "t".to_owned(),
+        };
+        let actions = [
+            ObjectAction::Drop {
+                object: table(),
+                if_exists: false,
+                cascade: false,
+            },
+            ObjectAction::Rename {
+                object: table(),
+                new_name: "u".to_owned(),
+            },
+            ObjectAction::Truncate {
+                schema: "s".to_owned(),
+                table: "t".to_owned(),
+                restart_identity: false,
+            },
+        ];
+        for action in actions {
+            let refusal = action.preview(Engine::MySql).err().expect("refused");
+            assert_eq!(
+                refusal.to_string(),
+                "DataForge cannot change the structure of MySQL databases yet"
+            );
         }
     }
 

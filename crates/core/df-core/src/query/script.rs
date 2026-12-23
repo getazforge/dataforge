@@ -91,6 +91,17 @@ impl QueryTab {
     /// Runs every statement of `script` in order.
     pub async fn run_script(&mut self, script: &str, mode: ScriptMode) -> ScriptRun {
         let statements = df_sql::split(script);
+        self.run_statements(script, &statements, mode).await
+    }
+
+    /// [`Self::run_script`] with `script` already split into `statements`, for text the
+    /// splitter's PostgreSQL lexing would misread.
+    pub(crate) async fn run_statements(
+        &mut self,
+        script: &str,
+        statements: &[df_sql::Statement<'_>],
+        mode: ScriptMode,
+    ) -> ScriptRun {
         let mut run = ScriptRun {
             statements: Vec::new(),
             not_run: 0,
