@@ -1728,6 +1728,7 @@ dependencies = [
  "df-sql",
  "forge-log",
  "forge-secrets",
+ "mysql_async",
  "regex",
  "rusqlite",
  "serde",

@@ -1,5 +1,6 @@
-//! A plain `tokio-postgres` or `rusqlite` client, independent of DataForge's drivers,
-//! so that setup, teardown and state checks do not depend on the code under test.
+//! A plain `tokio-postgres`, `mysql_async` or `rusqlite` client, independent of
+//! DataForge's drivers, so that setup, teardown and state checks do not depend on the
+//! code under test.
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -7,8 +8,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use df_core::ConnectionProfile;
+use df_driver_api::Engine;
 use df_sql::quote;
 use forge_secrets::SecretStore;
+use mysql_async::prelude::Queryable;
+use mysql_async::{Conn, OptsBuilder, Row, Value};
 use rusqlite::Connection;
 use rusqlite::types::ValueRef;
 use tokio_postgres::{Client, NoTls, SimpleQueryMessage};
@@ -23,6 +27,7 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(600);
 #[derive(Debug)]
 pub enum Native {
     Postgres(Client),
+    Mysql(tokio::sync::Mutex<Conn>),
     Sqlite(Mutex<Connection>),
 }
 
@@ -34,9 +39,14 @@ impl Native {
             Some(reference) => secrets.get(reference)?,
             None => None,
         };
+        let password = password.as_deref().map(String::as_str);
         let started = Instant::now();
         loop {
-            match Self::try_connect(profile, password.as_deref().map(String::as_str)).await {
+            let attempt = match profile.config.engine {
+                Engine::MySql => Self::try_mysql(profile, password).await,
+                _ => Self::try_postgres(profile, password).await,
+            };
+            match attempt {
                 Ok(native) => return Ok(native),
                 Err(err) if started.elapsed() > STARTUP_TIMEOUT => {
                     return Err(err.context(format!("connecting to {}", profile.config.name)));
@@ -46,7 +56,7 @@ impl Native {
         }
     }
 
-    async fn try_connect(profile: &ConnectionProfile, password: Option<&str>) -> Result<Self> {
+    async fn try_postgres(profile: &ConnectionProfile, password: Option<&str>) -> Result<Self> {
         let config = &profile.config;
         let mut pg = tokio_postgres::Config::new();
         pg.host(&config.host)
@@ -65,6 +75,20 @@ impl Native {
         Ok(Self::Postgres(client))
     }
 
+    async fn try_mysql(profile: &ConnectionProfile, password: Option<&str>) -> Result<Self> {
+        let config = &profile.config;
+        let options = OptsBuilder::default()
+            .ip_or_hostname(config.host.clone())
+            .tcp_port(config.port)
+            .db_name(Some(config.database.clone()))
+            .user(config.user.clone())
+            .pass(password)
+            // The published port, not the server's socket, which is in its container.
+            .prefer_socket(false);
+        let connection = Conn::new(options).await?;
+        Ok(Self::Mysql(tokio::sync::Mutex::new(connection)))
+    }
+
     /// Creates the database file at `path`, empty.
     pub fn create_sqlite(path: &Path) -> Result<Self> {
         let connection = Connection::open(path)
@@ -76,6 +100,9 @@ impl Native {
     pub async fn batch(&self, sql: &str) -> Result<()> {
         match self {
             Self::Postgres(client) => client.batch_execute(sql).await.map_err(anyhow::Error::from),
+            Self::Mysql(connection) => mysql_rows(&mut *connection.lock().await, sql)
+                .await
+                .map(drop),
             Self::Sqlite(connection) => lock(connection)
                 .execute_batch(sql)
                 .map_err(anyhow::Error::from),
@@ -87,6 +114,7 @@ impl Native {
     pub async fn rows(&self, sql: &str) -> Result<TextRows> {
         match self {
             Self::Postgres(client) => postgres_rows(client, sql).await,
+            Self::Mysql(connection) => mysql_rows(&mut *connection.lock().await, sql).await,
             Self::Sqlite(connection) => sqlite_rows(&lock(connection), sql),
         }
         .with_context(|| format!("running `{sql}`"))
@@ -143,6 +171,29 @@ async fn postgres_rows(client: &Client, sql: &str) -> Result<TextRows> {
         }
     }
     Ok(rows)
+}
+
+/// Runs every statement of `sql`; the rows of the last one.
+async fn mysql_rows(connection: &mut Conn, sql: &str) -> Result<TextRows> {
+    let mut result = connection.query_iter(sql).await?;
+    let mut last = Vec::new();
+    // Reading each result in turn also surfaces the error of a later statement.
+    while !result.is_empty() {
+        last = result.collect::<Row>().await?;
+    }
+    result.drop_result().await?;
+    last.into_iter()
+        .map(|row| row.unwrap_raw().into_iter().map(mysql_text).collect())
+        .collect()
+}
+
+/// The text protocol sends every value as bytes, or NULL.
+fn mysql_text(value: Option<Value>) -> Result<Option<String>> {
+    Ok(match value {
+        Some(Value::Bytes(bytes)) => Some(String::from_utf8(bytes)?),
+        Some(Value::NULL) => None,
+        other => bail!("a state query cannot compare {other:?}"),
+    })
 }
 
 fn sqlite_rows(connection: &Connection, sql: &str) -> Result<TextRows> {

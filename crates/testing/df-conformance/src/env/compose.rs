@@ -40,7 +40,8 @@ pub(super) async fn ensure_running(compose_file: &Path, service: &str) -> Result
     .await
 }
 
-async fn start(compose_file: &Path, service: &str) -> Result<()> {
+/// Starts `service` unless its container is already running.
+pub(super) async fn start(compose_file: &Path, service: &str) -> Result<()> {
     let container = format!("{PROJECT}-{service}");
     match container_running(&container).await? {
         Some(true) => Ok(()),

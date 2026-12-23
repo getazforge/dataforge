@@ -47,7 +47,8 @@ async fn main() -> Result<ExitCode> {
     if cases.is_empty() {
         bail!("no case matches {:?}", args.patterns);
     }
-    let env = env::Env::start(&root, args.manage_containers).await?;
+    let needs_mysql = cases.iter().any(runner::needs_mysql);
+    let env = env::Env::start(&root, args.manage_containers, needs_mysql).await?;
 
     let mut totals = [0usize; 3];
     for case in &cases {

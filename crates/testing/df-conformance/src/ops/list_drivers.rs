@@ -58,6 +58,7 @@ async fn try_driver(env: &Env, case: &Case, driver: BundledDriver) -> Result<()>
     );
     match driver.engine {
         Engine::Postgres => query(env, &env.default_profile()).await,
+        Engine::MySql => query(env, &env.profile("mysql")?).await,
         Engine::Sqlite => {
             // A new file in the work directory, removed when `file` is dropped.
             let file = env.sqlite_case(&case.id)?;
