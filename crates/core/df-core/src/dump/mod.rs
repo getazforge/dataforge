@@ -1,6 +1,7 @@
 //! Dumps a PostgreSQL schema with `pg_dump` and restores it with `pg_restore` or `psql`
-//! (IOX-003). The tools run as child processes; the password reaches them through their
-//! environment, never through the command line or the text shown to the user.
+//! (IOX-003). The tools run as child processes; the password and the profile's TLS mode
+//! reach them through their environment, never through the command line or the text shown
+//! to the user.
 
 mod command;
 mod run;

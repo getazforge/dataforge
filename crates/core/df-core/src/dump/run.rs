@@ -2,6 +2,7 @@
 
 use std::process::Stdio;
 
+use df_driver_api::SslMode;
 use forge_secrets::SecretStore;
 use tokio::process::Command;
 
@@ -45,7 +46,8 @@ pub(super) async fn run(
         return Err(CoreError::UnsupportedEngine(engine));
     }
     let password = password(profile, secrets)?;
-    let mut child = child(&command, password.as_deref().map(String::as_str));
+    let password = password.as_deref().map(String::as_str);
+    let mut child = child(&command, profile.config.ssl_mode, password);
     let output = child
         .output()
         .await
@@ -66,12 +68,20 @@ pub(super) async fn run(
     }
 }
 
-fn child(command: &ToolCommand, password: Option<&str>) -> Command {
+fn child(command: &ToolCommand, ssl_mode: SslMode, password: Option<&str>) -> Command {
     let mut child = Command::new(&command.program);
     child
         .args(&command.args)
         .stdin(Stdio::null())
-        .kill_on_drop(true);
+        .kill_on_drop(true)
+        // Always set: libpq's own default is `prefer`, which the driver never uses.
+        .env(
+            "PGSSLMODE",
+            match ssl_mode {
+                SslMode::Disable => "disable",
+                SslMode::Require => "require",
+            },
+        );
     if let Some(password) = password {
         child.env("PGPASSWORD", password);
     }
@@ -82,7 +92,7 @@ fn child(command: &ToolCommand, password: Option<&str>) -> Command {
 mod tests {
     use std::ffi::OsStr;
 
-    use df_driver_api::{ConnectionConfig, Engine, SslMode};
+    use df_driver_api::{ConnectionConfig, Engine};
     use forge_secrets::{MemoryStore, Secret, SecretRef};
 
     use super::*;
@@ -119,7 +129,7 @@ mod tests {
         let (profile, _) = profile();
         let options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
         let command = crate::dump::command::dump(&profile.config, &options);
-        let child = child(&command, Some(PASSWORD));
+        let child = child(&command, profile.config.ssl_mode, Some(PASSWORD));
         let child = child.as_std();
         assert!(
             child
@@ -132,6 +142,27 @@ mod tests {
                 .all(|arg| !arg.to_string_lossy().contains(PASSWORD))
         );
         assert!(!command.shown().contains(PASSWORD));
+    }
+
+    #[test]
+    fn the_tls_mode_goes_in_the_environment_only() {
+        let (profile, _) = profile();
+        let options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
+        let command = crate::dump::command::dump(&profile.config, &options);
+        for (ssl_mode, expected) in [(SslMode::Disable, "disable"), (SslMode::Require, "require")] {
+            let child = child(&command, ssl_mode, None);
+            let child = child.as_std();
+            assert!(
+                child
+                    .get_envs()
+                    .any(|env| env == (OsStr::new("PGSSLMODE"), Some(OsStr::new(expected))))
+            );
+            assert!(
+                child
+                    .get_args()
+                    .all(|arg| !arg.to_string_lossy().contains("sslmode"))
+            );
+        }
     }
 
     #[tokio::test]
