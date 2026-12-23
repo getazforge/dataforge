@@ -31,12 +31,20 @@ impl EditorArea {
                 self.create(number, window, cx);
             }
         }
-        self.consoles.retain(|number, _| numbers.contains(number));
+        let backend = &self.backend;
+        self.consoles.retain(|&number, _| {
+            let kept = numbers.contains(&number);
+            if !kept {
+                backend.close(number);
+            }
+            kept
+        });
 
         let panels: HashMap<_, _> = self
             .consoles
             .iter()
-            .map(|(number, console)| (*number, console.panel.clone()))
+            // The registry outlives this load, and must not keep a console alive.
+            .map(|(number, console)| (*number, console.panel.downgrade()))
             .collect();
         register_panel(cx, PANEL_NAME, move |context, _, _| {
             #[expect(
@@ -44,7 +52,12 @@ impl EditorArea {
                 reason = "`collect_numbers` rejected a layout with a console that has no number"
             )]
             let number = number_of(context.info()).expect("a console has a number");
-            panel_handle(panels[&number].clone())
+            #[expect(
+                clippy::expect_used,
+                reason = "`consoles` holds every panel while the area loads"
+            )]
+            let panel = panels[&number].upgrade().expect("the console is open");
+            panel_handle(panel)
         });
         self.dock_area
             .update(cx, |area, cx| area.load(layout, window, cx))?;

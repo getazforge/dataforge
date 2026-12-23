@@ -11,7 +11,7 @@ use crate::backend::Backend;
 use crate::dev_source;
 use crate::editor_area::EditorArea;
 use crate::explorer::ExplorerPanel;
-use crate::grid::GridPanel;
+use crate::output::OutputPanel;
 use crate::status_bar::StatusLine;
 use crate::toolbar::toolbar;
 
@@ -25,7 +25,7 @@ pub struct Workspace {
     _dock_skin: Rc<DockSkin>,
     explorer: Entity<ExplorerPanel>,
     editors: Entity<EditorArea>,
-    grid: Entity<GridPanel>,
+    output: Entity<OutputPanel>,
     status_line: Entity<StatusLine>,
     _observe_toolbar_state: [Subscription; 2],
 }
@@ -36,14 +36,14 @@ impl Workspace {
         // The toolbar is the one way to open and close a dock.
         dock_skin.set_toggle_button_visible(false, cx);
         dock_skin.set_collapsed_tab_bar_visible(false, cx);
-        let grid = cx.new(|cx| GridPanel::new(backend.clone(), window, cx));
-        let explorer = cx.new(|cx| ExplorerPanel::new(backend.clone(), grid.clone(), cx));
+        let output = cx.new(|cx| OutputPanel::new(backend.clone(), window, cx));
+        let explorer = cx.new(|cx| ExplorerPanel::new(backend.clone(), output.clone(), cx));
 
         dock_area.update(cx, |area, cx| {
             let left = DockLayout::tabs().panel_view(panel_handle(explorer.clone()), cx);
             area.set_dock(DockPlacement::Left, left, window, cx);
             area.set_dock_size(DockPlacement::Left, EXPLORER_WIDTH, window, cx);
-            let bottom = DockLayout::tabs().panel_view(panel_handle(grid.clone()), cx);
+            let bottom = DockLayout::tabs().panel_view(panel_handle(output.clone()), cx);
             area.set_dock(DockPlacement::Bottom, bottom, window, cx);
             area.set_dock_size(DockPlacement::Bottom, OUTPUT_HEIGHT, window, cx);
             // Panels stay in their docks, where the toolbar expects them; sizes still change.
@@ -53,7 +53,7 @@ impl Workspace {
         });
 
         let editors =
-            cx.new(|cx| EditorArea::new(dock_area.clone(), backend, grid.clone(), window, cx));
+            cx.new(|cx| EditorArea::new(dock_area.clone(), backend, output.clone(), window, cx));
         let data_source = dev_source::profile().config.name;
         let status_line = cx.new(|cx| StatusLine::new(data_source, editors.clone(), cx));
         // The toolbar shows which docks are open and whether the console can be split off.
@@ -67,7 +67,7 @@ impl Workspace {
             _dock_skin: dock_skin,
             explorer,
             editors,
-            grid,
+            output,
             status_line,
             _observe_toolbar_state: observe_toolbar_state,
         }
@@ -81,6 +81,11 @@ impl Workspace {
     #[cfg(test)]
     pub fn editors(&self) -> &Entity<EditorArea> {
         &self.editors
+    }
+
+    #[cfg(test)]
+    pub fn output(&self) -> &Entity<OutputPanel> {
+        &self.output
     }
 
     #[cfg(test)]
@@ -106,7 +111,7 @@ impl Workspace {
         // The dock area rebuilds panels by name from a registry shared by the whole
         // app, so this window's panels are registered right before the load.
         register(&self.explorer, cx);
-        register(&self.grid, cx);
+        register(&self.output, cx);
         self.editors
             .update(cx, |editors, cx| editors.restore(layout, window, cx))
     }
@@ -141,10 +146,17 @@ pub(crate) mod tests {
     use crate::backend::Backend;
 
     pub(crate) fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+        open_with(Backend::disconnected(), cx)
+    }
+
+    pub(crate) fn open_with(
+        backend: Backend,
+        cx: &mut TestAppContext,
+    ) -> (Entity<Workspace>, &mut VisualTestContext) {
         cx.update(gpui_kit::init);
         let mut workspace = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
-            let view = cx.new(|cx| Workspace::new(Backend::disconnected(), window, cx));
+            let view = cx.new(|cx| Workspace::new(backend, window, cx));
             workspace = Some(view.clone());
             Root::new(view, window, cx)
         });
@@ -235,13 +247,10 @@ pub(crate) mod tests {
             docks(&second, cx),
             [(Some(px(250.)), true), (Some(px(220.)), false)]
         );
-        // The restored dock still holds this window's live grid.
-        click("toggle-output", cx);
-        assert_eq!(shown(cx), [true, true, true]);
+        // The restored dock still holds this window's live output panel.
         click("run", cx);
-        cx.run_until_parked();
-        let grid = second.read_with(cx, |workspace, _| workspace.grid.clone());
-        assert!(grid.read_with(cx, |grid, cx| grid.error(cx)).is_some());
+        assert_eq!(shown(cx), [true, true, true]);
+        assert_eq!(logged(&second, cx).len(), 1);
     }
 
     #[gpui_kit::test]
@@ -270,18 +279,33 @@ pub(crate) mod tests {
         assert_eq!(caret(cx).as_deref(), Some("2:5"));
     }
 
+    /// What the output dock's console logged, as each entry's outcome.
+    fn logged(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+        cx.run_until_parked();
+        workspace.read_with(cx, |workspace, cx| {
+            let output = workspace
+                .output
+                .read(cx)
+                .console()
+                .expect("a console shows");
+            let entries = output.read(cx).log().entries();
+            entries
+                .iter()
+                .map(|entry| format!("{:?}", entry.outcome))
+                .collect()
+        })
+    }
+
     #[gpui_kit::test]
-    fn run_shows_the_backends_error_above_the_grid(cx: &mut TestAppContext) {
+    fn run_logs_the_backends_error(cx: &mut TestAppContext) {
         let (workspace, cx) = open(cx);
-        let grid = workspace.read_with(cx, |workspace, _| workspace.grid.clone());
-        assert_eq!(grid.read_with(cx, |grid, cx| grid.error(cx)), None);
+        assert!(logged(&workspace, cx).is_empty());
 
         click("run", cx);
-        cx.run_until_parked();
 
         assert_eq!(
-            grid.read_with(cx, |grid, cx| grid.error(cx)).as_deref(),
-            Some("the core thread has stopped")
+            logged(&workspace, cx),
+            [r#"Failed("the core thread has stopped")"#]
         );
     }
 }

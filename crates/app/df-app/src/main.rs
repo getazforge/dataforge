@@ -7,6 +7,7 @@ mod dev_source;
 mod editor_area;
 mod explorer;
 mod grid;
+mod output;
 mod status_bar;
 mod toolbar;
 mod workspace;

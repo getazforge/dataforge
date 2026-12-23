@@ -14,15 +14,15 @@ use gpui_kit::component::dock::{
 use gpui_kit::*;
 
 use crate::backend::Backend;
-use crate::console::{CloseRequested, ConsolePanel};
-use crate::grid::GridPanel;
+use crate::console::{CloseRequested, ConsolePanel, RunStarted};
+use crate::output::OutputPanel;
 
 /// Opens, closes and splits consoles, and knows which one is active: the one that
-/// had focus last.
+/// had focus last. The output dock shows the active console's output.
 pub struct EditorArea {
     dock_area: Entity<DockArea>,
     backend: Backend,
-    grid: Entity<GridPanel>,
+    output: Entity<OutputPanel>,
     consoles: BTreeMap<u64, Console>,
     active: Option<u64>,
     next_number: u64,
@@ -30,7 +30,7 @@ pub struct EditorArea {
 
 struct Console {
     panel: Entity<ConsolePanel>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 /// A tab group as the dock area holds it.
@@ -45,14 +45,14 @@ impl EditorArea {
     pub fn new(
         dock_area: Entity<DockArea>,
         backend: Backend,
-        grid: Entity<GridPanel>,
+        output: Entity<OutputPanel>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self {
             dock_area,
             backend,
-            grid,
+            output,
             consoles: BTreeMap::new(),
             active: None,
             next_number: 1,
@@ -127,7 +127,8 @@ impl EditorArea {
         self.focus(number, window, cx);
     }
 
-    /// Removes a console; a group left without tabs goes, and its split with it.
+    /// Removes a console and ends its session; a group left without tabs goes, and
+    /// its split with it.
     fn close(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.panel_id(number) else {
             return;
@@ -136,6 +137,7 @@ impl EditorArea {
         let Some(console) = self.consoles.remove(&number) else {
             return;
         };
+        self.backend.close(number);
         self.dock_area
             .update(cx, |area, cx| area.remove_panel(console.panel, window, cx));
         if self.active == Some(number) {
@@ -151,8 +153,7 @@ impl EditorArea {
         cx: &mut Context<Self>,
     ) -> Entity<ConsolePanel> {
         let backend = self.backend.clone();
-        let grid = self.grid.clone();
-        let panel = cx.new(|cx| ConsolePanel::new(number, backend, grid, window, cx));
+        let panel = cx.new(|cx| ConsolePanel::new(number, backend, window, cx));
         let editor = panel.read(cx).editor().clone();
         let focus_handle = panel.focus_handle(cx);
         let subscriptions = [
@@ -164,6 +165,11 @@ impl EditorArea {
                 &panel,
                 window,
                 move |this, _, _: &CloseRequested, window, cx| this.close(number, window, cx),
+            ),
+            cx.subscribe_in(
+                &panel,
+                window,
+                move |this, _, _: &RunStarted, window, cx| this.show_run(number, window, cx),
             ),
         ];
         let console = Console {
@@ -184,7 +190,25 @@ impl EditorArea {
 
     fn activate(&mut self, number: Option<u64>, cx: &mut Context<Self>) {
         self.active = number;
+        let output = self
+            .active_console()
+            .map(|console| console.read(cx).output().clone());
+        self.output
+            .update(cx, |panel, cx| panel.show_console(output, cx));
         cx.notify();
+    }
+
+    /// Puts a console's run on screen, opening the output dock when it is closed.
+    fn show_run(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.activate(Some(number), cx);
+        self.output.update(cx, |panel, cx| panel.reveal_console(cx));
+        self.dock_area.update(cx, |area, cx| {
+            // A zoomed panel covers the docks.
+            area.set_zoomed_out(window, cx);
+            if !area.is_dock_open(DockPlacement::Bottom) {
+                area.toggle_dock(DockPlacement::Bottom, window, cx);
+            }
+        });
     }
 
     /// Activates the console on screen in `group`, or in the first group when that
