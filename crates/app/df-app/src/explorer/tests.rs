@@ -17,6 +17,14 @@ pub(crate) const SEP: char = '\u{1f}';
 
 /// A window whose explorer lists the schema `s`, expanded, with one object of each kind.
 fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &mut VisualTestContext) {
+    open_listing(objects(), cx)
+}
+
+/// [`open`] with these objects in `s`.
+pub(super) fn open_listing(
+    objects: SchemaObjects,
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, Commands, &mut VisualTestContext) {
     let (backend, mut commands) = Backend::fake();
     let (workspace, cx) = open_with(backend, cx);
     let BrowseCommand::Schemas(reply) = browse(&mut commands) else {
@@ -28,14 +36,14 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &mut VisualTes
     let BrowseCommand::Schema(_, reply) = browse(&mut commands) else {
         panic!("expected the schema's objects");
     };
-    reply.send(Ok(objects())).expect("the panel waits");
+    reply.send(Ok(objects)).expect("the panel waits");
     for group in ["tables", "views", "materialized views", "routines"] {
         click(format!("g{SEP}s{SEP}{group}").into(), cx);
     }
     (workspace, commands, cx)
 }
 
-fn objects() -> SchemaObjects {
+pub(super) fn objects() -> SchemaObjects {
     SchemaObjects {
         tables: vec![TableEntry {
             name: "t".into(),
@@ -47,15 +55,15 @@ fn objects() -> SchemaObjects {
     }
 }
 
-fn schema_id() -> SharedString {
+pub(super) fn schema_id() -> SharedString {
     format!("s{SEP}s").into()
 }
 
-fn table_id() -> SharedString {
+pub(super) fn table_id() -> SharedString {
     format!("t{SEP}s{SEP}t").into()
 }
 
-fn view_id() -> SharedString {
+pub(super) fn view_id() -> SharedString {
     format!("t{SEP}s{SEP}My View").into()
 }
 
@@ -83,7 +91,7 @@ pub(crate) fn press(id: &'static str, cx: &mut VisualTestContext) {
 }
 
 /// Right-clicks a node and returns once its menu is drawn.
-fn open_menu(node: SharedString, cx: &mut VisualTestContext) {
+pub(super) fn open_menu(node: SharedString, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -93,7 +101,7 @@ fn open_menu(node: SharedString, cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.render_frame(cx));
 }
 
-fn choose(node: SharedString, command: &'static str, cx: &mut VisualTestContext) {
+pub(super) fn choose(node: SharedString, command: &'static str, cx: &mut VisualTestContext) {
     open_menu(node, cx);
     press(command, cx);
 }

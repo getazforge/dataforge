@@ -28,7 +28,7 @@ impl EditorArea {
         }
         for &number in &numbers {
             if !self.consoles.contains_key(&number) {
-                self.create(number, window, cx);
+                self.create(number, None, window, cx);
             }
         }
         let backend = &self.backend;

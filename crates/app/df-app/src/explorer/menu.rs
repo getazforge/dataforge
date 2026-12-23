@@ -9,7 +9,7 @@ use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::*;
 
 use super::ExplorerPanel;
-use super::actions::Run;
+use super::actions::can_run;
 use super::model::Node;
 
 #[derive(Debug)]
@@ -67,7 +67,7 @@ fn item(
     let chord = command
         .chord(&Keymap::base())
         .map(|chord| SharedString::from(chord.to_string()));
-    let runnable = Run::of(command).is_some();
+    let runnable = can_run(command, node);
     let (node, panel) = (node.clone(), panel.clone());
     PopupMenuItem::element(move |_, cx| {
         h_flex()
@@ -153,6 +153,6 @@ mod tests {
             .map(|command| command.id())
             .collect();
         disabled.sort_unstable();
-        assert_eq!(disabled, ["edit_table", "export", "generate_ddl", "import"]);
+        assert_eq!(disabled, ["edit_table", "export", "import"]);
     }
 }

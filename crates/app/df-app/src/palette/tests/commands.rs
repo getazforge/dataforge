@@ -3,26 +3,15 @@ use df_core::keymap::Action;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
 
-use super::{chord, drawn_rows, highlighted, keys, labels, open, select_orders, type_in};
+use super::{chord, command_enabled, highlighted, keys, labels, open, select_orders, type_in};
 use crate::explorer::tests::{SEP, click, dialog_open, label, press};
-
-/// Opens the commands, types `title` and returns whether its row, the first, is
-/// enabled.
-fn enabled_when_typed(title: &str, cx: &mut VisualTestContext) -> bool {
-    keys(&chord(Action::FindAction), cx);
-    type_in(title, cx);
-    let row = drawn_rows(cx).into_iter().next().expect("a match");
-    assert_eq!(row.label, title);
-    keys("escape", cx);
-    row.enabled
-}
 
 /// The titles of the commands enabled when typed in full.
 fn enabled_commands(cx: &mut VisualTestContext) -> Vec<&'static str> {
     commands::commands()
         .iter()
         .map(RegisteredCommand::title)
-        .filter(|title| enabled_when_typed(title, cx))
+        .filter(|title| command_enabled(title, cx))
         .collect()
 }
 
@@ -41,6 +30,7 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
         [
             "New query",
             "Copy name",
+            "Generate DDL",
             "Refresh",
             "Rename",
             "Drop",
@@ -58,6 +48,7 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
             "New query",
             "Copy name",
             "Copy qualified name",
+            "Generate DDL",
             "Refresh",
             "Rename",
             "Truncate",

@@ -8,6 +8,7 @@
 //! of their own too.
 
 mod action;
+mod ddl;
 mod query;
 
 use std::future::Future;
@@ -17,11 +18,12 @@ use df_core::grid::Window;
 use df_core::{
     Confirmation, ConnectionProfile, CoreError, Explorer, QueryTab, TableGrid, open_session,
 };
-use df_driver_api::{SchemaObjects, Session};
+use df_driver_api::{Engine, SchemaObjects, Session};
 use forge_secrets::MemoryStore;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 use crate::dev_source;
+pub use ddl::DdlRequest;
 pub use query::{QueryCommand, RunReport};
 
 /// Rows the table grid reads per page.
@@ -45,6 +47,8 @@ pub enum BrowseCommand {
     RunAction(Confirmation, Reply<()>),
     /// Cancels it on the server.
     StopAction,
+    /// Reads a DDL script, in the syntax of the engine.
+    GenerateDdl(Engine, DdlRequest, Reply<String>),
 }
 
 /// The UI's handle on the core thread; cheap to clone into each panel.
@@ -121,6 +125,15 @@ impl Backend {
     /// Cancels the action that is running; its result reports the cancel.
     pub fn stop_action(&self) {
         self.send(Command::Browse(BrowseCommand::StopAction));
+    }
+
+    /// Reads the DDL script of an object from the server's catalog.
+    pub fn generate_ddl(
+        &self,
+        engine: Engine,
+        request: DdlRequest,
+    ) -> impl Future<Output = Result<String, String>> + use<> {
+        self.browse(move |reply| BrowseCommand::GenerateDdl(engine, request, reply))
     }
 
     /// Runs `sql` on the console's own session, stopping at the first failure.
@@ -205,6 +218,8 @@ struct Core {
     /// Never a console's session, which may be in the middle of a run.
     action_tab: Mutex<Option<QueryTab>>,
     action_canceller: query::CancellerSlot,
+    /// For DDL, so that reading a large schema never holds up browsing.
+    ddl_session: Mutex<Option<Box<dyn Session>>>,
 }
 
 impl Core {
@@ -216,6 +231,7 @@ impl Core {
             grid: Mutex::default(),
             action_tab: Mutex::default(),
             action_canceller: Default::default(),
+            ddl_session: Mutex::default(),
         })
     }
 
@@ -231,6 +247,9 @@ impl Core {
                 answer(reply, self.run_action(confirmation).await)
             }
             BrowseCommand::StopAction => query::cancel(&self.action_canceller),
+            BrowseCommand::GenerateDdl(engine, request, reply) => {
+                answer(reply, self.generate_ddl(engine, request).await)
+            }
         }
     }
 

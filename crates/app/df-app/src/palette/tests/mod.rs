@@ -83,6 +83,24 @@ pub(super) fn type_in(text: &str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// Opens the commands, types `query` and runs the first match.
+pub(crate) fn run_command(query: &str, cx: &mut VisualTestContext) {
+    keys(&chord(Action::FindAction), cx);
+    type_in(query, cx);
+    keys("enter", cx);
+}
+
+/// Opens the commands, types `title` and returns whether its row, the first, is
+/// enabled.
+pub(crate) fn command_enabled(title: &str, cx: &mut VisualTestContext) -> bool {
+    keys(&chord(Action::FindAction), cx);
+    type_in(title, cx);
+    let row = drawn_rows(cx).into_iter().next().expect("a match");
+    assert_eq!(row.label, title);
+    keys("escape", cx);
+    row.enabled
+}
+
 pub(super) struct Row {
     pub(super) label: String,
     pub(super) enabled: bool,

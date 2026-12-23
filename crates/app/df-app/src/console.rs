@@ -30,23 +30,42 @@ pub struct CloseRequested;
 /// A run was sent to the console's session.
 pub struct RunStarted;
 
+/// What a console opened for a script starts with.
+pub struct Script {
+    pub title: SharedString,
+    pub text: String,
+}
+
 /// SQL console: a highlighted editor with keyword completion. Run sends the statement
 /// under the caret, or the selection, to the console's own session, and Run script the
 /// whole text; both fill the console's output. Stop cancels its run on the server.
 pub struct ConsolePanel {
     number: u64,
+    /// `None` for a console named after its number.
+    title: Option<SharedString>,
     editor: Entity<EditorState>,
     backend: Backend,
     output: Entity<ConsoleOutput>,
 }
 
 impl ConsolePanel {
-    pub fn new(number: u64, backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// Without a `script`, the console starts with the development statements.
+    pub fn new(
+        number: u64,
+        script: Option<Script>,
+        backend: Backend,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (title, text) = match script {
+            Some(script) => (Some(script.title), script.text),
+            None => (None, dev_source::SCRIPT.to_owned()),
+        };
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language("sql")
                 .line_number(true)
-                .default_value(dev_source::SCRIPT)
+                .default_value(text)
         });
         editor.update(cx, |state, _| {
             state.lsp_mut().completion_provider = Some(Rc::new(SqlCompletions));
@@ -54,6 +73,7 @@ impl ConsolePanel {
         let output = cx.new(|cx| ConsoleOutput::new(backend.clone(), window, cx));
         Self {
             number,
+            title,
             editor,
             backend,
             output,
@@ -61,7 +81,9 @@ impl ConsolePanel {
     }
 
     pub fn name(&self) -> SharedString {
-        format!("Console {}", self.number).into()
+        self.title
+            .clone()
+            .unwrap_or_else(|| format!("Console {}", self.number).into())
     }
 
     pub fn editor(&self) -> &Entity<EditorState> {

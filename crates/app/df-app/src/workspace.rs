@@ -8,9 +8,10 @@ use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use crate::backend::Backend;
+use crate::console::Script;
 use crate::dev_source;
 use crate::editor_area::EditorArea;
-use crate::explorer::{ExplorerPanel, NewQueryRequested};
+use crate::explorer::{DdlAnswered, ExplorerPanel, NewQueryRequested};
 use crate::output::OutputPanel;
 use crate::palette::{self, OpenCommands, OpenObjects, PaletteHost};
 use crate::status_bar::StatusLine;
@@ -34,6 +35,7 @@ pub struct Workspace {
     _focus_lost: Subscription,
     _observe_toolbar_state: [Subscription; 2],
     _new_query: Subscription,
+    _ddl: Subscription,
 }
 
 impl Workspace {
@@ -71,6 +73,7 @@ impl Workspace {
                     .update(cx, |editors, cx| editors.open_console(window, cx));
             },
         );
+        let ddl = cx.subscribe_in(&explorer, window, Self::show_ddl);
         // The toolbar shows which docks are open and whether the console can be split off.
         let observe_toolbar_state = [
             cx.observe(&dock_area, |_, _, cx| cx.notify()),
@@ -95,7 +98,31 @@ impl Workspace {
             status_line,
             _observe_toolbar_state: observe_toolbar_state,
             _new_query: new_query,
+            _ddl: ddl,
         }
+    }
+
+    /// Opens a generated script in a new console, or logs why there is none.
+    fn show_ddl(
+        &mut self,
+        _: &Entity<ExplorerPanel>,
+        answer: &DdlAnswered,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editors.update(cx, |editors, cx| match &answer.script {
+            Ok(text) => {
+                let script = Script {
+                    title: format!("{}.sql", answer.name).into(),
+                    text: text.clone(),
+                };
+                editors.open_script(script, window, cx);
+            }
+            Err(error) => {
+                let what = format!("Generate DDL {}", answer.qualified_name);
+                editors.log_failure(what, error.clone(), window, cx);
+            }
+        });
     }
 
     /// Takes the focus when the element that had it leaves the window, as a panel of

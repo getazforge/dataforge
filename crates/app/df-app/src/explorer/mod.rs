@@ -1,5 +1,6 @@
 mod actions;
 mod confirm;
+mod ddl;
 mod menu;
 mod model;
 #[cfg(test)]
@@ -16,6 +17,7 @@ use crate::backend::Backend;
 use crate::output::OutputPanel;
 use actions::OpenConfirmation;
 pub use actions::can_run;
+pub use ddl::DdlAnswered;
 pub use model::Node;
 use model::TreeModel;
 
@@ -169,6 +171,8 @@ fn index(model: &TreeModel) -> ObjectIndex {
 impl EventEmitter<PanelEvent> for ExplorerPanel {}
 
 impl EventEmitter<NewQueryRequested> for ExplorerPanel {}
+
+impl EventEmitter<DdlAnswered> for ExplorerPanel {}
 
 impl Focusable for ExplorerPanel {
     fn focus_handle(&self, _: &App) -> FocusHandle {

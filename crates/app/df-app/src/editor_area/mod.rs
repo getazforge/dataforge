@@ -7,15 +7,15 @@ mod tests;
 
 use std::collections::BTreeMap;
 
-use gpui_kit::component::Placement;
 use gpui_kit::component::dock::{
     DockArea, DockPlacement, InsertTarget, NodeId, PaneRef, PanelId, panel_handle,
 };
+use gpui_kit::component::{Placement, WindowExt};
 use gpui_kit::*;
 
 use crate::backend::Backend;
-use crate::console::{CloseRequested, ConsolePanel, RunStarted};
-use crate::output::OutputPanel;
+use crate::console::{CloseRequested, ConsolePanel, RunStarted, Script};
+use crate::output::{ConsoleOutput, OutputPanel};
 
 /// Opens, closes and splits consoles, and knows which one is active: the one that
 /// had focus last. The output dock shows the active console's output.
@@ -74,10 +74,54 @@ impl EditorArea {
 
     /// Adds a console as the last tab of the active group.
     pub fn open_console(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let number = self.add(None, window, cx);
+        self.focus(number, window, cx);
+    }
+
+    /// Adds a console that holds `script`; nothing runs.
+    pub fn open_script(&mut self, script: Script, window: &mut Window, cx: &mut Context<Self>) {
+        let number = self.add(Some(script), window, cx);
+        // A script arrives on its own time, and must not take the keyboard from a
+        // dialog opened meanwhile.
+        if window.has_active_dialog(cx) {
+            self.activate(Some(number), cx);
+        } else {
+            self.focus(number, window, cx);
+        }
+    }
+
+    /// Logs something that failed outside any run among the messages of the active
+    /// console, and puts them on screen.
+    pub fn log_failure(
+        &mut self,
+        what: String,
+        error: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let output = match self.active_console() {
+            Some(console) => console.read(cx).output().clone(),
+            // With every console closed, a log of its own until one is opened.
+            None => {
+                let backend = self.backend.clone();
+                let output = cx.new(|cx| ConsoleOutput::new(backend, window, cx));
+                self.output
+                    .update(cx, |panel, cx| panel.show_console(Some(output.clone()), cx));
+                output
+            }
+        };
+        output.update(cx, |output, cx| {
+            output.await_run(what, std::future::ready(Err(error)), cx)
+        });
+        self.reveal_output(window, cx);
+    }
+
+    /// Creates a console in the active group, without activating it.
+    fn add(&mut self, script: Option<Script>, window: &mut Window, cx: &mut Context<Self>) -> u64 {
         let active_group = self.active_group(cx).map(|group| group.node);
         let first_group = self.groups(cx).into_iter().next();
         let number = self.next_number;
-        let panel = self.create(number, window, cx);
+        let panel = self.create(number, script, window, cx);
         let id = PanelId::from(panel.entity_id());
 
         self.dock_area.update(cx, |area, cx| {
@@ -100,7 +144,7 @@ impl EditorArea {
                 area.select_panel(displayed, window, cx);
             }
         });
-        self.focus(number, window, cx);
+        number
     }
 
     /// Moves the active console into a new group beside its own.
@@ -149,11 +193,12 @@ impl EditorArea {
     fn create(
         &mut self,
         number: u64,
+        script: Option<Script>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<ConsolePanel> {
         let backend = self.backend.clone();
-        let panel = cx.new(|cx| ConsolePanel::new(number, backend, window, cx));
+        let panel = cx.new(|cx| ConsolePanel::new(number, script, backend, window, cx));
         let editor = panel.read(cx).editor().clone();
         let focus_handle = panel.focus_handle(cx);
         let subscriptions = [
@@ -201,6 +246,11 @@ impl EditorArea {
     /// Puts a console's run on screen, opening the output dock when it is closed.
     fn show_run(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.activate(Some(number), cx);
+        self.reveal_output(window, cx);
+    }
+
+    /// Brings the console's output on screen, opening the output dock when it is closed.
+    fn reveal_output(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.output.update(cx, |panel, cx| panel.reveal_console(cx));
         self.dock_area.update(cx, |area, cx| {
             // A zoomed panel covers the docks.
