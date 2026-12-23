@@ -8,19 +8,22 @@ pub(crate) mod order;
 pub(crate) mod table;
 mod types;
 
-use df_driver_api::{Session, TableDefinition};
+use df_driver_api::{Engine, Session, TableDefinition};
 
 use crate::CoreError;
+use crate::schema::Dialect;
 
 /// The script of one table, created in `target_schema`: the table's own schema, or
 /// another one to copy it there. References to itself follow it; its types and the
 /// tables it points to stay where they are.
 pub async fn table_ddl(
+    engine: Engine,
     session: &mut dyn Session,
     schema: &str,
     table: &str,
     target_schema: &str,
 ) -> Result<String, CoreError> {
+    Dialect::postgres_only(engine)?;
     let definition = session
         .table_definition(schema, table)
         .await?
@@ -37,7 +40,12 @@ pub async fn table_ddl(
 }
 
 /// The script that recreates `schema` on a database that does not have it.
-pub async fn schema_ddl(session: &mut dyn Session, schema: &str) -> Result<String, CoreError> {
+pub async fn schema_ddl(
+    engine: Engine,
+    session: &mut dyn Session,
+    schema: &str,
+) -> Result<String, CoreError> {
+    Dialect::postgres_only(engine)?;
     let types = session.type_definitions(schema).await?;
     let (read, left_out) = read_tables(session, schema).await?;
     let (names, definitions): (Vec<String>, Vec<TableDefinition>) = read.into_iter().unzip();

@@ -14,6 +14,8 @@ use crate::env::Env;
 const FIRST_RESULTS: usize = 5;
 /// Results the finder shows at once.
 const SHOWN_RESULTS: usize = 50;
+/// The data source the explorer is connected to.
+const DATA_SOURCE: &str = "pg-a";
 /// The index size of the latency limit.
 const TIMED_OBJECTS: usize = 100_000;
 
@@ -26,12 +28,13 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     }
     let mut sent = explorer.take_sent();
 
-    let index = ObjectIndex::new(explorer.listed());
+    let index = ObjectIndex::new([(DATA_SOURCE, explorer.listed())]);
     let found = index.search(query, SHOWN_RESULTS);
     let first = &found[..found.len().min(FIRST_RESULTS)];
     let searched = explorer.take_sent();
 
     let categories = ObjectPath {
+        connection: DATA_SOURCE.into(),
         schema: "catalog".to_owned(),
         kind: ObjectKind::Table,
         name: "categories".to_owned(),
@@ -82,7 +85,7 @@ fn search_ms() -> f64 {
             .collect(),
         ..SchemaObjects::default()
     };
-    let index = ObjectIndex::new([("synthetic", &objects)]);
+    let index = ObjectIndex::new([("synthetic", [("synthetic", &objects)])]);
     ["syn", "099999", "no_such_name"]
         .into_iter()
         .map(|query| {

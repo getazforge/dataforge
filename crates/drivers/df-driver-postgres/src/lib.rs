@@ -24,6 +24,10 @@ use tokio_postgres::Client;
 
 pub use connect::{connect, connect_as};
 
+/// The driver's name and version, as this build has them.
+pub const NAME: &str = env!("CARGO_PKG_NAME");
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[derive(Debug)]
 pub struct PgSession {
     client: Client,
@@ -61,6 +65,10 @@ impl Session for PgSession {
 
     async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError> {
         catalog::list_schemas(self).await
+    }
+
+    async fn list_system_schemas(&mut self) -> Result<Vec<String>, DriverError> {
+        catalog::list_system_schemas(self).await
     }
 
     async fn list_schema(&mut self, schema: &str) -> Result<SchemaObjects, DriverError> {

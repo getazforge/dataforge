@@ -4,6 +4,7 @@ use df_driver_api::ForeignKey;
 use df_sql::quote;
 use df_sql::references::{JoinSite, TableReference};
 
+use super::resolve::{CurrentSchema, schema_of};
 use super::{Suggestion, SuggestionKind, outside};
 use crate::{CoreError, Explorer};
 
@@ -21,11 +22,12 @@ struct Source<'a> {
 
 pub(super) async fn suggest(
     site: &JoinSite,
+    statement: &str,
     current_schema: Option<&str>,
     explorer: &mut Explorer,
 ) -> Result<Vec<Suggestion>, CoreError> {
     let tables = load(&site.tables, current_schema, explorer).await?;
-    Ok(offer(site, current_schema, &tables))
+    Ok(offer(site, statement, current_schema, &tables))
 }
 
 /// Every table of the schemas the query names and of the current one. A key that points into the query belongs
@@ -60,19 +62,28 @@ async fn load(
     Ok(tables)
 }
 
-fn offer(site: &JoinSite, current_schema: Option<&str>, tables: &[Table]) -> Vec<Suggestion> {
-    // A table written without its schema depends on the search path, so it is left out.
+fn offer(
+    site: &JoinSite,
+    statement: &str,
+    current_schema: Option<&str>,
+    tables: &[Table],
+) -> Vec<Suggestion> {
+    let current = current_schema.map(|schema| {
+        let names = tables.iter().filter(|t| t.schema == schema);
+        CurrentSchema::new(schema, names.map(|t| t.name.clone()), statement)
+    });
     let sources: Vec<Source<'_>> = site
         .tables
         .iter()
         .filter_map(|reference| {
-            let schema = &reference.schema.as_ref()?.name;
+            let schema = schema_of(reference, current.as_ref())?;
             let table = tables
                 .iter()
-                .find(|t| &t.schema == schema && t.name == reference.table.name)?;
+                .find(|t| t.schema == schema && t.name == reference.table.name)?;
             let qualifier = match &reference.alias {
                 Some(alias) => quote::ident(&alias.name).into_owned(),
-                None => quote::qualified(&table.schema, &table.name),
+                None if reference.schema.is_some() => quote::qualified(&table.schema, &table.name),
+                None => quote::ident(&table.name).into_owned(),
             };
             Some(Source { table, qualifier })
         })

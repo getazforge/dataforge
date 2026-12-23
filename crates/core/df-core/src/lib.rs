@@ -11,6 +11,7 @@ pub mod connection_form;
 pub mod diagnostics;
 pub mod diagram;
 pub mod dump;
+pub mod editor;
 pub mod error;
 pub mod explorer;
 pub mod export;
@@ -23,11 +24,14 @@ pub mod keymap;
 pub mod plan;
 pub mod query;
 pub mod schema;
+#[cfg(test)]
+mod test_session;
 pub mod value_panel;
 
 pub use compare::{Comparison, Difference, compare_schemas};
 pub use connection::{
-    ConnectionProfile, OpenSessions, SessionId, SessionInfo, open_session, test_connection,
+    BundledDriver, ConnectionProfile, OpenSessions, SessionId, SessionInfo, bundled_drivers,
+    open_session, test_connection,
 };
 pub use df_driver_api::ServerInfo;
 pub use diagram::{

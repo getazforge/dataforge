@@ -21,6 +21,10 @@ use link::Link;
 
 pub use connect::connect;
 
+/// The driver's name and version, as this build has them.
+pub const NAME: &str = env!("CARGO_PKG_NAME");
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[derive(Debug)]
 pub struct SqliteSession {
     /// What the canceller and the closer share with the session.

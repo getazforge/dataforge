@@ -1,6 +1,7 @@
 //! Dumps a PostgreSQL schema with `pg_dump` and restores it with `pg_restore` or `psql`
-//! (IOX-003). The tools run as child processes; the password reaches them through their
-//! environment, never through the command line or the text shown to the user.
+//! (IOX-003). The tools run as child processes; the password and the profile's TLS mode
+//! reach them through their environment, never through the command line or the text shown
+//! to the user. With an SSH bastion in the profile, they connect through a tunnel.
 
 mod command;
 mod run;
@@ -91,7 +92,7 @@ pub async fn dump(
     secrets: &dyn SecretStore,
     options: &DumpOptions,
 ) -> Result<ToolRun, CoreError> {
-    run::run(command::dump(&profile.config, options), profile, secrets).await
+    run::run(|config| command::dump(config, options), profile, secrets).await
 }
 
 /// Restores a dump. A read-only connection refuses it before the tool starts.
@@ -100,9 +101,9 @@ pub async fn restore(
     secrets: &dyn SecretStore,
     options: &RestoreOptions,
 ) -> Result<ToolRun, CoreError> {
-    let command = command::restore(&profile.config, options);
     if profile.config.read_only {
+        let command = command::restore(&profile.config, options);
         return Err(CoreError::ReadOnly(command.shown()));
     }
-    run::run(command, profile, secrets).await
+    run::run(|config| command::restore(config, options), profile, secrets).await
 }
