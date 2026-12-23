@@ -4,9 +4,8 @@
 
 use std::ops::Range;
 
-use df_core::StatementResult;
 use df_core::grid::Window as RowWindow;
-use df_driver_api::{Column as CoreColumn, ExecOutcome, Row};
+use df_driver_api::{Column as CoreColumn, Row, RowSet};
 use gpui_kit::component::table::{Column, TableDelegate, TableState};
 use gpui_kit::*;
 
@@ -54,8 +53,8 @@ impl GridDelegate {
             generation: 0,
             fetching: false,
             visible: 0..0,
-            title: "no table open".into(),
-            status: Status::Idle("open a table from the explorer or run a statement".into()),
+            title: String::new(),
+            status: Status::Idle(String::new()),
         }
     }
 
@@ -83,19 +82,17 @@ impl GridDelegate {
         .detach();
     }
 
-    /// Runs `sql` in the console's query tab and shows its last result.
-    pub fn run(&mut self, sql: &str, cx: &mut Context<TableState<Self>>) {
-        let answer = self.backend.run(sql);
-        let generation = self.reset("console".into(), &format!("running {}", one_line(sql)));
-        cx.spawn(async move |state, cx| {
-            let results = answer.await;
-            state.update(cx, |state, cx| {
-                state.delegate_mut().ran(generation, results);
-                state.refresh(cx);
-                state.scroll_to_row(0, cx);
-            })
-        })
-        .detach();
+    /// Shows the rows a console's run returned.
+    pub fn show_result(&mut self, set: &RowSet) {
+        self.reset(String::new(), "");
+        self.columns = columns(&set.columns);
+        self.source = Source::Result(set.rows.clone());
+        let more = if set.has_more {
+            ", more on the server"
+        } else {
+            ""
+        };
+        self.status = Status::Idle(format!("{} rows{more}", set.rows.len()));
     }
 
     fn reset(&mut self, title: String, action: &str) -> u64 {
@@ -120,44 +117,6 @@ impl GridDelegate {
             }
             Err(err) => self.status = Status::Error(err),
         }
-    }
-
-    fn ran(&mut self, generation: u64, results: Result<Vec<StatementResult>, String>) {
-        if generation != self.generation {
-            return;
-        }
-        let last = match results {
-            Ok(mut results) => results.pop(),
-            Err(err) => {
-                self.status = Status::Error(err);
-                return;
-            }
-        };
-        let Some(StatementResult {
-            outcome, elapsed, ..
-        }) = last
-        else {
-            self.status = Status::Idle("no statement to run".into());
-            return;
-        };
-        let seconds = elapsed.as_secs_f64();
-        self.status = match outcome {
-            Ok(ExecOutcome::Rows(set)) => {
-                let more = if set.has_more {
-                    ", more on the server"
-                } else {
-                    ""
-                };
-                let status = format!("first {} rows in {seconds:.2} s{more}", set.rows.len());
-                self.columns = columns(&set.columns);
-                self.source = Source::Result(set.rows);
-                Status::Idle(status)
-            }
-            Ok(ExecOutcome::Command { rows_affected }) => {
-                Status::Idle(format!("{rows_affected} rows affected in {seconds:.2} s"))
-            }
-            Err(err) => Status::Error(err.to_string()),
-        };
     }
 
     /// Reads the page holding the first visible row that is not held.
@@ -233,14 +192,6 @@ fn columns(columns: &[CoreColumn]) -> Vec<Column> {
         .collect()
 }
 
-fn one_line(sql: &str) -> String {
-    let line = sql.split_whitespace().collect::<Vec<_>>().join(" ");
-    match line.char_indices().nth(60) {
-        Some((cut, _)) => format!("{}…", &line[..cut]),
-        None => line,
-    }
-}
-
 impl TableDelegate for GridDelegate {
     fn columns_count(&self, _: &App) -> usize {
         self.columns.len()
@@ -292,17 +243,5 @@ impl TableDelegate for GridDelegate {
     ) {
         self.visible = visible.start as u64..visible.end as u64;
         self.fetch_missing(cx);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::one_line;
-
-    #[test]
-    fn a_running_statement_is_shown_on_one_short_line() {
-        assert_eq!(one_line("select 1\n  from t"), "select 1 from t");
-        let long = one_line(&"é".repeat(80));
-        assert_eq!(long, format!("{}…", "é".repeat(60)));
     }
 }

@@ -2,37 +2,41 @@
 //! core's objects; the UI sends it commands over a channel and awaits each answer on a
 //! oneshot, so no frame ever waits on the network.
 //!
-//! The explorer, the table grid and the query tab each own a session, as the core
-//! requires, and every command runs in its own task: a long query never holds up
-//! browsing, and Stop reaches the server while the query is still running.
+//! The explorer, the table grid and every console own a session, as the core requires:
+//! a long query never holds up browsing or another console, and Stop reaches the server
+//! while the query is still running.
+
+mod query;
 
 use std::future::Future;
-use std::sync::{Arc, Mutex as StdMutex, PoisonError};
+use std::sync::Arc;
 
 use df_core::grid::Window;
-use df_core::{
-    ConnectionProfile, CoreError, Explorer, OnError, QueryTab, ScriptMode, StatementResult,
-    TableGrid, TxMode, open_session,
-};
-use df_driver_api::{Canceller, SchemaObjects, Session};
+use df_core::{ConnectionProfile, CoreError, Explorer, TableGrid, open_session};
+use df_driver_api::{SchemaObjects, Session};
 use forge_secrets::MemoryStore;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 use crate::dev_source;
+pub use query::{QueryCommand, RunReport};
 
 /// Rows the table grid reads per page.
 pub const PAGE_SIZE: usize = 200;
 
 type Reply<T> = oneshot::Sender<Result<T, CoreError>>;
 
-enum Command {
+pub enum Command {
+    Browse(BrowseCommand),
+    Query(QueryCommand),
+}
+
+/// What the explorer and the table grid ask for.
+pub enum BrowseCommand {
     Schemas(Reply<Vec<String>>),
     Schema(String, Reply<SchemaObjects>),
     OpenTable(String, String, Reply<Window>),
     /// Moves the open table's window to a 1-based row.
     GotoRow(u64, Reply<Window>),
-    Run(String, Reply<Vec<StatementResult>>),
-    Stop,
 }
 
 /// The UI's handle on the core thread; cheap to clone into each panel.
@@ -61,12 +65,18 @@ impl Backend {
     /// A backend with no core behind it: every request fails, and nothing connects.
     #[cfg(test)]
     pub fn disconnected() -> Self {
-        let (commands, _) = mpsc::unbounded_channel();
-        Self { commands }
+        Self::fake().0
+    }
+
+    /// A backend whose requests the test receives and answers itself.
+    #[cfg(test)]
+    pub fn fake() -> (Self, mpsc::UnboundedReceiver<Command>) {
+        let (commands, receiver) = mpsc::unbounded_channel();
+        (Self { commands }, receiver)
     }
 
     pub fn schemas(&self) -> impl Future<Output = Result<Vec<String>, String>> + use<> {
-        self.ask(Command::Schemas)
+        self.browse(BrowseCommand::Schemas)
     }
 
     pub fn schema(
@@ -74,7 +84,7 @@ impl Backend {
         schema: &str,
     ) -> impl Future<Output = Result<SchemaObjects, String>> + use<> {
         let schema = schema.to_owned();
-        self.ask(move |reply| Command::Schema(schema, reply))
+        self.browse(move |reply| BrowseCommand::Schema(schema, reply))
     }
 
     /// Opens a table on a new session, replacing the table open before.
@@ -84,25 +94,50 @@ impl Backend {
         table: &str,
     ) -> impl Future<Output = Result<Window, String>> + use<> {
         let (schema, table) = (schema.to_owned(), table.to_owned());
-        self.ask(move |reply| Command::OpenTable(schema, table, reply))
+        self.browse(move |reply| BrowseCommand::OpenTable(schema, table, reply))
     }
 
     pub fn goto_row(&self, row: u64) -> impl Future<Output = Result<Window, String>> + use<> {
-        self.ask(move |reply| Command::GotoRow(row, reply))
+        self.browse(move |reply| BrowseCommand::GotoRow(row, reply))
     }
 
+    /// Runs `sql` on the console's own session, stopping at the first failure.
     pub fn run(
         &self,
+        console: u64,
         sql: &str,
-    ) -> impl Future<Output = Result<Vec<StatementResult>, String>> + use<> {
+    ) -> impl Future<Output = Result<RunReport, String>> + use<> {
         let sql = sql.to_owned();
-        self.ask(move |reply| Command::Run(sql, reply))
+        self.ask(move |reply| {
+            Command::Query(QueryCommand::Run {
+                console,
+                sql,
+                reply,
+            })
+        })
     }
 
-    /// Cancels the running statement on the server; its result reports the cancel.
-    pub fn stop(&self) {
-        // A stopped core thread has nothing to cancel.
-        let _ = self.commands.send(Command::Stop);
+    /// Cancels the console's running statement on the server; its result reports the
+    /// cancel.
+    pub fn stop(&self, console: u64) {
+        self.send(Command::Query(QueryCommand::Stop(console)));
+    }
+
+    /// Ends the console's session, cancelling what it runs.
+    pub fn close(&self, console: u64) {
+        self.send(Command::Query(QueryCommand::Close(console)));
+    }
+
+    fn send(&self, command: Command) {
+        // A stopped core thread has no session left to act on.
+        let _ = self.commands.send(command);
+    }
+
+    fn browse<T, F>(&self, command: F) -> impl Future<Output = Result<T, String>> + use<T, F>
+    where
+        F: FnOnce(Reply<T>) -> BrowseCommand,
+    {
+        self.ask(|reply| Command::Browse(command(reply)))
     }
 
     fn ask<T, F>(&self, command: F) -> impl Future<Output = Result<T, String>> + use<T, F>
@@ -125,9 +160,16 @@ impl Backend {
 }
 
 async fn serve(core: Arc<Core>, mut commands: mpsc::UnboundedReceiver<Command>) {
+    let mut queries = query::QuerySessions::new(core.clone());
     while let Some(command) = commands.recv().await {
-        let core = core.clone();
-        tokio::spawn(async move { core.handle(command).await });
+        match command {
+            // Taken in order, so that a run never reopens a session closed after it.
+            Command::Query(command) => queries.handle(command),
+            Command::Browse(command) => {
+                let core = core.clone();
+                tokio::spawn(async move { core.handle(command).await });
+            }
+        }
     }
 }
 
@@ -138,9 +180,6 @@ struct Core {
     secrets: MemoryStore,
     explorer: Mutex<Option<Explorer>>,
     grid: Mutex<Option<TableGrid>>,
-    query: Mutex<Option<QueryTab>>,
-    /// Kept outside `query`, whose lock a running statement holds.
-    query_canceller: StdMutex<Option<Arc<dyn Canceller>>>,
 }
 
 impl Core {
@@ -150,21 +189,17 @@ impl Core {
             secrets: dev_source::secrets()?,
             explorer: Mutex::default(),
             grid: Mutex::default(),
-            query: Mutex::default(),
-            query_canceller: StdMutex::default(),
         })
     }
 
-    async fn handle(&self, command: Command) {
+    async fn handle(&self, command: BrowseCommand) {
         match command {
-            Command::Schemas(reply) => answer(reply, self.schemas().await),
-            Command::Schema(schema, reply) => answer(reply, self.schema(&schema).await),
-            Command::OpenTable(schema, table, reply) => {
+            BrowseCommand::Schemas(reply) => answer(reply, self.schemas().await),
+            BrowseCommand::Schema(schema, reply) => answer(reply, self.schema(&schema).await),
+            BrowseCommand::OpenTable(schema, table, reply) => {
                 answer(reply, self.open_table(&schema, &table).await)
             }
-            Command::GotoRow(row, reply) => answer(reply, self.goto_row(row).await),
-            Command::Run(sql, reply) => answer(reply, self.run(&sql).await),
-            Command::Stop => self.stop().await,
+            BrowseCommand::GotoRow(row, reply) => answer(reply, self.goto_row(row).await),
         }
     }
 
@@ -205,36 +240,6 @@ impl Core {
             .ok_or_else(|| CoreError::UnexpectedResult("no table is open".into()))?;
         grid.goto_row(row).await?;
         Ok(grid.window().clone())
-    }
-
-    async fn run(&self, sql: &str) -> Result<Vec<StatementResult>, CoreError> {
-        let mut query = self.query.lock().await;
-        let query = get_or_open(&mut query, async {
-            let tab = QueryTab::new(self.session().await?, &self.profile.config, TxMode::Auto);
-            *self.canceller() = Some(tab.canceller());
-            Ok(tab)
-        })
-        .await?;
-        // Stops at the first failure, as the console did before scripts had options.
-        let mode = ScriptMode::PerStatement(OnError::Stop);
-        Ok(query.run_script(sql, mode).await.statements)
-    }
-
-    async fn stop(&self) {
-        let canceller = self.canceller().clone();
-        if let Some(canceller) = canceller
-            && let Err(err) = canceller.cancel().await
-        {
-            eprintln!("df-app: cancel failed: {err}");
-        }
-    }
-
-    fn canceller(&self) -> std::sync::MutexGuard<'_, Option<Arc<dyn Canceller>>> {
-        // Every use replaces or clones the value whole, so a poisoned lock holds a
-        // consistent value.
-        self.query_canceller
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 

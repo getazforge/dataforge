@@ -6,7 +6,7 @@ use gpui_kit::component::tree::{TreeEvent, TreeState, tree};
 use gpui_kit::*;
 
 use crate::backend::Backend;
-use crate::grid::GridPanel;
+use crate::output::OutputPanel;
 use model::TreeModel;
 
 /// The database explorer: the schemas, and each one's objects, through the core.
@@ -14,15 +14,15 @@ pub struct ExplorerPanel {
     focus_handle: FocusHandle,
     tree: Entity<TreeState>,
     backend: Backend,
-    grid: Entity<GridPanel>,
+    output: Entity<OutputPanel>,
     model: TreeModel,
     _tree_events: Subscription,
 }
 
 impl ExplorerPanel {
     /// Lists the schemas now; a schema's objects when it is expanded. Clicking a
-    /// table or view opens it in `grid`.
-    pub fn new(backend: Backend, grid: Entity<GridPanel>, cx: &mut Context<Self>) -> Self {
+    /// table or view opens it in the output dock.
+    pub fn new(backend: Backend, output: Entity<OutputPanel>, cx: &mut Context<Self>) -> Self {
         let mut model = TreeModel::default();
         let tree = cx.new(|cx| TreeState::new(cx).items(model.items()));
         let tree_events = cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| match event {
@@ -41,7 +41,7 @@ impl ExplorerPanel {
             focus_handle: cx.focus_handle(),
             tree,
             backend,
-            grid,
+            output,
             model,
             _tree_events: tree_events,
         }
@@ -70,8 +70,8 @@ impl ExplorerPanel {
 
     fn open(&mut self, id: &SharedString, cx: &mut Context<Self>) {
         if let Some((schema, table)) = self.model.openable(id) {
-            self.grid
-                .update(cx, |grid, cx| grid.open_table(schema, table, cx));
+            self.output
+                .update(cx, |output, cx| output.open_table(schema, table, cx));
         }
     }
 }

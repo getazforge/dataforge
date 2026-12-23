@@ -1,7 +1,9 @@
+//! A grid with a status line above it: an open table, or one result of a console.
+
 mod delegate;
 mod pages;
 
-use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
+use df_driver_api::RowSet;
 use gpui_kit::component::table::{DataTable, TableState};
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::*;
@@ -10,7 +12,6 @@ use crate::backend::Backend;
 use delegate::{GridDelegate, Status};
 
 pub struct GridPanel {
-    focus_handle: FocusHandle,
     table: Entity<TableState<GridDelegate>>,
     _observe_table: Subscription,
 }
@@ -22,7 +23,6 @@ impl GridPanel {
         // The status line above the table follows the delegate.
         let observe_table = cx.observe(&table, |_, _, cx| cx.notify());
         Self {
-            focus_handle: cx.focus_handle(),
             table,
             _observe_table: observe_table,
         }
@@ -35,20 +35,12 @@ impl GridPanel {
         });
     }
 
-    pub fn run(&mut self, sql: &str, cx: &mut Context<Self>) {
+    pub fn show_result(&mut self, rows: &RowSet, cx: &mut Context<Self>) {
         self.table.update(cx, |state, cx| {
-            state.delegate_mut().run(sql, cx);
+            state.delegate_mut().show_result(rows);
             state.refresh(cx);
+            state.scroll_to_row(0, cx);
         });
-    }
-
-    /// The error shown above the table.
-    #[cfg(test)]
-    pub fn error(&self, cx: &App) -> Option<String> {
-        match &self.table.read(cx).delegate().status {
-            Status::Error(message) => Some(message.clone()),
-            _ => None,
-        }
     }
 
     fn status_line(&self, cx: &App) -> impl IntoElement {
@@ -72,31 +64,9 @@ impl GridPanel {
     }
 }
 
-impl EventEmitter<PanelEvent> for GridPanel {}
-
-impl Focusable for GridPanel {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-}
-
-impl BasePanel for GridPanel {
-    fn panel_name(&self) -> &'static str {
-        "GridPanel"
-    }
-}
-
-impl Panel for GridPanel {
-    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        "Output"
-    }
-}
-
 impl Render for GridPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
-            .id("output")
-            .test_support()
             .size_full()
             .child(self.status_line(cx))
             .child(div().flex_1().min_h_0().child(DataTable::new(&self.table)))

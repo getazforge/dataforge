@@ -9,7 +9,7 @@ use gpui_kit::*;
 
 use crate::backend::Backend;
 use crate::dev_source;
-use crate::grid::GridPanel;
+use crate::output::ConsoleOutput;
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit,
     TextEdit,
@@ -27,24 +27,21 @@ pub const PANEL_NAME: &str = "ConsolePanel";
 /// The close button of the console's tab was clicked.
 pub struct CloseRequested;
 
+/// A run was sent to the console's session.
+pub struct RunStarted;
+
 /// SQL console: a highlighted editor with keyword completion. Run sends the statement
-/// under the caret, or the selection, to the core's query tab and shows its result in
-/// the grid; Stop cancels it on the server.
+/// under the caret, or the selection, to the console's own session, and Run script the
+/// whole text; both fill the console's output. Stop cancels its run on the server.
 pub struct ConsolePanel {
     number: u64,
     editor: Entity<EditorState>,
     backend: Backend,
-    grid: Entity<GridPanel>,
+    output: Entity<ConsoleOutput>,
 }
 
 impl ConsolePanel {
-    pub fn new(
-        number: u64,
-        backend: Backend,
-        grid: Entity<GridPanel>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(number: u64, backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language("sql")
@@ -54,11 +51,12 @@ impl ConsolePanel {
         editor.update(cx, |state, _| {
             state.lsp_mut().completion_provider = Some(Rc::new(SqlCompletions));
         });
+        let output = cx.new(|cx| ConsoleOutput::new(backend.clone(), window, cx));
         Self {
             number,
             editor,
             backend,
-            grid,
+            output,
         }
     }
 
@@ -70,7 +68,11 @@ impl ConsolePanel {
         &self.editor
     }
 
-    fn run(&mut self, cx: &mut Context<Self>) {
+    pub fn output(&self) -> &Entity<ConsoleOutput> {
+        &self.output
+    }
+
+    fn run_at_caret(&mut self, cx: &mut Context<Self>) {
         let editor = self.editor.read(cx);
         let selection = editor.selected_range();
         let sql = if selection.is_empty() {
@@ -81,8 +83,22 @@ impl ConsolePanel {
             Some(editor.selected_value().to_string())
         };
         if let Some(sql) = sql {
-            self.grid.update(cx, |grid, cx| grid.run(&sql, cx));
+            self.run(sql, cx);
         }
+    }
+
+    fn run_script(&mut self, cx: &mut Context<Self>) {
+        let script = self.editor.read(cx).value();
+        if !script.trim().is_empty() {
+            self.run(script.to_string(), cx);
+        }
+    }
+
+    fn run(&mut self, sql: String, cx: &mut Context<Self>) {
+        let answer = self.backend.run(self.number, &sql);
+        self.output
+            .update(cx, |output, cx| output.await_run(sql, answer, cx));
+        cx.emit(RunStarted);
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -98,14 +114,22 @@ impl ConsolePanel {
                         // Buttons take no focus, and the console that runs is the
                         // one the status bar and a new tab should follow.
                         this.editor.focus_handle(cx).focus(window, cx);
-                        this.run(cx);
+                        this.run_at_caret(cx);
+                    })),
+            )
+            .child(
+                Button::new("run-script")
+                    .label("Run script")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.editor.focus_handle(cx).focus(window, cx);
+                        this.run_script(cx);
                     })),
             )
             .child(
                 Button::new("stop")
                     .danger()
                     .label("Stop")
-                    .on_click(cx.listener(|this, _, _, _| this.backend.stop())),
+                    .on_click(cx.listener(|this, _, _, _| this.backend.stop(this.number))),
             )
     }
 }
@@ -166,6 +190,8 @@ fn word_start(text: &Rope, offset: usize) -> usize {
 impl EventEmitter<PanelEvent> for ConsolePanel {}
 
 impl EventEmitter<CloseRequested> for ConsolePanel {}
+
+impl EventEmitter<RunStarted> for ConsolePanel {}
 
 /// Focusing a console, as clicking its tab does, puts the caret in its editor.
 impl Focusable for ConsolePanel {
