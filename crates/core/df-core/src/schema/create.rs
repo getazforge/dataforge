@@ -1,15 +1,22 @@
 //! Creating a table from its design: the table, then its indexes.
 
+use df_driver_api::Engine;
 use df_sql::ddl::{self, TableDesign};
 
 use super::ScriptConfirmation;
+use super::dialect::Dialect;
+use crate::CoreError;
 
 impl ScriptConfirmation {
-    pub fn create_table(design: &TableDesign) -> Self {
+    pub fn create_table(engine: Engine, design: &TableDesign) -> Result<Self, CoreError> {
+        let (table, design_index): (fn(&_) -> _, fn(&_, &_, &_) -> _) = match Dialect::of(engine)? {
+            Dialect::Sqlite => (ddl::sqlite::create_table, ddl::sqlite::create_design_index),
+            Dialect::Postgres => (ddl::create_table, ddl::create_design_index),
+        };
         let indexes = design
             .indexes
             .iter()
-            .map(|index| ddl::create_design_index(&design.schema, &design.table, index));
-        Self::new(std::iter::once(ddl::create_table(design)).chain(indexes))
+            .map(|index| design_index(&design.schema, &design.table, index));
+        Ok(Self::new(std::iter::once(table(design)).chain(indexes)))
     }
 }

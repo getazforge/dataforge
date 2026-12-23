@@ -1,0 +1,179 @@
+//! The statements SQLite writes differently. It qualifies the object being created, never
+//! the table that object points at. Renaming, adding and dropping a column have
+//! PostgreSQL's syntax (3.35 and later).
+//!
+//! Every name is quoted: SQLite reserves words PostgreSQL doesn't, such as `index` and
+//! `set`.
+
+use std::borrow::Cow;
+
+use super::alter::{add_column_with, drop_column_with, rename_column_with};
+use super::create::{Column, ForeignKey, Index, TableDesign, names, table_statement};
+use super::table::{drop_statement, rename_statement};
+use crate::quote::{qualified_with, quoted_ident};
+
+/// A foreign key stays within its table's schema, so the referenced table is bare. One
+/// that names another schema keeps it: SQLite then refuses the script instead of
+/// referencing a namesake.
+pub fn create_table(design: &TableDesign) -> String {
+    table_statement(design, quote, |key| referenced_table(&design.schema, key))
+}
+
+/// The non-unique index a table design asks for.
+pub fn create_design_index(schema: &str, table: &str, index: &Index) -> String {
+    format!(
+        "create index {} on {} ({})",
+        qualified_with(quote, schema, &index.name),
+        quote(table),
+        names(&index.columns, quote)
+    )
+}
+
+pub fn rename_column(schema: &str, table: &str, name: &str, new_name: &str) -> String {
+    rename_column_with(quote, schema, table, name, new_name)
+}
+
+pub fn add_column(schema: &str, table: &str, column: &Column) -> String {
+    add_column_with(quote, schema, table, column)
+}
+
+pub fn drop_column(schema: &str, table: &str, name: &str) -> String {
+    drop_column_with(quote, schema, table, name)
+}
+
+pub fn drop_table(schema: &str, name: &str, if_exists: bool) -> String {
+    drop_statement(&qualified_with(quote, schema, name), if_exists)
+}
+
+/// SQLite has no `truncate`. A `delete` fires the table's delete triggers, and its foreign
+/// key actions reach the rows that reference it.
+pub fn truncate_table(schema: &str, name: &str) -> String {
+    format!("delete from {}", qualified_with(quote, schema, name))
+}
+
+/// The table stays in its schema: `new_name` is a bare name.
+pub fn rename_table(schema: &str, name: &str, new_name: &str) -> String {
+    rename_statement(&qualified_with(quote, schema, name), &quote(new_name))
+}
+
+fn quote(name: &str) -> Cow<'_, str> {
+    Cow::Owned(quoted_ident(name))
+}
+
+fn referenced_table(schema: &str, key: &ForeignKey) -> String {
+    if key.ref_schema == schema {
+        quote(&key.ref_table).into_owned()
+    } else {
+        qualified_with(quote, &key.ref_schema, &key.ref_table)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ddl::Constraint;
+
+    fn strings(values: &[&str]) -> Vec<String> {
+        values.iter().map(|v| (*v).to_owned()).collect()
+    }
+
+    fn column(name: &str) -> Column {
+        Column {
+            name: name.to_owned(),
+            data_type: "integer".to_owned(),
+            not_null: false,
+        }
+    }
+
+    fn design(table: &str, columns: &[&str], references: (&str, &str)) -> TableDesign {
+        TableDesign {
+            schema: "main".to_owned(),
+            table: table.to_owned(),
+            columns: columns.iter().map(|name| column(name)).collect(),
+            foreign_keys: vec![ForeignKey {
+                columns: strings(columns),
+                ref_schema: references.0.to_owned(),
+                ref_table: references.1.to_owned(),
+                ref_columns: strings(columns),
+            }],
+            ..TableDesign::default()
+        }
+    }
+
+    #[test]
+    fn quotes_every_name_of_a_table() {
+        let keyed = TableDesign {
+            primary_key: strings(&["set"]),
+            constraints: vec![Constraint {
+                name: "transaction".to_owned(),
+                definition: "unique (\"set\")".to_owned(),
+            }],
+            ..design("index", &["set"], ("main", "plan"))
+        };
+        let cases = [
+            (
+                keyed,
+                "create table \"main\".\"index\" (\n    \"set\" integer,\n    \
+                 primary key (\"set\"),\n    \
+                 foreign key (\"set\") references \"plan\" (\"set\"),\n    \
+                 constraint \"transaction\" unique (\"set\")\n)",
+            ),
+            (
+                design("a\"b", &["c\"d", "e"], ("main", "f\"g")),
+                "create table \"main\".\"a\"\"b\" (\n    \"c\"\"d\" integer,\n    \
+                 \"e\" integer,\n    \
+                 foreign key (\"c\"\"d\", \"e\") references \"f\"\"g\" (\"c\"\"d\", \"e\")\n)",
+            ),
+            (
+                design("child", &["a"], ("other", "parent")),
+                "create table \"main\".\"child\" (\n    \"a\" integer,\n    \
+                 foreign key (\"a\") references \"other\".\"parent\" (\"a\")\n)",
+            ),
+        ];
+        for (design, expected) in cases {
+            assert_eq!(create_table(&design), expected);
+        }
+    }
+
+    #[test]
+    fn qualifies_the_index_instead_of_its_table() {
+        let cases = [
+            (
+                ("index", "transaction", &["set"][..]),
+                "create index \"main\".\"transaction\" on \"index\" (\"set\")",
+            ),
+            (
+                ("order", "By \"Name\"", &["last", "a\"b"][..]),
+                "create index \"main\".\"By \"\"Name\"\"\" on \"order\" (\"last\", \"a\"\"b\")",
+            ),
+        ];
+        for ((table, name, columns), expected) in cases {
+            let index = Index {
+                name: name.to_owned(),
+                columns: strings(columns),
+            };
+            assert_eq!(create_design_index("main", table, &index), expected);
+        }
+    }
+
+    #[test]
+    fn quotes_every_name_of_a_column_change() {
+        let cases = [
+            (
+                rename_column("main", "index", "set", "a\"b"),
+                "alter table \"main\".\"index\" rename column \"set\" to \"a\"\"b\"",
+            ),
+            (
+                add_column("main", "index", &column("transaction")),
+                "alter table \"main\".\"index\" add column \"transaction\" integer",
+            ),
+            (
+                drop_column("main", "index", "set"),
+                "alter table \"main\".\"index\" drop column \"set\"",
+            ),
+        ];
+        for (statement, expected) in cases {
+            assert_eq!(statement, expected);
+        }
+    }
+}

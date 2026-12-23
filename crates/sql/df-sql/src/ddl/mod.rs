@@ -5,6 +5,7 @@ mod alter;
 mod create;
 mod index;
 mod routine;
+pub mod sqlite;
 mod table;
 mod types;
 mod view;

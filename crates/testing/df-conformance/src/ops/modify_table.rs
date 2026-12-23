@@ -2,6 +2,7 @@
 
 use anyhow::anyhow;
 use df_core::{ConfirmAnswer, ScriptConfirmation, TableChange, TxMode};
+use df_driver_api::Engine;
 
 use super::create_table::column;
 use super::{OpError, OpOutcome, OpResult, Params, first_error, open_query_tab, split_table};
@@ -19,7 +20,7 @@ pub async fn run(env: &Env, _case: &Case, params: &Params<'_>) -> OpResult {
         .collect::<Result<Vec<_>, _>>()?;
     let mut tab = open_query_tab(env, TxMode::Auto, false).await?;
 
-    let run = ScriptConfirmation::modify_table(schema, table, &changes)
+    let run = ScriptConfirmation::modify_table(Engine::Postgres, schema, table, &changes)?
         .answer(ConfirmAnswer::Run, &mut tab)
         .await;
 

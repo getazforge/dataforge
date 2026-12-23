@@ -1,6 +1,7 @@
 //! `drop_object`: drop a table from the tree, through its confirmation.
 
 use df_core::{ConfirmAnswer, TableAction, TxMode};
+use df_driver_api::Engine;
 
 use super::{Check, OpOutcome, OpResult, Params, open_query_tab, report_checks, split_table};
 use crate::case::Case;
@@ -18,14 +19,17 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     let mut tab = open_query_tab(env, TxMode::Auto, false).await?;
 
     // First the user looks at the statement and cancels.
-    let confirmation = action.preview();
+    let confirmation = action.preview(Engine::Postgres)?;
     let shown = confirmation.statement().to_owned();
     let cancelled = confirmation.answer(ConfirmAnswer::Cancel, &mut tab).await;
     let sent_on_cancel = tab.take_sent();
 
     let mut outcome = OpOutcome::default();
     if params.bool("confirm", true)? {
-        let result = action.preview().answer(ConfirmAnswer::Run, &mut tab).await;
+        let result = action
+            .preview(Engine::Postgres)?
+            .answer(ConfirmAnswer::Run, &mut tab)
+            .await;
         outcome.error = result.and_then(|r| r.outcome.err().map(|e| e.to_string()));
     }
     let sent_on_confirm = tab.take_sent();

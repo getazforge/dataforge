@@ -26,7 +26,7 @@ pub fn create_domain(
     }
     for check in checks {
         statement.push(' ');
-        statement.push_str(&constraint_definition(check));
+        statement.push_str(&constraint_definition(check, ident));
     }
     statement
 }
