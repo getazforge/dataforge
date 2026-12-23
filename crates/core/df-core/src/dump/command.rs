@@ -1,6 +1,6 @@
 //! The command line of each tool. No argument ever holds the password.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use df_driver_api::ConnectionConfig;
@@ -12,16 +12,23 @@ use super::{DumpFormat, DumpOptions, RestoreOptions};
 pub(super) struct ToolCommand {
     pub program: PathBuf,
     pub args: Vec<OsString>,
+    /// The file the tool reads as its standard input.
+    pub input: Option<PathBuf>,
 }
 
 impl ToolCommand {
+    pub(super) fn bare(program: &Path) -> Self {
+        Self {
+            program: program.to_owned(),
+            args: Vec::new(),
+            input: None,
+        }
+    }
+
     /// The host, port and user every tool takes. `--no-password` makes a missing or
     /// wrong password an error instead of a prompt nobody can answer.
     fn new(program: &Path, config: &ConnectionConfig) -> Self {
-        let mut command = Self {
-            program: program.to_owned(),
-            args: Vec::new(),
-        };
+        let mut command = Self::bare(program);
         command.arg(format!("--host={}", config.host));
         command.arg(format!("--port={}", config.port));
         if let Some(user) = &config.user {
@@ -31,11 +38,11 @@ impl ToolCommand {
         command
     }
 
-    fn arg(&mut self, arg: impl Into<OsString>) {
+    pub(super) fn arg(&mut self, arg: impl Into<OsString>) {
         self.args.push(arg.into());
     }
 
-    fn path_arg(&mut self, option: &str, path: &Path) {
+    pub(super) fn path_arg(&mut self, option: &str, path: &Path) {
         let mut arg = OsString::from(option);
         arg.push(path);
         self.args.push(arg);
@@ -43,11 +50,16 @@ impl ToolCommand {
 
     /// The command line as the user reads it, quoted as a shell would need.
     pub fn shown(&self) -> String {
-        std::iter::once(self.program.as_os_str())
+        let word = |word: &OsStr| shell_word(&word.to_string_lossy());
+        let mut shown: Vec<String> = std::iter::once(self.program.as_os_str())
             .chain(self.args.iter().map(OsString::as_os_str))
-            .map(|word| shell_word(&word.to_string_lossy()))
-            .collect::<Vec<_>>()
-            .join(" ")
+            .map(word)
+            .collect();
+        if let Some(input) = &self.input {
+            shown.push("<".to_owned());
+            shown.push(word(input.as_os_str()));
+        }
+        shown.join(" ")
     }
 }
 

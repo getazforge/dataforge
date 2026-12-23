@@ -43,10 +43,6 @@ pub(super) async fn run(
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
 ) -> Result<ToolRun, CoreError> {
-    let engine = profile.config.engine;
-    if engine != df_driver_api::Engine::Postgres {
-        return Err(CoreError::UnsupportedEngine(engine));
-    }
     // Without the file libpq would look for one of its own, which the driver never does.
     let mode = &profile.config.ssl_mode;
     if let SslMode::VerifyCa { root_cert: None } | SslMode::VerifyFull { root_cert: None } = mode {
@@ -66,7 +62,20 @@ pub(super) async fn run(
         .as_ref()
         .map_or(&profile.config, |(_, local)| &local.config);
     let command = command(config);
-    let mut child = child(&command, config, password);
+    let run = finish(&command, child(&command, config, password)).await?;
+    if run.exit_code == Some(0) {
+        return Ok(run);
+    }
+    // A tool that did not get through the tunnel only saw its connection close.
+    let tunnel_failure = tunneled.and_then(|(tunnel, _)| tunnel.take_failure());
+    Err(tunnel_failure.map_or_else(|| CoreError::ToolFailed(Box::new(run)), CoreError::from))
+}
+
+/// Runs `child` to its end and reports it, whatever its exit code.
+pub(super) async fn finish(
+    command: &ToolCommand,
+    mut child: Command,
+) -> Result<ToolRun, CoreError> {
     let output = child
         .output()
         .await
@@ -74,18 +83,12 @@ pub(super) async fn run(
             tool: command.program.display().to_string(),
             source,
         })?;
-    let run = ToolRun {
+    Ok(ToolRun {
         command_line: command.shown(),
         exit_code: output.status.code(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    };
-    if output.status.success() {
-        return Ok(run);
-    }
-    // A tool that did not get through the tunnel only saw its connection close.
-    let tunnel_failure = tunneled.and_then(|(tunnel, _)| tunnel.take_failure());
-    Err(tunnel_failure.map_or_else(|| CoreError::ToolFailed(Box::new(run)), CoreError::from))
+    })
 }
 
 fn child(command: &ToolCommand, config: &ConnectionConfig, password: Option<&str>) -> Command {
