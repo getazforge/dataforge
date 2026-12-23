@@ -72,7 +72,8 @@ async fn pg_dump_reaches_the_database_through_the_bastion() {
 
     let run = dump::dump(&profile, &secrets, &options).await.unwrap();
     assert!(
-        run.command_line.contains("--host=127.0.0.1"),
+        run.command_line
+            .contains(&format!("--host={}", profile.config.host)),
         "{}",
         run.command_line
     );

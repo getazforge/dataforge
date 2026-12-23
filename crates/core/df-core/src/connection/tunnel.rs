@@ -26,11 +26,11 @@ pub(crate) async fn through(
     Ok((tunnel, local))
 }
 
-/// `profile` pointed at a tunnel's local end.
+/// `profile` dialled at a tunnel's local end. Its host stays: it is the server's name.
 fn at_local_end(profile: &ConnectionProfile, local_addr: SocketAddr) -> ConnectionProfile {
     let mut local = profile.clone();
     local.ssh = None;
-    local.config.host = local_addr.ip().to_string();
+    local.config.host_addr = Some(local_addr.ip());
     local.config.port = local_addr.port();
     local
 }
@@ -149,7 +149,7 @@ mod tests {
         let local = at_local_end(&profile, (Ipv4Addr::LOCALHOST, 40123).into());
 
         let mut expected = profile.clone();
-        expected.config.host = "127.0.0.1".to_owned();
+        expected.config.host_addr = Some(Ipv4Addr::LOCALHOST.into());
         expected.config.port = 40123;
         expected.ssh = None;
         assert_eq!(local, expected);
