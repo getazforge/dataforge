@@ -47,7 +47,8 @@ pub async fn connect_as(
         // Always set: the library's own default is `prefer`.
         .ssl_mode(match config.ssl_mode {
             SslMode::Disable => PgSslMode::Disable,
-            SslMode::Require => PgSslMode::Require,
+            // The library only knows whether to encrypt; the connector does the checking.
+            SslMode::Require | SslMode::VerifyFull { .. } => PgSslMode::Require,
         })
         .connect_timeout(CONNECT_TIMEOUT);
     if let Some(user) = &config.user {
@@ -61,8 +62,10 @@ pub async fn connect_as(
         pg.options("-c default_transaction_read_only=on");
     }
 
-    let tls = tls::connector()?;
-    let (client, mut connection) = pg.connect(tls.clone()).await.map_err(error::from_pg)?;
+    let tls = tls::connector(&config.ssl_mode)?;
+    let (client, mut connection) = pg.connect(tls.clone()).await.map_err(|err| {
+        tls::from_handshake(&err, &config.host).unwrap_or_else(|| error::from_pg(err))
+    })?;
     let (notice_tx, notices) = mpsc::unbounded_channel();
     // The connection task ends when the client is dropped, the socket fails or the
     // session is closed; a failure surfaces as a closed-connection error on the next statement. It reads the

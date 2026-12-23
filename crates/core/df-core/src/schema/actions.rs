@@ -1,10 +1,10 @@
 //! Actions on an existing table from the database tree.
 
 use df_driver_api::Engine;
-use df_sql::ddl;
+use df_sql::{Dialect, ddl};
 
 use super::ConfirmAnswer;
-use super::dialect::Dialect;
+use super::dialect;
 use crate::CoreError;
 use crate::query::{ParamValues, QueryTab, StatementResult};
 
@@ -39,7 +39,7 @@ impl TableAction {
     /// The statement in `engine`'s syntax. An engine without DDL, or an option its syntax
     /// lacks, is refused, so nothing is sent.
     pub fn preview(&self, engine: Engine) -> Result<Confirmation, CoreError> {
-        let dialect = Dialect::of(engine)?;
+        let dialect = dialect::of(engine)?;
         let unsupported = |option| Err(CoreError::UnsupportedOption { engine, option });
         let statement = match self {
             Self::Drop {

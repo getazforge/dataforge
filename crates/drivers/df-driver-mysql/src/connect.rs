@@ -82,22 +82,24 @@ mod tests {
         // A listener that is never served: a connection attempt would wait in its queue.
         let listener = TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
-        let config = ConnectionConfig {
-            name: "test".to_owned(),
-            engine: Engine::MySql,
-            host: "127.0.0.1".to_owned(),
-            port: listener.local_addr()?.port(),
-            database: "shop".to_owned(),
-            user: None,
-            read_only: false,
-            ssl_mode: SslMode::Require,
-        };
+        for ssl_mode in [SslMode::Require, SslMode::VerifyFull { root_cert: None }] {
+            let config = ConnectionConfig {
+                name: "test".to_owned(),
+                engine: Engine::MySql,
+                host: "127.0.0.1".to_owned(),
+                port: listener.local_addr()?.port(),
+                database: "shop".to_owned(),
+                user: None,
+                read_only: false,
+                ssl_mode,
+            };
 
-        let kind = connect(&config, None).await.err().map(|err| err.kind);
+            let kind = connect(&config, None).await.err().map(|err| err.kind);
 
-        assert_eq!(kind, Some(ErrorKind::Unsupported));
-        let accepted = listener.accept().map_err(|err| err.kind());
-        assert!(matches!(accepted, Err(io::ErrorKind::WouldBlock)));
+            assert_eq!(kind, Some(ErrorKind::Unsupported));
+            let accepted = listener.accept().map_err(|err| err.kind());
+            assert!(matches!(accepted, Err(io::ErrorKind::WouldBlock)));
+        }
         Ok(())
     }
 }
