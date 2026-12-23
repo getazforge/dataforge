@@ -91,7 +91,7 @@ mod tests {
             },
         ];
         for action in actions {
-            let refusal = action.preview(Engine::MySql).err().expect("refused");
+            let refusal = action.preview(Engine::MySql).expect_err("refused");
             assert_eq!(
                 refusal.to_string(),
                 "DataForge cannot change the structure of MySQL databases yet"
