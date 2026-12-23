@@ -4,7 +4,7 @@
 mod keys;
 mod results;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod view;
 
 use df_core::commands::Command;

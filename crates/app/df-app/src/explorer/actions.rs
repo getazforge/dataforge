@@ -11,7 +11,7 @@ use gpui_kit::*;
 
 use super::confirm::{ConfirmEvent, ConfirmView};
 use super::model::Node;
-use super::{ExplorerPanel, NewQueryRequested};
+use super::{ExplorerPanel, NewQueryRequested, ddl};
 
 pub(super) struct OpenConfirmation {
     _events: Subscription,
@@ -25,6 +25,7 @@ pub(super) enum Run {
     CopyName,
     CopyQualifiedName,
     Refresh,
+    GenerateDdl,
     /// Confirm the command's statement, then run it.
     Confirm,
 }
@@ -45,6 +46,7 @@ impl Run {
                 "new_query" => Some(Self::NewQuery),
                 "copy_name" => Some(Self::CopyName),
                 "copy_qualified_name" => Some(Self::CopyQualifiedName),
+                "generate_ddl" => Some(Self::GenerateDdl),
                 _ => None,
             }
         }
@@ -53,7 +55,12 @@ impl Run {
 
 /// Whether [`ExplorerPanel::run_command`] does anything with `command` on `node`.
 pub fn can_run(command: &Command, node: &Node) -> bool {
-    command.applies_to(&node.kind) && Run::of(command).is_some()
+    command.applies_to(&node.kind)
+        && match Run::of(command) {
+            // The command is offered for every kind, the scripts only for some.
+            Some(Run::GenerateDdl) => ddl::request(node).is_some(),
+            run => run.is_some(),
+        }
 }
 
 impl ExplorerPanel {
@@ -74,6 +81,7 @@ impl ExplorerPanel {
             Run::CopyName => copy(node.name.clone(), cx),
             Run::CopyQualifiedName => copy(quote::qualified(&node.schema, &node.name), cx),
             Run::Refresh => self.list_schema(node.schema.clone(), cx),
+            Run::GenerateDdl => self.generate_ddl(node, cx),
             Run::Confirm => self.confirm(command, node, window, cx),
         }
     }
