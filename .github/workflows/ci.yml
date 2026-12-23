@@ -80,6 +80,33 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p df-driver-postgres --test postgres
 
+  mysql:
+    name: MySQL driver against a live server
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        # The database and the account the tests connect to unless told otherwise.
+        env:
+          MYSQL_DATABASE: shop
+          MYSQL_USER: audit
+          MYSQL_PASSWORD: mysql
+          MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+        ports: ["3306:3306"]
+        # Over TCP: the temporary server that initialises the database does not listen.
+        options: >-
+          --health-cmd "mysqladmin ping --protocol=tcp"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    env:
+      DF_TEST_MYSQL_PORT: "3306"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p df-driver-mysql --test mysql
+
   conformance:
     name: Conformance suite (PostgreSQL)
     runs-on: ubuntu-latest
