@@ -20,16 +20,22 @@ fn a_copy_pastes_back_as_the_same_data_source() {
     let users = [None, Some("audit"), Some("ann@corp:ro /?#% josé")];
     for engine in [Engine::Postgres, Engine::MySql, Engine::MariaDb] {
         for user in users {
-            for read_only in [false, true] {
+            for (read_only, ssl_mode) in [
+                (false, SslMode::Disable),
+                (false, SslMode::Require),
+                (true, SslMode::Disable),
+                (true, SslMode::Require),
+            ] {
                 let config = ConnectionConfig {
                     read_only,
-                    ssl_mode: SslMode::Disable,
+                    ssl_mode,
                     ..config(engine, user)
                 };
                 let text = copy_data_source(&config).expect("the engine has a URL");
                 let draft = draft_from_clipboard(&text, &[]).expect("the copy is recognised");
                 assert_eq!(draft.name, config.name, "{text}");
                 assert_eq!(draft.read_only, read_only, "{text}");
+                assert_eq!(draft.ssl_mode, ssl_mode, "{text}");
                 assert_eq!(draft.fields.engine, engine, "{text}");
                 assert_eq!(draft.fields.host, config.host, "{text}");
                 assert_eq!(draft.fields.port, config.port, "{text}");
@@ -46,9 +52,45 @@ fn writes_one_line_per_member() {
         copy_data_source(&config(Engine::Postgres, Some("audit"))).as_deref(),
         Some(
             "# DataForge data source\nname: pg-a\nengine: PostgreSQL\n\
-             url: postgres://audit@127.0.0.1:55432/shop\nread-only: false\n"
+             url: postgres://audit@127.0.0.1:55432/shop\ntls: disable\nread-only: false\n"
         )
     );
+}
+
+#[test]
+fn writes_the_tls_mode_under_libpqs_name() {
+    for (ssl_mode, line) in [
+        (SslMode::Disable, "\ntls: disable\n"),
+        (SslMode::Require, "\ntls: require\n"),
+    ] {
+        let config = ConnectionConfig {
+            ssl_mode,
+            ..config(Engine::Postgres, None)
+        };
+        let text = copy_data_source(&config).expect("the engine has a URL");
+        assert!(text.contains(line), "{text}");
+    }
+}
+
+#[test]
+fn refuses_a_copy_whose_tls_line_is_missing_or_unknown() {
+    let config = ConnectionConfig {
+        ssl_mode: SslMode::Require,
+        ..config(Engine::Postgres, None)
+    };
+    let copy = copy_data_source(&config).expect("the engine has a URL");
+    for line in [
+        "",
+        "tls: \n",
+        "tls: prefer\n",
+        "tls: verify-full\n",
+        "tls: Require\n",
+        "tls=require\n",
+        "tls: require\ntls: require\n",
+    ] {
+        let text = copy.replace("tls: require\n", line);
+        assert_eq!(draft_from_clipboard(&text, &[]), None, "{text}");
+    }
 }
 
 #[test]
@@ -94,8 +136,8 @@ fn a_pasted_copy_takes_the_first_free_suffix() {
 fn offers_a_draft_for_a_url() {
     let draft = draft_from_clipboard("jdbc:mysql://127.0.0.1:53306/shop", &[]);
     assert_eq!(
-        draft.map(|draft| draft.name).as_deref(),
-        Some("shop@127.0.0.1")
+        draft.map(|draft| (draft.name, draft.ssl_mode)),
+        Some(("shop@127.0.0.1".to_owned(), SslMode::Disable))
     );
 }
 

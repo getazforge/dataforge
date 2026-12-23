@@ -4,6 +4,7 @@
 //! The command/event boundary and the session actors arrive with the UI (after O-02);
 //! until then these types are driven directly, as the conformance harness does.
 
+pub mod compare;
 pub mod completion;
 pub mod connection;
 pub mod connection_form;
@@ -24,6 +25,7 @@ pub mod query;
 pub mod schema;
 pub mod value_panel;
 
+pub use compare::{Comparison, Difference, compare_schemas};
 pub use connection::{
     ConnectionProfile, OpenSessions, SessionId, SessionInfo, open_session, test_connection,
 };

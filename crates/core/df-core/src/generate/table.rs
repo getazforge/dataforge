@@ -71,12 +71,16 @@ pub fn statements(tables: &[Named<'_>], target_schema: &str) -> Vec<String> {
     statements
 }
 
-/// The builder takes a column's type as SQL, so what follows the type goes with it.
-fn column(column: &ColumnDefinition) -> Column {
-    let mut data_type = column.type_name.clone();
-    if let Some(collation) = &column.collation {
-        data_type.push_str(&format!(" collate {collation}"));
+pub(crate) fn type_clause(column: &ColumnDefinition) -> String {
+    match &column.collation {
+        Some(collation) => format!("{} collate {collation}", column.type_name),
+        None => column.type_name.clone(),
     }
+}
+
+/// The builder takes a column's type as SQL, so what follows the type goes with it.
+pub(crate) fn column(column: &ColumnDefinition) -> Column {
+    let mut data_type = type_clause(column);
     match &column.default {
         ColumnDefault::None => {}
         ColumnDefault::Expression(expression) => {

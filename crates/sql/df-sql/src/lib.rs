@@ -10,7 +10,9 @@ pub mod params;
 pub mod quote;
 pub mod refactor;
 pub mod references;
+pub mod requalify;
 pub mod splitter;
 
 pub use params::{Placeholders, placeholders};
+pub use requalify::requalify;
 pub use splitter::{Statement, split, statement_at};

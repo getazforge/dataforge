@@ -18,6 +18,8 @@ pub enum CoreError {
     UnsupportedEngine(Engine),
     #[error("table {0} was not found")]
     TableNotFound(String),
+    #[error("schema {0} was not found")]
+    SchemaNotFound(String),
     #[error("DDL for {0} cannot be generated: only ordinary tables are supported")]
     NoDdl(String),
     #[error("{0} was not found")]
@@ -51,6 +53,8 @@ pub enum CoreError {
         "a transaction is already open: commit or roll it back before running a script in its own transaction"
     )]
     TransactionOpen,
+    #[error("a transaction is open: commit or roll it back before comparing schemas")]
+    CompareInTransaction,
     #[error("schema {0} does not exist")]
     UnknownSchema(String),
     #[error("a transaction is open: commit or roll it back before switching the schema")]

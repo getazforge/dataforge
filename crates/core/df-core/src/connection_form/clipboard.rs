@@ -5,10 +5,11 @@
 //! name: pg-a
 //! engine: PostgreSQL
 //! url: postgres://audit@127.0.0.1:55432/shop
+//! tls: disable
 //! read-only: false
 //! ```
 
-use df_driver_api::ConnectionConfig;
+use df_driver_api::{ConnectionConfig, SslMode};
 
 use super::draft::free_name;
 use super::{ConnectionFields, DataSourceDraft};
@@ -31,8 +32,13 @@ pub fn copy_data_source(config: &ConnectionConfig) -> Option<String> {
     let url = fields.to_url()?;
     // A line break in the name would start a line of its own.
     let name = config.name.replace(char::is_control, " ");
+    // The names `SslMode::from_str` reads back.
+    let tls = match config.ssl_mode {
+        SslMode::Disable => "disable",
+        SslMode::Require => "require",
+    };
     Some(format!(
-        "{MARKER}\nname: {name}\nengine: {}\nurl: {url}\nread-only: {}\n",
+        "{MARKER}\nname: {name}\nengine: {}\nurl: {url}\ntls: {tls}\nread-only: {}\n",
         config.engine, config.read_only
     ))
 }
@@ -61,6 +67,7 @@ fn parse_copy(text: &str) -> Option<DataSourceDraft> {
     let name = value("name")?;
     let engine = value("engine")?;
     let fields: ConnectionFields = value("url")?.parse().ok()?;
+    let ssl_mode = value("tls")?.parse().ok()?;
     let read_only = value("read-only")?.parse().ok()?;
     if lines.next().is_some() || name.is_empty() || engine != fields.engine.to_string() {
         return None;
@@ -69,6 +76,7 @@ fn parse_copy(text: &str) -> Option<DataSourceDraft> {
         name: name.to_owned(),
         fields,
         read_only,
+        ssl_mode,
     })
 }
 
