@@ -1,0 +1,66 @@
+//! The WHERE and ORDER BY fields of an open table. Enter in either one applies both.
+
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme, h_flex};
+use gpui_kit::*;
+
+use super::GridPanel;
+
+pub struct FilterFields {
+    filter: Entity<InputState>,
+    order: Entity<InputState>,
+    _enter: [Subscription; 2],
+}
+
+impl FilterFields {
+    pub fn new(window: &mut Window, cx: &mut Context<GridPanel>) -> Self {
+        let [filter, order] = [(); 2].map(|()| cx.new(|cx| InputState::new(window, cx)));
+        let enter = [&filter, &order].map(|input| {
+            cx.subscribe(input, |panel: &mut GridPanel, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    panel.apply_filter(cx);
+                }
+            })
+        });
+        Self {
+            filter,
+            order,
+            _enter: enter,
+        }
+    }
+
+    /// The WHERE and the ORDER BY as typed.
+    pub fn clauses(&self, cx: &App) -> (SharedString, SharedString) {
+        (self.filter.read(cx).value(), self.order.read(cx).value())
+    }
+
+    pub fn clear(&self, window: &mut Window, cx: &mut App) {
+        for input in [&self.filter, &self.order] {
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+    }
+
+    pub fn render(&self, cx: &App) -> impl IntoElement {
+        h_flex()
+            .gap_2()
+            .px_2()
+            .pb_1()
+            .child(field("grid-where", "WHERE", &self.filter, cx))
+            .child(field("grid-order", "ORDER BY", &self.order, cx))
+    }
+}
+
+fn field(
+    id: &'static str,
+    label: &'static str,
+    state: &Entity<InputState>,
+    cx: &App,
+) -> impl IntoElement {
+    let prefix = div().text_color(cx.theme().muted_foreground).child(label);
+    div()
+        .id(id)
+        .test_support()
+        .flex_1()
+        .font_family(cx.theme().mono_font_family.clone())
+        .child(Input::new(state).prefix(prefix).aria_label(label))
+}
