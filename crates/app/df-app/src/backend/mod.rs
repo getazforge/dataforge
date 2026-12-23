@@ -9,6 +9,7 @@
 
 mod action;
 mod ddl;
+mod grid;
 mod query;
 
 use std::future::Future;
@@ -43,6 +44,11 @@ pub enum BrowseCommand {
     OpenTable(String, String, Reply<Window>),
     /// Moves the open table's window to a 1-based row.
     GotoRow(u64, Reply<Window>),
+    /// Applies a WHERE and ORDER BY to the open table.
+    ApplyFilter(String, String, Reply<Window>),
+    CountRows(Reply<u64>),
+    /// Cancels the count on the server.
+    StopCount,
     /// Runs the statement the user confirmed.
     RunAction(Confirmation, Reply<()>),
     /// Cancels it on the server.
@@ -98,20 +104,6 @@ impl Backend {
     ) -> impl Future<Output = Result<SchemaObjects, String>> + use<> {
         let schema = schema.to_owned();
         self.browse(move |reply| BrowseCommand::Schema(schema, reply))
-    }
-
-    /// Opens a table on a new session, replacing the table open before.
-    pub fn open_table(
-        &self,
-        schema: &str,
-        table: &str,
-    ) -> impl Future<Output = Result<Window, String>> + use<> {
-        let (schema, table) = (schema.to_owned(), table.to_owned());
-        self.browse(move |reply| BrowseCommand::OpenTable(schema, table, reply))
-    }
-
-    pub fn goto_row(&self, row: u64) -> impl Future<Output = Result<Window, String>> + use<> {
-        self.browse(move |reply| BrowseCommand::GotoRow(row, reply))
     }
 
     /// Runs a confirmed statement on the explorer's session for actions.
@@ -230,6 +222,8 @@ struct Core {
     secrets: MemoryStore,
     explorer: Mutex<Option<Explorer>>,
     grid: Mutex<Option<TableGrid>>,
+    /// Set while the grid counts or filters, the two statements that can take long.
+    grid_running: query::CancellerSlot,
     /// Never a console's session, which may be in the middle of a run.
     action_tab: Mutex<Option<QueryTab>>,
     action_canceller: query::CancellerSlot,
@@ -244,6 +238,7 @@ impl Core {
             secrets: dev_source::secrets()?,
             explorer: Mutex::default(),
             grid: Mutex::default(),
+            grid_running: Default::default(),
             action_tab: Mutex::default(),
             action_canceller: Default::default(),
             ddl_session: Mutex::default(),
@@ -258,6 +253,11 @@ impl Core {
                 answer(reply, self.open_table(&schema, &table).await)
             }
             BrowseCommand::GotoRow(row, reply) => answer(reply, self.goto_row(row).await),
+            BrowseCommand::ApplyFilter(filter, order, reply) => {
+                answer(reply, self.apply_filter(&filter, &order).await)
+            }
+            BrowseCommand::CountRows(reply) => answer(reply, self.count_rows().await),
+            BrowseCommand::StopCount => self.stop_grid(),
             BrowseCommand::RunAction(confirmation, reply) => {
                 answer(reply, self.run_action(confirmation).await)
             }
@@ -286,25 +286,6 @@ impl Core {
         let mut explorer = self.explorer.lock().await;
         let explorer = get_or_open(&mut explorer, self.explorer_session()).await?;
         explorer.refresh(schema).await.cloned()
-    }
-
-    async fn open_table(&self, schema: &str, table: &str) -> Result<Window, CoreError> {
-        let mut grid = self.grid.lock().await;
-        // Close the previous table's session before opening the next one.
-        *grid = None;
-        let session = self.session().await?;
-        let engine = self.profile.config.engine;
-        let opened = TableGrid::open(session, engine, schema, table, PAGE_SIZE).await?;
-        Ok(grid.insert(opened).window().clone())
-    }
-
-    async fn goto_row(&self, row: u64) -> Result<Window, CoreError> {
-        let mut grid = self.grid.lock().await;
-        let grid = grid
-            .as_mut()
-            .ok_or_else(|| CoreError::UnexpectedResult("no table is open".into()))?;
-        grid.goto_row(row).await?;
-        Ok(grid.window().clone())
     }
 }
 
