@@ -13,7 +13,7 @@ use crate::backend::{Backend, Command, QueryCommand, RunReport, TxReport, TxRequ
 use crate::explorer::tests::{dialog_open, label};
 use crate::output::log::Outcome;
 use crate::workspace::Workspace;
-use crate::workspace::tests::{click, open_with};
+use crate::workspace::tests::{click, open_with, shown};
 
 type Commands = UnboundedReceiver<Command>;
 type TxReply = oneshot::Sender<Result<TxReport, CoreError>>;
@@ -158,7 +158,10 @@ fn commit_and_roll_back_act_only_on_an_open_transaction(cx: &mut TestAppContext)
     }
 
     run_leaving(TxState::InTransaction, &mut commands, cx);
+    press("toggle-output", cx);
     press("commit", cx);
+    // Its line has to be seen.
+    assert_eq!(shown(cx), [true, true, true]);
     let (asked, reply) = request(&mut commands, cx);
     assert_eq!(asked, TxRequest::Commit);
     answer(reply, TxState::Idle, None, cx);

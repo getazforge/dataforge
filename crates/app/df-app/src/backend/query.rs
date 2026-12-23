@@ -188,6 +188,14 @@ async fn run(
     let run = tab
         .run_script(sql, ScriptMode::PerStatement(OnError::Stop))
         .await;
+    // A script stops at its first failure, so a failed commit is the last statement.
+    let commit_failed = run
+        .statements
+        .last()
+        .is_some_and(|last| last.outcome.is_err() && is_commit(&last.sql));
+    if commit_failed {
+        forget_failed_commit(core.profile.config.engine, tab).await;
+    }
     Ok(RunReport {
         started,
         run,
@@ -238,13 +246,28 @@ async fn commit(engine: Engine, tab: &mut QueryTab) -> Result<(), String> {
         return Err("the transaction failed: it can only be rolled back".into());
     }
     let result = tab.commit().await;
-    if result.is_err() && engine == Engine::Postgres {
-        // PostgreSQL has ended the transaction, but the tab still counts it as open and
-        // would not begin the next one: in manual mode that would commit on its own.
-        // This rollback only brings the tab up to date, so its result changes nothing.
-        let _ = tab.rollback().await;
+    if result.is_err() {
+        forget_failed_commit(engine, tab).await;
     }
     result.map_err(|err| err.to_string())
+}
+
+fn is_commit(sql: &str) -> bool {
+    let statements = df_sql::split(sql);
+    let keyword = statements
+        .first()
+        .and_then(df_sql::Statement::first_keyword);
+    matches!(keyword.as_deref(), Some("commit" | "end"))
+}
+
+/// PostgreSQL ends the transaction when its commit fails, but the tab still counts it
+/// as open and would not begin the next one: in manual mode that would commit on its
+/// own.
+async fn forget_failed_commit(engine: Engine, tab: &mut QueryTab) {
+    if engine == Engine::Postgres {
+        // Only brings the tab up to date, so its result changes nothing.
+        let _ = tab.rollback().await;
+    }
 }
 
 #[cfg(test)]

@@ -57,8 +57,9 @@ impl ConsolePanel {
             self.output.update(cx, |output, cx| {
                 output.record_action(action, error.clone(), cx)
             });
-            // The dialog that closes a console shows its own errors.
-            if error.is_some() && !matches!(request, TxRequest::Close(_)) {
+            // Commit and Roll back put the output on screen when pressed, and the
+            // dialog that closes a console shows its own errors.
+            if matches!(request, TxRequest::SetMode(_)) {
                 cx.emit(ShowOutput);
             }
         }
@@ -99,6 +100,11 @@ impl ConsolePanel {
             cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| {
                 // As Run does: the console acted on is the one the status bar follows.
                 this.editor.focus_handle(cx).focus(window, cx);
+                // Focus alone does not activate a console whose editor already had
+                // it, and the line these log has to be on screen.
+                if matches!(request, TxRequest::Commit | TxRequest::Rollback) {
+                    cx.emit(ShowOutput);
+                }
                 this.request_transaction(request, cx).detach();
             })
         };

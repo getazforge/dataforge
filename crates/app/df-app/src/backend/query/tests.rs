@@ -165,6 +165,16 @@ async fn after_a_failed_commit_manual_mode_begins_again() {
     assert_eq!(done(commit).await, (TxState::Idle, false));
     assert_eq!(ran(next).await, TxState::InTransaction);
     assert_eq!(count(&mut other).await, "0");
+
+    // The same when the commit is a statement of a run.
+    drop(console.transaction(TxRequest::Rollback));
+    drop(console.run("insert into c values (1)"));
+    let typed = console.run("commit");
+    let next = console.run("insert into t values (9)");
+
+    assert_eq!(ran(typed).await, TxState::Idle);
+    assert_eq!(ran(next).await, TxState::InTransaction);
+    assert_eq!(count(&mut other).await, "0");
 }
 
 #[tokio::test]
