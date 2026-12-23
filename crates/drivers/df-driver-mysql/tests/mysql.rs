@@ -77,6 +77,17 @@ async fn connects_and_reports_the_server() {
 }
 
 #[tokio::test]
+async fn lists_the_databases_without_the_servers_own() {
+    let Some(mut s) = session().await else { return };
+    let schemas = s.list_schemas().await.unwrap();
+    let database = var("DF_TEST_MYSQL_DB", "shop");
+    assert!(schemas.contains(&database), "{schemas:?}");
+    for system in ["information_schema", "mysql", "performance_schema", "sys"] {
+        assert!(!schemas.iter().any(|name| name == system), "{schemas:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_wrong_password_is_a_connection_error_with_the_servers_code() {
     let Some((config, _)) = test_server(false) else {
         return;
