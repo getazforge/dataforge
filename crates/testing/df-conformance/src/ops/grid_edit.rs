@@ -251,12 +251,27 @@ impl Seen<'_> {
             ));
         }
         match line {
+            "the grid is read-only, or the edit is rejected with a message naming the missing key, before any statement is sent" => {
+                Some(self.check_keyless_refusal())
+            }
             "the change is shown as pending until submitted and the DML preview lists exactly this statement" => {
                 Some(self.check_preview())
             }
             "after rollback the grid reloads without the row" => Some(self.check_reload()),
             _ => None,
         }
+    }
+
+    /// The edit was refused for want of a primary key, and nothing was sent for it.
+    fn check_keyless_refusal(&self) -> Check {
+        let sent = self.sent_while_pending.len() + self.submit_sent.len();
+        Check::new(
+            self.rejected.is_some_and(|m| m.contains("no primary key")) && sent == 0,
+            format!(
+                "refused with {:?}; statements sent after opening: {sent}",
+                self.rejected
+            ),
+        )
     }
 
     /// The first column of the first update, the cell the editor was opened on.
