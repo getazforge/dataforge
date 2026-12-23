@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io::{self, Write};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -35,6 +36,8 @@ struct ConfigShape {
     #[serde(with = "EngineShape")]
     engine: Engine,
     host: String,
+    #[serde(skip)]
+    host_addr: Option<IpAddr>,
     port: u16,
     database: String,
     user: Option<String>,
@@ -48,6 +51,10 @@ struct ConfigShape {
 enum SslModeShape {
     Disable,
     Require,
+    #[serde(rename = "verify-ca")]
+    VerifyCa {
+        root_cert: Option<PathBuf>,
+    },
     #[serde(rename = "verify-full")]
     VerifyFull {
         root_cert: Option<PathBuf>,

@@ -29,6 +29,7 @@ fn profile(ssh_port: &str, dir: &Path) -> (ConnectionProfile, MemoryStore) {
             name: "test".to_owned(),
             engine: Engine::Postgres,
             host: var("DF_TEST_PG_HOST", "pg-a"),
+            host_addr: None,
             port: 5432,
             database: var("DF_TEST_PG_DB", "shop"),
             user: Some(var("DF_TEST_PG_USER", "audit")),
@@ -71,7 +72,8 @@ async fn pg_dump_reaches_the_database_through_the_bastion() {
 
     let run = dump::dump(&profile, &secrets, &options).await.unwrap();
     assert!(
-        run.command_line.contains("--host=127.0.0.1"),
+        run.command_line
+            .contains(&format!("--host={}", profile.config.host)),
         "{}",
         run.command_line
     );

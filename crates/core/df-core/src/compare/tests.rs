@@ -43,9 +43,11 @@ fn table(
 ) -> (String, TableDefinition) {
     let definition = TableDefinition {
         ordinary: true,
+        comment: None,
         columns: columns.to_vec(),
         constraints: Vec::new(),
         indexes: indexes.to_vec(),
+        ..TableDefinition::default()
     };
     (name.to_owned(), definition)
 }
@@ -79,6 +81,16 @@ fn check(cases: Vec<Case>) {
             "{name}"
         );
     }
+}
+
+#[test]
+fn comments_are_not_compared() {
+    let plain = vec![table("t", &[column("id", "integer", true)], &[])];
+    let mut commented = plain.clone();
+    commented[0].1.comment = Some("things".to_owned());
+    commented[0].1.columns[0].comment = Some("the key".to_owned());
+    assert_eq!(differences(&commented, &plain), []);
+    assert_eq!(differences(&plain, &commented), []);
 }
 
 #[test]

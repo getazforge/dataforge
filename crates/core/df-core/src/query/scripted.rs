@@ -101,6 +101,7 @@ pub(super) fn scripted_tab(
         name: "scripted".to_owned(),
         engine,
         host: String::new(),
+        host_addr: None,
         port: 0,
         user: None,
         database: String::new(),

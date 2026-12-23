@@ -7,6 +7,7 @@ mod index;
 mod object;
 mod routine;
 mod schema;
+mod sequence;
 pub mod sqlite;
 mod table;
 mod types;
@@ -17,7 +18,8 @@ pub use alter::{
     retype_column, set_default, set_not_null,
 };
 pub use create::{
-    Column, Constraint, ForeignKey, Index, TableDesign, create_design_index, create_table,
+    Column, Constraint, ForeignKey, Index, PartitionOf, Partitioning, TableDesign,
+    create_design_index, create_partitioned_table, create_table,
 };
 pub use index::{
     cluster_on_index, comment_on_index, create_index, drop_index, replica_identity_using_index,
@@ -25,7 +27,8 @@ pub use index::{
 };
 pub use routine::{lowercase_keywords, without_terminator};
 pub use schema::{drop_schema, rename_schema};
-pub use table::{drop_table, rename_table, truncate_table};
+pub use sequence::{Sequence, alter_sequence_owned_by, comment_on_sequence, create_sequence};
+pub use table::{comment_on_column, comment_on_table, drop_table, rename_table, truncate_table};
 pub use types::{create_composite, create_domain, create_enum, create_schema};
 pub use view::{
     comment_on_materialized_view, comment_on_view, create_materialized_view, create_view,

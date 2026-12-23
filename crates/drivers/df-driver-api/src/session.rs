@@ -5,7 +5,7 @@ use async_trait::async_trait;
 
 use crate::{
     Column, DriverError, ErrorKind, ExecOutcome, IndexDefinition, Row, SchemaObjects,
-    TableDefinition, TableDetails, TypeDefinition, ViewDefinition,
+    SequenceDefinition, TableDefinition, TableDetails, TypeDefinition, ViewDefinition,
 };
 
 /// One open connection. Statements on a session run one at a time; the core owns the
@@ -66,6 +66,15 @@ pub trait Session: Send + fmt::Debug {
         _schema: &str,
     ) -> Result<Vec<TypeDefinition>, DriverError> {
         Err(unsupported("type definitions"))
+    }
+
+    /// The sequences of `schema`, by name, without those that the definition of an
+    /// identity or serial column already creates.
+    async fn sequence_definitions(
+        &mut self,
+        _schema: &str,
+    ) -> Result<Vec<SequenceDefinition>, DriverError> {
+        Err(unsupported("sequence definitions"))
     }
 
     /// `None` when `schema` has no index of that name.

@@ -9,6 +9,7 @@ fn column_of(type_name: &str, not_null: bool, default: ColumnDefault) -> ColumnD
         collation: None,
         not_null,
         default,
+        comment: None,
     }
 }
 
@@ -26,9 +27,11 @@ fn table<'a>(name: &'a str, constraints: Vec<ConstraintDefinition>) -> Named<'a>
         name,
         definition: TableDefinition {
             ordinary: true,
+            comment: None,
             columns: vec![column_of("int", false, ColumnDefault::None)],
             constraints,
             indexes: Vec::new(),
+            ..TableDefinition::default()
         },
     }
 }
@@ -181,4 +184,29 @@ fn a_self_reference_follows_the_table_to_the_target_schema() {
     // Another table of the same schema stays where it is.
     let a = table("a", vec![foreign_key("a_fk", "b", "s.b")]);
     assert!(statements(&[a], "t")[0].contains("REFERENCES s.b(id)"));
+}
+
+#[test]
+fn comments_follow_their_table_in_column_order() {
+    let commented = |name: &str, comment: Option<&str>| ColumnDefinition {
+        name: name.to_owned(),
+        comment: comment.map(str::to_owned),
+        ..column_of("int", false, ColumnDefault::None)
+    };
+    let mut a = table("a", Vec::new());
+    a.definition.comment = Some("the user's".to_owned());
+    a.definition.columns = vec![
+        commented("z", Some("first")),
+        commented("plain", None),
+        commented("Of B", Some("two\nlines")),
+    ];
+    assert_eq!(
+        statements(&[a, table("b", Vec::new())], "Other")[1..],
+        [
+            "comment on table \"Other\".a is 'the user''s'",
+            "comment on column \"Other\".a.z is 'first'",
+            "comment on column \"Other\".a.\"Of B\" is 'two\nlines'",
+            "create table \"Other\".b (\n    c int\n)",
+        ]
+    );
 }

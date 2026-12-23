@@ -1,59 +1,16 @@
 mod manage;
 
 use std::fs;
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use df_driver_api::{ConnectionConfig, DriverError, Engine, ErrorKind, SslMode};
-use forge_secrets::{MemoryStore, Secret, SecretRef, SecretStore};
+use forge_secrets::{Secret, SecretRef, SecretStore};
 use forge_ssh::SshConfig;
 
+use super::fixture::Fixture;
 use super::*;
 use crate::connection::password;
-
-/// A configuration directory that removes itself, and the keychain that outlives the
-/// stores opened on it.
-struct Fixture {
-    directory: PathBuf,
-    keychain: Arc<MemoryStore>,
-}
-
-impl Fixture {
-    fn new(test: &str) -> Self {
-        let directory =
-            std::env::temp_dir().join(format!("df-profiles-{}-{test}", std::process::id()));
-        let _ = fs::remove_dir_all(&directory);
-        Self {
-            directory,
-            keychain: Arc::default(),
-        }
-    }
-
-    /// A store as a fresh process would open it: empty session memory.
-    fn open(&self) -> ProfileStore {
-        ProfileStore::new(&self.directory, self.keychain.clone())
-    }
-
-    fn in_keychain(&self, reference: &str) -> Option<String> {
-        self.keychain
-            .get(&SecretRef::new(reference))
-            .unwrap()
-            .map(|secret| secret.to_string())
-    }
-
-    fn files(&self) -> Vec<String> {
-        fs::read_dir(&self.directory)
-            .unwrap()
-            .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
-            .collect()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.directory);
-    }
-}
 
 fn saved(name: &str, storage: PasswordStorage) -> SavedProfile {
     SavedProfile {
@@ -62,6 +19,7 @@ fn saved(name: &str, storage: PasswordStorage) -> SavedProfile {
                 name: name.into(),
                 engine: Engine::Postgres,
                 host: "db.example".into(),
+                host_addr: None,
                 port: 5432,
                 database: "shop".into(),
                 user: Some("audit".into()),
@@ -113,6 +71,19 @@ fn keychain_passwords_survive_a_restart_and_stay_out_of_the_files() {
     assert!(fixture.files().iter().all(|f| !f.contains("pw-keychain")));
 }
 
+/// It is where an open tunnel starts: it means nothing once the tunnel closes.
+#[test]
+fn the_address_to_dial_is_never_saved() {
+    let fixture = Fixture::new("host-address");
+    let mut profile = saved("tunnelled", PasswordStorage::Never);
+    profile.profile.config.host_addr = Some(Ipv4Addr::LOCALHOST.into());
+    fixture.open().save(&profile, None).unwrap();
+
+    assert!(fixture.files().iter().all(|f| !f.contains("127.0.0.1")));
+    let loaded = fixture.open().load("tunnelled").unwrap();
+    assert_eq!(loaded.profile.config.host_addr, None);
+}
+
 #[test]
 fn tls_and_the_ssh_bastion_survive_a_restart() {
     let fixture = Fixture::new("transport");
@@ -126,6 +97,10 @@ fn tls_and_the_ssh_bastion_survive_a_restart() {
     });
     for ssl_mode in [
         SslMode::Require,
+        SslMode::VerifyCa { root_cert: None },
+        SslMode::VerifyCa {
+            root_cert: Some(PathBuf::from("certs/my ca.crt")),
+        },
         SslMode::VerifyFull { root_cert: None },
         SslMode::VerifyFull {
             root_cert: Some(PathBuf::from("certs/my ca.crt")),

@@ -22,6 +22,23 @@ pub struct TableDesign {
     pub constraints: Vec<Constraint>,
 }
 
+/// How a table takes part in declarative partitioning; nothing by default.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Partitioning {
+    /// What follows `partition by`, as SQL.
+    pub by: Option<String>,
+    /// Set for a partition, whose columns come from the parent.
+    pub of: Option<PartitionOf>,
+}
+
+/// The parent of a partition and, as SQL, its bound: `for values ...` or `default`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartitionOf {
+    pub schema: String,
+    pub table: String,
+    pub bound: String,
+}
+
 /// A named constraint; `definition` is SQL such as `UNIQUE (name)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Constraint {
@@ -32,6 +49,8 @@ pub struct Constraint {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Column {
     pub name: String,
+    /// The type and the clauses that follow it. Empty in a partition, which can add
+    /// clauses to a column but not type it.
     pub data_type: String,
     pub not_null: bool,
 }
@@ -53,7 +72,12 @@ pub struct Index {
 /// The designed keys and checks are left unnamed, so the server names them by its own
 /// convention.
 pub fn create_table(design: &TableDesign) -> String {
-    table_statement(design, ident, |key| {
+    create_partitioned_table(design, &Partitioning::default())
+}
+
+/// [`create_table`] for a partitioned table, a partition or both at once.
+pub fn create_partitioned_table(design: &TableDesign, partitioning: &Partitioning) -> String {
+    table_statement(design, partitioning, ident, |key| {
         qualified(&key.ref_schema, &key.ref_table)
     })
 }
@@ -62,6 +86,7 @@ pub fn create_table(design: &TableDesign) -> String {
 /// foreign key by `referenced`.
 pub(super) fn table_statement(
     design: &TableDesign,
+    partitioning: &Partitioning,
     quote: Quote,
     referenced: impl Fn(&ForeignKey) -> String,
 ) -> String {
@@ -95,11 +120,23 @@ pub(super) fn table_statement(
         .collect();
 
     let name = qualified_with(quote, &design.schema, &design.table);
-    if elements.is_empty() {
-        format!("create table {name} ()")
-    } else {
-        format!("create table {name} (\n    {}\n)", elements.join(",\n    "))
+    let mut statement = format!("create table {name}");
+    if let Some(parent) = &partitioning.of {
+        let parent = qualified_with(quote, &parent.schema, &parent.table);
+        statement.push_str(&format!(" partition of {parent}"));
     }
+    if !elements.is_empty() {
+        statement.push_str(&format!(" (\n    {}\n)", elements.join(",\n    ")));
+    } else if partitioning.of.is_none() {
+        statement.push_str(" ()");
+    }
+    if let Some(parent) = &partitioning.of {
+        statement.push_str(&format!(" {}", parent.bound));
+    }
+    if let Some(key) = &partitioning.by {
+        statement.push_str(&format!(" partition by {key}"));
+    }
+    statement
 }
 
 /// The non-unique `btree` index a table design asks for.
@@ -110,8 +147,15 @@ pub fn create_design_index(schema: &str, table: &str, index: &Index) -> String {
 
 /// A column as `create table` and `add column` declare it.
 pub(super) fn column_definition(column: &Column, quote: Quote) -> String {
-    let not_null = if column.not_null { " not null" } else { "" };
-    format!("{} {}{not_null}", quote(&column.name), column.data_type)
+    let mut definition = quote(&column.name).into_owned();
+    if !column.data_type.is_empty() {
+        definition.push(' ');
+        definition.push_str(&column.data_type);
+    }
+    if column.not_null {
+        definition.push_str(" not null");
+    }
+    definition
 }
 
 pub(super) fn constraint_definition(constraint: &Constraint, quote: Quote) -> String {
@@ -212,6 +256,50 @@ mod tests {
             create_table(&design),
             "create table s.t (\n    a int,\n    constraint \"T key\" UNIQUE (a)\n)"
         );
+    }
+
+    #[test]
+    fn creates_partitioned_tables_and_partitions() {
+        let parent = PartitionOf {
+            schema: "s".to_owned(),
+            table: "Events".to_owned(),
+            bound: "FOR VALUES IN (1)".to_owned(),
+        };
+        let by = |key: &str| Some(key.to_owned());
+        let cases = [
+            (
+                design("s", "t", vec![column("at", "date", false)]),
+                Partitioning {
+                    by: by("RANGE (at)"),
+                    of: None,
+                },
+                "create table s.t (\n    at date\n) partition by RANGE (at)",
+            ),
+            (
+                design("s", "t", Vec::new()),
+                Partitioning {
+                    by: None,
+                    of: Some(parent.clone()),
+                },
+                "create table s.t partition of s.\"Events\" FOR VALUES IN (1)",
+            ),
+            (
+                design(
+                    "s",
+                    "t",
+                    vec![column("a", "default 0", true), column("b", "", true)],
+                ),
+                Partitioning {
+                    by: by("LIST (b)"),
+                    of: Some(parent),
+                },
+                "create table s.t partition of s.\"Events\" (\n    a default 0 not null,\n    \
+                 b not null\n) FOR VALUES IN (1) partition by LIST (b)",
+            ),
+        ];
+        for (design, partitioning, expected) in cases {
+            assert_eq!(create_partitioned_table(&design, &partitioning), expected);
+        }
     }
 
     #[test]
