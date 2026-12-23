@@ -38,6 +38,7 @@ fn statements(view: &ViewDefinition, indexes: &[IndexDefinition]) -> Vec<String>
         source,
         comment,
         options,
+        reads: _,
     } = view;
     let (create, comment_on): (fn(_, _, _, _) -> _, fn(_, _, _) -> _) = if *materialized {
         (
@@ -73,6 +74,7 @@ mod tests {
             source: " SELECT t.a\n   FROM s.t;".to_owned(),
             comment: comment.map(str::to_owned),
             options: Vec::new(),
+            reads: Vec::new(),
         }
     }
 
