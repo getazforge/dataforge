@@ -2,6 +2,7 @@
 
 use anyhow::anyhow;
 use df_core::{ConfirmAnswer, Explorer, ScriptConfirmation, TxMode};
+use df_driver_api::Engine;
 
 use super::{
     Check, OpError, OpOutcome, OpResult, Params, first_error, open_query_tab, open_session,
@@ -22,7 +23,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     }
 
     let mut tab = open_query_tab(env, TxMode::Auto, false).await?;
-    let confirmation = ScriptConfirmation::edit_routine(&source);
+    let confirmation = ScriptConfirmation::edit_routine(Engine::Postgres, &source)?;
     let shown = confirmation.script().to_owned();
     let sent_before = tab.take_sent();
     let before = probe_state(env, case).await?;

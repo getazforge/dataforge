@@ -1,17 +1,24 @@
 //! Changing an existing index. PostgreSQL has no statement that does it in place, so the
 //! index is dropped and created again from the catalog's description of it.
 
-use df_driver_api::IndexDefinition;
+use df_driver_api::{Engine, IndexDefinition};
 use df_sql::ddl;
 
 use super::ScriptConfirmation;
+use super::dialect::Dialect;
+use crate::CoreError;
 
 impl ScriptConfirmation {
     /// Makes the index unique or not; empty when it already is what was asked. The
     /// comment, tablespace and table settings that go with the old index are restored.
-    pub fn modify_index(index: &IndexDefinition, unique: bool) -> Self {
+    pub fn modify_index(
+        engine: Engine,
+        index: &IndexDefinition,
+        unique: bool,
+    ) -> Result<Self, CoreError> {
+        Dialect::postgres_only(engine)?;
         if index.unique == unique {
-            return Self::new([]);
+            return Ok(Self::new([]));
         }
         let IndexDefinition {
             schema,
@@ -35,14 +42,14 @@ impl ScriptConfirmation {
                 .replica_identity
                 .then(|| ddl::replica_identity_using_index(schema, table, name)),
         ];
-        Self::new(
+        Ok(Self::new(
             [
                 ddl::drop_index(schema, name),
                 create_statement(index, schema, unique),
             ]
             .into_iter()
             .chain(restore.into_iter().flatten()),
-        )
+        ))
     }
 }
 
@@ -99,10 +106,9 @@ mod tests {
             (index(), false, ""),
         ];
         for (index, unique, expected) in cases {
-            assert_eq!(
-                ScriptConfirmation::modify_index(&index, unique).script(),
-                expected
-            );
+            let confirmation = ScriptConfirmation::modify_index(Engine::Postgres, &index, unique)
+                .expect("supported");
+            assert_eq!(confirmation.script(), expected);
         }
     }
 }
