@@ -8,7 +8,7 @@
 use std::borrow::Cow;
 
 use super::alter::{add_column_with, drop_column_with, rename_column_with};
-use super::create::{Column, ForeignKey, Index, TableDesign, names, table_statement};
+use super::create::{Column, ForeignKey, Index, Partitioning, TableDesign, names, table_statement};
 use super::object::{drop_statement, rename_statement};
 use crate::quote::{qualified_with, quoted_ident};
 
@@ -16,7 +16,9 @@ use crate::quote::{qualified_with, quoted_ident};
 /// that names another schema keeps it: SQLite then refuses the script instead of
 /// referencing a namesake.
 pub fn create_table(design: &TableDesign) -> String {
-    table_statement(design, quote, |key| referenced_table(&design.schema, key))
+    table_statement(design, &Partitioning::default(), quote, |key| {
+        referenced_table(&design.schema, key)
+    })
 }
 
 /// The non-unique index a table design asks for.

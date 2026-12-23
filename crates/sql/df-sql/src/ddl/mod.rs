@@ -18,7 +18,8 @@ pub use alter::{
     retype_column, set_default, set_not_null,
 };
 pub use create::{
-    Column, Constraint, ForeignKey, Index, TableDesign, create_design_index, create_table,
+    Column, Constraint, ForeignKey, Index, PartitionOf, Partitioning, TableDesign,
+    create_design_index, create_partitioned_table, create_table,
 };
 pub use index::{
     cluster_on_index, comment_on_index, create_index, drop_index, replica_identity_using_index,
