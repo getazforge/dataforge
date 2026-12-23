@@ -44,78 +44,86 @@ impl ObjectAction {
     /// The statement in `engine`'s syntax. An engine without DDL, or an object or option
     /// its syntax lacks, is refused, so nothing is sent.
     pub fn preview(&self, engine: Engine) -> Result<Confirmation, CoreError> {
-        let dialect = dialect::of(engine)?;
-        let statement = match self {
-            Self::Drop {
-                object,
-                if_exists,
-                cascade,
-            } => drop_statement(dialect, object, *if_exists, *cascade),
-            Self::Truncate {
-                schema,
-                table,
-                restart_identity,
-            } => match dialect {
-                Dialect::Postgres => Ok(ddl::truncate_table(schema, table, *restart_identity)),
-                // Restarting it would take a second statement, on `sqlite_sequence`.
-                Dialect::Sqlite if *restart_identity => Err("restart identity"),
-                Dialect::Sqlite => Ok(ddl::sqlite::truncate_table(schema, table)),
-            },
-            Self::Rename { object, new_name } => rename_statement(dialect, object, new_name),
+        let statement = match dialect::of(engine)? {
+            Dialect::Postgres => Ok(self.postgres_statement()),
+            Dialect::Sqlite => self.sqlite_statement(),
+            Dialect::MySql => return Err(CoreError::UnsupportedDdl(engine)),
         }
         .map_err(|option| CoreError::UnsupportedOption { engine, option })?;
         Ok(Confirmation { statement })
     }
-}
 
-/// `Err` is what `dialect` lacks.
-fn drop_statement(
-    dialect: Dialect,
-    object: &DbObject,
-    if_exists: bool,
-    cascade: bool,
-) -> Result<String, &'static str> {
-    Ok(match dialect {
-        Dialect::Postgres => match object {
-            DbObject::Schema { name } => ddl::drop_schema(name, if_exists, cascade),
-            DbObject::Table { schema, name } => ddl::drop_table(schema, name, if_exists, cascade),
-            DbObject::View { schema, name } => ddl::drop_view(schema, name, if_exists, cascade),
-            DbObject::MaterializedView { schema, name } => {
-                ddl::drop_materialized_view(schema, name, if_exists, cascade)
+    fn postgres_statement(&self) -> String {
+        match self {
+            Self::Drop {
+                object,
+                if_exists,
+                cascade,
+            } => {
+                let (if_exists, cascade) = (*if_exists, *cascade);
+                match object {
+                    DbObject::Schema { name } => ddl::drop_schema(name, if_exists, cascade),
+                    DbObject::Table { schema, name } => {
+                        ddl::drop_table(schema, name, if_exists, cascade)
+                    }
+                    DbObject::View { schema, name } => {
+                        ddl::drop_view(schema, name, if_exists, cascade)
+                    }
+                    DbObject::MaterializedView { schema, name } => {
+                        ddl::drop_materialized_view(schema, name, if_exists, cascade)
+                    }
+                }
             }
-        },
-        Dialect::Sqlite => match object {
-            DbObject::Schema { .. } => return Err("drop schema"),
-            DbObject::MaterializedView { .. } => return Err("drop materialized view"),
-            DbObject::Table { .. } | DbObject::View { .. } if cascade => return Err("cascade"),
-            DbObject::Table { schema, name } => ddl::sqlite::drop_table(schema, name, if_exists),
-            DbObject::View { schema, name } => ddl::sqlite::drop_view(schema, name, if_exists),
-        },
-    })
-}
+            Self::Truncate {
+                schema,
+                table,
+                restart_identity,
+            } => ddl::truncate_table(schema, table, *restart_identity),
+            Self::Rename { object, new_name } => match object {
+                DbObject::Schema { name } => ddl::rename_schema(name, new_name),
+                DbObject::Table { schema, name } => ddl::rename_table(schema, name, new_name),
+                DbObject::View { schema, name } => ddl::rename_view(schema, name, new_name),
+                DbObject::MaterializedView { schema, name } => {
+                    ddl::rename_materialized_view(schema, name, new_name)
+                }
+            },
+        }
+    }
 
-/// `Err` is what `dialect` lacks.
-fn rename_statement(
-    dialect: Dialect,
-    object: &DbObject,
-    new_name: &str,
-) -> Result<String, &'static str> {
-    Ok(match dialect {
-        Dialect::Postgres => match object {
-            DbObject::Schema { name } => ddl::rename_schema(name, new_name),
-            DbObject::Table { schema, name } => ddl::rename_table(schema, name, new_name),
-            DbObject::View { schema, name } => ddl::rename_view(schema, name, new_name),
-            DbObject::MaterializedView { schema, name } => {
-                ddl::rename_materialized_view(schema, name, new_name)
-            }
-        },
-        Dialect::Sqlite => match object {
-            DbObject::Schema { .. } => return Err("rename schema"),
-            DbObject::View { .. } => return Err("rename view"),
-            DbObject::MaterializedView { .. } => return Err("rename materialized view"),
-            DbObject::Table { schema, name } => ddl::sqlite::rename_table(schema, name, new_name),
-        },
-    })
+    /// `Err` is what SQLite lacks.
+    fn sqlite_statement(&self) -> Result<String, &'static str> {
+        Ok(match self {
+            Self::Drop {
+                object,
+                if_exists,
+                cascade,
+            } => match object {
+                DbObject::Schema { .. } => return Err("drop schema"),
+                DbObject::MaterializedView { .. } => return Err("drop materialized view"),
+                DbObject::Table { .. } | DbObject::View { .. } if *cascade => {
+                    return Err("cascade");
+                }
+                DbObject::Table { schema, name } => {
+                    ddl::sqlite::drop_table(schema, name, *if_exists)
+                }
+                DbObject::View { schema, name } => ddl::sqlite::drop_view(schema, name, *if_exists),
+            },
+            // Restarting it would take a second statement, on `sqlite_sequence`.
+            Self::Truncate {
+                restart_identity: true,
+                ..
+            } => return Err("restart identity"),
+            Self::Truncate { schema, table, .. } => ddl::sqlite::truncate_table(schema, table),
+            Self::Rename { object, new_name } => match object {
+                DbObject::Schema { .. } => return Err("rename schema"),
+                DbObject::View { .. } => return Err("rename view"),
+                DbObject::MaterializedView { .. } => return Err("rename materialized view"),
+                DbObject::Table { schema, name } => {
+                    ddl::sqlite::rename_table(schema, name, new_name)
+                }
+            },
+        })
+    }
 }
 
 impl Confirmation {

@@ -63,7 +63,8 @@ impl ScriptConfirmation {
                 change: change.clone(),
             });
         }
-        Ok(Self::new(
+        Ok(Self::written_in(
+            dialect,
             changes
                 .iter()
                 .map(|change| statement(dialect, schema, table, change)),
@@ -76,19 +77,30 @@ fn statement(dialect: Dialect, schema: &str, table: &str, change: &TableChange) 
         TableChange::RenameColumn { name, new_name } => match dialect {
             Dialect::Sqlite => ddl::sqlite::rename_column(schema, table, name, new_name),
             Dialect::Postgres => ddl::rename_column(schema, table, name, new_name),
+            Dialect::MySql => ddl::mysql::rename_column(schema, table, name, new_name),
         },
         TableChange::AddColumn(column) => match dialect {
             Dialect::Sqlite => ddl::sqlite::add_column(schema, table, column),
             Dialect::Postgres => ddl::add_column(schema, table, column),
+            Dialect::MySql => ddl::mysql::add_column(schema, table, column),
         },
-        TableChange::RetypeColumn { name, data_type } => {
-            ddl::retype_column(schema, table, name, data_type)
-        }
+        TableChange::RetypeColumn { name, data_type } => match dialect {
+            Dialect::MySql => ddl::mysql::retype_column(schema, table, name, data_type),
+            // SQLite never gets here: `is_native_to` refused the change.
+            Dialect::Postgres | Dialect::Sqlite => {
+                ddl::retype_column(schema, table, name, data_type)
+            }
+        },
         TableChange::DropColumn { name } => match dialect {
             Dialect::Sqlite => ddl::sqlite::drop_column(schema, table, name),
             Dialect::Postgres => ddl::drop_column(schema, table, name),
+            Dialect::MySql => ddl::mysql::drop_column(schema, table, name),
         },
-        TableChange::AddCheck { expression } => ddl::add_check(schema, table, expression),
+        TableChange::AddCheck { expression } => match dialect {
+            Dialect::MySql => ddl::mysql::add_check(schema, table, expression),
+            // As above, SQLite never gets here.
+            Dialect::Postgres | Dialect::Sqlite => ddl::add_check(schema, table, expression),
+        },
     }
 }
 
