@@ -1,5 +1,5 @@
-//! `introspect`: list a schema in the explorer, optionally after an external change
-//! and a refresh, and expand tables.
+//! `introspect`: list the explorer's top level, or a schema, optionally after an
+//! external change and a refresh, and expand tables.
 
 use std::time::Instant;
 
@@ -21,15 +21,24 @@ const DETAIL_CATALOGS: &[&str] = &[
 ];
 
 pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
-    params.only(&["schema", "external_change", "refresh", "expand"])?;
-    let schema = params.str("schema")?;
+    params.only(&[
+        "data_source",
+        "database",
+        "schema",
+        "external_change",
+        "refresh",
+        "expand",
+    ])?;
+    let Some(schema) = params.opt_str("schema")? else {
+        return top_level(env, case, params).await;
+    };
     if let Some(mode) = params.opt_str("refresh")?.filter(|m| *m != "normal") {
         return Err(OpError::Pending(format!(
             "refresh mode `{mode}` is not implemented yet"
         )));
     }
     let expand = params.strings("expand")?;
-    let mut explorer = Explorer::new(open_session(env, None).await?);
+    let mut explorer = open_explorer(env, params).await?;
     let mut outcome = OpOutcome::default();
 
     explorer.schema(schema).await?;
@@ -62,6 +71,56 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     };
     outcome.report = report_checks(case, |line| seen.check(line));
     Ok(outcome)
+}
+
+/// An explorer on the case's data source. `new` is one with nothing configured: the
+/// default profile as it is.
+async fn open_explorer(env: &Env, params: &Params<'_>) -> Result<Explorer, OpError> {
+    let mut profile = match params.opt_str("data_source")? {
+        None | Some("new") => env.default_profile(),
+        Some(name) => env.profile(name)?,
+    };
+    if let Some(database) = params.opt_str("database")? {
+        profile.config.database = database.to_owned();
+    }
+    let session = df_core::open_session(&profile, env.secrets.as_ref()).await?;
+    Ok(Explorer::new(session))
+}
+
+/// Lists the schemas as the tree first shows them, then again with system schemas on.
+async fn top_level(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
+    params.only(&["data_source", "database"])?;
+    let mut explorer = open_explorer(env, params).await?;
+    let listed = explorer.schemas().await?;
+    explorer.show_system_schemas(true);
+    let with_system = explorer.schemas().await?;
+    Ok(OpOutcome {
+        sent: explorer.take_sent(),
+        report: report_checks(case, |line| check_top_level(line, &listed, &with_system)),
+        ..OpOutcome::default()
+    })
+}
+
+/// Checks "schemas listed: a, b; c and d only when system schemas are enabled": the
+/// default listing is exactly the first names, and enabling adds exactly the others.
+fn check_top_level(line: &str, listed: &[String], with_system: &[String]) -> Option<Check> {
+    let (users, system) = line
+        .strip_prefix("schemas listed: ")?
+        .strip_suffix(" only when system schemas are enabled")?
+        .split_once("; ")?;
+    let users: Vec<&str> = users.split(", ").collect();
+    let mut enabled: Vec<&str> = users.iter().copied().chain(system.split(" and ")).collect();
+    let mut actual: Vec<&str> = with_system.iter().map(String::as_str).collect();
+    enabled.sort_unstable();
+    actual.sort_unstable();
+    Some(Check::new(
+        listed == users && actual == enabled,
+        format!(
+            "listed: {}; with system schemas: {}",
+            listed.join(", "),
+            with_system.join(", ")
+        ),
+    ))
 }
 
 /// What the explorer showed, for checking report lines.

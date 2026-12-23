@@ -4,11 +4,9 @@
 //! a table created later, then their indexes. Views, routines, triggers, sequences,
 //! comments, owners and grants are not part of it.
 
-mod order;
-mod table;
+pub(crate) mod order;
+pub(crate) mod table;
 mod types;
-
-use std::collections::HashMap;
 
 use df_driver_api::{Session, TableDefinition};
 
@@ -41,26 +39,15 @@ pub async fn table_ddl(
 /// The script that recreates `schema` on a database that does not have it.
 pub async fn schema_ddl(session: &mut dyn Session, schema: &str) -> Result<String, CoreError> {
     let types = session.type_definitions(schema).await?;
-    let listed = session.list_schema(schema).await?.tables;
-    let mut definitions: HashMap<String, TableDefinition> = HashMap::new();
-    let mut left_out = Vec::new();
-    for entry in &listed {
-        match session.table_definition(schema, &entry.name).await? {
-            Some(definition) if definition.ordinary => {
-                definitions.insert(entry.name.clone(), definition);
-            }
-            _ => left_out.push(entry.name.as_str()),
-        }
-    }
-    // In the listing's order, so the same schema always gives the same script.
-    let tables: Vec<table::Named> = listed
+    let (read, left_out) = read_tables(session, schema).await?;
+    let (names, definitions): (Vec<String>, Vec<TableDefinition>) = read.into_iter().unzip();
+    let tables: Vec<table::Named> = names
         .iter()
-        .filter_map(|entry| {
-            Some(table::Named {
-                schema,
-                name: &entry.name,
-                definition: definitions.remove(&entry.name)?,
-            })
+        .zip(definitions)
+        .map(|(name, definition)| table::Named {
+            schema,
+            name,
+            definition,
         })
         .collect();
 
@@ -77,6 +64,23 @@ pub async fn schema_ddl(session: &mut dyn Session, schema: &str) -> Result<Strin
         })
         .collect();
     Ok(notes + &script(&statements))
+}
+
+/// The ordinary tables of `schema` in the listing's order, so the same schema always
+/// gives the same script, and the names of the tables that are not ordinary.
+pub(crate) async fn read_tables(
+    session: &mut dyn Session,
+    schema: &str,
+) -> Result<(Vec<(String, TableDefinition)>, Vec<String>), CoreError> {
+    let mut tables = Vec::new();
+    let mut left_out = Vec::new();
+    for entry in session.list_schema(schema).await?.tables {
+        match session.table_definition(schema, &entry.name).await? {
+            Some(definition) if definition.ordinary => tables.push((entry.name, definition)),
+            _ => left_out.push(entry.name),
+        }
+    }
+    Ok((tables, left_out))
 }
 
 fn script(statements: &[String]) -> String {

@@ -37,7 +37,7 @@ These rules apply to every change, by people and by agents.
 
 ## 6. Definition of done
 
-- A parity row or feature is done only when its conformance cases pass (`cargo run -p df-conformance`). Report which cases pass, fail and are pending, with the output.
+- A parity row or feature is done only when its conformance cases pass (`cargo run --release -p df-conformance`; the time limits are for the release build). Report which cases pass, fail and are pending, with the output.
 - `kind: improvement` cases describe DataForge's target, not DataGrip's behaviour. Respect their `expect.limits`.
 - Unimplemented operations are reported as pending, never as passed.
 

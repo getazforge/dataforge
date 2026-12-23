@@ -15,8 +15,23 @@ pub fn add_column(schema: &str, table: &str, column: &Column) -> String {
 }
 
 pub fn retype_column(schema: &str, table: &str, name: &str, data_type: &str) -> String {
-    let change = format!("alter column {} type {data_type}", ident(name));
-    alter_table(schema, table, &change)
+    alter_column(schema, table, name, &format!("type {data_type}"))
+}
+
+pub fn set_not_null(schema: &str, table: &str, name: &str) -> String {
+    alter_column(schema, table, name, "set not null")
+}
+
+pub fn drop_not_null(schema: &str, table: &str, name: &str) -> String {
+    alter_column(schema, table, name, "drop not null")
+}
+
+pub fn set_default(schema: &str, table: &str, name: &str, expression: &str) -> String {
+    alter_column(schema, table, name, &format!("set default {expression}"))
+}
+
+pub fn drop_default(schema: &str, table: &str, name: &str) -> String {
+    alter_column(schema, table, name, "drop default")
 }
 
 pub fn drop_column(schema: &str, table: &str, name: &str) -> String {
@@ -30,6 +45,11 @@ pub fn add_check(schema: &str, table: &str, expression: &str) -> String {
 
 pub fn add_constraint(schema: &str, table: &str, constraint: &Constraint) -> String {
     let change = format!("add {}", constraint_definition(constraint));
+    alter_table(schema, table, &change)
+}
+
+fn alter_column(schema: &str, table: &str, name: &str, change: &str) -> String {
+    let change = format!("alter column {} {change}", ident(name));
     alter_table(schema, table, &change)
 }
 
@@ -95,6 +115,31 @@ mod tests {
         ];
         for (name, data_type, expected) in cases {
             assert_eq!(retype_column("s", "t", name, data_type), expected);
+        }
+    }
+
+    #[test]
+    fn sets_and_drops_nullability_and_defaults() {
+        let cases = [
+            (
+                set_not_null("s", "t", "n"),
+                "alter table s.t alter column n set not null",
+            ),
+            (
+                drop_not_null("s", "t", "N"),
+                "alter table s.t alter column \"N\" drop not null",
+            ),
+            (
+                set_default("s", "t", "n", "now()"),
+                "alter table s.t alter column n set default now()",
+            ),
+            (
+                drop_default("s", "t", "user"),
+                "alter table s.t alter column \"user\" drop default",
+            ),
+        ];
+        for (statement, expected) in cases {
+            assert_eq!(statement, expected);
         }
     }
 

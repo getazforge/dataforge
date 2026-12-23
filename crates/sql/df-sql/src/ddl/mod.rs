@@ -9,7 +9,10 @@ mod table;
 mod types;
 mod view;
 
-pub use alter::{add_check, add_column, add_constraint, drop_column, rename_column, retype_column};
+pub use alter::{
+    add_check, add_column, add_constraint, drop_column, drop_default, drop_not_null, rename_column,
+    retype_column, set_default, set_not_null,
+};
 pub use create::{
     Column, Constraint, ForeignKey, Index, TableDesign, create_design_index, create_table,
 };
