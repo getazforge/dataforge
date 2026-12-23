@@ -221,6 +221,18 @@ fn tab_commits_and_selects_the_next_cell(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn leaving_the_editor_commits_what_was_typed(cx: &mut TestAppContext) {
+    let (panel, mut commands, cx) = open(cx);
+    select(&panel, 0, 0, cx);
+    cx.simulate_input("amy");
+
+    click("grid-where", cx);
+
+    assert_eq!(editing(&panel, cx), None);
+    assert_eq!(staged(&mut commands).0.value, value("amy"));
+}
+
+#[gpui_kit::test]
 fn a_shortcut_sets_the_cell_to_null(cx: &mut TestAppContext) {
     let (panel, mut commands, cx) = open(cx);
     select(&panel, 1, 0, cx);
