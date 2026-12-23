@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use df_driver_api::{Canceller, ConnectionConfig, DriverError, Engine, ExecOutcome, Session};
 
@@ -39,6 +39,7 @@ pub struct StatementResult {
     /// 1-based line of the script where the statement starts.
     pub line: usize,
     pub outcome: Result<ExecOutcome, CoreError>,
+    pub started_at: SystemTime,
     pub elapsed: Duration,
     /// Messages the server raised while it ran, such as `raise notice`.
     pub notices: Vec<String>,
@@ -181,6 +182,7 @@ impl QueryTab {
         values: &ParamValues,
         max_rows: usize,
     ) -> StatementResult {
+        let started_at = SystemTime::now();
         let started = Instant::now();
         let outcome = match self.prepare(statement, values) {
             Ok((sql, params)) => self.send(statement, &sql, &params, max_rows).await,
@@ -191,6 +193,7 @@ impl QueryTab {
             span: statement.span.clone(),
             line,
             outcome,
+            started_at,
             elapsed: started.elapsed(),
             notices: self.session.take_notices(),
         }

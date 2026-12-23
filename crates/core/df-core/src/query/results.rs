@@ -63,7 +63,7 @@ fn title_of(sql: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime};
 
     use df_driver_api::{DriverError, ErrorKind};
 
@@ -76,6 +76,7 @@ mod tests {
             span: 0..sql.len(),
             line: 1,
             outcome,
+            started_at: SystemTime::UNIX_EPOCH,
             elapsed: Duration::ZERO,
             notices: Vec::new(),
         }
