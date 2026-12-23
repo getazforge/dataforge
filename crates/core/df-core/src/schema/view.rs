@@ -4,7 +4,7 @@ use df_driver_api::{Engine, ViewDefinition};
 use df_sql::ddl;
 
 use super::ScriptConfirmation;
-use super::dialect::Dialect;
+use super::dialect::postgres_only;
 use crate::CoreError;
 
 /// What the user edited; `None` leaves that part alone. The caller keeps it while the
@@ -23,7 +23,7 @@ impl ScriptConfirmation {
         view: &ViewDefinition,
         change: &ViewChange,
     ) -> Result<Self, CoreError> {
-        Dialect::postgres_only(engine)?;
+        postgres_only(engine)?;
         let comment = change
             .comment
             .as_deref()

@@ -5,7 +5,7 @@ use df_sql::requalify;
 
 use super::{Comparison, diff};
 use crate::generate::read_tables;
-use crate::schema::Dialect;
+use crate::schema::postgres_only;
 use crate::{CoreError, TxState};
 
 type Tables = Vec<(String, TableDefinition)>;
@@ -23,7 +23,7 @@ pub async fn compare_schemas(
     origin: &str,
     target: &str,
 ) -> Result<Comparison, CoreError> {
-    Dialect::postgres_only(engine)?;
+    postgres_only(engine)?;
     if tx_state.is_open() {
         return Err(CoreError::CompareInTransaction);
     }

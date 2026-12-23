@@ -1,37 +1,28 @@
 //! Which engines DataForge can change the structure of.
 
 use df_driver_api::Engine;
+use df_sql::Dialect;
 
 use crate::CoreError;
 
-/// The syntax a change is written in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Dialect {
-    Postgres,
-    Sqlite,
-}
-
-impl Dialect {
-    /// An engine without its own DDL is refused: PostgreSQL's is never sent to it.
-    pub(super) fn of(engine: Engine) -> Result<Self, CoreError> {
-        match engine {
-            Engine::Postgres => Ok(Self::Postgres),
-            Engine::Sqlite => Ok(Self::Sqlite),
-            Engine::MySql
-            | Engine::MariaDb
-            | Engine::SqlServer
-            | Engine::MongoDb
-            | Engine::Redis => Err(CoreError::UnsupportedDdl(engine)),
+/// The syntax a change on `engine` is written in. An engine without its own DDL is
+/// refused: PostgreSQL's is never sent to it.
+pub(super) fn of(engine: Engine) -> Result<Dialect, CoreError> {
+    match engine {
+        Engine::Postgres => Ok(Dialect::Postgres),
+        Engine::Sqlite => Ok(Dialect::Sqlite),
+        Engine::MySql | Engine::MariaDb | Engine::SqlServer | Engine::MongoDb | Engine::Redis => {
+            Err(CoreError::UnsupportedDdl(engine))
         }
     }
+}
 
-    /// For what only PostgreSQL can do: reading its catalog, and the view, index and
-    /// routine scripts, which SQLite does not take as they are written.
-    pub(crate) fn postgres_only(engine: Engine) -> Result<(), CoreError> {
-        match Self::of(engine)? {
-            Self::Postgres => Ok(()),
-            Self::Sqlite => Err(CoreError::UnsupportedDdl(engine)),
-        }
+/// For what only PostgreSQL can do: reading its catalog, and the view, index and
+/// routine scripts, which SQLite does not take as they are written.
+pub(crate) fn postgres_only(engine: Engine) -> Result<(), CoreError> {
+    match of(engine)? {
+        Dialect::Postgres => Ok(()),
+        Dialect::Sqlite => Err(CoreError::UnsupportedDdl(engine)),
     }
 }
 

@@ -5,13 +5,13 @@ use df_driver_api::Engine;
 use df_sql::ddl;
 
 use super::ScriptConfirmation;
-use super::dialect::Dialect;
+use super::dialect::postgres_only;
 use crate::CoreError;
 
 impl ScriptConfirmation {
     /// `source` is the whole `create or replace` statement as edited.
     pub fn edit_routine(engine: Engine, source: &str) -> Result<Self, CoreError> {
-        Dialect::postgres_only(engine)?;
+        postgres_only(engine)?;
         Ok(Self::new([ddl::without_terminator(source).to_owned()]))
     }
 }

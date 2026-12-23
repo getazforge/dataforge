@@ -3,10 +3,11 @@
 use std::fmt;
 
 use df_driver_api::Engine;
+use df_sql::Dialect;
 use df_sql::ddl::{self, Column};
 
 use super::ScriptConfirmation;
-use super::dialect::Dialect;
+use super::dialect;
 use crate::CoreError;
 
 /// One change the user made to a table. Names are unquoted; types and check expressions
@@ -55,7 +56,7 @@ impl ScriptConfirmation {
         table: &str,
         changes: &[TableChange],
     ) -> Result<Self, CoreError> {
-        let dialect = Dialect::of(engine)?;
+        let dialect = dialect::of(engine)?;
         if let Some(change) = changes.iter().find(|change| !change.is_native_to(dialect)) {
             return Err(CoreError::UnsupportedChange {
                 engine,
