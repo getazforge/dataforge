@@ -107,10 +107,10 @@ where n.nspname = $1 and c.relname = $2";
 
 const VIEW_DEFINITION: &str = "\
 select pg_catalog.pg_get_viewdef(c.oid, true), pg_catalog.obj_description(c.oid, 'pg_class'),
-  coalesce(c.reloptions, '{}')
+  coalesce(c.reloptions, '{}'), c.relkind = 'm'
 from pg_catalog.pg_class c
 join pg_catalog.pg_namespace n on n.oid = c.relnamespace
-where n.nspname = $1 and c.relname = $2 and c.relkind = 'v'";
+where n.nspname = $1 and c.relname = $2 and c.relkind in ('v', 'm')";
 
 const ROUTINE_SOURCE: &str = "\
 select pg_catalog.pg_get_functiondef($1::text::pg_catalog.regprocedure)";
@@ -256,6 +256,7 @@ pub(crate) async fn describe_view(
         source: get(row, 0)?,
         comment: get(row, 1)?,
         options: get(row, 2)?,
+        materialized: get(row, 3)?,
     }))
 }
 

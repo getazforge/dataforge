@@ -28,6 +28,6 @@ pub use schema::{drop_schema, rename_schema};
 pub use table::{drop_table, rename_table, truncate_table};
 pub use types::{create_composite, create_domain, create_enum, create_schema};
 pub use view::{
-    comment_on_view, drop_materialized_view, drop_view, rename_materialized_view, rename_view,
-    replace_view,
+    comment_on_materialized_view, comment_on_view, create_materialized_view, create_view,
+    drop_materialized_view, drop_view, rename_materialized_view, rename_view, replace_view,
 };

@@ -278,12 +278,15 @@ async fn reads_the_definitions_to_edit() {
         "comment on index {s}.\"By A\" is 'sorted'",
         "create view {s}.v with (security_barrier=true) as select a from {s}.\"Order\"",
         "create function {s}.twice(n int) returns int language sql as 'select n * 2'",
+        "create materialized view {s}.m with (fillfactor=70) as select a from {s}.\"Order\"",
+        "comment on materialized view {s}.m is 'kept'",
     ] {
         run(&mut s, &ddl.replace("{s}", &schema)).await;
     }
 
     let index = s.describe_index(&schema, "By A").await.unwrap().unwrap();
     let view = s.describe_view(&schema, "v").await.unwrap().unwrap();
+    let materialized = s.describe_view(&schema, "m").await.unwrap().unwrap();
     let source = s
         .routine_source(&format!("{schema}.twice(integer)"))
         .await
@@ -302,6 +305,9 @@ async fn reads_the_definitions_to_edit() {
     assert!(view.source.contains("\"Order\""), "{}", view.source);
     assert_eq!(view.options, ["security_barrier=true"]);
     assert_eq!(view.comment, None);
+    assert!(!view.materialized && materialized.materialized);
+    assert_eq!(materialized.options, ["fillfactor=70"]);
+    assert_eq!(materialized.comment.as_deref(), Some("kept"));
     assert!(source.starts_with("CREATE OR REPLACE FUNCTION"), "{source}");
     assert!(source.contains("select n * 2"), "{source}");
     assert_eq!(missing_index, None);

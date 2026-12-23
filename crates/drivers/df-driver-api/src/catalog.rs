@@ -96,6 +96,7 @@ pub struct IndexDefinition {
 pub struct ViewDefinition {
     pub schema: String,
     pub name: String,
+    pub materialized: bool,
     /// The view's query, as the server prints it.
     pub source: String,
     pub comment: Option<String>,
