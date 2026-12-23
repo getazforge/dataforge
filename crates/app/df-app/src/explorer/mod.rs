@@ -1,5 +1,11 @@
+mod actions;
+mod confirm;
+mod menu;
 mod model;
+#[cfg(test)]
+mod tests;
 
+use df_driver_api::Engine;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::tree::{TreeEvent, TreeState, tree};
@@ -7,7 +13,11 @@ use gpui_kit::*;
 
 use crate::backend::Backend;
 use crate::output::OutputPanel;
+use actions::OpenConfirmation;
 use model::TreeModel;
+
+/// New query was chosen on an object.
+pub struct NewQueryRequested;
 
 /// The database explorer: the schemas, and each one's objects, through the core.
 pub struct ExplorerPanel {
@@ -16,20 +26,45 @@ pub struct ExplorerPanel {
     backend: Backend,
     output: Entity<OutputPanel>,
     model: TreeModel,
+    /// The engine whose syntax confirmed statements are written in.
+    engine: Engine,
+    /// The last dialog opened by a destructive command.
+    confirmation: Option<OpenConfirmation>,
     _tree_events: Subscription,
 }
 
 impl ExplorerPanel {
     /// Lists the schemas now; a schema's objects when it is expanded. Clicking a
-    /// table or view opens it in the output dock.
-    pub fn new(backend: Backend, output: Entity<OutputPanel>, cx: &mut Context<Self>) -> Self {
+    /// table or view opens it in the output dock, and right-clicking an object opens
+    /// its menu.
+    pub fn new(
+        backend: Backend,
+        engine: Engine,
+        output: Entity<OutputPanel>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut model = TreeModel::default();
         let tree = cx.new(|cx| TreeState::new(cx).items(model.items()));
         let tree_events = cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| match event {
             TreeEvent::Expanded(id) => this.expanded(id, cx),
             TreeEvent::Collapsed(id) => this.model.collapse(id),
         });
-        let schemas = backend.schemas();
+        let this = Self {
+            focus_handle: cx.focus_handle(),
+            tree,
+            backend,
+            output,
+            model,
+            engine,
+            confirmation: None,
+            _tree_events: tree_events,
+        };
+        this.list_schemas(cx);
+        this
+    }
+
+    fn list_schemas(&self, cx: &mut Context<Self>) {
+        let schemas = self.backend.schemas();
         cx.spawn(async move |this, cx| {
             let schemas = schemas.await;
             this.update(cx, |this, cx| {
@@ -37,20 +72,15 @@ impl ExplorerPanel {
             })
         })
         .detach();
-        Self {
-            focus_handle: cx.focus_handle(),
-            tree,
-            backend,
-            output,
-            model,
-            _tree_events: tree_events,
-        }
     }
 
     fn expanded(&mut self, id: &SharedString, cx: &mut Context<Self>) {
-        let Some(schema) = self.model.expand(id) else {
-            return;
-        };
+        if let Some(schema) = self.model.expand(id) {
+            self.list_schema(schema, cx);
+        }
+    }
+
+    fn list_schema(&self, schema: String, cx: &mut Context<Self>) {
         let objects = self.backend.schema(&schema);
         cx.spawn(async move |this, cx| {
             let objects = objects.await;
@@ -79,6 +109,8 @@ impl ExplorerPanel {
 
 impl EventEmitter<PanelEvent> for ExplorerPanel {}
 
+impl EventEmitter<NewQueryRequested> for ExplorerPanel {}
+
 impl Focusable for ExplorerPanel {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -100,17 +132,32 @@ impl Panel for ExplorerPanel {
 impl Render for ExplorerPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
+        let panel = this.clone();
         let rows = tree(&self.tree, move |ix, entry, selected, _, _| {
             let this = this.clone();
             let id = entry.item().id.clone();
             ListItem::new(ix)
                 .selected(selected)
                 .pl(px(14.) * entry.depth() + px(8.))
-                .child(entry.item().label.clone())
+                .child(
+                    div()
+                        .id(id.clone())
+                        .test_support()
+                        .child(entry.item().label.clone()),
+                )
                 .on_click(move |_, _, cx| {
                     // The explorer is gone only while the window closes.
                     let _ = this.update(cx, |this, cx| this.open(&id, cx));
                 })
+        })
+        .context_menu(move |_, entry, menu, window, cx| {
+            let node = panel
+                .upgrade()
+                .and_then(|panel| panel.read(cx).model.node(&entry.item().id).cloned());
+            match node {
+                Some(node) => menu::build(menu, &node, &panel, window, cx),
+                None => menu,
+            }
         })
         .size_full();
         div().id("explorer").test_support().size_full().child(rows)

@@ -1,7 +1,7 @@
 # df-app
 
 The DataForge desktop app, built on GPUI and `gpui-kit`. It drives `df-core` and
-holds no SQL, catalog query or driver logic.
+writes no SQL, catalog query or driver logic.
 
 The window has the explorer in a left dock, the SQL consoles in the editor area, an
 output dock at the bottom, a toolbar and a status bar. The toolbar opens a new console,
@@ -16,6 +16,11 @@ The output dock shows the focused console: a Messages log with one entry per sta
 (start time in UTC, first line, rows, duration, server notices and error) and a tab per
 result of the last run that returned rows. A table opened from the explorer has a tab of
 its own there.
+
+Right-clicking a schema, table, view, materialized view or routine opens its menu, built
+from the core's command registry; the commands the app cannot run yet are disabled. Drop,
+Truncate and Rename open a dialog with the statement to be run, and send it on a session
+of the explorer's own. While it runs, the dialog's Cancel stops it on the server.
 
 `Workspace::layout` captures the dock sizes, which docks are open, and the editor
 area's tabs and splits, and `Workspace::restore` applies them. The layout is not written

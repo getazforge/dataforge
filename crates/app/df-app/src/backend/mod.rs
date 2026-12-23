@@ -4,15 +4,19 @@
 //!
 //! The explorer, the table grid and every console own a session, as the core requires:
 //! a long query never holds up browsing or another console, and Stop reaches the server
-//! while the query is still running.
+//! while the query is still running. The explorer's confirmed actions run on a session
+//! of their own too.
 
+mod action;
 mod query;
 
 use std::future::Future;
 use std::sync::Arc;
 
 use df_core::grid::Window;
-use df_core::{ConnectionProfile, CoreError, Explorer, TableGrid, open_session};
+use df_core::{
+    Confirmation, ConnectionProfile, CoreError, Explorer, QueryTab, TableGrid, open_session,
+};
 use df_driver_api::{SchemaObjects, Session};
 use forge_secrets::MemoryStore;
 use tokio::sync::{Mutex, mpsc, oneshot};
@@ -37,6 +41,10 @@ pub enum BrowseCommand {
     OpenTable(String, String, Reply<Window>),
     /// Moves the open table's window to a 1-based row.
     GotoRow(u64, Reply<Window>),
+    /// Runs the statement the user confirmed.
+    RunAction(Confirmation, Reply<()>),
+    /// Cancels it on the server.
+    StopAction,
 }
 
 /// The UI's handle on the core thread; cheap to clone into each panel.
@@ -79,6 +87,7 @@ impl Backend {
         self.browse(BrowseCommand::Schemas)
     }
 
+    /// Lists the schema's objects as they are on the server now.
     pub fn schema(
         &self,
         schema: &str,
@@ -99,6 +108,19 @@ impl Backend {
 
     pub fn goto_row(&self, row: u64) -> impl Future<Output = Result<Window, String>> + use<> {
         self.browse(move |reply| BrowseCommand::GotoRow(row, reply))
+    }
+
+    /// Runs a confirmed statement on the explorer's session for actions.
+    pub fn run_action(
+        &self,
+        confirmation: Confirmation,
+    ) -> impl Future<Output = Result<(), String>> + use<> {
+        self.browse(move |reply| BrowseCommand::RunAction(confirmation, reply))
+    }
+
+    /// Cancels the action that is running; its result reports the cancel.
+    pub fn stop_action(&self) {
+        self.send(Command::Browse(BrowseCommand::StopAction));
     }
 
     /// Runs `sql` on the console's own session, stopping at the first failure.
@@ -180,6 +202,9 @@ struct Core {
     secrets: MemoryStore,
     explorer: Mutex<Option<Explorer>>,
     grid: Mutex<Option<TableGrid>>,
+    /// Never a console's session, which may be in the middle of a run.
+    action_tab: Mutex<Option<QueryTab>>,
+    action_canceller: query::CancellerSlot,
 }
 
 impl Core {
@@ -189,6 +214,8 @@ impl Core {
             secrets: dev_source::secrets()?,
             explorer: Mutex::default(),
             grid: Mutex::default(),
+            action_tab: Mutex::default(),
+            action_canceller: Default::default(),
         })
     }
 
@@ -200,6 +227,10 @@ impl Core {
                 answer(reply, self.open_table(&schema, &table).await)
             }
             BrowseCommand::GotoRow(row, reply) => answer(reply, self.goto_row(row).await),
+            BrowseCommand::RunAction(confirmation, reply) => {
+                answer(reply, self.run_action(confirmation).await)
+            }
+            BrowseCommand::StopAction => query::cancel(&self.action_canceller),
         }
     }
 
@@ -220,7 +251,7 @@ impl Core {
     async fn schema(&self, schema: &str) -> Result<SchemaObjects, CoreError> {
         let mut explorer = self.explorer.lock().await;
         let explorer = get_or_open(&mut explorer, self.explorer_session()).await?;
-        explorer.schema(schema).await.cloned()
+        explorer.refresh(schema).await.cloned()
     }
 
     async fn open_table(&self, schema: &str, table: &str) -> Result<Window, CoreError> {

@@ -10,7 +10,7 @@ use gpui_kit::*;
 use crate::backend::Backend;
 use crate::dev_source;
 use crate::editor_area::EditorArea;
-use crate::explorer::ExplorerPanel;
+use crate::explorer::{ExplorerPanel, NewQueryRequested};
 use crate::output::OutputPanel;
 use crate::status_bar::StatusLine;
 use crate::toolbar::toolbar;
@@ -28,6 +28,7 @@ pub struct Workspace {
     output: Entity<OutputPanel>,
     status_line: Entity<StatusLine>,
     _observe_toolbar_state: [Subscription; 2],
+    _new_query: Subscription,
 }
 
 impl Workspace {
@@ -37,7 +38,9 @@ impl Workspace {
         dock_skin.set_toggle_button_visible(false, cx);
         dock_skin.set_collapsed_tab_bar_visible(false, cx);
         let output = cx.new(|cx| OutputPanel::new(backend.clone(), window, cx));
-        let explorer = cx.new(|cx| ExplorerPanel::new(backend.clone(), output.clone(), cx));
+        let data_source = dev_source::profile().config;
+        let explorer = cx
+            .new(|cx| ExplorerPanel::new(backend.clone(), data_source.engine, output.clone(), cx));
 
         dock_area.update(cx, |area, cx| {
             let left = DockLayout::tabs().panel_view(panel_handle(explorer.clone()), cx);
@@ -54,8 +57,15 @@ impl Workspace {
 
         let editors =
             cx.new(|cx| EditorArea::new(dock_area.clone(), backend, output.clone(), window, cx));
-        let data_source = dev_source::profile().config.name;
-        let status_line = cx.new(|cx| StatusLine::new(data_source, editors.clone(), cx));
+        let status_line = cx.new(|cx| StatusLine::new(data_source.name, editors.clone(), cx));
+        let new_query = cx.subscribe_in(
+            &explorer,
+            window,
+            |this, _, _: &NewQueryRequested, window, cx| {
+                this.editors
+                    .update(cx, |editors, cx| editors.open_console(window, cx));
+            },
+        );
         // The toolbar shows which docks are open and whether the console can be split off.
         let observe_toolbar_state = [
             cx.observe(&dock_area, |_, _, cx| cx.notify()),
@@ -70,6 +80,7 @@ impl Workspace {
             output,
             status_line,
             _observe_toolbar_state: observe_toolbar_state,
+            _new_query: new_query,
         }
     }
 
@@ -81,6 +92,11 @@ impl Workspace {
     #[cfg(test)]
     pub fn editors(&self) -> &Entity<EditorArea> {
         &self.editors
+    }
+
+    #[cfg(test)]
+    pub fn explorer(&self) -> &Entity<ExplorerPanel> {
+        &self.explorer
     }
 
     #[cfg(test)]
