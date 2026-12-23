@@ -1,13 +1,14 @@
-//! Runs a tool as a child process, with no shell in between.
+//! Runs a tool as a child process, with no shell in between, through the profile's SSH
+//! tunnel if it has one.
 
 use std::process::Stdio;
 
-use df_driver_api::SslMode;
+use df_driver_api::{ConnectionConfig, SslMode};
 use forge_secrets::SecretStore;
 use tokio::process::Command;
 
 use super::command::ToolCommand;
-use crate::connection::password;
+use crate::connection::{password, through};
 use crate::{ConnectionProfile, CoreError};
 
 /// One finished run of a tool, as shown to the user.
@@ -35,9 +36,10 @@ impl std::fmt::Display for ToolRun {
     }
 }
 
-/// Runs `command` for `profile`. Dropping the future kills the tool.
+/// Runs the tool for `profile`. `command` builds its command line from the address it has
+/// to connect to. Dropping the future kills the tool and closes the tunnel.
 pub(super) async fn run(
-    command: ToolCommand,
+    command: impl FnOnce(&ConnectionConfig) -> ToolCommand,
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
 ) -> Result<ToolRun, CoreError> {
@@ -47,7 +49,16 @@ pub(super) async fn run(
     }
     let password = password(profile, secrets)?;
     let password = password.as_deref().map(String::as_str);
-    let mut child = child(&command, profile.config.ssl_mode, password);
+    // Held until the tool has exited.
+    let tunneled = match &profile.ssh {
+        Some(ssh) => Some(through(ssh, profile).await?),
+        None => None,
+    };
+    let config = tunneled
+        .as_ref()
+        .map_or(&profile.config, |(_, local)| &local.config);
+    let command = command(config);
+    let mut child = child(&command, config.ssl_mode, password);
     let output = child
         .output()
         .await
@@ -62,10 +73,11 @@ pub(super) async fn run(
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     };
     if output.status.success() {
-        Ok(run)
-    } else {
-        Err(CoreError::ToolFailed(Box::new(run)))
+        return Ok(run);
     }
+    // A tool that did not get through the tunnel only saw its connection close.
+    let tunnel_failure = tunneled.and_then(|(tunnel, _)| tunnel.take_failure());
+    Err(tunnel_failure.map_or_else(|| CoreError::ToolFailed(Box::new(run)), CoreError::from))
 }
 
 fn child(command: &ToolCommand, ssl_mode: SslMode, password: Option<&str>) -> Command {
