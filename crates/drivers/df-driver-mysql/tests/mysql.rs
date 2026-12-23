@@ -466,68 +466,61 @@ async fn a_keyless_table_has_no_key_and_no_row_locator() {
 async fn lists_a_databases_tables_views_and_routines() {
     let Some(mut s) = session().await else { return };
     let database = var("DF_TEST_MYSQL_DB", "shop");
-    let id = std::process::id();
-    let view = format!("df_it_view_{id}");
-    let procedure = format!("df_it_procedure_{id}");
-    let partitioned = format!("df_it_partitioned_{id}");
+    // The database may hold anything else, or nothing: only these names are asserted.
+    let prefix = format!("df_it_{}_", std::process::id());
+    let name = |suffix: &str| format!("{prefix}{suffix}");
+    let [first, second, partitioned] = ["a_table", "b_table", "c_partitioned"].map(name);
+    let view = name("view");
+    let procedures = ["a_procedure", "b_procedure"].map(name);
     let _cleanup = DropOnExit::new([
         format!("view {view}"),
-        format!("procedure {procedure}"),
+        format!("procedure {}", procedures[0]),
+        format!("procedure {}", procedures[1]),
+        format!("table {first}"),
+        format!("table {second}"),
         format!("table {partitioned}"),
     ]);
-    run(&mut s, &format!("create view {view} as select 1 as one")).await;
-    // A function cannot be created here without `SUPER` while the server writes a binary
-    // log, so the seed's `customer_ltv` stands for that kind.
-    run(&mut s, &format!("create procedure {procedure}() select 1")).await;
+    // Created against name order, so the order listed is the query's.
     run(
         &mut s,
         &format!("create table {partitioned} (id int) partition by hash (id) partitions 2"),
     )
     .await;
+    run(&mut s, &format!("create table {second} (id int)")).await;
+    run(&mut s, &format!("create table {first} (id int)")).await;
+    run(&mut s, &format!("create view {view} as select 1 as one")).await;
+    // Procedures only: a function cannot be created without `SUPER` while the server
+    // writes a binary log.
+    for procedure in procedures.iter().rev() {
+        run(&mut s, &format!("create procedure {procedure}() select 1")).await;
+    }
     s.take_sent();
 
     let objects = s.list_schema(&database).await.unwrap();
 
-    // Other tests of this run may hold tables of their own at the same time.
-    let seed: Vec<&str> = objects
+    let tables: Vec<_> = objects
         .tables
         .iter()
-        .map(|t| t.name.as_str())
-        .filter(|name| !name.starts_with("df_it_"))
+        .filter(|t| t.name.starts_with(&prefix))
+        .map(|t| (t.name.as_str(), t.partitioned, t.partitions.len()))
         .collect();
     assert_eq!(
-        seed,
+        tables,
         [
-            "audit_changes",
-            "categories",
-            "customers",
-            "order_items",
-            "orders",
-            "products",
-            "seq",
+            (first.as_str(), false, 0),
+            (second.as_str(), false, 0),
+            (partitioned.as_str(), true, 0),
         ]
     );
-    let entry = |name: &str| objects.tables.iter().find(|t| t.name == name);
-    let listed = entry(&partitioned).expect("the partitioned table");
-    assert!(listed.partitioned);
-    assert!(listed.partitions.is_empty(), "{:?}", listed.partitions);
-    assert!(!entry("orders").expect("orders").partitioned);
-    for name in [&view, "v_order_summary"] {
-        assert!(
-            objects.views.iter().any(|v| v == name),
-            "{:?}",
-            objects.views
-        );
-        assert!(entry(name).is_none(), "{name} is listed as a table");
-    }
-    for name in [&procedure, "cancel_order", "customer_ltv"] {
-        assert!(
-            objects.routines.iter().any(|r| r == name),
-            "{:?}",
-            objects.routines
-        );
-    }
-    assert!(objects.routines.is_sorted(), "{:?}", objects.routines);
+    let own = |names: &[String]| -> Vec<String> {
+        names
+            .iter()
+            .filter(|n| n.starts_with(&prefix))
+            .cloned()
+            .collect()
+    };
+    assert_eq!(own(&objects.views), [view]);
+    assert_eq!(own(&objects.routines), procedures);
     assert!(objects.materialized_views.is_empty());
     // The database's name is bound, never written into a statement.
     assert!(s.take_sent().iter().all(|sql| !sql.contains(&database)));
