@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use df_driver_api::Engine;
+use df_driver_api::{Engine, SslMode};
 
 use super::draft::free_name;
 use super::{ConnectionFields, DataSourceDraft};
@@ -51,6 +51,8 @@ pub fn draft_from_file(
             path: text.to_owned(),
         },
         read_only: false,
+        ssl_mode: SslMode::default(),
+        ssh: None,
     }))
 }
 

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use df_driver_api::{ConnectionConfig, DriverError, Engine, ErrorKind};
+use df_driver_api::{ConnectionConfig, DriverError, Engine, ErrorKind, SslMode};
 use mysql_async::{Conn, Opts, OptsBuilder};
 
 use crate::link::Link;
@@ -12,7 +12,8 @@ pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The server's own read-only mode for every transaction of the session.
 const READ_ONLY: &str = "set session transaction read only";
 
-/// Opens a session. TLS is not supported yet: it arrives with DG-CON-010 (rustls, P-02).
+/// Opens a session. TLS is not supported yet: it arrives with DG-CON-010 (rustls, P-02),
+/// and until then a configuration that asks for it is refused rather than sent in plain text.
 /// `LOCAL INFILE` stays off: no handler is installed, so the client never reads a file
 /// on the server's request.
 pub async fn connect(
@@ -26,6 +27,12 @@ pub async fn connect(
                 "the MySQL driver cannot open a {} connection",
                 config.engine
             ),
+        ));
+    }
+    if config.ssl_mode != SslMode::Disable {
+        return Err(DriverError::new(
+            ErrorKind::Unsupported,
+            "the MySQL driver does not support TLS yet",
         ));
     }
     let control = options(config, password);
@@ -61,4 +68,36 @@ fn options(config: &ConnectionConfig, password: Option<&str>) -> Opts {
         // leaves a value as it was still reports the row it hit.
         .client_found_rows(true)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::net::TcpListener;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn refuses_tls_before_opening_a_socket() -> io::Result<()> {
+        // A listener that is never served: a connection attempt would wait in its queue.
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        let config = ConnectionConfig {
+            name: "test".to_owned(),
+            engine: Engine::MySql,
+            host: "127.0.0.1".to_owned(),
+            port: listener.local_addr()?.port(),
+            database: "shop".to_owned(),
+            user: None,
+            read_only: false,
+            ssl_mode: SslMode::Require,
+        };
+
+        let kind = connect(&config, None).await.err().map(|err| err.kind);
+
+        assert_eq!(kind, Some(ErrorKind::Unsupported));
+        let accepted = listener.accept().map_err(|err| err.kind());
+        assert!(matches!(accepted, Err(io::ErrorKind::WouldBlock)));
+        Ok(())
+    }
 }
