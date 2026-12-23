@@ -1,4 +1,4 @@
-//! The tree of the real database: schema names first, then a schema's tables, views
+//! What the explorer tree shows: schema names first, then a schema's tables, views
 //! and routines when it is expanded, as the core's `Explorer` lists them.
 
 use std::collections::{HashMap, HashSet};
@@ -11,7 +11,7 @@ use gpui_kit::*;
 const SEP: char = '\u{1f}';
 
 #[derive(Debug, Default)]
-pub struct LiveTree {
+pub struct TreeModel {
     /// `None` until the server answers.
     schemas: Option<Result<Vec<Schema>, String>>,
     expanded: HashSet<SharedString>,
@@ -26,7 +26,7 @@ struct Schema {
     objects: Option<Result<SchemaObjects, String>>,
 }
 
-impl LiveTree {
+impl TreeModel {
     pub fn set_schemas(&mut self, schemas: Result<Vec<String>, String>) {
         self.schemas = Some(schemas.map(|names| {
             names
@@ -47,14 +47,7 @@ impl LiveTree {
         }
     }
 
-    pub fn schema_names(&self) -> Vec<&str> {
-        match &self.schemas {
-            Some(Ok(schemas)) => schemas.iter().map(|s| s.name.as_str()).collect(),
-            _ => Vec::new(),
-        }
-    }
-
-    pub fn is_listed(&self, schema: &str) -> bool {
+    fn is_listed(&self, schema: &str) -> bool {
         matches!(&self.schemas, Some(Ok(schemas))
             if schemas.iter().any(|s| s.name == schema && s.objects.is_some()))
     }
@@ -70,7 +63,7 @@ impl LiveTree {
         self.expanded.remove(id);
     }
 
-    pub fn schema_id(schema: &str) -> SharedString {
+    fn schema_id(schema: &str) -> SharedString {
         format!("s{SEP}{schema}").into()
     }
 
@@ -165,5 +158,59 @@ fn schema_children(
         vec![TreeItem::new(format!("p{SEP}{name}"), "(empty)")]
     } else {
         children
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use df_driver_api::{SchemaObjects, TableEntry};
+
+    use gpui_kit::component::tree::TreeItem;
+
+    use super::TreeModel;
+
+    fn labels(items: &[TreeItem]) -> Vec<&str> {
+        items.iter().map(|item| item.label.as_ref()).collect()
+    }
+
+    fn objects() -> SchemaObjects {
+        SchemaObjects {
+            tables: vec![TableEntry {
+                name: "orders".into(),
+                partitions: vec!["orders_2026".into()],
+                partitioned: true,
+            }],
+            views: vec!["open_orders".into()],
+            materialized_views: Vec::new(),
+            routines: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn lists_a_schema_once_when_it_is_first_expanded() {
+        let mut model = TreeModel::default();
+        assert_eq!(labels(&model.items()), ["connecting…"]);
+        model.set_schemas(Ok(vec!["sales".into()]));
+        let id = model.items()[0].id.clone();
+        assert_eq!(model.expand(&id).as_deref(), Some("sales"));
+        model.set_objects("sales", Ok(objects()));
+        assert_eq!(model.expand(&id), None);
+
+        let items = model.items();
+        assert!(items[0].is_expanded());
+        let groups = &items[0].children;
+        assert_eq!(labels(groups), ["tables (1)", "views (1)"]);
+        let table = &groups[0].children[0];
+        assert_eq!(
+            model.openable(&table.children[0].id),
+            Some(&("sales".to_owned(), "orders_2026".to_owned()))
+        );
+    }
+
+    #[test]
+    fn shows_the_server_error() {
+        let mut model = TreeModel::default();
+        model.set_schemas(Err("refused".into()));
+        assert_eq!(labels(&model.items()), ["error: refused"]);
     }
 }
