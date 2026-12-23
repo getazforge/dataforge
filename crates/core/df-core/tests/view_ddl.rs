@@ -106,7 +106,7 @@ async fn a_view_script_creates_the_same_view_again() {
 }
 
 #[tokio::test]
-async fn a_schema_script_creates_its_comments_and_views_on_an_empty_database() {
+async fn a_schema_script_creates_its_sequences_comments_and_views_on_an_empty_database() {
     let Some((mut config, password)) = config() else {
         return;
     };
@@ -120,7 +120,12 @@ async fn a_schema_script_creates_its_comments_and_views_on_an_empty_database() {
     // By name, each view comes before the one it reads.
     for ddl in [
         "create schema {s}",
-        "create table {s}.t (a int primary key, b text)",
+        "create sequence {s}.\"Invoice No\" as integer increment by 5 start with 100000 cache 3 cycle",
+        "comment on sequence {s}.\"Invoice No\" is 'invoices'",
+        "create table {s}.t (a int primary key, b text, \
+         n int default nextval('{s}.\"Invoice No\"'), owned bigint)",
+        "create sequence {s}.of_column owned by {s}.t.owned",
+        "create view {s}.next_invoice as select nextval('{s}.\"Invoice No\"') as n",
         "comment on table {s}.t is 'things'",
         "comment on column {s}.t.b is 'the user''s\n\"label\"'",
         "create table {s}.parts (at date) partition by range (at)",
@@ -158,6 +163,11 @@ async fn a_schema_script_creates_its_comments_and_views_on_an_empty_database() {
         s.table_definition(&schema, "t").await.unwrap(),
         copy.table_definition(&schema, "t").await.unwrap(),
     );
+    let sequences = (
+        s.sequence_definitions(&schema).await.unwrap(),
+        copy.sequence_definitions(&schema).await.unwrap(),
+    );
+    let next_invoice = copy.describe_view(&schema, "next_invoice").await.unwrap();
     let over_parts = copy.describe_view(&schema, "over_parts").await.unwrap();
     let definition = copy.table_definition(&schema, "m").await.unwrap();
     drop(copy);
@@ -178,6 +188,11 @@ async fn a_schema_script_creates_its_comments_and_views_on_an_empty_database() {
     assert_eq!(original.comment.as_deref(), Some("things"));
     assert!(original.columns[1].comment.is_some());
     assert_eq!(copied, Some(original), "{script}");
+    let (original, copied) = sequences;
+    let names: Vec<&str> = original.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["Invoice No", "of_column"]);
+    assert_eq!(copied, original, "{script}");
+    assert!(next_invoice.is_some(), "{script}");
     assert_eq!(over_parts, None, "{script}");
     let indexes = definition.expect("the materialized view").indexes;
     assert_eq!(indexes.len(), 1);
