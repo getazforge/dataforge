@@ -34,7 +34,7 @@ mod tests {
     use crate::test_session::Scripted;
     use crate::{
         DbObject, ObjectAction, ScriptConfirmation, TableDesign, TxState, ViewChange,
-        compare_schemas, schema_ddl, table_ddl,
+        compare_schemas, schema_ddl, table_ddl, view_ddl,
     };
 
     #[test]
@@ -104,6 +104,7 @@ mod tests {
                 ScriptConfirmation::edit_routine(engine, "select 1").err(),
                 table_ddl(engine, &mut session, "a", "t", "b").await.err(),
                 schema_ddl(engine, &mut session, "a").await.err(),
+                view_ddl(engine, &mut session, "a", "v").await.err(),
                 compare_schemas(engine, &mut session, TxState::Idle, "a", "b")
                     .await
                     .err(),
