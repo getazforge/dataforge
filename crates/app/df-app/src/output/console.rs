@@ -1,0 +1,209 @@
+//! The output of one console: its messages log and the result tabs of its last run.
+
+use std::time::SystemTime;
+
+use df_core::query::ResultTabs;
+use df_driver_api::ExecOutcome;
+use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
+use gpui_kit::*;
+
+use super::log::{self, LogEntry, MessagesLog, Outcome};
+use crate::backend::{Backend, RunReport};
+use crate::grid::GridPanel;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum View {
+    #[default]
+    Messages,
+    Result(usize),
+}
+
+pub struct ConsoleOutput {
+    log: MessagesLog,
+    results: ResultTabs,
+    view: View,
+    /// Runs sent and not yet answered.
+    running: usize,
+    list: ListState,
+    grid: Entity<GridPanel>,
+}
+
+impl ConsoleOutput {
+    pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self {
+            log: MessagesLog::default(),
+            results: ResultTabs::default(),
+            view: View::default(),
+            running: 0,
+            list: ListState::new(0, ListAlignment::Top, px(200.)),
+            grid: cx.new(|cx| GridPanel::new(backend, window, cx)),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn log(&self) -> &MessagesLog {
+        &self.log
+    }
+
+    pub fn results(&self) -> &ResultTabs {
+        &self.results
+    }
+
+    pub fn view(&self) -> View {
+        self.view
+    }
+
+    pub fn select(&mut self, view: View, cx: &mut Context<Self>) {
+        self.view = view;
+        if let View::Result(ix) = view
+            && let Some(tab) = self.results.tabs().get(ix)
+        {
+            self.grid
+                .update(cx, |grid, cx| grid.show_result(&tab.rows, cx));
+        }
+        cx.notify();
+    }
+
+    /// Records the answer to a run of `sql` when it arrives.
+    pub fn await_run(
+        &mut self,
+        sql: String,
+        answer: impl Future<Output = Result<RunReport, String>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.running += 1;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            // The console may have closed while it ran.
+            let _ = this.update(cx, |this, cx| this.finish(&sql, answer, cx));
+        })
+        .detach();
+    }
+
+    /// Logs something done outside a run; a failure brings the messages on screen.
+    pub fn record_action(&mut self, action: &str, error: Option<String>, cx: &mut Context<Self>) {
+        let failed = error.is_some();
+        let logged = self.log.entries().len();
+        self.log.record_action(SystemTime::now(), action, error);
+        self.list_entries_from(logged);
+        if failed {
+            self.select(View::Messages, cx);
+        }
+        cx.notify();
+    }
+
+    /// Adds the log's entries from `logged` on to the list, and reveals the last.
+    fn list_entries_from(&mut self, logged: usize) {
+        let added = self.log.entries().len() - logged;
+        self.list.splice(logged..logged, added);
+        if added > 0 {
+            self.list.scroll_to_reveal_item(logged + added - 1);
+        }
+    }
+
+    /// A run's rows replace the result tabs; one without rows leaves them.
+    fn finish(&mut self, sql: &str, answer: Result<RunReport, String>, cx: &mut Context<Self>) {
+        self.running -= 1;
+        let logged = self.log.entries().len();
+        let mut view = View::Messages;
+        match answer {
+            Ok(report) => {
+                self.log.record(&report);
+                let failed = report.run.failed() > 0;
+                let has_rows = report
+                    .run
+                    .statements
+                    .iter()
+                    .any(|result| matches!(result.outcome, Ok(ExecOutcome::Rows(_))));
+                if has_rows {
+                    self.results = ResultTabs::default();
+                    for result in report.run.statements {
+                        self.results.show(result, true);
+                    }
+                    if !failed {
+                        view = View::Result(self.results.tabs().len() - 1);
+                    }
+                }
+            }
+            Err(error) => self.log.record_failure(SystemTime::now(), sql, error),
+        }
+        self.list_entries_from(logged);
+        self.select(view, cx);
+    }
+
+    fn messages(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.entity();
+        let entries = list(self.list.clone(), move |ix, _, cx| {
+            entry_row(ix, &this.read(cx).log.entries()[ix], cx)
+        });
+        let running = (self.running > 0).then(|| {
+            div()
+                .px_2()
+                .text_color(cx.theme().muted_foreground)
+                .child("Running…")
+        });
+        v_flex()
+            .size_full()
+            .text_sm()
+            .font_family(cx.theme().mono_font_family.clone())
+            .child(entries.flex_1())
+            .children(running)
+    }
+}
+
+fn entry_row(ix: usize, entry: &LogEntry, cx: &App) -> AnyElement {
+    let muted = cx.theme().muted_foreground;
+    let timing = [
+        log::row_count(&entry.outcome),
+        entry.elapsed.map(log::duration),
+    ];
+    let header = h_flex()
+        .gap_3()
+        .child(div().text_color(muted).child(log::clock(entry.started)))
+        .child(div().min_w_0().truncate().child(entry.statement.clone()))
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(muted)
+                .child(timing.into_iter().flatten().collect::<Vec<_>>().join(" · ")),
+        );
+    let notices = entry
+        .notices
+        .iter()
+        .map(|notice| div().pl_4().child(notice.clone()));
+    let error = match &entry.outcome {
+        Outcome::Failed(error) => Some(
+            div()
+                .pl_4()
+                .text_color(cx.theme().danger)
+                .child(error.clone()),
+        ),
+        _ => None,
+    };
+    v_flex()
+        .id(("log-entry", ix))
+        .test_support()
+        .w_full()
+        .px_2()
+        .py_0p5()
+        .child(header)
+        .children(notices)
+        .children(error)
+        .children(
+            entry
+                .summary
+                .clone()
+                .map(|summary| div().pl_4().text_color(muted).child(summary)),
+        )
+        .into_any_element()
+}
+
+impl Render for ConsoleOutput {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.view {
+            View::Messages => self.messages(cx).into_any_element(),
+            View::Result(_) => self.grid.clone().into_any_element(),
+        }
+    }
+}

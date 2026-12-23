@@ -1,0 +1,137 @@
+mod commands;
+mod objects;
+mod opening;
+
+use df_core::keymap::{Action, Keymap};
+use df_driver_api::{SchemaObjects, TableEntry};
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::{Entity, Role, TestAppContext, VisualTestContext};
+
+use super::keys::keystroke;
+use crate::backend::{Backend, BrowseCommand};
+use crate::explorer::tests::{Commands, SEP, browse, click};
+use crate::workspace::Workspace;
+use crate::workspace::tests::open_with;
+
+/// A window whose explorer has listed the schema `sales` with `objects`, expanded,
+/// and knows of the schema `hidden` without having listed it.
+pub(super) fn open_listing(
+    objects: SchemaObjects,
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, Commands, &mut VisualTestContext) {
+    let (backend, mut commands) = Backend::fake();
+    let (workspace, cx) = open_with(backend, cx);
+    let BrowseCommand::Schemas(reply) = browse(&mut commands) else {
+        panic!("expected the schema list");
+    };
+    reply
+        .send(Ok(vec!["sales".into(), "hidden".into()]))
+        .expect("the panel waits");
+    cx.run_until_parked();
+    click(format!("s{SEP}sales").into(), cx);
+    let BrowseCommand::Schema(_, reply) = browse(&mut commands) else {
+        panic!("expected the schema's objects");
+    };
+    reply.send(Ok(objects)).expect("the panel waits");
+    cx.run_until_parked();
+    (workspace, commands, cx)
+}
+
+pub(super) fn open(
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, Commands, &mut VisualTestContext) {
+    let objects = SchemaObjects {
+        tables: vec![table("customers"), table("orders")],
+        views: vec!["open_orders".into()],
+        routines: vec!["order_total".into()],
+        ..SchemaObjects::default()
+    };
+    open_listing(objects, cx)
+}
+
+pub(super) fn table(name: &str) -> TableEntry {
+    TableEntry {
+        name: name.into(),
+        ..TableEntry::default()
+    }
+}
+
+/// Expands the tables folder and selects `orders`, which also opens its data.
+pub(super) fn select_orders(commands: &mut Commands, cx: &mut VisualTestContext) {
+    click(format!("g{SEP}sales{SEP}tables").into(), cx);
+    click(format!("t{SEP}sales{SEP}orders").into(), cx);
+    assert!(matches!(browse(commands), BrowseCommand::OpenTable(..)));
+}
+
+pub(super) fn chord(action: Action) -> String {
+    keystroke(
+        Keymap::base()
+            .chord(action)
+            .expect("the action has a chord"),
+    )
+}
+
+pub(super) fn keys(keystrokes: &str, cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.simulate_keystrokes(keystrokes);
+    cx.run_until_parked();
+}
+
+pub(super) fn type_in(text: &str, cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.input(text, cx));
+    cx.run_until_parked();
+}
+
+/// Opens the commands, types `query` and runs the first match.
+pub(crate) fn run_command(query: &str, cx: &mut VisualTestContext) {
+    keys(&chord(Action::FindAction), cx);
+    type_in(query, cx);
+    keys("enter", cx);
+}
+
+/// Opens the commands, types `title` and returns whether its row, the first, is
+/// enabled.
+pub(crate) fn command_enabled(title: &str, cx: &mut VisualTestContext) -> bool {
+    keys(&chord(Action::FindAction), cx);
+    type_in(title, cx);
+    let row = drawn_rows(cx).into_iter().next().expect("a match");
+    assert_eq!(row.label, title);
+    keys("escape", cx);
+    row.enabled
+}
+
+pub(super) struct Row {
+    pub(super) label: String,
+    pub(super) enabled: bool,
+    highlighted: bool,
+}
+
+/// The rows drawn in the palette, top to bottom. Draws only: nothing else runs first.
+pub(super) fn drawn_rows(cx: &mut VisualTestContext) -> Vec<Row> {
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window
+            .find_all_by_role(Role::ListBoxOption)
+            .iter()
+            .map(|row| Row {
+                label: row.label().expect("a row is named").to_owned(),
+                enabled: row.disabled() != Some(true),
+                highlighted: row.selected() == Some(true),
+            })
+            .collect()
+    })
+}
+
+pub(super) fn labels(cx: &mut VisualTestContext) -> Vec<String> {
+    cx.run_until_parked();
+    drawn_rows(cx).into_iter().map(|row| row.label).collect()
+}
+
+pub(super) fn highlighted(cx: &mut VisualTestContext) -> Option<String> {
+    cx.run_until_parked();
+    let rows = drawn_rows(cx);
+    rows.into_iter()
+        .find(|row| row.highlighted)
+        .map(|row| row.label)
+}

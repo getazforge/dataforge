@@ -1,0 +1,148 @@
+//! What the palette lists for a query, and how each row looks. The core finds and
+//! orders everything.
+
+use df_core::commands::{self, Command, Group};
+use df_core::keymap::{Action, Chord, Keymap};
+use df_core::{ObjectIndex, ObjectKind};
+use gpui_kit::component::command::CommandItem;
+use gpui_kit::component::{ActiveTheme, Disableable, h_flex};
+use gpui_kit::*;
+
+use crate::explorer::{self, Node};
+
+/// Starts a query that searches database objects instead of commands.
+pub const OBJECTS_PREFIX: char = '@';
+
+const MAX_OBJECTS: usize = 50;
+
+/// A command of the application itself that it can run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppCommand {
+    Execute,
+    FindObject,
+    FindAction,
+}
+
+impl AppCommand {
+    pub fn of(command: &Command) -> Option<Self> {
+        [
+            (Action::Execute, Self::Execute),
+            (Action::FindObject, Self::FindObject),
+            (Action::FindAction, Self::FindAction),
+        ]
+        .into_iter()
+        .find_map(|(action, app)| (command.id() == action.id()).then_some(app))
+    }
+}
+
+/// What commands can act on.
+pub struct Targets<'a> {
+    /// The explorer's selected object.
+    pub node: Option<&'a Node>,
+    pub has_console: bool,
+}
+
+impl Targets<'_> {
+    fn accept(&self, command: &Command) -> bool {
+        if command.group() == Group::App {
+            AppCommand::of(command)
+                .is_some_and(|app| app != AppCommand::Execute || self.has_console)
+        } else {
+            self.node
+                .is_some_and(|node| explorer::can_run(command, node))
+        }
+    }
+}
+
+pub struct FoundCommand {
+    pub command: &'static Command,
+    chord: Option<Chord>,
+    pub enabled: bool,
+}
+
+pub enum Results {
+    Commands(Vec<FoundCommand>),
+    Objects(Vec<Node>),
+}
+
+impl Results {
+    pub fn search(query: &str, recent: &[&str], targets: &Targets, index: &ObjectIndex) -> Self {
+        match query.strip_prefix(OBJECTS_PREFIX) {
+            Some(name) => Self::Objects(
+                index
+                    .search(name.trim(), MAX_OBJECTS)
+                    .into_iter()
+                    .map(Node::from)
+                    .collect(),
+            ),
+            None => Self::Commands(
+                commands::search(query, recent, &Keymap::base())
+                    .into_iter()
+                    .map(|found| FoundCommand {
+                        enabled: targets.accept(found.command),
+                        command: found.command,
+                        chord: found.chord,
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    /// One row for each result, in order.
+    pub fn items(&self) -> Vec<CommandItem> {
+        match self {
+            Self::Commands(found) => found.iter().map(command_item).collect(),
+            Self::Objects(found) => found.iter().map(object_item).collect(),
+        }
+    }
+}
+
+fn command_item(found: &FoundCommand) -> CommandItem {
+    let title = found.command.title();
+    let chord = found
+        .chord
+        .map(|chord| SharedString::from(chord.to_string()));
+    CommandItem::new()
+        .label(title)
+        .disabled(!found.enabled)
+        .child(move |_, cx| {
+            h_flex()
+                .flex_1()
+                .gap_6()
+                .justify_between()
+                .child(title)
+                .children(
+                    chord
+                        .clone()
+                        .map(|chord| div().text_color(cx.theme().muted_foreground).child(chord)),
+                )
+        })
+}
+
+fn object_item(node: &Node) -> CommandItem {
+    let name = SharedString::from(node.name.clone());
+    let schema = SharedString::from(node.schema.clone());
+    let kind = kind_name(&node.kind);
+    CommandItem::new()
+        .label(format!("{name}, {schema}, {kind}"))
+        .child(move |_, cx| {
+            let muted = cx.theme().muted_foreground;
+            h_flex()
+                .flex_1()
+                .gap_2()
+                .child(name.clone())
+                .child(div().text_color(muted).child(schema.clone()))
+                .child(div().ml_auto().text_color(muted).child(kind))
+        })
+}
+
+fn kind_name(kind: &ObjectKind) -> &'static str {
+    match kind {
+        ObjectKind::Schema => "schema",
+        ObjectKind::Table => "table",
+        ObjectKind::Partition { .. } => "partition",
+        ObjectKind::View => "view",
+        ObjectKind::MaterializedView => "materialized view",
+        ObjectKind::Routine => "routine",
+    }
+}

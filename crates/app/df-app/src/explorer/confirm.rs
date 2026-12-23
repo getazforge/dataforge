@@ -1,0 +1,208 @@
+//! The content of the dialog that confirms a destructive command: its options, the
+//! statement it will run, and the server's answer when it fails. It runs nothing.
+
+use df_core::{Confirmation, ObjectAction};
+use df_driver_api::Engine;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme, Disableable, WindowExt, h_flex, v_flex};
+use gpui_kit::*;
+
+pub enum ConfirmEvent {
+    /// Run [`ConfirmView::statement`].
+    Run,
+    /// Cancel the running statement.
+    Stop,
+}
+
+pub struct ConfirmView {
+    action: ObjectAction,
+    engine: Engine,
+    /// Only for a rename.
+    name: Option<Entity<InputState>>,
+    running: bool,
+    error: Option<SharedString>,
+    _name_events: Option<Subscription>,
+}
+
+impl ConfirmView {
+    /// For a rename, `current_name` is what the name field starts with.
+    pub fn new(
+        action: ObjectAction,
+        current_name: &str,
+        engine: Engine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let name = matches!(action, ObjectAction::Rename { .. }).then(|| {
+            let current_name = current_name.to_owned();
+            cx.new(|cx| {
+                let mut input = InputState::new(window, cx).default_value(current_name);
+                // Typing replaces the old name.
+                input.select_all(window, cx);
+                input
+            })
+        });
+        let name_events = name.as_ref().map(|input| {
+            cx.subscribe(input, |this, input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let typed = input.read(cx).value().to_string();
+                    if let ObjectAction::Rename { new_name, .. } = &mut this.action {
+                        *new_name = typed;
+                        this.error = None;
+                        cx.notify();
+                    }
+                }
+            })
+        });
+        Self {
+            action,
+            engine,
+            name,
+            running: false,
+            error: None,
+            _name_events: name_events,
+        }
+    }
+
+    pub fn name_input(&self) -> Option<&Entity<InputState>> {
+        self.name.as_ref()
+    }
+
+    pub fn action(&self) -> &ObjectAction {
+        &self.action
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running
+    }
+
+    pub fn failed(&mut self, error: String, cx: &mut Context<Self>) {
+        self.running = false;
+        self.error = Some(error.into());
+        cx.notify();
+    }
+
+    /// The statement to confirm, or why there is none to run.
+    pub fn statement(&self) -> Result<Confirmation, String> {
+        self.action
+            .preview(self.engine)
+            .map_err(|refusal| refusal.to_string())
+    }
+
+    fn can_run(&self) -> bool {
+        let unnamed = matches!(&self.action, ObjectAction::Rename { new_name, .. }
+            if new_name.is_empty());
+        !self.running && !unnamed
+    }
+
+    fn run(&mut self, cx: &mut Context<Self>) {
+        self.running = true;
+        self.error = None;
+        cx.emit(ConfirmEvent::Run);
+        cx.notify();
+    }
+
+    /// The box of the drop's or the truncate's option.
+    fn option(&self, cx: &mut Context<Self>) -> Option<Checkbox> {
+        let (id, label, checked) = match self.action {
+            ObjectAction::Drop { cascade, .. } => ("cascade", "Cascade", cascade),
+            ObjectAction::Truncate {
+                restart_identity, ..
+            } => ("restart-identity", "Restart identity", restart_identity),
+            ObjectAction::Rename { .. } => return None,
+        };
+        let checkbox = Checkbox::new(id)
+            .label(label)
+            .checked(checked)
+            .disabled(self.running)
+            .on_click(cx.listener(|this, &checked, _, cx| {
+                match &mut this.action {
+                    ObjectAction::Drop { cascade, .. } => *cascade = checked,
+                    ObjectAction::Truncate {
+                        restart_identity, ..
+                    } => *restart_identity = checked,
+                    ObjectAction::Rename { .. } => {}
+                }
+                this.error = None;
+                cx.notify();
+            }));
+        Some(checkbox)
+    }
+
+    fn buttons(&self, runnable: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex()
+            .justify_end()
+            .gap_2()
+            .child(
+                Button::new("confirm-cancel")
+                    .label("Cancel")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        // While the statement runs, the dialog stays for its answer.
+                        if this.running {
+                            cx.emit(ConfirmEvent::Stop);
+                        } else {
+                            window.close_dialog(cx);
+                        }
+                    })),
+            )
+            .child(
+                Button::new("confirm-run")
+                    .danger()
+                    .label("Run")
+                    .loading(self.running)
+                    .disabled(!runnable)
+                    .on_click(cx.listener(|this, _, _, cx| this.run(cx))),
+            )
+    }
+}
+
+impl EventEmitter<ConfirmEvent> for ConfirmView {}
+
+impl Render for ConfirmView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let statement = self.statement();
+        let runnable = statement.is_ok() && self.can_run();
+        let (statement, refusal) = match statement {
+            Ok(confirmation) => (Some(confirmation.statement().to_owned()), None),
+            Err(refusal) => (None, Some(SharedString::from(refusal))),
+        };
+        let theme = cx.theme();
+        let (muted, danger) = (theme.muted, theme.danger);
+        let mono = theme.mono_font_family.clone();
+        let statement = statement.map(|statement| {
+            div()
+                .id("confirm-statement")
+                .test_support()
+                .role(Role::Label)
+                .aria_label(statement.clone())
+                .p_2()
+                .rounded_md()
+                .bg(muted)
+                .font_family(mono)
+                .child(statement)
+        });
+        let message = |id: &'static str, text: SharedString| {
+            div()
+                .id(id)
+                .test_support()
+                .role(Role::Label)
+                .aria_label(text.clone())
+                .text_color(danger)
+                .child(text)
+        };
+        v_flex()
+            .gap_3()
+            .children(self.name.as_ref().map(Input::new))
+            .children(self.option(cx))
+            .children(statement)
+            .children(refusal.map(|refusal| message("confirm-refusal", refusal)))
+            .children(
+                self.error
+                    .clone()
+                    .map(|error| message("confirm-error", error)),
+            )
+            .child(self.buttons(runnable, cx))
+    }
+}

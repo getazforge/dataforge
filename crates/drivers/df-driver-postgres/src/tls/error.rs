@@ -1,16 +1,16 @@
-//! Why `verify-full` refused, as the typed errors of the driver contract.
+//! Why a certificate or its CA file was refused, as the typed errors of the driver contract.
 
 use std::error::Error as _;
 use std::path::PathBuf;
 
-use df_driver_api::{DriverError, ErrorKind};
+use df_driver_api::{DriverError, ErrorKind, SslMode};
 use rustls::CertificateError;
 use rustls::pki_types::pem;
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum TlsError {
-    #[error("verify-full needs a CA file: system root certificates are not supported yet")]
-    NoRootCert,
+    #[error("{0} needs a CA file: system root certificates are not supported yet")]
+    NoRootCert(SslMode),
     #[error("cannot read the CA file {}: {source}", path.display())]
     UnreadableCaFile { path: PathBuf, source: pem::Error },
     #[error("the CA file {} holds no certificate", path.display())]
@@ -29,7 +29,7 @@ pub(super) enum TlsError {
 impl From<TlsError> for DriverError {
     fn from(err: TlsError) -> Self {
         let kind = match err {
-            TlsError::NoRootCert => ErrorKind::Unsupported,
+            TlsError::NoRootCert(_) => ErrorKind::Unsupported,
             _ => ErrorKind::Connection,
         };
         DriverError::new(kind, err.to_string())

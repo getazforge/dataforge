@@ -1,0 +1,228 @@
+mod actions;
+mod confirm;
+mod ddl;
+mod menu;
+mod model;
+#[cfg(test)]
+pub(crate) mod tests;
+
+use df_core::ObjectIndex;
+use df_driver_api::Engine;
+use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
+use gpui_kit::component::list::ListItem;
+use gpui_kit::component::tree::{TreeEvent, TreeState, tree};
+use gpui_kit::*;
+
+use crate::backend::Backend;
+use crate::output::OutputPanel;
+use actions::OpenConfirmation;
+pub use actions::can_run;
+pub use ddl::DdlAnswered;
+pub use model::Node;
+use model::TreeModel;
+
+/// New query was chosen on an object.
+pub struct NewQueryRequested;
+
+/// The database explorer: the schemas, and each one's objects, through the core.
+pub struct ExplorerPanel {
+    focus_handle: FocusHandle,
+    tree: Entity<TreeState>,
+    backend: Backend,
+    output: Entity<OutputPanel>,
+    model: TreeModel,
+    /// The objects of the listed schemas, rebuilt when a listing changes.
+    index: ObjectIndex,
+    /// The engine whose syntax confirmed statements are written in.
+    engine: Engine,
+    /// The last dialog opened by a destructive command.
+    confirmation: Option<OpenConfirmation>,
+    _tree_events: Subscription,
+}
+
+impl ExplorerPanel {
+    /// Lists the schemas now; a schema's objects when it is expanded. Clicking a
+    /// table or view opens it in the output dock, and right-clicking an object opens
+    /// its menu.
+    pub fn new(
+        backend: Backend,
+        engine: Engine,
+        output: Entity<OutputPanel>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut model = TreeModel::default();
+        let tree = cx.new(|cx| TreeState::new(cx).items(model.items()));
+        let tree_events = cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| match event {
+            TreeEvent::Expanded(id) => this.expanded(id, cx),
+            TreeEvent::Collapsed(id) => this.model.collapse(id),
+        });
+        let this = Self {
+            index: index(&model),
+            focus_handle: cx.focus_handle(),
+            tree,
+            backend,
+            output,
+            model,
+            engine,
+            confirmation: None,
+            _tree_events: tree_events,
+        };
+        this.list_schemas(cx);
+        this
+    }
+
+    fn list_schemas(&self, cx: &mut Context<Self>) {
+        let schemas = self.backend.schemas();
+        cx.spawn(async move |this, cx| {
+            let schemas = schemas.await;
+            this.update(cx, |this, cx| {
+                this.update_model(cx, |model| model.set_schemas(schemas))
+            })
+        })
+        .detach();
+    }
+
+    fn expanded(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+        if let Some(schema) = self.model.expand(id) {
+            self.list_schema(schema, cx);
+        }
+    }
+
+    fn list_schema(&self, schema: String, cx: &mut Context<Self>) {
+        let objects = self.backend.schema(&schema);
+        cx.spawn(async move |this, cx| {
+            let objects = objects.await;
+            this.update(cx, |this, cx| {
+                this.update_model(cx, |model| model.set_objects(&schema, objects))
+            })
+        })
+        .detach();
+    }
+
+    /// Changes what the model lists, and rebuilds the tree and the index from it.
+    fn update_model(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut TreeModel)) {
+        change(&mut self.model);
+        self.index = index(&self.model);
+        let selected = self
+            .tree
+            .read(cx)
+            .selected_item()
+            .map(|item| item.id.clone());
+        self.rebuild_tree(selected, cx);
+        cx.notify();
+    }
+
+    /// Replacing the tree's items drops its selection, so it is given again.
+    fn rebuild_tree(&mut self, selected: Option<SharedString>, cx: &mut Context<Self>) {
+        let items = self.model.items();
+        self.tree.update(cx, |tree, cx| {
+            tree.set_items(items, cx);
+            let ix = selected.and_then(|id| tree.index_of(&id));
+            tree.set_selected_index(ix, cx);
+        });
+    }
+
+    /// What can be searched without asking the server.
+    pub fn index(&self) -> &ObjectIndex {
+        &self.index
+    }
+
+    /// The object selected in the tree; `None` also for a group or a placeholder.
+    pub fn selected_node(&self, cx: &App) -> Option<&Node> {
+        let item = self.tree.read(cx).selected_item()?;
+        self.model.node(&item.id)
+    }
+
+    /// Expands the object's schema and folder, selects it and scrolls to it.
+    pub fn reveal(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.model.reveal(node) else {
+            return;
+        };
+        self.rebuild_tree(Some(id), cx);
+        self.tree.update(cx, |tree, cx| {
+            if let Some(ix) = tree.selected_index() {
+                tree.scroll_to_item(ix, ScrollStrategy::Center);
+            }
+            tree.focus(window, cx);
+        });
+    }
+
+    /// Opens a table or view in the output dock.
+    pub fn open_data(&mut self, node: &Node, cx: &mut Context<Self>) {
+        if node.opens() {
+            self.output.update(cx, |output, cx| {
+                output.open_table(&node.schema, &node.name, cx)
+            });
+        }
+    }
+
+    fn open(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+        if let Some(node) = self.model.node(id).cloned() {
+            self.open_data(&node, cx);
+        }
+    }
+}
+
+fn index(model: &TreeModel) -> ObjectIndex {
+    // One data source until the app has several, so its label tells nothing apart.
+    ObjectIndex::new([("", model.listed())])
+}
+
+impl EventEmitter<PanelEvent> for ExplorerPanel {}
+
+impl EventEmitter<NewQueryRequested> for ExplorerPanel {}
+
+impl EventEmitter<DdlAnswered> for ExplorerPanel {}
+
+impl Focusable for ExplorerPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl BasePanel for ExplorerPanel {
+    fn panel_name(&self) -> &'static str {
+        "ExplorerPanel"
+    }
+}
+
+impl Panel for ExplorerPanel {
+    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        "Explorer"
+    }
+}
+
+impl Render for ExplorerPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.entity().downgrade();
+        let panel = this.clone();
+        let rows = tree(&self.tree, move |ix, entry, selected, _, _| {
+            let this = this.clone();
+            let id = entry.item().id.clone();
+            ListItem::new(ix)
+                .selected(selected)
+                .pl(px(14.) * entry.depth() + px(8.))
+                .child(
+                    div()
+                        .id(id.clone())
+                        .test_support()
+                        .child(entry.item().label.clone()),
+                )
+                .on_click(move |_, _, cx| {
+                    // The explorer is gone only while the window closes.
+                    let _ = this.update(cx, |this, cx| this.open(&id, cx));
+                })
+        })
+        .context_menu(move |_, entry, menu, window, cx| {
+            let node = panel
+                .upgrade()
+                .and_then(|panel| panel.read(cx).model.node(&entry.item().id).cloned());
+            match node {
+                Some(node) => menu::build(menu, &node, &panel, window, cx),
+                None => menu,
+            }
+        })
+        .size_full();
+        div().id("explorer").test_support().size_full().child(rows)
+    }
+}

@@ -1,0 +1,162 @@
+//! The output dock: the focused console's messages and results, and the table opened
+//! from the explorer.
+
+mod console;
+pub(crate) mod log;
+#[cfg(test)]
+mod tests;
+
+use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::v_flex;
+use gpui_kit::*;
+
+use crate::backend::Backend;
+use crate::grid::GridPanel;
+pub use console::{ConsoleOutput, View};
+
+pub struct OutputPanel {
+    focus_handle: FocusHandle,
+    /// The focused console's output, and the watch that redraws its tabs.
+    console: Option<(Entity<ConsoleOutput>, Subscription)>,
+    table: Entity<GridPanel>,
+    /// The open table's name; `None` until one is opened.
+    table_name: Option<SharedString>,
+    /// The table is on screen instead of the console's output.
+    table_selected: bool,
+}
+
+impl OutputPanel {
+    pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self {
+            focus_handle: cx.focus_handle(),
+            console: None,
+            table: cx.new(|cx| GridPanel::new(backend, window, cx)),
+            table_name: None,
+            table_selected: false,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn console(&self) -> Option<&Entity<ConsoleOutput>> {
+        self.console.as_ref().map(|(output, _)| output)
+    }
+
+    #[cfg(test)]
+    pub fn table_selected(&self) -> bool {
+        self.table_selected
+    }
+
+    /// Follows the focus: another console's output replaces what is on screen.
+    pub fn show_console(&mut self, output: Option<Entity<ConsoleOutput>>, cx: &mut Context<Self>) {
+        let shown = self.console.as_ref().map(|(shown, _)| shown.entity_id());
+        if shown == output.as_ref().map(Entity::entity_id) {
+            return;
+        }
+        self.console = output.map(|output| {
+            let subscription = cx.observe(&output, |_, _, cx| cx.notify());
+            (output, subscription)
+        });
+        // With no console left, the table is all there is to show.
+        self.table_selected = self.console.is_none() && self.table_name.is_some();
+        cx.notify();
+    }
+
+    /// Brings the console's output back over the table, as a run does.
+    pub fn reveal_console(&mut self, cx: &mut Context<Self>) {
+        self.table_selected = false;
+        cx.notify();
+    }
+
+    pub fn open_table(&mut self, schema: &str, table: &str, cx: &mut Context<Self>) {
+        self.table
+            .update(cx, |grid, cx| grid.open_table(schema, table, cx));
+        self.table_name = Some(format!("{schema}.{table}").into());
+        self.table_selected = true;
+        cx.notify();
+    }
+
+    /// Messages and each result of the console, then the table.
+    fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut labels = Vec::new();
+        let mut selected = None;
+        if let Some((output, _)) = &self.console {
+            let output = output.read(cx);
+            labels.push(SharedString::from("Messages"));
+            labels.extend(
+                output
+                    .results()
+                    .tabs()
+                    .iter()
+                    .map(|tab| SharedString::from(tab.title.clone())),
+            );
+            selected = Some(match output.view() {
+                View::Messages => 0,
+                View::Result(ix) => ix + 1,
+            });
+        }
+        let table_index = labels.len();
+        labels.extend(self.table_name.clone());
+        if self.table_selected {
+            selected = Some(table_index);
+        }
+        let bar = TabBar::new("output-tabs")
+            .underline()
+            .px_2()
+            .children(labels.into_iter().map(|label| Tab::new().label(label)))
+            .on_click(cx.listener(move |this, &ix, _, cx| this.select(ix, table_index, cx)));
+        match selected {
+            Some(ix) => bar.selected_index(ix),
+            None => bar,
+        }
+    }
+
+    fn select(&mut self, ix: usize, table_index: usize, cx: &mut Context<Self>) {
+        self.table_selected = ix == table_index;
+        if let Some((output, _)) = &self.console
+            && !self.table_selected
+        {
+            let view = ix.checked_sub(1).map_or(View::Messages, View::Result);
+            output.update(cx, |output, cx| output.select(view, cx));
+        }
+        cx.notify();
+    }
+}
+
+impl EventEmitter<PanelEvent> for OutputPanel {}
+
+impl Focusable for OutputPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl BasePanel for OutputPanel {
+    fn panel_name(&self) -> &'static str {
+        "OutputPanel"
+    }
+}
+
+impl Panel for OutputPanel {
+    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        "Output"
+    }
+}
+
+impl Render for OutputPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = if self.table_selected {
+            Some(self.table.clone().into_any_element())
+        } else {
+            self.console
+                .as_ref()
+                .map(|(output, _)| output.clone().into_any_element())
+        };
+        v_flex()
+            .id("output")
+            .test_support()
+            .size_full()
+            .child(self.tabs(cx))
+            .child(div().flex_1().min_h_0().children(body))
+    }
+}

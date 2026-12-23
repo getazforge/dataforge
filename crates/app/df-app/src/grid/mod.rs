@@ -1,0 +1,137 @@
+//! A grid with a status line above it: an open table, or one result of a console.
+
+mod delegate;
+mod filter;
+mod pages;
+#[cfg(test)]
+mod tests;
+
+use df_driver_api::RowSet;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::table::{DataTable, TableState};
+use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
+use gpui_kit::*;
+
+use crate::backend::Backend;
+use delegate::{Count, GridDelegate, Status};
+use filter::FilterFields;
+
+pub struct GridPanel {
+    table: Entity<TableState<GridDelegate>>,
+    fields: FilterFields,
+    /// What the fields were typed for; see `GridDelegate::opened`.
+    fields_for: u64,
+    _observe_table: Subscription,
+}
+
+impl GridPanel {
+    pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let delegate = GridDelegate::new(backend);
+        let table = cx.new(|cx| TableState::new(delegate, window, cx));
+        // The status line above the table follows the delegate, and another table
+        // starts with empty fields.
+        let observe_table = cx.observe_in(&table, window, |this, table, window, cx| {
+            let opened = table.read(cx).delegate().opened;
+            if this.fields_for != opened {
+                this.fields_for = opened;
+                this.fields.clear(window, cx);
+            }
+            cx.notify();
+        });
+        Self {
+            table,
+            fields: FilterFields::new(window, cx),
+            fields_for: 0,
+            _observe_table: observe_table,
+        }
+    }
+
+    pub fn open_table(&mut self, schema: &str, table: &str, cx: &mut Context<Self>) {
+        self.table.update(cx, |state, cx| {
+            state.delegate_mut().open_table(schema, table, cx);
+            state.refresh(cx);
+        });
+    }
+
+    pub fn show_result(&mut self, rows: &RowSet, cx: &mut Context<Self>) {
+        self.table.update(cx, |state, cx| {
+            state.delegate_mut().show_result(rows);
+            state.refresh(cx);
+            state.scroll_to_row(0, cx);
+        });
+    }
+
+    fn apply_filter(&mut self, cx: &mut Context<Self>) {
+        let (filter, order) = self.fields.clauses(cx);
+        self.table.update(cx, |state, cx| {
+            state.delegate_mut().apply_filter(&filter, &order, cx);
+        });
+    }
+
+    fn status_line(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let delegate = self.table.read(cx).delegate();
+        let (text, color) = match &delegate.status {
+            Status::Idle(text) => (text.clone(), cx.theme().muted_foreground),
+            Status::Busy(action) => (format!("{action}…"), cx.theme().muted_foreground),
+            Status::Error(message) => (message.clone(), cx.theme().danger),
+        };
+        let rows = delegate
+            .table_rows()
+            .map(|(held, known, more)| match delegate.count {
+                Count::Total(total) => format!("{total} rows, {held} held"),
+                _ if more => format!("{known}+ rows read, {held} held"),
+                _ => format!("{known} rows read, {held} held"),
+            });
+        let title = delegate.title.clone();
+        h_flex()
+            .gap_3()
+            .px_2()
+            .py_1()
+            .child(title)
+            .children(rows.map(|rows| label("grid-rows", rows)))
+            .children(self.count_control(cx))
+            .child(label("grid-status", text).text_color(color))
+    }
+
+    /// Counts the rows while their total is unknown, and stops the count that runs.
+    fn count_control(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let delegate = self.table.read(cx).delegate();
+        let (_, _, more) = delegate.table_rows()?;
+        let button = match delegate.count {
+            Count::Running => Button::new("stop-count").label("Stop").on_click(
+                cx.listener(|this, _, _, cx| this.table.read(cx).delegate().stop_count()),
+            ),
+            Count::Unknown if more && !delegate.is_applying() => Button::new("count-rows")
+                .label("Count rows")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.table.update(cx, |state, cx| {
+                        state.delegate_mut().count_rows(cx);
+                    });
+                })),
+            Count::Unknown | Count::Total(_) => return None,
+        };
+        Some(button.ghost().xsmall())
+    }
+}
+
+fn label(id: &'static str, text: String) -> impl IntoElement + Styled {
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Label)
+        .aria_label(text.clone())
+        .child(text)
+}
+
+impl Render for GridPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let status_line = self.status_line(cx).into_any_element();
+        let is_table = self.table.read(cx).delegate().table_rows().is_some();
+        let fields = is_table.then(|| self.fields.render(cx));
+        v_flex()
+            .size_full()
+            .child(status_line)
+            .children(fields)
+            .child(div().flex_1().min_h_0().child(DataTable::new(&self.table)))
+    }
+}

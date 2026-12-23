@@ -1,0 +1,235 @@
+//! One query session per console. Each console has a task of its own that runs its
+//! requests in the order they were made, on a session it opens at the first one.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::SystemTime;
+
+use df_core::{CloseAnswer, CoreError, OnError, QueryTab, ScriptMode, ScriptRun, TxMode, TxState};
+use df_driver_api::Canceller;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+use super::{Core, Reply, answer};
+
+pub enum QueryCommand {
+    Run {
+        console: u64,
+        sql: String,
+        reply: Reply<RunReport>,
+    },
+    Transaction {
+        console: u64,
+        request: TxRequest,
+        reply: Reply<TxReport>,
+    },
+    Stop(u64),
+    Close(u64),
+}
+
+/// What a run did, and when it started: after its wait for the console's earlier runs
+/// and for the connection.
+#[derive(Debug)]
+pub struct RunReport {
+    pub started: SystemTime,
+    pub run: ScriptRun,
+    /// The console's transaction after the run.
+    pub tx_state: TxState,
+}
+
+/// What a console asks of its transaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TxRequest {
+    SetMode(TxMode),
+    Commit,
+    Rollback,
+    /// The answer given when a console with an open transaction is closed.
+    Close(CloseAnswer),
+}
+
+/// The console's transaction after a request, and why it was refused or failed.
+#[derive(Debug)]
+pub struct TxReport {
+    pub state: TxState,
+    pub error: Option<String>,
+}
+
+enum Request {
+    Run(String, Reply<RunReport>),
+    Transaction(TxRequest, Reply<TxReport>),
+}
+
+/// Kept outside the console's task, which is busy while a statement runs.
+pub(super) type CancellerSlot = Arc<Mutex<Option<Arc<dyn Canceller>>>>;
+
+struct ConsoleSession {
+    requests: mpsc::UnboundedSender<Request>,
+    canceller: CancellerSlot,
+    task: JoinHandle<()>,
+}
+
+pub(super) struct QuerySessions {
+    core: Arc<Core>,
+    consoles: HashMap<u64, ConsoleSession>,
+}
+
+impl QuerySessions {
+    pub(super) fn new(core: Arc<Core>) -> Self {
+        Self {
+            core,
+            consoles: HashMap::new(),
+        }
+    }
+
+    pub(super) fn handle(&mut self, command: QueryCommand) {
+        match command {
+            QueryCommand::Run {
+                console,
+                sql,
+                reply,
+            } => self.send(console, Request::Run(sql, reply)),
+            QueryCommand::Transaction {
+                console,
+                request,
+                reply,
+            } => self.send(console, Request::Transaction(request, reply)),
+            QueryCommand::Stop(console) => self.stop(console),
+            QueryCommand::Close(console) => self.close(console),
+        }
+    }
+
+    fn send(&mut self, console: u64, request: Request) {
+        let session = self.consoles.entry(console).or_insert_with(|| {
+            let (requests, received) = mpsc::unbounded_channel();
+            let canceller = CancellerSlot::default();
+            let task = tokio::spawn(work(self.core.clone(), canceller.clone(), received, None));
+            ConsoleSession {
+                requests,
+                canceller,
+                task,
+            }
+        });
+        // The task ends only when `close` removes it, so it is there to receive; if it
+        // panicked, dropping the reply reports that to the console.
+        let _ = session.requests.send(request);
+    }
+
+    fn stop(&self, console: u64) {
+        if let Some(session) = self.consoles.get(&console) {
+            cancel(&session.canceller);
+        }
+    }
+
+    fn close(&mut self, console: u64) {
+        if let Some(session) = self.consoles.remove(&console) {
+            // Aborting first keeps the rest of a script from being sent; it drops the
+            // session, and the cancel reaches the server on a connection of its own.
+            session.task.abort();
+            cancel(&session.canceller);
+        }
+    }
+}
+
+pub(super) fn cancel(slot: &CancellerSlot) {
+    let canceller = lock(slot).clone();
+    if let Some(canceller) = canceller {
+        tokio::spawn(async move {
+            if let Err(err) = canceller.cancel().await {
+                eprintln!("df-app: cancel failed: {err}");
+            }
+        });
+    }
+}
+
+pub(super) fn lock(slot: &CancellerSlot) -> MutexGuard<'_, Option<Arc<dyn Canceller>>> {
+    // Every use replaces or clones the value whole, so a poisoned lock holds a
+    // consistent value.
+    slot.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+async fn work(
+    core: Arc<Core>,
+    canceller: CancellerSlot,
+    mut requests: mpsc::UnboundedReceiver<Request>,
+    mut tab: Option<QueryTab>,
+) {
+    // Kept beside the tab: it can be chosen before the first run opens the session.
+    let mut mode = TxMode::Auto;
+    while let Some(request) = requests.recv().await {
+        match request {
+            Request::Run(sql, reply) => {
+                answer(reply, run(&core, &mut tab, mode, &canceller, &sql).await);
+            }
+            Request::Transaction(request, reply) => {
+                let report = transact(tab.as_mut(), &mut mode, request).await;
+                answer(reply, Ok(report));
+            }
+        }
+    }
+}
+
+async fn run(
+    core: &Core,
+    slot: &mut Option<QueryTab>,
+    mode: TxMode,
+    canceller: &CancellerSlot,
+    sql: &str,
+) -> Result<RunReport, CoreError> {
+    let tab = match slot {
+        Some(tab) => tab,
+        None => {
+            let tab = QueryTab::new(core.session().await?, &core.profile.config, mode);
+            *lock(canceller) = Some(tab.canceller());
+            slot.insert(tab)
+        }
+    };
+    let started = SystemTime::now();
+    let run = tab
+        .run_script(sql, ScriptMode::PerStatement(OnError::Stop))
+        .await;
+    Ok(RunReport {
+        started,
+        run,
+        tx_state: tab.tx_state(),
+    })
+}
+
+/// Without a tab there is no transaction, and only the mode can change.
+async fn transact(
+    mut tab: Option<&mut QueryTab>,
+    mode: &mut TxMode,
+    request: TxRequest,
+) -> TxReport {
+    let result = match tab.as_deref_mut() {
+        Some(tab) => apply(tab, request).await,
+        None => Ok(()),
+    };
+    if let (TxRequest::SetMode(chosen), Ok(())) = (request, &result) {
+        *mode = chosen;
+    }
+    TxReport {
+        state: tab.map_or(TxState::Idle, |tab| tab.tx_state()),
+        error: result.err(),
+    }
+}
+
+async fn apply(tab: &mut QueryTab, request: TxRequest) -> Result<(), String> {
+    match request {
+        // The core's message for this is about scripts.
+        TxRequest::SetMode(mode) => tab.set_tx_mode(mode).map_err(|_| {
+            "a transaction is open: commit or roll it back before switching to auto commit".into()
+        }),
+        TxRequest::Commit | TxRequest::Close(CloseAnswer::Commit) => {
+            tab.commit().await.map_err(|err| err.to_string())
+        }
+        TxRequest::Rollback => tab.rollback().await.map_err(|err| err.to_string()),
+        TxRequest::Close(answer) => tab
+            .close(Some(answer))
+            .await
+            .map(drop)
+            .map_err(|err| err.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests;
