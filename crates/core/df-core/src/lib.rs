@@ -23,6 +23,8 @@ pub mod keymap;
 pub mod plan;
 pub mod query;
 pub mod schema;
+#[cfg(test)]
+mod test_session;
 pub mod value_panel;
 
 pub use compare::{Comparison, Difference, compare_schemas};

@@ -2,6 +2,7 @@
 //! script.
 
 use df_core::{ConfirmAnswer, Explorer, ScriptConfirmation, TxMode, TxState, ViewChange};
+use df_driver_api::Engine;
 
 use super::{
     Check, OpOutcome, OpResult, Params, first_error, open_query_tab, open_session, report_checks,
@@ -23,7 +24,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     let mut explorer = Explorer::new(open_session(env, None).await?);
     let view = explorer.view(schema, name).await?;
     let mut tab = open_query_tab(env, TxMode::Auto, false).await?;
-    let confirmation = ScriptConfirmation::modify_view(&view, &change);
+    let confirmation = ScriptConfirmation::modify_view(Engine::Postgres, &view, &change)?;
     let shown = confirmation.script().to_owned();
     let run = confirmation.answer(ConfirmAnswer::Run, &mut tab).await;
     let sent = tab.take_sent();
@@ -39,13 +40,13 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
             // The dialog has what it needs to show the error and offer a retry: the
             // server's code, the script that failed, the user's query and a usable tab.
             let kept = change.source.as_deref() == set.opt_str("source").ok().flatten();
-            let again = ScriptConfirmation::modify_view(&view, &change);
+            let again = ScriptConfirmation::modify_view(Engine::Postgres, &view, &change);
             let idle = tab.tx_state() == TxState::Idle;
             Some(Check::new(
                 code == case.expect.error
                     && applied == shown
                     && kept
-                    && again.script() == shown
+                    && again.as_ref().is_ok_and(|again| again.script() == shown)
                     && idle,
                 format!(
                     "code: {code:?}; shown: {shown:?}; applied: {applied:?}; source kept: {:?}; \

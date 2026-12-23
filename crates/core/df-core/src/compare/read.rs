@@ -1,10 +1,11 @@
 //! Reading both schemas the same way.
 
-use df_driver_api::{ColumnDefault, Session, TableDefinition};
+use df_driver_api::{ColumnDefault, Engine, Session, TableDefinition};
 use df_sql::requalify;
 
 use super::{Comparison, diff};
 use crate::generate::read_tables;
+use crate::schema::Dialect;
 use crate::{CoreError, TxState};
 
 type Tables = Vec<(String, TableDefinition)>;
@@ -16,11 +17,13 @@ type Tables = Vec<(String, TableDefinition)>;
 /// `tx_state` is the transaction of `session`. An open one is refused: the `rollback`
 /// that ends the read would discard its work.
 pub async fn compare_schemas(
+    engine: Engine,
     session: &mut dyn Session,
     tx_state: TxState,
     origin: &str,
     target: &str,
 ) -> Result<Comparison, CoreError> {
+    Dialect::postgres_only(engine)?;
     if tx_state.is_open() {
         return Err(CoreError::CompareInTransaction);
     }

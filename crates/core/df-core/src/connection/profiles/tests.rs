@@ -1,12 +1,15 @@
+mod manage;
+
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use df_driver_api::{ConnectionConfig, Engine, SslMode};
+use df_driver_api::{ConnectionConfig, DriverError, Engine, ErrorKind, SslMode};
 use forge_secrets::{MemoryStore, Secret, SecretRef, SecretStore};
 use forge_ssh::SshConfig;
 
 use super::*;
+use crate::connection::password;
 
 /// A configuration directory that removes itself, and the keychain that outlives the
 /// stores opened on it.
@@ -271,4 +274,93 @@ fn a_file_that_fails_to_parse_is_named_and_can_be_saved_over() {
 
     store.save(&profile, None).unwrap();
     assert_eq!(store.load("prod").unwrap(), profile);
+}
+
+fn refusal(code: &str) -> CoreError {
+    let mut error = DriverError::new(ErrorKind::Server, "refused");
+    error.code = Some(code.into());
+    error.into()
+}
+
+/// One connect through `with_password`, answering the prompt with `typed` and failing
+/// with the SQLSTATE `refused`, if any. Returns how often the user was asked.
+async fn connect(store: &ProfileStore, profile: &SavedProfile, refused: Option<&str>) -> usize {
+    let mut asked = 0;
+    let result = store
+        .with_password(
+            profile,
+            |_| {
+                asked += 1;
+                secret("typed")
+            },
+            async |secrets| {
+                let sent = password(&profile.profile, &secrets)?.expect("the profile has one");
+                assert!(["typed", "stored"].contains(&sent.as_str()));
+                refused.map_or(Ok(()), |code| Err(refusal(code)))
+            },
+        )
+        .await;
+    match refused {
+        Some(code) => assert!(result.unwrap_err().to_string().contains(code)),
+        None => result.unwrap(),
+    }
+    asked
+}
+
+#[tokio::test]
+async fn how_often_two_connects_ask_for_the_password() {
+    use PasswordStorage::{Keychain, Never, Session};
+    // Storage, how the first connect fails, prompts over that one and the next.
+    let cases = [
+        (Never, None, 2),
+        (Never, Some("28P01"), 2),
+        (Session, None, 1),
+        (Session, Some("28P01"), 2),
+        (Session, Some("28000"), 2),
+        // The password was accepted: the failure is something else's.
+        (Session, Some("3D000"), 1),
+        (Keychain, None, 0),
+        (Keychain, Some("28P01"), 0),
+    ];
+    for (case, (storage, refused, prompts)) in cases.into_iter().enumerate() {
+        let fixture = Fixture::new(&format!("connects-{case}"));
+        let profile = saved("prod", storage);
+        let store = fixture.open();
+        let stored = (storage == Keychain).then(|| Secret::new("stored".into()));
+        store.save(&profile, stored).unwrap();
+
+        let asked =
+            connect(&store, &profile, refused).await + connect(&store, &profile, None).await;
+        assert_eq!(asked, prompts, "{storage:?} after {refused:?}");
+        if storage == Keychain {
+            assert_eq!(fixture.in_keychain("ref-1").as_deref(), Some("stored"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn with_no_password_to_give_nothing_connects() {
+    use PasswordStorage::{Keychain, Never, Session};
+    for storage in [Never, Session, Keychain] {
+        let fixture = Fixture::new(&format!("cancelled-{storage:?}"));
+        let profile = saved("prod", storage);
+        let store = fixture.open();
+        // Twice: a cancelled prompt leaves nothing behind to connect with.
+        for _ in 0..2 {
+            let result = store
+                .with_password(
+                    &profile,
+                    |_| None,
+                    async |_| -> Result<(), CoreError> { panic!("connected without a password") },
+                )
+                .await;
+            assert!(
+                matches!(
+                    result,
+                    Err(CoreError::Profile(ProfileError::MissingPassword(ref name))) if name == "prod"
+                ),
+                "{storage:?}: {result:?}"
+            );
+        }
+    }
 }

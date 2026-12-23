@@ -14,6 +14,7 @@ use crate::CoreError;
 pub use open_sessions::{OpenSessions, SessionId, SessionInfo};
 pub use profiles::{PasswordStorage, ProfileError, ProfileStore, SavedProfile};
 pub use test_connection::test_connection;
+pub(crate) use tunnel::through;
 
 /// A saved connection: the configuration plus a reference to its password, never the
 /// password itself (P-06).

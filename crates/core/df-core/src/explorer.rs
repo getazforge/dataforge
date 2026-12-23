@@ -16,6 +16,7 @@ pub struct Explorer {
     schemas: HashMap<String, SchemaNode>,
     /// The names the last [`Self::schemas`] call returned.
     names: Option<Vec<String>>,
+    system_schemas: bool,
 }
 
 #[derive(Debug)]
@@ -31,12 +32,22 @@ impl Explorer {
             session,
             schemas: HashMap::new(),
             names: None,
+            system_schemas: false,
         }
+    }
+
+    /// Whether the top level also lists the server's system schemas; off by default.
+    pub fn show_system_schemas(&mut self, show: bool) {
+        self.system_schemas = show;
+        self.names = None;
     }
 
     /// The tree's top level, read from the server on every call so it is always current.
     pub async fn schemas(&mut self) -> Result<Vec<String>, CoreError> {
-        let names = self.session.list_schemas().await?;
+        let mut names = self.session.list_schemas().await?;
+        if self.system_schemas {
+            names.extend(self.session.list_system_schemas().await?);
+        }
         self.names = Some(names.clone());
         Ok(names)
     }
@@ -125,3 +136,6 @@ async fn load_schema<'a>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,12 +1,14 @@
-//! Runs a tool as a child process, with no shell in between.
+//! Runs a tool as a child process, with no shell in between, through the profile's SSH
+//! tunnel if it has one.
 
 use std::process::Stdio;
 
+use df_driver_api::{ConnectionConfig, SslMode};
 use forge_secrets::SecretStore;
 use tokio::process::Command;
 
 use super::command::ToolCommand;
-use crate::connection::password;
+use crate::connection::{password, through};
 use crate::{ConnectionProfile, CoreError};
 
 /// One finished run of a tool, as shown to the user.
@@ -34,9 +36,10 @@ impl std::fmt::Display for ToolRun {
     }
 }
 
-/// Runs `command` for `profile`. Dropping the future kills the tool.
+/// Runs the tool for `profile`. `command` builds its command line from the address it has
+/// to connect to. Dropping the future kills the tool and closes the tunnel.
 pub(super) async fn run(
-    command: ToolCommand,
+    command: impl FnOnce(&ConnectionConfig) -> ToolCommand,
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
 ) -> Result<ToolRun, CoreError> {
@@ -45,7 +48,17 @@ pub(super) async fn run(
         return Err(CoreError::UnsupportedEngine(engine));
     }
     let password = password(profile, secrets)?;
-    let mut child = child(&command, password.as_deref().map(String::as_str));
+    let password = password.as_deref().map(String::as_str);
+    // Held until the tool has exited.
+    let tunneled = match &profile.ssh {
+        Some(ssh) => Some(through(ssh, profile).await?),
+        None => None,
+    };
+    let config = tunneled
+        .as_ref()
+        .map_or(&profile.config, |(_, local)| &local.config);
+    let command = command(config);
+    let mut child = child(&command, config.ssl_mode, password);
     let output = child
         .output()
         .await
@@ -60,18 +73,27 @@ pub(super) async fn run(
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     };
     if output.status.success() {
-        Ok(run)
-    } else {
-        Err(CoreError::ToolFailed(Box::new(run)))
+        return Ok(run);
     }
+    // A tool that did not get through the tunnel only saw its connection close.
+    let tunnel_failure = tunneled.and_then(|(tunnel, _)| tunnel.take_failure());
+    Err(tunnel_failure.map_or_else(|| CoreError::ToolFailed(Box::new(run)), CoreError::from))
 }
 
-fn child(command: &ToolCommand, password: Option<&str>) -> Command {
+fn child(command: &ToolCommand, ssl_mode: SslMode, password: Option<&str>) -> Command {
     let mut child = Command::new(&command.program);
     child
         .args(&command.args)
         .stdin(Stdio::null())
-        .kill_on_drop(true);
+        .kill_on_drop(true)
+        // Always set: libpq's own default is `prefer`, which the driver never uses.
+        .env(
+            "PGSSLMODE",
+            match ssl_mode {
+                SslMode::Disable => "disable",
+                SslMode::Require => "require",
+            },
+        );
     if let Some(password) = password {
         child.env("PGPASSWORD", password);
     }
@@ -82,7 +104,7 @@ fn child(command: &ToolCommand, password: Option<&str>) -> Command {
 mod tests {
     use std::ffi::OsStr;
 
-    use df_driver_api::{ConnectionConfig, Engine, SslMode};
+    use df_driver_api::{ConnectionConfig, Engine};
     use forge_secrets::{MemoryStore, Secret, SecretRef};
 
     use super::*;
@@ -119,7 +141,7 @@ mod tests {
         let (profile, _) = profile();
         let options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
         let command = crate::dump::command::dump(&profile.config, &options);
-        let child = child(&command, Some(PASSWORD));
+        let child = child(&command, profile.config.ssl_mode, Some(PASSWORD));
         let child = child.as_std();
         assert!(
             child
@@ -132,6 +154,27 @@ mod tests {
                 .all(|arg| !arg.to_string_lossy().contains(PASSWORD))
         );
         assert!(!command.shown().contains(PASSWORD));
+    }
+
+    #[test]
+    fn the_tls_mode_goes_in_the_environment_only() {
+        let (profile, _) = profile();
+        let options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
+        let command = crate::dump::command::dump(&profile.config, &options);
+        for (ssl_mode, expected) in [(SslMode::Disable, "disable"), (SslMode::Require, "require")] {
+            let child = child(&command, ssl_mode, None);
+            let child = child.as_std();
+            assert!(
+                child
+                    .get_envs()
+                    .any(|env| env == (OsStr::new("PGSSLMODE"), Some(OsStr::new(expected))))
+            );
+            assert!(
+                child
+                    .get_args()
+                    .all(|arg| !arg.to_string_lossy().contains("sslmode"))
+            );
+        }
     }
 
     #[tokio::test]
