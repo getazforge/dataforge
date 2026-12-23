@@ -114,6 +114,7 @@ pub struct ViewDefinition {
 pub struct TableDefinition {
     /// An ordinary table. Partitioned and foreign tables need clauses not read here.
     pub ordinary: bool,
+    pub comment: Option<String>,
     pub columns: Vec<ColumnDefinition>,
     /// Keys before checks before foreign keys.
     pub constraints: Vec<ConstraintDefinition>,
@@ -129,6 +130,7 @@ pub struct ColumnDefinition {
     pub collation: Option<String>,
     pub not_null: bool,
     pub default: ColumnDefault,
+    pub comment: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
