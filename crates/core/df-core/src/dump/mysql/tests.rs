@@ -1,0 +1,180 @@
+use std::ffi::OsStr;
+
+use forge_secrets::{MemoryStore, Secret, SecretRef};
+use forge_ssh::SshConfig;
+
+use super::*;
+use crate::dump::{dump, restore};
+
+const PASSWORD: &str = r#"s3cret "Pass" \ # ;"#;
+
+const CONNECTION: &str = "--host=db.example --port=3307 --protocol=tcp --user=audit \
+                          --ssl-mode=DISABLED --get-server-public-key";
+
+fn profile() -> (ConnectionProfile, MemoryStore) {
+    let secrets = MemoryStore::default();
+    let reference = SecretRef::new("shop");
+    secrets
+        .set(&reference, Secret::new(PASSWORD.to_owned()))
+        .expect("the memory store accepts any secret");
+    let profile = ConnectionProfile {
+        config: ConnectionConfig {
+            name: "shop".to_owned(),
+            engine: Engine::MySql,
+            host: "db.example".to_owned(),
+            host_addr: None,
+            port: 3307,
+            database: "shop".to_owned(),
+            user: Some("audit".to_owned()),
+            read_only: false,
+            ssl_mode: SslMode::Disable,
+        },
+        password: Some(reference),
+        application_name: None,
+        ssh: None,
+    };
+    (profile, secrets)
+}
+
+fn dump_options() -> DumpOptions {
+    DumpOptions::mysql(&["shop"], "out.sql").expect("one database")
+}
+
+#[test]
+fn dump_command_line() {
+    let (profile, _) = profile();
+    let command = dump_command(&profile.config, &dump_options(), Some(Path::new("o.cnf")));
+    assert_eq!(
+        command.shown(),
+        format!(
+            "mysqldump --defaults-file=o.cnf {CONNECTION} --single-transaction --routines \
+             --triggers --events --hex-blob --no-tablespaces --set-gtid-purged=OFF \
+             --result-file=out.sql -- shop"
+        )
+    );
+}
+
+#[test]
+fn restore_command_line_reads_the_file_as_input() {
+    let (profile, _) = profile();
+    let options = RestoreOptions::mysql("copy", "my dumps/in.sql");
+    let command = restore_command(&profile.config, &options, Some(Path::new("o.cnf")));
+    assert_eq!(
+        command.shown(),
+        format!(
+            "mysql --defaults-file=o.cnf {CONNECTION} --binary-mode --comments \
+             --database=copy < 'my dumps/in.sql'"
+        )
+    );
+}
+
+#[test]
+fn a_dump_needs_exactly_one_database() {
+    for databases in [&[][..], &[""][..]] {
+        let result = DumpOptions::mysql(databases, "out.sql");
+        assert!(matches!(result, Err(CoreError::NoDatabaseChosen)));
+    }
+    let result = DumpOptions::mysql(&["a", "b"], "out.sql");
+    assert!(matches!(result, Err(CoreError::UnsupportedOption { .. })));
+}
+
+#[test]
+fn the_password_is_quoted_in_the_option_file() {
+    assert_eq!(
+        contents(Some(PASSWORD)),
+        "[client]\npassword=\"s3cret \\\"Pass\\\" \\\\ # ;\"\n"
+    );
+    assert_eq!(contents(None), "[client]\n");
+}
+
+#[test]
+fn the_option_file_is_private_and_removed_when_dropped() {
+    let file = OptionFile::create(Some("x")).expect("a writable temporary directory");
+    let path = file.path.clone();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path)
+            .expect("written")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    drop(file);
+    assert!(!path.exists());
+}
+
+#[test]
+fn the_tools_take_no_password_from_the_environment() {
+    let (profile, _) = profile();
+    let command = dump_command(&profile.config, &dump_options(), None);
+    let child = child(&command).expect("a dump reads no input");
+    let envs: Vec<_> = child.as_std().get_envs().collect();
+    assert!(envs.contains(&(OsStr::new("MYSQL_PWD"), None)));
+    assert!(envs.contains(&(
+        OsStr::new("MYSQL_TEST_LOGIN_FILE"),
+        Some(OsStr::new(NO_LOGIN_FILE))
+    )));
+}
+
+/// The option file a finished run was given.
+fn option_file_of(run: &ToolRun) -> PathBuf {
+    let (_, rest) = run
+        .command_line
+        .split_once("--defaults-file=")
+        .expect("every run names its option file");
+    rest.split(' ').next().unwrap_or(rest).into()
+}
+
+#[tokio::test]
+async fn a_failed_tool_shows_no_password_and_leaves_no_option_file() {
+    let (profile, secrets) = profile();
+    let mut options = dump_options();
+    // Cargo exists wherever tests run, and rejects mysqldump's arguments.
+    options.tool = env!("CARGO").into();
+    let Err(CoreError::ToolFailed(run)) = dump(&profile, &secrets, &options).await else {
+        panic!("a bad argument must fail");
+    };
+    assert_ne!(run.exit_code, Some(0));
+    assert!(!run.to_string().contains("s3cret"));
+    assert!(!option_file_of(&run).exists());
+}
+
+#[tokio::test]
+async fn what_mysql_cannot_honour_starts_no_tool() {
+    let (profile, secrets) = profile();
+    let mut tunneled = profile.clone();
+    tunneled.ssh = Some(SshConfig {
+        host: "bastion".to_owned(),
+        port: 22,
+        user: "tunnel".to_owned(),
+        key_file: "id_ed25519".into(),
+        known_hosts: "known_hosts".into(),
+    });
+    let mut encrypted = profile.clone();
+    encrypted.config.ssl_mode = SslMode::Require;
+    let mut options = dump_options();
+    options.tool = "no-such-mysqldump".into();
+    for profile in [tunneled, encrypted] {
+        let result = dump(&profile, &secrets, &options).await;
+        assert!(
+            matches!(result, Err(CoreError::Driver(ref err)) if err.kind == ErrorKind::Unsupported)
+        );
+    }
+    options.format = DumpFormat::Custom;
+    let result = dump(&profile, &secrets, &options).await;
+    assert!(matches!(result, Err(CoreError::UnsupportedOption { .. })));
+    let mut options = RestoreOptions::mysql("copy", "in.sql");
+    options.single_transaction = true;
+    let result = restore(&profile, &secrets, &options).await;
+    assert!(matches!(result, Err(CoreError::UnsupportedOption { .. })));
+}
+
+#[tokio::test]
+async fn a_read_only_connection_refuses_to_restore() {
+    let (mut profile, secrets) = profile();
+    profile.config.read_only = true;
+    let options = RestoreOptions::mysql("copy", "in.sql");
+    let result = restore(&profile, &secrets, &options).await;
+    assert!(matches!(result, Err(CoreError::ReadOnly(ref shown)) if shown.starts_with("mysql ")));
+}

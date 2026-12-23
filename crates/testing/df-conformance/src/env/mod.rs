@@ -33,6 +33,8 @@ pub const MYSQL_ENGINE: &str = "mysql";
 pub const MYSQL_OPS: &[&str] = &[
     "connect",
     "create_table",
+    "dump",
+    "dump_restore",
     "grid_edit",
     "modify_table",
     "run_script",

@@ -36,6 +36,9 @@ pub enum CoreError {
     UnexpectedResult(String),
     #[error("the export was cancelled")]
     ExportCancelled,
+    /// Refused before any tool starts.
+    #[error("choose the database to dump: DataForge never dumps every database on its own")]
+    NoDatabaseChosen,
     #[error("could not start `{tool}`: {source}")]
     ToolNotStarted {
         tool: String,

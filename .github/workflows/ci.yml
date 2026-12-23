@@ -129,6 +129,7 @@ jobs:
           DFAUDIT_HOME: ${{ runner.temp }}/dfaudit
       # The dump and restore cases run pg_dump, which refuses a server newer than
       # itself: the runner's client can be older than the postgres:17 container.
+      # MySQL's needs no step: ubuntu-latest ships mysqldump and mysql 8.4.
       - name: Install the PostgreSQL 17 client
         run: |
           sudo apt-get update
