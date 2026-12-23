@@ -8,7 +8,7 @@ use df_driver_api::{
 use super::schema_ddl;
 use crate::test_session::Scripted;
 
-fn table(columns: &[&str], indexes: Vec<IndexDefinition>) -> TableDefinition {
+pub(super) fn table(columns: &[&str], indexes: Vec<IndexDefinition>) -> TableDefinition {
     TableDefinition {
         ordinary: true,
         columns: columns
@@ -24,7 +24,7 @@ fn table(columns: &[&str], indexes: Vec<IndexDefinition>) -> TableDefinition {
     }
 }
 
-fn index(table: &str, name: &str) -> IndexDefinition {
+pub(super) fn index(table: &str, name: &str) -> IndexDefinition {
     IndexDefinition {
         schema: "a".to_owned(),
         name: name.to_owned(),
@@ -39,7 +39,7 @@ fn index(table: &str, name: &str) -> IndexDefinition {
     }
 }
 
-fn view(name: &str, materialized: bool, reads: &[(&str, &str)]) -> ViewDefinition {
+pub(super) fn view(name: &str, materialized: bool, reads: &[(&str, &str)]) -> ViewDefinition {
     ViewDefinition {
         schema: "a".to_owned(),
         name: name.to_owned(),
@@ -70,7 +70,7 @@ const TABLE_SCRIPT: &str = "create schema if not exists a;\n\
     create table a.t (\n    x integer\n);\n\
     create index t_x on a.t (x);\n";
 
-async fn script(session: &mut Scripted) -> String {
+pub(super) async fn script(session: &mut Scripted) -> String {
     schema_ddl(Engine::Postgres, session, "a")
         .await
         .expect("scripts")
@@ -189,19 +189,24 @@ async fn sequences_come_before_the_tables_and_are_owned_after_them() {
     );
 }
 
+/// A foreign table's definition: neither ordinary nor partitioned.
+fn foreign() -> TableDefinition {
+    TableDefinition::default()
+}
+
 #[tokio::test]
 async fn a_sequence_of_a_left_out_table_is_created_without_an_owner() {
     let mut session = with_a_table();
     session.objects.tables.push(TableEntry {
-        name: "parts".to_owned(),
-        partitioned: true,
+        name: "remote".to_owned(),
         ..TableEntry::default()
     });
-    session.sequences = vec![sequence("s", Some(("parts", "x")))];
+    session.tables.push(("remote".to_owned(), foreign()));
+    session.sequences = vec![sequence("s", Some(("remote", "x")))];
 
     assert_eq!(
         script(&mut session).await,
-        "-- not included, not an ordinary table: a.parts\n\
+        "-- not included, a foreign table: a.remote\n\
          create schema if not exists a;\n\
          create sequence a.s;\n\
          create table a.t (\n    x integer\n);\n\
@@ -213,31 +218,27 @@ async fn a_sequence_of_a_left_out_table_is_created_without_an_owner() {
 async fn views_that_need_a_left_out_table_are_left_out_too() {
     let mut session = with_a_table();
     session.objects.tables.push(TableEntry {
-        name: "parts".to_owned(),
-        partitions: vec!["parts_1".to_owned()],
-        partitioned: true,
+        name: "remote".to_owned(),
+        ..TableEntry::default()
     });
+    session.tables.push(("remote".to_owned(), foreign()));
     // `above` sorts before the views it needs.
-    session.objects.views = ["above", "kept", "on_partition", "over_parts"]
-        .map(str::to_owned)
-        .to_vec();
+    session.objects.views = ["above", "kept", "over_remote"].map(str::to_owned).to_vec();
     session.objects.materialized_views = vec!["m".to_owned()];
     session.views = vec![
         view("above", false, &[("a", "t"), ("a", "m")]),
-        // Another schema's `parts` is not this one.
-        view("kept", false, &[("b", "parts")]),
-        view("on_partition", false, &[("a", "parts_1")]),
-        view("over_parts", false, &[("a", "parts")]),
-        view("m", true, &[("a", "over_parts")]),
+        // Another schema's `remote` is not this one.
+        view("kept", false, &[("b", "remote")]),
+        view("over_remote", false, &[("a", "remote")]),
+        view("m", true, &[("a", "over_remote")]),
     ];
     session
         .tables
         .push(("m".to_owned(), table(&["x"], vec![index("m", "m_x")])));
 
-    let notes = "-- not included, not an ordinary table: a.parts\n\
-        -- not included, reads a.parts_1, which is not included: a.on_partition\n\
-        -- not included, reads a.parts, which is not included: a.over_parts\n\
-        -- not included, reads a.over_parts, which is not included: a.m\n\
+    let notes = "-- not included, a foreign table: a.remote\n\
+        -- not included, reads a.remote, which is not included: a.over_remote\n\
+        -- not included, reads a.over_remote, which is not included: a.m\n\
         -- not included, reads a.m, which is not included: a.above\n";
     let kept = "create view a.kept as\nselect kept;\n";
     assert_eq!(

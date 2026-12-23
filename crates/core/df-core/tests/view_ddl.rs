@@ -193,7 +193,7 @@ async fn a_schema_script_creates_its_sequences_comments_and_views_on_an_empty_da
     assert_eq!(names, ["Invoice No", "of_column"]);
     assert_eq!(copied, original, "{script}");
     assert!(next_invoice.is_some(), "{script}");
-    assert_eq!(over_parts, None, "{script}");
+    assert!(over_parts.is_some(), "{script}");
     let indexes = definition.expect("the materialized view").indexes;
     assert_eq!(indexes.len(), 1);
     assert_eq!(indexes[0].name, "m_a");
