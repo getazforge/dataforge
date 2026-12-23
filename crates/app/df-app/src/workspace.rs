@@ -8,8 +8,8 @@ use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use crate::backend::Backend;
-use crate::console::ConsolePanel;
 use crate::dev_source;
+use crate::editor_area::EditorArea;
 use crate::explorer::ExplorerPanel;
 use crate::grid::GridPanel;
 use crate::status_bar::StatusLine;
@@ -18,16 +18,16 @@ use crate::toolbar::toolbar;
 const EXPLORER_WIDTH: Pixels = px(320.);
 const OUTPUT_HEIGHT: Pixels = px(400.);
 
-/// The window content: a toolbar, the explorer dock on the left, the console in the
+/// The window content: a toolbar, the explorer dock on the left, the consoles in the
 /// editor area, the output dock below it and a status bar.
 pub struct Workspace {
     dock_area: Entity<DockArea>,
     _dock_skin: Rc<DockSkin>,
     explorer: Entity<ExplorerPanel>,
-    console: Entity<ConsolePanel>,
+    editors: Entity<EditorArea>,
     grid: Entity<GridPanel>,
     status_line: Entity<StatusLine>,
-    _observe_docks: Subscription,
+    _observe_toolbar_state: [Subscription; 2],
 }
 
 impl Workspace {
@@ -38,11 +38,8 @@ impl Workspace {
         dock_skin.set_collapsed_tab_bar_visible(false, cx);
         let grid = cx.new(|cx| GridPanel::new(backend.clone(), window, cx));
         let explorer = cx.new(|cx| ExplorerPanel::new(backend.clone(), grid.clone(), cx));
-        let console = cx.new(|cx| ConsolePanel::new(backend, grid.clone(), window, cx));
 
         dock_area.update(cx, |area, cx| {
-            let editors = DockLayout::tabs().panel_view(panel_handle(console.clone()), cx);
-            area.set_center(editors, window, cx);
             let left = DockLayout::tabs().panel_view(panel_handle(explorer.clone()), cx);
             area.set_dock(DockPlacement::Left, left, window, cx);
             area.set_dock_size(DockPlacement::Left, EXPLORER_WIDTH, window, cx);
@@ -50,27 +47,48 @@ impl Workspace {
             area.set_dock(DockPlacement::Bottom, bottom, window, cx);
             area.set_dock_size(DockPlacement::Bottom, OUTPUT_HEIGHT, window, cx);
             // Panels stay in their docks, where the toolbar expects them; sizes still change.
+            // The lock covers the whole area, so the editor area moves and closes consoles
+            // from actions of its own.
             area.set_locked(true, window, cx);
         });
 
-        let editor = console.read(cx).editor().clone();
+        let editors =
+            cx.new(|cx| EditorArea::new(dock_area.clone(), backend, grid.clone(), window, cx));
         let data_source = dev_source::profile().config.name;
-        let status_line = cx.new(|cx| StatusLine::new(data_source, editor, cx));
-        // The toolbar shows which docks are open.
-        let observe_docks = cx.observe(&dock_area, |_, _, cx| cx.notify());
+        let status_line = cx.new(|cx| StatusLine::new(data_source, editors.clone(), cx));
+        // The toolbar shows which docks are open and whether the console can be split off.
+        let observe_toolbar_state = [
+            cx.observe(&dock_area, |_, _, cx| cx.notify()),
+            cx.observe(&editors, |_, _, cx| cx.notify()),
+        ];
 
         Self {
             dock_area,
             _dock_skin: dock_skin,
             explorer,
-            console,
+            editors,
             grid,
             status_line,
-            _observe_docks: observe_docks,
+            _observe_toolbar_state: observe_toolbar_state,
         }
     }
 
-    /// The dock sizes and which docks are open.
+    #[cfg(test)]
+    pub fn dock_area(&self) -> &Entity<DockArea> {
+        &self.dock_area
+    }
+
+    #[cfg(test)]
+    pub fn editors(&self) -> &Entity<EditorArea> {
+        &self.editors
+    }
+
+    #[cfg(test)]
+    pub fn status_line(&self) -> &Entity<StatusLine> {
+        &self.status_line
+    }
+
+    /// The dock sizes, which docks are open, and the editor area's tabs and splits.
     // Nothing writes it to disk yet: where the app's local store lives is undecided.
     #[cfg_attr(not(test), expect(dead_code))]
     pub fn layout(&self, cx: &App) -> DockAreaState {
@@ -88,10 +106,9 @@ impl Workspace {
         // The dock area rebuilds panels by name from a registry shared by the whole
         // app, so this window's panels are registered right before the load.
         register(&self.explorer, cx);
-        register(&self.console, cx);
         register(&self.grid, cx);
-        self.dock_area
-            .update(cx, |area, cx| area.load(layout, window, cx))
+        self.editors
+            .update(cx, |editors, cx| editors.restore(layout, window, cx))
     }
 }
 
@@ -106,14 +123,14 @@ impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .size_full()
-            .child(toolbar(&self.dock_area, cx))
+            .child(toolbar(&self.dock_area, &self.editors, cx))
             .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
             .child(self.status_line.clone())
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use gpui_kit::component::Root;
     use gpui_kit::component::dock::DockPlacement;
     use gpui_kit::component::input::Position;
@@ -123,7 +140,7 @@ mod tests {
     use super::{EXPLORER_WIDTH, OUTPUT_HEIGHT, Workspace};
     use crate::backend::Backend;
 
-    fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    pub(crate) fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
         cx.update(gpui_kit::init);
         let mut workspace = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
@@ -131,12 +148,14 @@ mod tests {
             workspace = Some(view.clone());
             Root::new(view, window, cx)
         });
+        // Focus listeners only run in the active window.
+        cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
         (workspace.expect("the window builds its view"), cx)
     }
 
     /// Which of the explorer, the editor area and the output dock are drawn.
-    fn shown(cx: &mut VisualTestContext) -> [bool; 3] {
+    pub(crate) fn shown(cx: &mut VisualTestContext) -> [bool; 3] {
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.render_frame(cx);
@@ -144,7 +163,7 @@ mod tests {
         })
     }
 
-    fn click(id: &'static str, cx: &mut VisualTestContext) {
+    pub(crate) fn click(id: &'static str, cx: &mut VisualTestContext) {
         cx.update(|window, cx| {
             window.render_frame(cx);
             window.click(id, cx);
@@ -229,10 +248,17 @@ mod tests {
     fn the_status_bar_follows_the_consoles_caret(cx: &mut TestAppContext) {
         let (workspace, cx) = open(cx);
         let (status_line, editor) = workspace.read_with(cx, |workspace, cx| {
-            let editor = workspace.console.read(cx).editor().clone();
+            let console = workspace.editors.read(cx).active_console();
+            let editor = console
+                .expect("a console is open")
+                .read(cx)
+                .editor()
+                .clone();
             (workspace.status_line.clone(), editor)
         });
-        assert_eq!(status_line.read_with(cx, |line, cx| line.caret(cx)), "1:1");
+        let caret =
+            |cx: &mut VisualTestContext| status_line.read_with(cx, |line, cx| line.caret(cx));
+        assert_eq!(caret(cx).as_deref(), Some("1:1"));
 
         cx.update(|window, cx| {
             editor.update(cx, |editor, cx| {
@@ -241,7 +267,7 @@ mod tests {
         });
         cx.run_until_parked();
 
-        assert_eq!(status_line.read_with(cx, |line, cx| line.caret(cx)), "2:5");
+        assert_eq!(caret(cx).as_deref(), Some("2:5"));
     }
 
     #[gpui_kit::test]

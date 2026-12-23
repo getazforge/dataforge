@@ -1,16 +1,38 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{DockArea, DockPlacement};
-use gpui_kit::component::{ActiveTheme, IconName, Selectable, Sizable, h_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, IconName, Placement, Selectable, Sizable, h_flex,
+};
 use gpui_kit::*;
 
-/// The row above the docks, with a toggle for each one.
-pub fn toolbar(area: &Entity<DockArea>, cx: &App) -> impl IntoElement {
+use crate::editor_area::EditorArea;
+
+/// The row above the docks: the editor actions and a toggle for each dock.
+pub fn toolbar(
+    area: &Entity<DockArea>,
+    editors: &Entity<EditorArea>,
+    cx: &App,
+) -> impl IntoElement {
+    let can_split = editors.read(cx).can_split(cx);
     h_flex()
         .justify_center()
         .gap_1()
         .py_1()
         .border_b_1()
         .border_color(cx.theme().border)
+        .child(new_console(editors))
+        .child(split(
+            Button::new("split-right").label("Split right"),
+            Placement::Right,
+            editors,
+            can_split,
+        ))
+        .child(split(
+            Button::new("split-down").label("Split down"),
+            Placement::Bottom,
+            editors,
+            can_split,
+        ))
         .child(toggle(
             Button::new("toggle-explorer")
                 .icon(IconName::PanelLeft)
@@ -27,6 +49,34 @@ pub fn toolbar(area: &Entity<DockArea>, cx: &App) -> impl IntoElement {
             area,
             cx,
         ))
+}
+
+fn new_console(editors: &Entity<EditorArea>) -> Button {
+    let editors = editors.clone();
+    Button::new("new-console")
+        .icon(IconName::Plus)
+        .tooltip("New console")
+        .ghost()
+        .small()
+        .on_click(move |_, window, cx| {
+            editors.update(cx, |editors, cx| editors.open_console(window, cx));
+        })
+}
+
+fn split(
+    button: Button,
+    placement: Placement,
+    editors: &Entity<EditorArea>,
+    enabled: bool,
+) -> Button {
+    let editors = editors.clone();
+    button
+        .ghost()
+        .small()
+        .disabled(!enabled)
+        .on_click(move |_, window, cx| {
+            editors.update(cx, |editors, cx| editors.split(placement, window, cx));
+        })
 }
 
 fn toggle(button: Button, placement: DockPlacement, area: &Entity<DockArea>, cx: &App) -> Button {

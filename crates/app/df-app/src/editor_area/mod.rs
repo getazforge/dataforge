@@ -1,0 +1,238 @@
+//! The consoles open as tabs in the editor area, the centre of the dock area, and
+//! the tab groups they are split into.
+
+mod restore;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+
+use gpui_kit::component::Placement;
+use gpui_kit::component::dock::{
+    DockArea, DockPlacement, InsertTarget, NodeId, PaneRef, PanelId, panel_handle,
+};
+use gpui_kit::*;
+
+use crate::backend::Backend;
+use crate::console::{CloseRequested, ConsolePanel};
+use crate::grid::GridPanel;
+
+/// Opens, closes and splits consoles, and knows which one is active: the one that
+/// had focus last.
+pub struct EditorArea {
+    dock_area: Entity<DockArea>,
+    backend: Backend,
+    grid: Entity<GridPanel>,
+    consoles: BTreeMap<u64, Console>,
+    active: Option<u64>,
+    next_number: u64,
+}
+
+struct Console {
+    panel: Entity<ConsolePanel>,
+    _subscriptions: [Subscription; 3],
+}
+
+/// A tab group as the dock area holds it.
+struct Group {
+    node: NodeId,
+    tabs: Vec<PanelId>,
+    displayed: Option<PanelId>,
+}
+
+impl EditorArea {
+    /// Starts with one console.
+    pub fn new(
+        dock_area: Entity<DockArea>,
+        backend: Backend,
+        grid: Entity<GridPanel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self {
+            dock_area,
+            backend,
+            grid,
+            consoles: BTreeMap::new(),
+            active: None,
+            next_number: 1,
+        };
+        this.open_console(window, cx);
+        this
+    }
+
+    pub fn active_console(&self) -> Option<&Entity<ConsolePanel>> {
+        let console = self.consoles.get(&self.active?)?;
+        Some(&console.panel)
+    }
+
+    /// Whether the active console has a tab beside it to leave behind.
+    pub fn can_split(&self, cx: &App) -> bool {
+        self.active_group(cx)
+            .is_some_and(|group| group.tabs.len() > 1)
+    }
+
+    /// Adds a console as the last tab of the active group.
+    pub fn open_console(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let active_group = self.active_group(cx).map(|group| group.node);
+        let first_group = self.groups(cx).into_iter().next();
+        let number = self.next_number;
+        let panel = self.create(number, window, cx);
+        let id = PanelId::from(panel.entity_id());
+
+        self.dock_area.update(cx, |area, cx| {
+            area.set_zoomed_out(window, cx);
+            // The area only adds to its first group; a move takes it from there.
+            area.add_panel_view(panel_handle(panel), DockPlacement::Center, None, window, cx);
+            let (Some(node), Some(first)) = (active_group, first_group) else {
+                return;
+            };
+            if node == first.node {
+                return;
+            }
+            let target = InsertTarget::Tabs {
+                node,
+                ix: None,
+                activate: true,
+            };
+            area.move_panel(id, target, window, cx);
+            if let Some(displayed) = first.displayed {
+                area.select_panel(displayed, window, cx);
+            }
+        });
+        self.focus(number, window, cx);
+    }
+
+    /// Moves the active console into a new group beside its own.
+    pub fn split(&mut self, placement: Placement, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(number), Some(group)) = (self.active, self.active_group(cx)) else {
+            return;
+        };
+        let Some(id) = self.panel_id(number) else {
+            return;
+        };
+        // A lone tab has no group to leave behind.
+        if group.tabs.len() < 2 {
+            return;
+        }
+        let target = InsertTarget::Split {
+            node: group.node,
+            placement,
+            size: None,
+        };
+        self.dock_area.update(cx, |area, cx| {
+            area.set_zoomed_out(window, cx);
+            area.move_panel(id, target, window, cx);
+        });
+        self.focus(number, window, cx);
+    }
+
+    /// Removes a console; a group left without tabs goes, and its split with it.
+    fn close(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.panel_id(number) else {
+            return;
+        };
+        let group = self.groups(cx).into_iter().find(|g| g.tabs.contains(&id));
+        let Some(console) = self.consoles.remove(&number) else {
+            return;
+        };
+        self.dock_area
+            .update(cx, |area, cx| area.remove_panel(console.panel, window, cx));
+        if self.active == Some(number) {
+            self.activate_displayed(group.map(|group| group.node), cx);
+        }
+        cx.notify();
+    }
+
+    fn create(
+        &mut self,
+        number: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ConsolePanel> {
+        let backend = self.backend.clone();
+        let grid = self.grid.clone();
+        let panel = cx.new(|cx| ConsolePanel::new(number, backend, grid, window, cx));
+        let editor = panel.read(cx).editor().clone();
+        let focus_handle = panel.focus_handle(cx);
+        let subscriptions = [
+            cx.on_focus_in(&focus_handle, window, move |this, _, cx| {
+                this.activate(Some(number), cx)
+            }),
+            cx.observe(&editor, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &panel,
+                window,
+                move |this, _, _: &CloseRequested, window, cx| this.close(number, window, cx),
+            ),
+        ];
+        let console = Console {
+            panel: panel.clone(),
+            _subscriptions: subscriptions,
+        };
+        self.consoles.insert(number, console);
+        self.next_number = self.next_number.max(number + 1);
+        panel
+    }
+
+    fn focus(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.activate(Some(number), cx);
+        if let Some(console) = self.consoles.get(&number) {
+            console.panel.focus_handle(cx).focus(window, cx);
+        }
+    }
+
+    fn activate(&mut self, number: Option<u64>, cx: &mut Context<Self>) {
+        self.active = number;
+        cx.notify();
+    }
+
+    /// Activates the console on screen in `group`, or in the first group when that
+    /// one is gone.
+    fn activate_displayed(&mut self, group: Option<NodeId>, cx: &mut Context<Self>) {
+        let groups = self.groups(cx);
+        let displayed = groups
+            .iter()
+            .find(|candidate| Some(candidate.node) == group)
+            .or_else(|| groups.first())
+            .and_then(|group| group.displayed)
+            .and_then(|id| self.number_of(id));
+        self.activate(displayed, cx);
+    }
+
+    fn panel_id(&self, number: u64) -> Option<PanelId> {
+        let console = self.consoles.get(&number)?;
+        Some(PanelId::from(console.panel.entity_id()))
+    }
+
+    fn number_of(&self, id: PanelId) -> Option<u64> {
+        self.consoles
+            .keys()
+            .copied()
+            .find(|number| self.panel_id(*number) == Some(id))
+    }
+
+    fn active_group(&self, cx: &App) -> Option<Group> {
+        let id = self.panel_id(self.active?)?;
+        self.groups(cx)
+            .into_iter()
+            .find(|group| group.tabs.contains(&id))
+    }
+
+    /// The editor area's tab groups, left to right and top to bottom.
+    fn groups(&self, cx: &App) -> Vec<Group> {
+        let mut groups = Vec::new();
+        if let Some(tree) = self.dock_area.read(cx).layout(DockPlacement::Center) {
+            tree.root().walk(&mut |node| {
+                if let PaneRef::Tabs { panels, active_ix } = node.kind() {
+                    groups.push(Group {
+                        node: node.id(),
+                        tabs: panels.to_vec(),
+                        displayed: panels.get(active_ix).copied(),
+                    });
+                }
+            });
+        }
+        groups
+    }
+}

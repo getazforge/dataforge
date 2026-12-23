@@ -1,9 +1,10 @@
-//! The DataForge desktop app: an explorer dock, a SQL console and an output dock,
+//! The DataForge desktop app: an explorer dock, SQL consoles and an output dock,
 //! driving the headless core on a Tokio thread of its own (see `backend`).
 
 mod backend;
 mod console;
 mod dev_source;
+mod editor_area;
 mod explorer;
 mod grid;
 mod status_bar;
