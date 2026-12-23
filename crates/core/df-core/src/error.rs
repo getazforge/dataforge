@@ -92,6 +92,9 @@ pub enum CoreError {
     /// Refused before anything is sent.
     #[error("DataForge cannot follow foreign keys on {0} yet")]
     UnsupportedNavigation(Engine),
+    /// Refused while editing, before anything is sent.
+    #[error("column {0} holds bytes, which DataForge cannot send to MySQL yet")]
+    UnsendableBytes(String),
     #[error("column {0} does not exist in this table")]
     UnknownColumn(String),
     #[error("column {0} is not part of a foreign key")]

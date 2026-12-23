@@ -1,9 +1,22 @@
 //! Pending changes of a table tab (GRD-006): edited cells, new rows and deleted rows
 //! wait in the tab until they are submitted, and each one can be reverted alone.
 
+use df_driver_api::Engine;
+
 use super::TableGrid;
 use super::dml::{self, Dml};
 use crate::CoreError;
+
+/// MySQL's types whose cells are bytes, read as `0x…` text.
+const MYSQL_BYTE_TYPES: [&str; 7] = [
+    "binary",
+    "varbinary",
+    "tinyblob",
+    "blob",
+    "mediumblob",
+    "longblob",
+    "bit",
+];
 
 /// A cell value as typed; `None` is NULL.
 pub type Value = Option<String>;
@@ -119,6 +132,10 @@ impl TableGrid {
         if !self.columns.iter().any(|c| c.name == column) {
             return Err(CoreError::UnknownColumn(column.to_owned()));
         }
+        // NULL is sent as NULL whatever the column holds.
+        if value.is_some() {
+            self.check_sendable(column)?;
+        }
         match (self.allowed_values(column), value) {
             (Some(labels), Some(value)) if !labels.iter().any(|l| l == value) => {
                 Err(CoreError::NotAnEnumLabel {
@@ -129,6 +146,22 @@ impl TableGrid {
             }
             _ => Ok(()),
         }
+    }
+
+    /// Refuses a column whose text MySQL would take for the characters themselves: a
+    /// parameter cannot carry bytes yet, so `0x41` would be stored, or searched for, as
+    /// those four characters.
+    fn check_sendable(&self, column: &str) -> Result<(), CoreError> {
+        let holds_bytes = self.engine == Engine::MySql
+            && self.columns.iter().any(|info| {
+                // The declared type may end in a length, as in `varbinary(16)`.
+                let base = info.type_name.split('(').next().unwrap_or_default();
+                info.name == column && MYSQL_BYTE_TYPES.contains(&base)
+            });
+        if holds_bytes {
+            return Err(CoreError::UnsendableBytes(column.to_owned()));
+        }
+        Ok(())
     }
 
     /// The primary-key values of the window's row `row`, or its row locator.
@@ -147,6 +180,7 @@ impl TableGrid {
         self.key
             .iter()
             .map(|key| {
+                self.check_sendable(key)?;
                 let index = self.window.columns.iter().position(|c| c.name == *key);
                 // A primary-key column is never NULL.
                 match index.and_then(|i| cells.get(i).cloned().flatten()) {
@@ -209,6 +243,63 @@ mod tests {
             mode: TxMode::Auto,
             state: TxState::Idle,
         }
+    }
+
+    /// The grid on MySQL with `column` declared as `type_name`.
+    fn mysql_grid(column: usize, type_name: &str) -> TableGrid {
+        let mut grid = grid();
+        grid.engine = Engine::MySql;
+        grid.columns[column].type_name = type_name.into();
+        grid
+    }
+
+    fn refused(result: Result<(), CoreError>, column: &str) -> bool {
+        matches!(result, Err(CoreError::UnsendableBytes(name)) if name == column)
+    }
+
+    #[test]
+    fn mysql_refuses_a_value_for_a_column_of_bytes() {
+        for type_name in [
+            "binary(16)",
+            "varbinary(8)",
+            "tinyblob",
+            "blob",
+            "mediumblob",
+            "longblob",
+            "bit(1)",
+        ] {
+            let mut grid = mysql_grid(1, type_name);
+            let value = Some("0x41".to_owned());
+            let edit = grid.edit_cell(0, "label", value.clone());
+            assert!(refused(edit, "label"), "{type_name}");
+            let insert = grid.insert_row(vec![("label".into(), value)]);
+            assert!(refused(insert, "label"), "{type_name}");
+            assert_eq!(grid.pending(), [], "{type_name}");
+
+            grid.edit_cell(0, "label", None).unwrap();
+            grid.delete_row(1).unwrap();
+        }
+    }
+
+    #[test]
+    fn mysql_refuses_to_find_a_row_by_a_key_of_bytes() {
+        let mut grid = mysql_grid(0, "binary(16)");
+        assert!(refused(grid.edit_cell(0, "label", Some("x".into())), "id"));
+        assert!(refused(grid.edit_cell(0, "label", None), "id"));
+        assert!(refused(grid.delete_row(0), "id"));
+        assert_eq!(grid.pending(), []);
+    }
+
+    #[test]
+    fn only_mysql_columns_of_bytes_are_refused() {
+        let mut text = mysql_grid(1, "text");
+        text.edit_cell(0, "label", Some("x".into())).unwrap();
+
+        let mut sqlite = grid();
+        sqlite.engine = Engine::Sqlite;
+        sqlite.columns[0].type_name = "blob".into();
+        sqlite.columns[1].type_name = "blob".into();
+        sqlite.edit_cell(0, "label", Some("x".into())).unwrap();
     }
 
     #[test]
