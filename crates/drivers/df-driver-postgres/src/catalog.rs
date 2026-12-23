@@ -19,6 +19,13 @@ from pg_catalog.pg_namespace n
 where n.nspname !~ '^pg_' and n.nspname <> 'information_schema'
 order by n.nspname";
 
+/// The system schemas worth browsing: not `pg_toast` or `pg_temp_*`.
+const LIST_SYSTEM_SCHEMAS: &str = "\
+select n.nspname
+from pg_catalog.pg_namespace n
+where n.nspname in ('pg_catalog', 'information_schema')
+order by n.nspname";
+
 const LIST_RELATIONS: &str = "\
 select c.relname, c.relkind::text, coalesce(parent.relname, '')
 from pg_catalog.pg_class c
@@ -109,7 +116,18 @@ const ROUTINE_SOURCE: &str = "\
 select pg_catalog.pg_get_functiondef($1::text::pg_catalog.regprocedure)";
 
 pub(crate) async fn list_schemas(session: &mut PgSession) -> Result<Vec<String>, DriverError> {
-    query(session, LIST_SCHEMAS, &[])
+    names(session, LIST_SCHEMAS).await
+}
+
+pub(crate) async fn list_system_schemas(
+    session: &mut PgSession,
+) -> Result<Vec<String>, DriverError> {
+    names(session, LIST_SYSTEM_SCHEMAS).await
+}
+
+/// The first column of a query without parameters.
+async fn names(session: &mut PgSession, sql: &str) -> Result<Vec<String>, DriverError> {
+    query(session, sql, &[])
         .await?
         .iter()
         .map(|row| get(row, 0))
