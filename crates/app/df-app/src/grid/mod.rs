@@ -88,13 +88,15 @@ impl BasePanel for GridPanel {
 
 impl Panel for GridPanel {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        "grid"
+        "Output"
     }
 }
 
 impl Render for GridPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
+            .id("output")
+            .test_support()
             .size_full()
             .child(self.status_line(cx))
             .child(div().flex_1().min_h_0().child(DataTable::new(&self.table)))

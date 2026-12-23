@@ -54,6 +54,10 @@ impl ConsolePanel {
         }
     }
 
+    pub fn editor(&self) -> &Entity<EditorState> {
+        &self.editor
+    }
+
     fn run(&mut self, cx: &mut Context<Self>) {
         let editor = self.editor.read(cx);
         let selection = editor.selected_range();
@@ -158,7 +162,7 @@ impl BasePanel for ConsolePanel {
 
 impl Panel for ConsolePanel {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        "console"
+        "Console"
     }
 }
 

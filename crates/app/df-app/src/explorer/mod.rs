@@ -99,7 +99,7 @@ impl Panel for ExplorerPanel {
 impl Render for ExplorerPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
-        tree(&self.tree, move |ix, entry, selected, _, _| {
+        let rows = tree(&self.tree, move |ix, entry, selected, _, _| {
             let this = this.clone();
             let id = entry.item().id.clone();
             ListItem::new(ix)
@@ -111,6 +111,7 @@ impl Render for ExplorerPanel {
                     let _ = this.update(cx, |this, cx| this.open(&id, cx));
                 })
         })
-        .size_full()
+        .size_full();
+        div().id("explorer").test_support().size_full().child(rows)
     }
 }
