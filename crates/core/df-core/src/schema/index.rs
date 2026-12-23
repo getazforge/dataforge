@@ -5,7 +5,7 @@ use df_driver_api::{Engine, IndexDefinition};
 use df_sql::ddl;
 
 use super::ScriptConfirmation;
-use super::dialect::Dialect;
+use super::dialect::postgres_only;
 use crate::CoreError;
 
 impl ScriptConfirmation {
@@ -16,7 +16,7 @@ impl ScriptConfirmation {
         index: &IndexDefinition,
         unique: bool,
     ) -> Result<Self, CoreError> {
-        Dialect::postgres_only(engine)?;
+        postgres_only(engine)?;
         if index.unique == unique {
             return Ok(Self::new([]));
         }
