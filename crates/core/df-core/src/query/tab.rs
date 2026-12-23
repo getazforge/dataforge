@@ -104,7 +104,9 @@ impl QueryTab {
     /// Stores the open transaction. A failed one is refused: PostgreSQL would answer by
     /// rolling it back, without an error.
     pub async fn commit(&mut self) -> Result<(), CoreError> {
-        match self.tx_state() {
+        // Not `tx_state`: with the connection lost that reads `Idle`, and the user
+        // would be told it was stored. Sending the commit reports the loss.
+        match self.state {
             TxState::Idle => return Ok(()),
             TxState::Failed => return Err(CoreError::TransactionFailed),
             TxState::InTransaction => {}
