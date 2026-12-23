@@ -48,6 +48,10 @@ struct ConfigShape {
 enum SslModeShape {
     Disable,
     Require,
+    #[serde(rename = "verify-full")]
+    VerifyFull {
+        root_cert: Option<PathBuf>,
+    },
 }
 
 #[derive(Serialize, Deserialize)]

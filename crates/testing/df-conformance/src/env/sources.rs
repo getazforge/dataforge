@@ -23,14 +23,14 @@ const POSTGRES_SOURCES: [(&str, u16, SslMode); 2] = [
 
 pub(super) fn profile(name: &str) -> Result<ConnectionProfile> {
     POSTGRES_SOURCES
-        .iter()
+        .into_iter()
         .find(|(n, ..)| *n == name)
-        .map(|&(name, port, ssl_mode)| postgres_profile(name, port, ssl_mode))
+        .map(|(name, port, ssl_mode)| postgres_profile(name, port, ssl_mode))
         .ok_or_else(|| anyhow!("unknown data source `{name}`"))
 }
 
 pub(super) fn default_postgres() -> ConnectionProfile {
-    let (name, port, ssl_mode) = POSTGRES_SOURCES[0];
+    let [(name, port, ssl_mode), _] = POSTGRES_SOURCES;
     postgres_profile(name, port, ssl_mode)
 }
 

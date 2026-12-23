@@ -1,23 +1,42 @@
 //! TLS through rustls, with the `aws-lc-rs` provider (P-02).
 
+mod common_name;
+mod error;
+#[cfg(test)]
+mod tests;
+mod verify_full;
+
 use std::sync::Arc;
 
-use df_driver_api::{DriverError, ErrorKind};
+use df_driver_api::{DriverError, ErrorKind, SslMode};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{self, CryptoProvider};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
+pub(crate) use error::from_handshake;
+
+use error::TlsError;
+use verify_full::VerifyFull;
+
 /// The connector for every connection to the server. Whether it is used at all is up to
-/// the session's SSL mode.
-pub(crate) fn connector() -> Result<MakeRustlsConnect, DriverError> {
+/// the session's SSL mode, which also decides how the server's certificate is checked.
+pub(crate) fn connector(mode: &SslMode) -> Result<MakeRustlsConnect, DriverError> {
     let provider = Arc::new(crypto::aws_lc_rs::default_provider());
-    let config = ClientConfig::builder_with_provider(provider.clone())
+    let verifier: Arc<dyn ServerCertVerifier> = match mode {
+        SslMode::Disable | SslMode::Require => Arc::new(AcceptAnyCertificate(provider.clone())),
+        SslMode::VerifyFull { root_cert } => {
+            let path = root_cert.as_deref().ok_or(TlsError::NoRootCert)?;
+            Arc::new(VerifyFull::from_file(path, provider.clone())?)
+        }
+    };
+    let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|err| DriverError::new(ErrorKind::Connection, err.to_string()))?
+        // "Dangerous" is rustls's word for any verifier but its own.
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(AcceptAnyCertificate(provider)))
+        .with_custom_certificate_verifier(verifier)
         .with_no_client_auth();
     Ok(MakeRustlsConnect::new(config))
 }

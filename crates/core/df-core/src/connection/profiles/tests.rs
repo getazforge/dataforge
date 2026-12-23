@@ -114,7 +114,6 @@ fn keychain_passwords_survive_a_restart_and_stay_out_of_the_files() {
 fn tls_and_the_ssh_bastion_survive_a_restart() {
     let fixture = Fixture::new("transport");
     let mut profile = saved("tunnelled", PasswordStorage::Never);
-    profile.profile.config.ssl_mode = SslMode::Require;
     profile.profile.ssh = Some(SshConfig {
         host: "bastion.example".into(),
         port: 2222,
@@ -122,9 +121,18 @@ fn tls_and_the_ssh_bastion_survive_a_restart() {
         key_file: PathBuf::from("keys/id_ed25519"),
         known_hosts: PathBuf::from("known_hosts"),
     });
-    fixture.open().save(&profile, None).unwrap();
+    for ssl_mode in [
+        SslMode::Require,
+        SslMode::VerifyFull { root_cert: None },
+        SslMode::VerifyFull {
+            root_cert: Some(PathBuf::from("certs/my ca.crt")),
+        },
+    ] {
+        profile.profile.config.ssl_mode = ssl_mode;
+        fixture.open().save(&profile, None).unwrap();
 
-    assert_eq!(fixture.open().load("tunnelled").unwrap(), profile);
+        assert_eq!(fixture.open().load("tunnelled").unwrap(), profile);
+    }
 }
 
 #[test]

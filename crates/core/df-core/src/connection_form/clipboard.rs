@@ -9,11 +9,14 @@
 //! read-only: false
 //! ```
 //!
+//! `tls: verify-full` is followed by `tls-root-cert`, the path of the CA file, when the
+//! data source has one.
+//!
 //! A data source behind an SSH bastion has, after `tls`, one line for each member of
 //! its [`SshConfig`]: `ssh-host`, `ssh-port`, `ssh-user`, `ssh-key-file` and
 //! `ssh-known-hosts`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use df_driver_api::SslMode;
 use forge_ssh::SshConfig;
@@ -27,8 +30,8 @@ const MARKER: &str = "# DataForge data source";
 
 /// The clipboard text of a data source. Only the profile's configuration and bastion
 /// are read, so neither the password nor its secret reference can reach it. `None` for
-/// an engine that has no connection URL, and for a bastion that [`ssh_lines`] cannot
-/// write.
+/// an engine that has no connection URL, and for a CA file or a bastion that
+/// [`root_cert_line`] or [`ssh_lines`] cannot write.
 pub fn copy_data_source(profile: &ConnectionProfile) -> Option<String> {
     let config = &profile.config;
     let fields = ConnectionFields {
@@ -42,19 +45,32 @@ pub fn copy_data_source(profile: &ConnectionProfile) -> Option<String> {
     let url = fields.to_url()?;
     // A line break in the name would start a line of its own.
     let name = config.name.replace(char::is_control, " ");
-    // The names `SslMode::from_str` reads back.
-    let tls = match config.ssl_mode {
-        SslMode::Disable => "disable",
-        SslMode::Require => "require",
+    let tls = &config.ssl_mode;
+    let root_cert = match tls {
+        SslMode::VerifyFull {
+            root_cert: Some(path),
+        } => root_cert_line(path)?,
+        _ => String::new(),
     };
     let ssh = match &profile.ssh {
         Some(ssh) => ssh_lines(ssh)?,
         None => String::new(),
     };
     Some(format!(
-        "{MARKER}\nname: {name}\nengine: {}\nurl: {url}\ntls: {tls}\n{ssh}read-only: {}\n",
+        "{MARKER}\nname: {name}\nengine: {}\nurl: {url}\ntls: {tls}\n{root_cert}{ssh}read-only: {}\n",
         config.engine, config.read_only
     ))
+}
+
+/// The line of a CA file, which has to paste back as it is, like a member of a bastion.
+fn root_cert_line(path: &Path) -> Option<String> {
+    let path = path.to_str()?;
+    writable(path).then(|| format!("tls-root-cert: {path}\n"))
+}
+
+/// Whether `value` reads back from its line.
+fn writable(value: &str) -> bool {
+    !value.is_empty() && !value.contains(['\r', '\n'])
 }
 
 /// The lines of a bastion. `None` when a member would not paste back as it is: a path
@@ -68,10 +84,10 @@ fn ssh_lines(ssh: &SshConfig) -> Option<String> {
         known_hosts,
     } = ssh;
     let (key_file, known_hosts) = (key_file.to_str()?, known_hosts.to_str()?);
-    let writable = [host, user, key_file, known_hosts]
-        .iter()
-        .all(|value| !value.is_empty() && !value.contains(['\r', '\n']));
-    writable.then(|| {
+    let all_writable = [host.as_str(), user, key_file, known_hosts]
+        .into_iter()
+        .all(writable);
+    all_writable.then(|| {
         format!(
             "ssh-host: {host}\nssh-port: {port}\nssh-user: {user}\n\
              ssh-key-file: {key_file}\nssh-known-hosts: {known_hosts}\n"
@@ -102,7 +118,13 @@ fn parse_copy(text: &str) -> Option<DataSourceDraft> {
     let name = value(&mut lines, "name")?;
     let engine = value(&mut lines, "engine")?;
     let fields: ConnectionFields = value(&mut lines, "url")?.parse().ok()?;
-    let ssl_mode = value(&mut lines, "tls")?.parse().ok()?;
+    let mut ssl_mode = value(&mut lines, "tls")?.parse().ok()?;
+    if let SslMode::VerifyFull { root_cert } = &mut ssl_mode
+        && lines.peek()?.starts_with("tls-root-cert")
+    {
+        let path = value(&mut lines, "tls-root-cert").filter(|path| !path.is_empty())?;
+        *root_cert = Some(PathBuf::from(path));
+    }
     let ssh = match lines.peek()?.starts_with("ssh-") {
         true => Some(parse_ssh(&mut lines)?),
         false => None,
