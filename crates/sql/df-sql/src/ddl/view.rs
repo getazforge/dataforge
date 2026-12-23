@@ -1,8 +1,8 @@
 //! View and materialized view statements.
 
-use super::object::{drop_statement, rename_statement};
+use super::object::{comment_statement, drop_statement, rename_statement};
 use super::routine::without_terminator;
-use crate::quote::{ident, literal, qualified};
+use crate::quote::{ident, qualified};
 
 pub fn drop_view(schema: &str, name: &str, if_exists: bool, cascade: bool) -> String {
     drop_statement("view", &qualified(schema, name), if_exists, cascade)
@@ -68,21 +68,12 @@ fn view_statement(
 
 /// An empty comment removes it.
 pub fn comment_on_view(schema: &str, name: &str, comment: &str) -> String {
-    comment_statement("view", schema, name, comment)
+    comment_statement("view", &qualified(schema, name), comment)
 }
 
 /// An empty comment removes it.
 pub fn comment_on_materialized_view(schema: &str, name: &str, comment: &str) -> String {
-    comment_statement("materialized view", schema, name, comment)
-}
-
-fn comment_statement(kind: &str, schema: &str, name: &str, comment: &str) -> String {
-    let comment = if comment.is_empty() {
-        "null".to_owned()
-    } else {
-        literal(comment)
-    };
-    format!("comment on {kind} {} is {comment}", qualified(schema, name))
+    comment_statement("materialized view", &qualified(schema, name), comment)
 }
 
 #[cfg(test)]
