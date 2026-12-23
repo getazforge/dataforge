@@ -41,6 +41,7 @@ mod open_value_panel;
 mod params;
 mod refactor;
 mod reformat;
+mod restart_app;
 mod run_script;
 mod run_statement;
 mod run_twice;
@@ -168,6 +169,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "refactor_extract_cte" | "refactor_inline" | "refactor_rename" => {
             refactor::run(env, case, &params).await
         }
+        "restart_app" => restart_app::run(env, case, &params),
         "run_script" => run_script::run(env, case, &params).await,
         "run_statement" => run_statement::run(env, case, &params).await,
         "run_twice" => run_twice::run(env, case, &params).await,

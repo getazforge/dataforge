@@ -52,12 +52,15 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
                     grid.order()
                 ),
             )),
+            // The typed text stays with whoever draws the field; the grid has to stay
+            // on the clauses its rows were read with.
             "the grid keeps the rows it had; the filter field stays editable" => Some(Check::new(
-                window == before && grid.filter() == filter,
+                window == before && grid.filter().is_empty() && grid.order().is_empty(),
                 format!(
-                    "rows kept: {}; filter field: `{}`",
+                    "rows kept: {}; grid still on where `{}` order by `{}`",
                     window == before,
-                    grid.filter()
+                    grid.filter(),
+                    grid.order()
                 ),
             )),
             _ => None,

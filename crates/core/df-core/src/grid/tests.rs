@@ -11,7 +11,11 @@ use df_driver_api::{
 use super::{Change, TableGrid};
 use crate::{CoreError, TxMode, TxState};
 
-/// Answers every SELECT with `rows` and every write with `rows_affected`.
+/// A WHERE clause the scripted server rejects.
+const REJECTED: &str = "no_such_column = 1";
+
+/// Answers every SELECT with `rows`, except one filtered by [`REJECTED`], and every
+/// write with `rows_affected`.
 #[derive(Debug)]
 struct Scripted {
     details: TableDetails,
@@ -30,6 +34,9 @@ impl Session for Scripted {
     ) -> Result<ExecOutcome, DriverError> {
         self.sent.push(sql.to_owned());
         let first = sql.split_whitespace().next().unwrap_or_default();
+        if sql.contains(REJECTED) {
+            return Err(DriverError::new(ErrorKind::Server, "no such column"));
+        }
         Ok(match first {
             "select" => ExecOutcome::Rows(self.rows.clone()),
             "insert" | "update" | "delete" => ExecOutcome::Command {
@@ -279,4 +286,37 @@ async fn a_keyless_table_edits_by_its_row_locator_or_not_at_all() {
         .unwrap();
     let refused = grid.edit_cell(0, "label", None).unwrap_err();
     assert!(matches!(refused, CoreError::NotEditable(_)));
+}
+
+#[tokio::test]
+async fn a_rejected_filter_leaves_the_grid_as_it_was() {
+    let mut grid = keyed(1).await;
+    grid.apply("id > 0", "label").await.unwrap();
+    grid.edit_cell(0, "label", Some("x".into())).unwrap();
+    let window = grid.window().clone();
+    let shown = grid.shown_query().to_owned();
+    let pending = grid.pending().to_vec();
+    grid.take_sent();
+
+    let rejected = grid.apply(REJECTED, "id desc").await.unwrap_err();
+    assert!(matches!(rejected, CoreError::Driver(_)));
+    assert_eq!(
+        grid.take_sent(),
+        ["select * from s.t where no_such_column = 1 order by id desc limit 11"]
+    );
+    assert_eq!((grid.filter(), grid.order()), ("id > 0", "label"));
+    assert_eq!(grid.shown_query(), shown);
+    assert_eq!(grid.window(), &window);
+    assert_eq!(grid.pending(), pending);
+
+    grid.goto_row(1).await.unwrap();
+    // The scripted rows are not a count; only the statement matters here.
+    let _ = grid.count().await;
+    assert_eq!(
+        grid.take_sent(),
+        [
+            "select * from s.t where id > 0 order by label limit 11",
+            "select count(*) from s.t where id > 0"
+        ]
+    );
 }
