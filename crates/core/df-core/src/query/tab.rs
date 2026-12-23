@@ -60,6 +60,14 @@ impl QueryTab {
         !self.session.closer().is_closed()
     }
 
+    /// Changes who ends transactions. An open one is never committed for the user, so
+    /// going back to `Auto` is refused until it ends.
+    pub fn set_tx_mode(&mut self, mode: TxMode) -> Result<(), CoreError> {
+        check_mode_change(self.mode, mode, self.tx_state())?;
+        self.mode = mode;
+        Ok(())
+    }
+
     /// A transaction does not outlive its connection: the server rolls it back.
     pub fn tx_state(&self) -> TxState {
         if self.is_connected() {
@@ -255,6 +263,13 @@ impl QueryTab {
     }
 }
 
+fn check_mode_change(from: TxMode, to: TxMode, state: TxState) -> Result<(), CoreError> {
+    if from == TxMode::Manual && to == TxMode::Auto && state.is_open() {
+        return Err(CoreError::TransactionOpen);
+    }
+    Ok(())
+}
+
 fn next_state(state: TxState, effect: TxEffect, succeeded: bool) -> TxState {
     match (effect, succeeded) {
         (TxEffect::Begins, true) => TxState::InTransaction,
@@ -267,6 +282,18 @@ fn next_state(state: TxState, effect: TxEffect, succeeded: bool) -> TxState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_leaving_manual_with_an_open_transaction_is_refused() {
+        use TxMode::{Auto, Manual};
+        for state in [TxState::InTransaction, TxState::Failed] {
+            assert!(check_mode_change(Manual, Auto, state).is_err());
+            assert!(check_mode_change(Manual, Manual, state).is_ok());
+            assert!(check_mode_change(Auto, Manual, state).is_ok());
+            assert!(check_mode_change(Auto, Auto, state).is_ok());
+        }
+        assert!(check_mode_change(Manual, Auto, TxState::Idle).is_ok());
+    }
 
     #[test]
     fn failure_inside_a_transaction_marks_it_failed() {
