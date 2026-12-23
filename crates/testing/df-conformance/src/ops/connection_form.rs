@@ -88,6 +88,7 @@ pub fn from_url(case: &Case, params: &Params<'_>) -> OpResult {
         fields,
         read_only: _,
         ssl_mode: _,
+        ssh: _,
     } = &draft;
     let ConnectionFields { user, .. } = fields;
 
@@ -188,7 +189,7 @@ pub fn copy_paste(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
         .as_deref()
         .context("the data source has no user")?;
 
-    let text = copy_data_source(config).context("the data source cannot be copied")?;
+    let text = copy_data_source(&profile).context("the data source cannot be copied")?;
     let pasted = draft_from_clipboard(&text, &[&config.name]);
     // Spelled out here rather than asked of the model under test.
     let url = format!(
@@ -219,11 +220,13 @@ pub fn copy_paste(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
                     fields,
                     read_only,
                     ssl_mode,
+                    ssh,
                 } = draft;
                 name == "pg-a [2]"
                     && fields.user.as_deref() == Some(user)
                     && *read_only == config.read_only
                     && *ssl_mode == config.ssl_mode
+                    && *ssh == profile.ssh
                     && !format!("{draft:?}").contains(password.as_str())
             });
             let shown = pasted.as_ref().map(|draft| &draft.name);

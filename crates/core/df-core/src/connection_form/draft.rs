@@ -1,4 +1,5 @@
 use df_driver_api::SslMode;
+use forge_ssh::SshConfig;
 
 use super::{ConnectionFields, UrlError};
 
@@ -13,6 +14,8 @@ pub struct DataSourceDraft {
     pub read_only: bool,
     /// Only a copied data source carries it: a URL and a file get the default.
     pub ssl_mode: SslMode,
+    /// The bastion, likewise only from a copied data source.
+    pub ssh: Option<SshConfig>,
 }
 
 impl DataSourceDraft {
@@ -27,6 +30,7 @@ impl DataSourceDraft {
             fields,
             read_only: false,
             ssl_mode: SslMode::default(),
+            ssh: None,
         })
     }
 }
