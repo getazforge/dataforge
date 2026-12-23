@@ -2,7 +2,7 @@
 
 use crate::case::Case;
 use crate::check;
-use crate::env::{Env, NO_ENGINE, SQLITE_ENGINE, SUPPORTED_ENGINES};
+use crate::env::{Env, NO_ENGINE, SQLITE_ENGINE, SQLITE_OPS, SUPPORTED_ENGINES};
 use crate::ops::{self, OpError};
 
 #[derive(Debug)]
@@ -16,6 +16,14 @@ pub async fn run_case(env: &Env, case: &Case) -> Verdict {
     if !SUPPORTED_ENGINES.contains(&case.engine.as_str()) {
         return Verdict::Pending {
             reason: format!("engine `{}` is not supported yet", case.engine),
+        };
+    }
+    if case.engine == SQLITE_ENGINE && !SQLITE_OPS.contains(&case.action.op.as_str()) {
+        return Verdict::Pending {
+            reason: format!(
+                "operation `{}` is not supported on SQLite yet",
+                case.action.op
+            ),
         };
     }
     // Before anything runs: setup, teardown and state queries would all reach the

@@ -22,6 +22,9 @@ pub const NO_ENGINE: &str = "none";
 
 pub const SQLITE_ENGINE: &str = "sqlite";
 
+/// The operations that work on a SQLite file; its other cases are reported pending.
+pub const SQLITE_OPS: &[&str] = &["grid_edit"];
+
 /// Engines whose cases this harness can run today; the others are reported pending.
 pub const SUPPORTED_ENGINES: &[&str] = &["postgres", "postgres-tls", SQLITE_ENGINE, NO_ENGINE];
 
