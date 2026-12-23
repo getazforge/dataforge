@@ -11,9 +11,9 @@ use crate::backend::{Backend, BrowseCommand, Command};
 use crate::workspace::Workspace;
 use crate::workspace::tests::open_with;
 
-type Commands = UnboundedReceiver<Command>;
+pub(crate) type Commands = UnboundedReceiver<Command>;
 
-const SEP: char = '\u{1f}';
+pub(crate) const SEP: char = '\u{1f}';
 
 /// A window whose explorer lists the schema `s`, expanded, with one object of each kind.
 fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &mut VisualTestContext) {
@@ -60,7 +60,7 @@ fn view_id() -> SharedString {
 }
 
 /// The next command the explorer sent, skipping the consoles'.
-fn browse(commands: &mut Commands) -> BrowseCommand {
+pub(crate) fn browse(commands: &mut Commands) -> BrowseCommand {
     loop {
         match commands.try_recv().expect("the explorer sent a command") {
             Command::Browse(command) => return command,
@@ -69,7 +69,7 @@ fn browse(commands: &mut Commands) -> BrowseCommand {
     }
 }
 
-fn click(id: SharedString, cx: &mut VisualTestContext) {
+pub(crate) fn click(id: SharedString, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -78,7 +78,7 @@ fn click(id: SharedString, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn press(id: &'static str, cx: &mut VisualTestContext) {
+pub(crate) fn press(id: &'static str, cx: &mut VisualTestContext) {
     click(id.into(), cx);
 }
 
@@ -99,7 +99,7 @@ fn choose(node: SharedString, command: &'static str, cx: &mut VisualTestContext)
 }
 
 /// The accessible label of the element, if it is on screen.
-fn label(id: &'static str, cx: &mut VisualTestContext) -> Option<String> {
+pub(crate) fn label(id: &'static str, cx: &mut VisualTestContext) -> Option<String> {
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -108,7 +108,7 @@ fn label(id: &'static str, cx: &mut VisualTestContext) -> Option<String> {
     })
 }
 
-fn dialog_open(cx: &mut VisualTestContext) -> bool {
+pub(crate) fn dialog_open(cx: &mut VisualTestContext) -> bool {
     cx.run_until_parked();
     cx.update(|window, cx| window.has_active_dialog(cx))
 }

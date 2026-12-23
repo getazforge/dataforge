@@ -72,6 +72,15 @@ impl ConsolePanel {
         &self.output
     }
 
+    /// What Run does: the console takes the focus and runs the statement under the
+    /// caret, or the selection.
+    pub fn execute(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Buttons take no focus, and the console that runs is the one the status bar
+        // and a new tab should follow.
+        self.editor.focus_handle(cx).focus(window, cx);
+        self.run_at_caret(cx);
+    }
+
     fn run_at_caret(&mut self, cx: &mut Context<Self>) {
         let editor = self.editor.read(cx);
         let selection = editor.selected_range();
@@ -110,12 +119,7 @@ impl ConsolePanel {
                 Button::new("run")
                     .primary()
                     .label("Run")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        // Buttons take no focus, and the console that runs is the
-                        // one the status bar and a new tab should follow.
-                        this.editor.focus_handle(cx).focus(window, cx);
-                        this.run_at_caret(cx);
-                    })),
+                    .on_click(cx.listener(|this, _, window, cx| this.execute(window, cx))),
             )
             .child(
                 Button::new("run-script")
