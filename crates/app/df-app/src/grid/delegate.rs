@@ -39,6 +39,9 @@ pub struct GridDelegate {
     /// Bumped whenever the source changes, so answers for an older one are dropped.
     generation: u64,
     fetching: bool,
+    /// The last page read failed. The table asks for more rows at every frame, so it
+    /// is told there are none until the user scrolls.
+    read_failed: bool,
     visible: Range<u64>,
     pub title: String,
     pub status: Status,
@@ -52,6 +55,7 @@ impl GridDelegate {
             source: Source::Empty,
             generation: 0,
             fetching: false,
+            read_failed: false,
             visible: 0..0,
             title: String::new(),
             status: Status::Idle(String::new()),
@@ -98,6 +102,7 @@ impl GridDelegate {
     fn reset(&mut self, title: String, action: &str) -> u64 {
         self.generation += 1;
         self.fetching = false;
+        self.read_failed = false;
         self.columns.clear();
         self.source = Source::Empty;
         self.title = title;
@@ -161,7 +166,10 @@ impl GridDelegate {
                 // The user may have scrolled past this page while it was read.
                 self.fetch_missing(cx);
             }
-            (Err(err), _) => self.status = Status::Error(err),
+            (Err(err), _) => {
+                self.read_failed = true;
+                self.status = Status::Error(err);
+            }
             (Ok(_), _) => {}
         }
         cx.notify();
@@ -224,7 +232,9 @@ impl TableDelegate for GridDelegate {
     }
 
     fn has_more(&self, _: &App) -> bool {
-        matches!(&self.source, Source::Table(pages) if pages.has_more()) && !self.fetching
+        matches!(&self.source, Source::Table(pages) if pages.has_more())
+            && !self.fetching
+            && !self.read_failed
     }
 
     fn load_more(&mut self, _: &mut Window, cx: &mut Context<TableState<Self>>) {
@@ -242,6 +252,7 @@ impl TableDelegate for GridDelegate {
         cx: &mut Context<TableState<Self>>,
     ) {
         self.visible = visible.start as u64..visible.end as u64;
+        self.read_failed = false;
         self.fetch_missing(cx);
     }
 }
