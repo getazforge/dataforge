@@ -35,6 +35,22 @@ impl TableGrid {
         &self.pending
     }
 
+    /// The value waiting to be submitted for the cell at the window's row `row` and
+    /// column `column` (both 0-based), for the grid to mark it.
+    pub fn pending_value(&self, row: usize, column: usize) -> Option<&Value> {
+        if self.pending.is_empty() {
+            return None;
+        }
+        let name = &self.window.columns.get(column)?.name;
+        let id = self.row_id(row).ok()?;
+        self.pending.iter().find_map(|change| match change {
+            Change::Update { row, set } if *row == id => {
+                set.iter().find(|(c, _)| c == name).map(|(_, value)| value)
+            }
+            _ => None,
+        })
+    }
+
     /// The statements a submit would send now, values apart from the text.
     pub fn preview(&self) -> Vec<Dml> {
         self.pending
@@ -140,5 +156,83 @@ impl TableGrid {
             })
             .collect::<Result<_, _>>()
             .map(RowId)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use df_driver_api::{Column, ColumnInfo, Engine, Row};
+
+    use super::*;
+    use crate::test_session::Scripted;
+    use crate::{TxMode, TxState};
+
+    fn row(id: &str) -> Row {
+        vec![Some(id.to_owned()), Some("a".to_owned())]
+    }
+
+    /// `t (id key, label)` showing the rows 1 and 2.
+    fn grid() -> TableGrid {
+        let names = ["id", "label"];
+        TableGrid {
+            session: Box::new(Scripted::default()),
+            engine: Engine::Postgres,
+            table: "t".into(),
+            key: vec!["id".into()],
+            columns: names
+                .map(|name| ColumnInfo {
+                    name: name.into(),
+                    type_name: "text".into(),
+                    nullable: true,
+                    enum_labels: Vec::new(),
+                })
+                .into(),
+            foreign_keys: Vec::new(),
+            locator: None,
+            filter: String::new(),
+            order: String::new(),
+            page_size: 10,
+            window: super::super::Window {
+                columns: names
+                    .map(|name| Column {
+                        name: name.into(),
+                        type_name: "text".into(),
+                    })
+                    .into(),
+                rows: vec![row("1"), row("2")],
+                first_row: 0,
+                has_more: false,
+            },
+            shown_query: String::new(),
+            locators: Vec::new(),
+            pending: Vec::new(),
+            mode: TxMode::Auto,
+            state: TxState::Idle,
+        }
+    }
+
+    #[test]
+    fn a_pending_value_follows_its_row_and_column() {
+        let mut grid = grid();
+        assert_eq!(grid.pending_value(1, 1), None);
+        grid.edit_cell(1, "label", None).unwrap();
+        assert_eq!(grid.pending_value(1, 1), Some(&None));
+        assert_eq!(grid.pending_value(0, 1), None);
+        assert_eq!(grid.pending_value(1, 0), None);
+
+        grid.window.rows.swap(0, 1);
+        assert_eq!(grid.pending_value(0, 1), Some(&None));
+
+        grid.revert(0);
+        assert_eq!(grid.pending_value(0, 1), None);
+    }
+
+    #[test]
+    fn a_cell_outside_the_window_or_of_a_deleted_row_has_none() {
+        let mut grid = grid();
+        grid.delete_row(0).unwrap();
+        assert_eq!(grid.pending_value(0, 1), None);
+        assert_eq!(grid.pending_value(9, 1), None);
+        assert_eq!(grid.pending_value(0, 9), None);
     }
 }
