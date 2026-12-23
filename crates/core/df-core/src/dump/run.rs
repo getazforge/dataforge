@@ -3,7 +3,7 @@
 
 use std::process::Stdio;
 
-use df_driver_api::{ConnectionConfig, SslMode};
+use df_driver_api::{ConnectionConfig, DriverError, ErrorKind, SslMode};
 use forge_secrets::SecretStore;
 use tokio::process::Command;
 
@@ -47,6 +47,13 @@ pub(super) async fn run(
     if engine != df_driver_api::Engine::Postgres {
         return Err(CoreError::UnsupportedEngine(engine));
     }
+    // Without the file libpq would look for one of its own, which the driver never does.
+    if profile.config.ssl_mode == (SslMode::VerifyFull { root_cert: None }) {
+        return Err(CoreError::Driver(DriverError::new(
+            ErrorKind::Unsupported,
+            "verify-full needs a CA file: system root certificates are not supported yet",
+        )));
+    }
     let password = password(profile, secrets)?;
     let password = password.as_deref().map(String::as_str);
     // Held until the tool has exited.
@@ -58,7 +65,7 @@ pub(super) async fn run(
         .as_ref()
         .map_or(&profile.config, |(_, local)| &local.config);
     let command = command(config);
-    let mut child = child(&command, config.ssl_mode, password);
+    let mut child = child(&command, &config.ssl_mode, password);
     let output = child
         .output()
         .await
@@ -80,20 +87,20 @@ pub(super) async fn run(
     Err(tunnel_failure.map_or_else(|| CoreError::ToolFailed(Box::new(run)), CoreError::from))
 }
 
-fn child(command: &ToolCommand, ssl_mode: SslMode, password: Option<&str>) -> Command {
+fn child(command: &ToolCommand, ssl_mode: &SslMode, password: Option<&str>) -> Command {
     let mut child = Command::new(&command.program);
     child
         .args(&command.args)
         .stdin(Stdio::null())
         .kill_on_drop(true)
         // Always set: libpq's own default is `prefer`, which the driver never uses.
-        .env(
-            "PGSSLMODE",
-            match ssl_mode {
-                SslMode::Disable => "disable",
-                SslMode::Require => "require",
-            },
-        );
+        .env("PGSSLMODE", ssl_mode.to_string());
+    if let SslMode::VerifyFull {
+        root_cert: Some(path),
+    } = ssl_mode
+    {
+        child.env("PGSSLROOTCERT", path);
+    }
     if let Some(password) = password {
         child.env("PGPASSWORD", password);
     }
@@ -141,7 +148,7 @@ mod tests {
         let (profile, _) = profile();
         let options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
         let command = crate::dump::command::dump(&profile.config, &options);
-        let child = child(&command, profile.config.ssl_mode, Some(PASSWORD));
+        let child = child(&command, &profile.config.ssl_mode, Some(PASSWORD));
         let child = child.as_std();
         assert!(
             child
@@ -161,14 +168,22 @@ mod tests {
         let (profile, _) = profile();
         let options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
         let command = crate::dump::command::dump(&profile.config, &options);
-        for (ssl_mode, expected) in [(SslMode::Disable, "disable"), (SslMode::Require, "require")] {
-            let child = child(&command, ssl_mode, None);
+        let verify_full = SslMode::VerifyFull {
+            root_cert: Some("certs/my ca.crt".into()),
+        };
+        for (ssl_mode, expected, root_cert) in [
+            (SslMode::Disable, "disable", None),
+            (SslMode::Require, "require", None),
+            (verify_full, "verify-full", Some("certs/my ca.crt")),
+        ] {
+            let child = child(&command, &ssl_mode, None);
             let child = child.as_std();
-            assert!(
-                child
-                    .get_envs()
-                    .any(|env| env == (OsStr::new("PGSSLMODE"), Some(OsStr::new(expected))))
-            );
+            let env = |name| {
+                let mut envs = child.get_envs();
+                envs.find_map(|(key, value)| (key == name).then_some(value).flatten())
+            };
+            assert_eq!(env("PGSSLMODE"), Some(OsStr::new(expected)));
+            assert_eq!(env("PGSSLROOTCERT"), root_cert.map(OsStr::new));
             assert!(
                 child
                     .get_args()
@@ -204,6 +219,18 @@ mod tests {
         let result = restore(&profile, &secrets, &options).await;
         assert!(
             matches!(result, Err(CoreError::ToolNotStarted { ref tool, .. }) if tool == "no-such-pg-restore")
+        );
+    }
+
+    #[tokio::test]
+    async fn verify_full_without_a_ca_file_starts_no_tool() {
+        let (mut profile, secrets) = profile();
+        profile.config.ssl_mode = SslMode::VerifyFull { root_cert: None };
+        let mut options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
+        options.tool = "no-such-pg-dump".into();
+        let result = dump(&profile, &secrets, &options).await;
+        assert!(
+            matches!(result, Err(CoreError::Driver(ref err)) if err.kind == ErrorKind::Unsupported)
         );
     }
 

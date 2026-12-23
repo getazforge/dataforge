@@ -1,4 +1,5 @@
 use std::fmt;
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use crate::{DriverError, ErrorKind};
@@ -47,13 +48,32 @@ pub struct ConnectionConfig {
 }
 
 /// Whether the connection is encrypted, with the names and meaning of libpq's `sslmode`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SslMode {
     /// Plain text.
     #[default]
     Disable,
     /// Encrypted, or no connection at all. The server's certificate is not verified.
     Require,
+    /// Encrypted, to a server whose certificate is signed by a trusted authority (or is
+    /// itself one of the trusted certificates) and names the host that was asked for.
+    VerifyFull {
+        /// PEM file of the only certificates to trust. `None` asks for the system's
+        /// roots, which drivers do not support yet and refuse.
+        root_cert: Option<PathBuf>,
+    },
+}
+
+/// libpq's name of the mode, which [`SslMode::from_str`] reads back. It leaves out the
+/// CA file.
+impl fmt::Display for SslMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Disable => "disable",
+            Self::Require => "require",
+            Self::VerifyFull { .. } => "verify-full",
+        })
+    }
 }
 
 impl FromStr for SslMode {
@@ -63,6 +83,7 @@ impl FromStr for SslMode {
         match name {
             "disable" => Ok(Self::Disable),
             "require" => Ok(Self::Require),
+            "verify-full" => Ok(Self::VerifyFull { root_cert: None }),
             other => Err(DriverError::new(
                 ErrorKind::Unsupported,
                 format!("SSL mode `{other}` is not supported"),
@@ -79,12 +100,24 @@ mod tests {
     fn parses_the_supported_ssl_modes() {
         assert_eq!("disable".parse(), Ok(SslMode::Disable));
         assert_eq!("require".parse(), Ok(SslMode::Require));
+        assert_eq!(
+            "verify-full".parse(),
+            Ok(SslMode::VerifyFull { root_cert: None })
+        );
         assert_eq!(SslMode::default(), SslMode::Disable);
     }
 
     #[test]
+    fn displays_the_name_it_parses() {
+        for name in ["disable", "require", "verify-full"] {
+            let shown = name.parse::<SslMode>().map(|mode| mode.to_string());
+            assert_eq!(shown, Ok(name.to_owned()));
+        }
+    }
+
+    #[test]
     fn refuses_any_other_ssl_mode() {
-        for name in ["prefer", "verify-full", "Require", ""] {
+        for name in ["prefer", "verify-ca", "Require", ""] {
             let err = name.parse::<SslMode>().unwrap_err();
             assert_eq!(err.kind, ErrorKind::Unsupported, "{name}");
         }
