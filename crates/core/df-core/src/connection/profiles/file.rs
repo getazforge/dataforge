@@ -1,10 +1,9 @@
 //! The profile file: its JSON shape, its name and how it is replaced.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::SecretRef;
@@ -13,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{PasswordStorage, ProfileError, SavedProfile};
 use crate::connection::ConnectionProfile;
+use crate::json_file;
 
 const PREFIX: &str = "connection-";
 const SUFFIX: &str = ".json";
@@ -101,18 +101,9 @@ enum EngineShape {
     Redis,
 }
 
-/// The file of the profile called `name`. Anything but lowercase letters, digits, `-`
-/// and `_` is escaped, so that no name leaves the directory and two names that differ
-/// only in case stay apart on file systems that ignore it.
+/// The file of the profile called `name`.
 pub(super) fn path(directory: &Path, name: &str) -> PathBuf {
-    let escaped: String = name
-        .bytes()
-        .map(|byte| match byte {
-            b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' => char::from(byte).to_string(),
-            _ => format!("%{byte:02x}"),
-        })
-        .collect();
-    directory.join(format!("{PREFIX}{escaped}{SUFFIX}"))
+    directory.join(format!("{PREFIX}{}{SUFFIX}", json_file::escape(name)))
 }
 
 pub(super) fn list(directory: &Path) -> Result<Vec<PathBuf>, ProfileError> {
@@ -172,11 +163,7 @@ pub(super) fn remove(path: &Path) -> Result<(), ProfileError> {
     })
 }
 
-/// Replaces the file whole: it is written beside the old one and renamed over it, so a
-/// crash leaves one or the other.
 pub(super) fn write(path: &Path, saved: &SavedProfile) -> Result<(), ProfileError> {
-    static WRITES: AtomicU64 = AtomicU64::new(0);
-
     let profile = &saved.profile;
     let file = ProfileFile {
         config: profile.config.clone(),
@@ -188,28 +175,8 @@ pub(super) fn write(path: &Path, saved: &SavedProfile) -> Result<(), ProfileErro
         application_name: profile.application_name.clone(),
         ssh: profile.ssh.clone(),
     };
-    // Unique among this process's writes and other processes'.
-    let temporary = path.with_extension(format!(
-        "{}-{}.tmp",
-        std::process::id(),
-        WRITES.fetch_add(1, Ordering::Relaxed)
-    ));
-    let replace = || -> io::Result<()> {
-        if let Some(directory) = path.parent() {
-            fs::create_dir_all(directory)?;
-        }
-        let mut out = fs::File::create_new(&temporary)?;
-        serde_json::to_writer_pretty(&mut out, &file)?;
-        out.write_all(b"\n")?;
-        out.sync_all()?;
-        fs::rename(&temporary, path)
-    };
-    replace().map_err(|source| {
-        // The write already failed; a leftover temporary file is never read.
-        let _ = fs::remove_file(&temporary);
-        ProfileError::Io {
-            path: path.to_owned(),
-            source,
-        }
+    json_file::replace(path, &file).map_err(|source| ProfileError::Io {
+        path: path.to_owned(),
+        source,
     })
 }

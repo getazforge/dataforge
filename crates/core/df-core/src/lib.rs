@@ -21,6 +21,7 @@ pub mod generate;
 pub mod goto;
 pub mod grid;
 pub mod import;
+mod json_file;
 pub mod keymap;
 pub mod plan;
 pub mod query;
