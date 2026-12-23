@@ -65,21 +65,28 @@ impl ScriptConfirmation {
         Ok(Self::new(
             changes
                 .iter()
-                .map(|change| statement(schema, table, change)),
+                .map(|change| statement(dialect, schema, table, change)),
         ))
     }
 }
 
-fn statement(schema: &str, table: &str, change: &TableChange) -> String {
+fn statement(dialect: Dialect, schema: &str, table: &str, change: &TableChange) -> String {
     match change {
-        TableChange::RenameColumn { name, new_name } => {
-            ddl::rename_column(schema, table, name, new_name)
-        }
-        TableChange::AddColumn(column) => ddl::add_column(schema, table, column),
+        TableChange::RenameColumn { name, new_name } => match dialect {
+            Dialect::Sqlite => ddl::sqlite::rename_column(schema, table, name, new_name),
+            Dialect::Postgres => ddl::rename_column(schema, table, name, new_name),
+        },
+        TableChange::AddColumn(column) => match dialect {
+            Dialect::Sqlite => ddl::sqlite::add_column(schema, table, column),
+            Dialect::Postgres => ddl::add_column(schema, table, column),
+        },
         TableChange::RetypeColumn { name, data_type } => {
             ddl::retype_column(schema, table, name, data_type)
         }
-        TableChange::DropColumn { name } => ddl::drop_column(schema, table, name),
+        TableChange::DropColumn { name } => match dialect {
+            Dialect::Sqlite => ddl::sqlite::drop_column(schema, table, name),
+            Dialect::Postgres => ddl::drop_column(schema, table, name),
+        },
         TableChange::AddCheck { expression } => ddl::add_check(schema, table, expression),
     }
 }

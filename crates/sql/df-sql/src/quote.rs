@@ -19,6 +19,9 @@ pub(crate) fn quoted_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
+/// How a statement writes its names: [`ident`] for PostgreSQL, or an engine's own rule.
+pub(crate) type Quote = fn(&str) -> Cow<'_, str>;
+
 /// The name a quoted identifier stands for; `None` when `quoted` is not a whole one.
 pub fn unquote_ident(quoted: &str) -> Option<String> {
     let inner = quoted.strip_prefix('"')?.strip_suffix('"')?;
@@ -34,7 +37,12 @@ pub(crate) fn is_keyword(word: &str) -> bool {
 
 /// `schema.name` with each part quoted as needed.
 pub fn qualified(schema: &str, name: &str) -> String {
-    format!("{}.{}", ident(schema), ident(name))
+    qualified_with(ident, schema, name)
+}
+
+/// `schema.name` with each part written by `quote`.
+pub(crate) fn qualified_with(quote: Quote, schema: &str, name: &str) -> String {
+    format!("{}.{}", quote(schema), quote(name))
 }
 
 /// A string literal. Assumes `standard_conforming_strings = on` (the default since

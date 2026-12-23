@@ -4,7 +4,7 @@
 //! unchanged, neither quoted nor validated. Every name is quoted as needed.
 
 use super::index::create_index;
-use crate::quote::{ident, qualified};
+use crate::quote::{Quote, ident, qualified, qualified_with};
 
 /// A table that does not exist yet.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -53,30 +53,40 @@ pub struct Index {
 /// The designed keys and checks are left unnamed, so the server names them by its own
 /// convention.
 pub fn create_table(design: &TableDesign) -> String {
-    table_statement(design, |key| qualified(&key.ref_schema, &key.ref_table))
+    table_statement(design, ident, |key| {
+        qualified(&key.ref_schema, &key.ref_table)
+    })
 }
 
-/// `create table`, with the referenced table of each foreign key written by `referenced`.
+/// `create table`, with its names written by `quote` and the referenced table of each
+/// foreign key by `referenced`.
 pub(super) fn table_statement(
     design: &TableDesign,
+    quote: Quote,
     referenced: impl Fn(&ForeignKey) -> String,
 ) -> String {
-    let columns = design.columns.iter().map(column_definition);
+    let columns = design
+        .columns
+        .iter()
+        .map(|column| column_definition(column, quote));
     let primary_key = (!design.primary_key.is_empty())
-        .then(|| format!("primary key ({})", names(&design.primary_key)));
+        .then(|| format!("primary key ({})", names(&design.primary_key, quote)));
     let foreign_keys = design.foreign_keys.iter().map(|key| {
         format!(
             "foreign key ({}) references {} ({})",
-            names(&key.columns),
+            names(&key.columns, quote),
             referenced(key),
-            names(&key.ref_columns)
+            names(&key.ref_columns, quote)
         )
     });
     let checks = design
         .checks
         .iter()
         .map(|expression| format!("check ({expression})"));
-    let constraints = design.constraints.iter().map(constraint_definition);
+    let constraints = design
+        .constraints
+        .iter()
+        .map(|constraint| constraint_definition(constraint, quote));
     let elements: Vec<String> = columns
         .chain(primary_key)
         .chain(foreign_keys)
@@ -84,7 +94,7 @@ pub(super) fn table_statement(
         .chain(constraints)
         .collect();
 
-    let name = qualified(&design.schema, &design.table);
+    let name = qualified_with(quote, &design.schema, &design.table);
     if elements.is_empty() {
         format!("create table {name} ()")
     } else {
@@ -94,28 +104,28 @@ pub(super) fn table_statement(
 
 /// The non-unique `btree` index a table design asks for.
 pub fn create_design_index(schema: &str, table: &str, index: &Index) -> String {
-    let columns = format!("({})", names(&index.columns));
+    let columns = format!("({})", names(&index.columns, ident));
     create_index(schema, table, &index.name, false, None, &columns)
 }
 
 /// A column as `create table` and `add column` declare it.
-pub(super) fn column_definition(column: &Column) -> String {
+pub(super) fn column_definition(column: &Column, quote: Quote) -> String {
     let not_null = if column.not_null { " not null" } else { "" };
-    format!("{} {}{not_null}", ident(&column.name), column.data_type)
+    format!("{} {}{not_null}", quote(&column.name), column.data_type)
 }
 
-pub(super) fn constraint_definition(constraint: &Constraint) -> String {
+pub(super) fn constraint_definition(constraint: &Constraint, quote: Quote) -> String {
     format!(
         "constraint {} {}",
-        ident(&constraint.name),
+        quote(&constraint.name),
         constraint.definition
     )
 }
 
-pub(super) fn names(columns: &[String]) -> String {
+pub(super) fn names(columns: &[String], quote: Quote) -> String {
     columns
         .iter()
-        .map(|column| ident(column))
+        .map(|column| quote(column))
         .collect::<Vec<_>>()
         .join(", ")
 }

@@ -9,8 +9,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use df_core::{
-    Column, ConfirmAnswer, ForeignKey, Index, QueryTab, ScriptConfirmation, TableAction,
-    TableChange, TableDesign, TxEnd, TxMode,
+    Column, ConfirmAnswer, Constraint, ForeignKey, Index, QueryTab, ScriptConfirmation,
+    TableAction, TableChange, TableDesign, TxEnd, TxMode,
 };
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, Session, SslMode};
 use df_driver_sqlite::{SqliteSession, connect};
@@ -233,5 +233,91 @@ async fn truncates_renames_and_drops_a_table() {
     })
     .await;
     assert!(db.rows(tables).await.is_empty());
+    db.remove();
+}
+
+#[tokio::test]
+async fn creates_and_alters_a_table_named_with_sqlite_keywords() {
+    let mut db = Database::create(
+        "keyword-names-sqlite",
+        &[r#"create table "transaction" (id integer primary key)"#],
+    )
+    .await;
+    let design = TableDesign {
+        schema: "main".to_owned(),
+        table: "index".to_owned(),
+        columns: vec![
+            column("set", "integer", true),
+            column("unique\"d", "integer", false),
+            column("parent", "integer", false),
+        ],
+        primary_key: vec!["set".to_owned()],
+        foreign_keys: vec![ForeignKey {
+            columns: vec!["parent".to_owned()],
+            ref_schema: "main".to_owned(),
+            ref_table: "transaction".to_owned(),
+            ref_columns: vec!["id".to_owned()],
+        }],
+        indexes: vec![Index {
+            name: "add".to_owned(),
+            columns: vec!["set".to_owned()],
+        }],
+        checks: Vec::new(),
+        constraints: vec![Constraint {
+            name: "commit".to_owned(),
+            definition: r#"unique ("unique""d")"#.to_owned(),
+        }],
+    };
+
+    let confirmation = ScriptConfirmation::create_table(Engine::Sqlite, &design).unwrap();
+    db.run(confirmation).await;
+
+    let changes = [
+        TableChange::RenameColumn {
+            name: "parent".to_owned(),
+            new_name: "references".to_owned(),
+        },
+        TableChange::AddColumn(column("drop", "text", false)),
+        TableChange::AddColumn(column("gone", "text", false)),
+        TableChange::DropColumn {
+            name: "gone".to_owned(),
+        },
+    ];
+    let confirmation =
+        ScriptConfirmation::modify_table(Engine::Sqlite, "main", "index", &changes).unwrap();
+    db.run(confirmation).await;
+
+    assert_eq!(
+        db.rows(r#"select name, "notnull", pk from pragma_table_info('index') order by cid"#)
+            .await,
+        [
+            row(&["set", "1", "1"]),
+            row(&["unique\"d", "0", "0"]),
+            row(&["references", "0", "0"]),
+            row(&["drop", "0", "0"]),
+        ]
+    );
+    assert_eq!(
+        db.rows(r#"select "table", "from", "to" from pragma_foreign_key_list('index')"#)
+            .await,
+        [row(&["transaction", "references", "id"])]
+    );
+    assert_eq!(
+        db.rows(
+            "select name from sqlite_master where type = 'index' and tbl_name = 'index' \
+             and name not like 'sqlite_%'"
+        )
+        .await,
+        [row(&["add"])]
+    );
+    // The index SQLite makes for the unique constraint; the integer primary key is the rowid.
+    assert_eq!(
+        db.rows(
+            "select i.name from pragma_index_list('index') l, pragma_index_info(l.name) i \
+             where l.origin = 'u'"
+        )
+        .await,
+        [row(&["unique\"d"])]
+    );
     db.remove();
 }
