@@ -20,6 +20,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     let column = params.str("column")?;
     let first_rows = usize::try_from(params.u64("first_rows")?)?;
     let mut grid = open_grid(
+        env,
         open_session(env, None).await?,
         params.str("table")?,
         first_rows.max(DEFAULT_PAGE_SIZE),

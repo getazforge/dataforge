@@ -17,7 +17,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     // Measured on a connected data source, as the user sees it when opening a table.
     let session = open_session(env, None).await?;
     let started = Instant::now();
-    let mut grid = open_grid(session, table, page_size).await?;
+    let mut grid = open_grid(env, session, table, page_size).await?;
     let first_rows_ms = started.elapsed().as_secs_f64() * 1000.0;
 
     let window = grid.window().clone();

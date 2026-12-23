@@ -228,15 +228,19 @@ pub async fn open_session(
 /// Rows per page when a case does not say: the first batch of a table tab.
 pub const DEFAULT_PAGE_SIZE: usize = 500;
 
-/// A table tab on an already open session.
+/// A table tab on an already open session of the case's engine.
 pub async fn open_grid(
+    env: &Env,
     session: Box<dyn Session>,
     table: &str,
     page_size: usize,
 ) -> Result<TableGrid, OpError> {
-    let (schema, name) = split_table(table)?;
-    // The harness runs no other engine yet.
-    let engine = Engine::Postgres;
+    let engine = env.default_profile().config.engine;
+    // A SQLite case names a table of the file itself without its schema, `main`.
+    let (schema, name) = match engine {
+        Engine::Sqlite if !table.contains('.') => ("main", table),
+        _ => split_table(table)?,
+    };
     Ok(TableGrid::open(session, engine, schema, name, page_size).await?)
 }
 

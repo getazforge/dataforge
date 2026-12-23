@@ -19,7 +19,13 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     let row_key = params.values("row_key")?;
     let column = params.str("column")?;
 
-    let mut grid = open_grid(open_session(env, None).await?, table, DEFAULT_PAGE_SIZE).await?;
+    let mut grid = open_grid(
+        env,
+        open_session(env, None).await?,
+        table,
+        DEFAULT_PAGE_SIZE,
+    )
+    .await?;
     // A row beyond the first page is found the way a user would: by filtering to it.
     if find_row(grid.window(), &row_key).is_none() {
         grid.apply(&filter_on(&row_key), "").await?;
