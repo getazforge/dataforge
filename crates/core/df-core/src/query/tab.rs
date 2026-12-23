@@ -20,12 +20,13 @@ pub type ParamValues = BTreeMap<String, Option<String>>;
 pub struct QueryTab {
     pub(super) session: Box<dyn Session>,
     connection: String,
-    /// Decides what a failed commit leaves behind.
-    engine: Engine,
+    /// Decides how the schema is switched and what a failed commit leaves behind.
+    pub(super) engine: Engine,
     read_only: bool,
     mode: TxMode,
     state: TxState,
-    /// The schema last switched to; `None` while the server's default applies.
+    /// The schema last switched to, or a MySQL connection's database; `None` while the
+    /// server's default applies.
     pub(super) current_schema: Option<String>,
 }
 
@@ -54,7 +55,9 @@ impl QueryTab {
             read_only: connection.read_only,
             mode,
             state: TxState::Idle,
-            current_schema: None,
+            // A MySQL session starts in the database it connects to.
+            current_schema: Some(connection.database.clone())
+                .filter(|name| connection.engine == Engine::MySql && !name.is_empty()),
         }
     }
 
@@ -242,6 +245,12 @@ impl QueryTab {
             Err(_) if is_commit(statement) => after_failed_commit(self.engine, self.state),
             _ => next_state(self.state, effect, outcome.is_ok()),
         };
+        if outcome.is_ok()
+            && self.engine == Engine::MySql
+            && statement.first_keyword().as_deref() == Some("use")
+        {
+            self.read_database().await;
+        }
         // The server's error is left out: it can quote bound values and row data.
         let rows = match &outcome {
             Ok(ExecOutcome::Rows(set)) => Some(set.rows.len() as u64),

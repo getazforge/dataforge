@@ -18,11 +18,12 @@ pub struct BundledDriver {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Driver {
     Postgres,
+    MySql,
     Sqlite,
 }
 
 impl Driver {
-    const ALL: [Self; 2] = [Self::Postgres, Self::Sqlite];
+    const ALL: [Self; 3] = [Self::Postgres, Self::MySql, Self::Sqlite];
 
     pub(super) fn for_engine(engine: Engine) -> Option<Self> {
         Self::ALL
@@ -36,6 +37,11 @@ impl Driver {
                 Engine::Postgres,
                 df_driver_postgres::NAME,
                 df_driver_postgres::VERSION,
+            ),
+            Self::MySql => (
+                Engine::MySql,
+                df_driver_mysql::NAME,
+                df_driver_mysql::VERSION,
             ),
             Self::Sqlite => (
                 Engine::Sqlite,

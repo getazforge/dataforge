@@ -2,7 +2,7 @@
 
 use df_core::completion::complete;
 use df_core::{Explorer, ParamValues, StatementResult, TxMode};
-use df_driver_api::ExecOutcome;
+use df_driver_api::{Engine, ExecOutcome};
 use df_sql::quote;
 
 use super::{
@@ -12,6 +12,7 @@ use crate::case::Case;
 use crate::env::Env;
 
 const COMPLETION_TEXT: &str = "select * from ";
+const COMPLETION_LINE: &str = "completion after `from ` offers the tables of sales first";
 
 pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     params.only(&["schema", "then"])?;
@@ -22,24 +23,33 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
         .run_statement(params.str("then")?, &ParamValues::new())
         .await;
 
-    let mut explorer = Explorer::new(open_session(env, None).await?);
-    let offered = complete(
-        COMPLETION_TEXT,
-        COMPLETION_TEXT.len(),
-        tab.current_schema(),
-        &mut explorer,
-    )
-    .await?;
-    let inserts: Vec<&str> = offered.iter().map(|s| s.insert.as_str()).collect();
+    let mut sent = tab.take_sent();
+    // Asked only when the case does: completion needs a catalog the MySQL driver lacks.
+    let mut inserts = Vec::new();
+    if case
+        .expect
+        .report
+        .iter()
+        .any(|line| line == COMPLETION_LINE)
+    {
+        let mut explorer = Explorer::new(open_session(env, None).await?);
+        let offered = complete(
+            COMPLETION_TEXT,
+            COMPLETION_TEXT.len(),
+            tab.current_schema(),
+            &mut explorer,
+        )
+        .await?;
+        inserts = offered.into_iter().map(|s| s.insert).collect();
+        sent.extend(explorer.take_sent());
+    }
     let tables = native_tables(env, schema).await?;
 
-    let mut sent = tab.take_sent();
-    sent.extend(explorer.take_sent());
     Ok(OpOutcome {
         sent,
         error: result.outcome.as_ref().err().map(ToString::to_string),
         report: report_checks(case, |line| {
-            if line == "completion after `from ` offers the tables of sales first" {
+            if line == COMPLETION_LINE {
                 Some(offered_first(&inserts, &tables))
             } else {
                 line.parse::<u64>().ok().map(|_| count(line, &result))
@@ -51,11 +61,17 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
 
 /// The schema's tables as the server lists them, written as completion inserts them.
 async fn native_tables(env: &Env, schema: &str) -> Result<Vec<String>, OpError> {
-    let sql = format!(
-        "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace \
-         where n.nspname = {} and c.relkind in ('r', 'p', 'f') and not c.relispartition",
-        quote::literal(schema)
-    );
+    let name = quote::literal(schema);
+    let sql = match env.default_profile().config.engine {
+        Engine::MySql => format!(
+            "select table_name from information_schema.tables \
+             where table_schema = {name} and table_type = 'BASE TABLE'"
+        ),
+        _ => format!(
+            "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace \
+             where n.nspname = {name} and c.relkind in ('r', 'p', 'f') and not c.relispartition"
+        ),
+    };
     let rows = env.native.rows(&sql).await?;
     Ok(rows
         .into_iter()
@@ -73,7 +89,7 @@ fn count(expected: &str, result: &StatementResult) -> Check {
 }
 
 /// Every one of the schema's `tables` comes before anything else offered.
-fn offered_first(offered: &[&str], tables: &[String]) -> Check {
+fn offered_first(offered: &[String], tables: &[String]) -> Check {
     let first = offered.iter().take(tables.len());
     let ok = !tables.is_empty()
         && offered.len() >= tables.len()

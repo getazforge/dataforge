@@ -15,6 +15,9 @@ const DEFAULT_PASSWORD: &str = "Audit_pass1!";
 /// The compose service that serves TLS, with a self-signed certificate.
 pub(super) const TLS_SERVICE: &str = "pg-b";
 
+/// The compose service and data source for MySQL, where the cases log in as `root`.
+pub(super) const MYSQL_SERVICE: &str = "mysql";
+
 /// (name, port, SSL mode) of each PostgreSQL data source; the first is the default.
 const POSTGRES_SOURCES: [(&str, u16, SslMode); 2] = [
     (DEFAULT_SERVICE, 55432, SslMode::Disable),
@@ -22,6 +25,9 @@ const POSTGRES_SOURCES: [(&str, u16, SslMode); 2] = [
 ];
 
 pub(super) fn profile(name: &str) -> Result<ConnectionProfile> {
+    if name == MYSQL_SERVICE {
+        return Ok(mysql());
+    }
     POSTGRES_SOURCES
         .into_iter()
         .find(|(n, ..)| *n == name)
@@ -32,6 +38,16 @@ pub(super) fn profile(name: &str) -> Result<ConnectionProfile> {
 pub(super) fn default_postgres() -> ConnectionProfile {
     let [(name, port, ssl_mode), _] = POSTGRES_SOURCES;
     postgres_profile(name, port, ssl_mode)
+}
+
+pub(super) fn mysql() -> ConnectionProfile {
+    server_profile(
+        MYSQL_SERVICE,
+        Engine::MySql,
+        53306,
+        "root",
+        SslMode::Disable,
+    )
 }
 
 /// The database file of a SQLite case.
@@ -59,22 +75,34 @@ pub(super) fn sqlite_file(path: &str) -> ConnectionProfile {
 pub(super) fn store_passwords(store: &MemoryStore) -> Result<()> {
     let password =
         std::env::var("DFAUDIT_PASSWORD").unwrap_or_else(|_| DEFAULT_PASSWORD.to_owned());
-    for (name, ..) in POSTGRES_SOURCES {
+    let postgres = POSTGRES_SOURCES.map(|(name, ..)| name);
+    for name in postgres.into_iter().chain([MYSQL_SERVICE]) {
         store.set(&SecretRef::new(name), Secret::new(password.clone()))?;
     }
     Ok(())
 }
 
 fn postgres_profile(name: &str, port: u16, ssl_mode: SslMode) -> ConnectionProfile {
+    server_profile(name, Engine::Postgres, port, "audit", ssl_mode)
+}
+
+/// A loopback container's `shop` database; its password is stored under the source's name.
+fn server_profile(
+    name: &str,
+    engine: Engine,
+    port: u16,
+    user: &str,
+    ssl_mode: SslMode,
+) -> ConnectionProfile {
     ConnectionProfile {
         config: ConnectionConfig {
             name: name.to_owned(),
-            engine: Engine::Postgres,
+            engine,
             host: "127.0.0.1".to_owned(),
             host_addr: None,
             port,
             database: "shop".to_owned(),
-            user: Some("audit".to_owned()),
+            user: Some(user.to_owned()),
             read_only: false,
             ssl_mode,
         },

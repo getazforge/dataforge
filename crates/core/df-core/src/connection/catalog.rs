@@ -33,7 +33,10 @@ mod tests {
 
     #[test]
     fn an_empty_query_lists_the_bundled_engines_only() {
-        assert_eq!(engines(""), [Engine::Postgres, Engine::Sqlite]);
+        assert_eq!(
+            engines(""),
+            [Engine::Postgres, Engine::MySql, Engine::Sqlite]
+        );
         assert_eq!(search_engines(""), bundled_drivers().collect::<Vec<_>>());
     }
 
@@ -48,13 +51,16 @@ mod tests {
     #[test]
     fn search_matches_part_of_the_name_in_any_case() {
         assert_eq!(engines("LITE"), [Engine::Sqlite]);
-        assert_eq!(engines("sql"), [Engine::Postgres, Engine::Sqlite]);
+        assert_eq!(
+            engines("sql"),
+            [Engine::Postgres, Engine::MySql, Engine::Sqlite]
+        );
         assert_eq!(engines("postgresql"), [Engine::Postgres]);
     }
 
     #[test]
     fn a_query_no_engine_matches_finds_nothing() {
-        assert!(engines("mysql").is_empty());
+        assert!(engines("mariadb").is_empty());
         assert!(engines("oracle").is_empty());
     }
 }

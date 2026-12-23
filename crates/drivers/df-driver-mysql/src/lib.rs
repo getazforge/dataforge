@@ -1,6 +1,7 @@
 //! MySQL driver on `mysql_async`, running in-process on the core's Tokio runtime.
 
 mod cancel;
+mod catalog;
 mod close;
 mod connect;
 mod decode;
@@ -21,6 +22,10 @@ use mysql_async::Conn;
 use link::Link;
 
 pub use connect::connect;
+
+/// The driver's name and version, as this build has them.
+pub const NAME: &str = env!("CARGO_PKG_NAME");
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct MySqlSession {
     /// `None` once the session was closed or the connection lost.
@@ -74,7 +79,7 @@ impl Session for MySqlSession {
     }
 
     async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError> {
-        Err(no_catalog())
+        catalog::list_schemas(self).await
     }
 
     async fn list_schema(&mut self, _schema: &str) -> Result<SchemaObjects, DriverError> {

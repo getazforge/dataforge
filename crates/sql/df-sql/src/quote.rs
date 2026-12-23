@@ -1,5 +1,5 @@
-//! Quoting of identifiers and literals for PostgreSQL. Every SQL text DataForge builds
-//! goes through these functions.
+//! Quoting of identifiers and literals: PostgreSQL's unless a function names another
+//! engine. Every SQL text DataForge builds goes through these functions.
 
 use std::borrow::Cow;
 
@@ -11,6 +11,11 @@ pub fn ident(name: &str) -> Cow<'_, str> {
     } else {
         Cow::Owned(quoted_ident(name))
     }
+}
+
+/// `name` as a MySQL identifier. Always quoted: MySQL's keywords are not PostgreSQL's.
+pub fn mysql_ident(name: &str) -> String {
+    format!("`{}`", name.replace('`', "``"))
 }
 
 /// `name` in quotes whether or not PostgreSQL needs them, for a server whose keywords
@@ -274,6 +279,12 @@ mod tests {
         assert_eq!(ident("user"), "\"user\"");
         assert_eq!(ident("1abc"), "\"1abc\"");
         assert_eq!(ident(""), "\"\"");
+    }
+
+    #[test]
+    fn quotes_mysql_names_in_backticks() {
+        assert_eq!(mysql_ident("shop"), "`shop`");
+        assert_eq!(mysql_ident("we`ird \"db\""), "`we``ird \"db\"`");
     }
 
     #[test]

@@ -1,9 +1,10 @@
 //! The test environment: the `dfaudit` containers, the data sources the cases name,
-//! the database file of a SQLite case, and an independent native client for setup,
-//! teardown and state checks.
+//! the database a MySQL or SQLite case runs on, and an independent native client for
+//! setup, teardown and state checks.
 
 mod compose;
 pub mod fixtures;
+mod mysql;
 mod native;
 mod sources;
 mod sqlite;
@@ -16,6 +17,7 @@ use df_core::ConnectionProfile;
 use forge_secrets::MemoryStore;
 
 pub use native::{Native, TextRows};
+pub use sqlite::SqliteCase;
 
 /// The engine of a case that exercises the app alone, with no database.
 pub const NO_ENGINE: &str = "none";
@@ -25,8 +27,19 @@ pub const SQLITE_ENGINE: &str = "sqlite";
 /// The operations that work on a SQLite file; its other cases are reported pending.
 pub const SQLITE_OPS: &[&str] = &["create_table", "grid_edit", "modify_table"];
 
+pub const MYSQL_ENGINE: &str = "mysql";
+
+/// The operations that work on MySQL; its other cases are reported pending.
+pub const MYSQL_OPS: &[&str] = &["connect", "switch_schema"];
+
 /// Engines whose cases this harness can run today; the others are reported pending.
-pub const SUPPORTED_ENGINES: &[&str] = &["postgres", "postgres-tls", SQLITE_ENGINE, NO_ENGINE];
+pub const SUPPORTED_ENGINES: &[&str] = &[
+    "postgres",
+    "postgres-tls",
+    MYSQL_ENGINE,
+    SQLITE_ENGINE,
+    NO_ENGINE,
+];
 
 #[derive(Debug)]
 pub struct Env {
@@ -42,8 +55,13 @@ pub struct Env {
 }
 
 impl Env {
-    /// Starts the PostgreSQL container if needed and connects the native client.
-    pub async fn start(repo_root: &Path, manage_containers: bool) -> Result<Self> {
+    /// Starts the PostgreSQL container if needed and connects the native client. MySQL
+    /// is started and waited for only when `needs_mysql`.
+    pub async fn start(
+        repo_root: &Path,
+        manage_containers: bool,
+        needs_mysql: bool,
+    ) -> Result<Self> {
         if manage_containers {
             compose::ensure_running(&compose_file(repo_root), sources::DEFAULT_SERVICE).await?;
         }
@@ -56,6 +74,12 @@ impl Env {
             );
         }
         fixtures::create_audit_demo(&native).await?;
+        if needs_mysql {
+            if manage_containers {
+                compose::start(&compose_file(repo_root), sources::MYSQL_SERVICE).await?;
+            }
+            mysql::wait_for_seed(secrets.as_ref()).await?;
+        }
         let work_dir = work_dir();
         std::fs::create_dir_all(&work_dir)?;
         Ok(Self {

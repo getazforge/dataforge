@@ -4,13 +4,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, ConnectionConfig, DriverError, Engine, ErrorKind, ExecOutcome, RowStream,
-    SchemaObjects, ServerInfo, Session, SslMode, TableDetails,
+    Canceller, Closer, ConnectionConfig, DriverError, Engine, ErrorKind, ExecOutcome, RowSet,
+    RowStream, SchemaObjects, ServerInfo, Session, SslMode, TableDetails,
 };
 
 use super::{QueryTab, TxMode};
 
-/// Has the schemas `sales` and `Order Data`.
+/// Has the schemas `sales` and `Order Data`, and says it is in the latter.
 #[derive(Debug)]
 struct Scripted {
     sent: Vec<String>,
@@ -28,6 +28,12 @@ impl Session for Scripted {
         self.sent.push(sql.to_owned());
         if self.failing.contains(&sql) {
             return Err(DriverError::new(ErrorKind::Server, "refused"));
+        }
+        if sql == "select database()" {
+            return Ok(ExecOutcome::Rows(RowSet {
+                rows: vec![vec![Some("Order Data".to_owned())]],
+                ..RowSet::default()
+            }));
         }
         Ok(ExecOutcome::Command { rows_affected: 0 })
     }

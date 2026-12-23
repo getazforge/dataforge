@@ -2,7 +2,10 @@
 
 use crate::case::Case;
 use crate::check;
-use crate::env::{Env, NO_ENGINE, SQLITE_ENGINE, SQLITE_OPS, SUPPORTED_ENGINES};
+use crate::env::{
+    Env, MYSQL_ENGINE, MYSQL_OPS, NO_ENGINE, SQLITE_ENGINE, SQLITE_OPS, SUPPORTED_ENGINES,
+    SqliteCase,
+};
 use crate::ops::{self, OpError};
 
 #[derive(Debug)]
@@ -18,10 +21,10 @@ pub async fn run_case(env: &Env, case: &Case) -> Verdict {
             reason: format!("engine `{}` is not supported yet", case.engine),
         };
     }
-    if case.engine == SQLITE_ENGINE && !SQLITE_OPS.contains(&case.action.op.as_str()) {
+    if let Some(engine) = unsupported_on(case) {
         return Verdict::Pending {
             reason: format!(
-                "operation `{}` is not supported on SQLite yet",
+                "operation `{}` is not supported on {engine} yet",
                 case.action.op
             ),
         };
@@ -33,20 +36,19 @@ pub async fn run_case(env: &Env, case: &Case) -> Verdict {
             reasons: vec![reason],
         };
     }
-    // Lives to the end of the case: dropping it removes the database file.
-    let own_file;
-    let env = if case.engine == SQLITE_ENGINE {
-        own_file = match env.sqlite_case(&case.id) {
-            Ok(own_file) => own_file,
-            Err(err) => {
-                return Verdict::Fail {
-                    reasons: vec![format!("setup failed: {err:#}")],
-                };
-            }
-        };
-        &own_file.env
-    } else {
-        env
+    // Lives to the end of the case: dropping a SQLite one removes the database file.
+    let own = match own_env(env, case).await {
+        Ok(own) => own,
+        Err(err) => {
+            return Verdict::Fail {
+                reasons: vec![format!("setup failed: {err:#}")],
+            };
+        }
+    };
+    let env = match &own {
+        Some(OwnEnv::Mysql(env)) => env,
+        Some(OwnEnv::Sqlite(file)) => &file.env,
+        None => env,
     };
     let mut verdict = setup_and_run(env, case).await;
     for statement in &case.teardown {
@@ -63,6 +65,37 @@ pub async fn run_case(env: &Env, case: &Case) -> Verdict {
         }
     }
     verdict
+}
+
+/// Whether the run reaches the MySQL server, so that it is started only then.
+pub fn needs_mysql(case: &Case) -> bool {
+    // `list_drivers` proves every bundled driver, the MySQL one included.
+    case.action.op == "list_drivers"
+        || (case.engine == MYSQL_ENGINE && unsupported_on(case).is_none())
+}
+
+/// The name of the case's engine when its operation does not work there yet.
+fn unsupported_on(case: &Case) -> Option<&'static str> {
+    let (name, ops) = match case.engine.as_str() {
+        MYSQL_ENGINE => ("MySQL", MYSQL_OPS),
+        SQLITE_ENGINE => ("SQLite", SQLITE_OPS),
+        _ => return None,
+    };
+    (!ops.contains(&case.action.op.as_str())).then_some(name)
+}
+
+/// A case's environment when it is not the shared PostgreSQL one.
+enum OwnEnv {
+    Mysql(Env),
+    Sqlite(SqliteCase),
+}
+
+async fn own_env(env: &Env, case: &Case) -> anyhow::Result<Option<OwnEnv>> {
+    Ok(match case.engine.as_str() {
+        MYSQL_ENGINE => Some(OwnEnv::Mysql(env.mysql_case().await?)),
+        SQLITE_ENGINE => Some(OwnEnv::Sqlite(env.sqlite_case(&case.id)?)),
+        _ => None,
+    })
 }
 
 /// Why an engine-less case cannot run as written: it declares a step that needs a
@@ -121,7 +154,7 @@ async fn setup_and_run(env: &Env, case: &Case) -> Verdict {
 
 #[cfg(test)]
 mod tests {
-    use super::database_use_without_engine;
+    use super::{database_use_without_engine, needs_mysql};
     use crate::case::Case;
 
     fn case(engine: &str, extra: &str) -> Case {
@@ -148,5 +181,18 @@ mod tests {
             None
         );
         assert_eq!(database_use_without_engine(&case("postgres", state)), None);
+    }
+
+    #[test]
+    fn mysql_is_needed_only_by_cases_that_reach_it() {
+        let needs = |engine: &str, op: &str| {
+            let mut case = case(engine, "expect: {}");
+            case.action.op = op.to_owned();
+            needs_mysql(&case)
+        };
+        assert!(needs("mysql", "connect"));
+        assert!(needs("none", "list_drivers"));
+        assert!(!needs("mysql", "create_table"), "pending, so never run");
+        assert!(!needs("postgres", "connect"));
     }
 }
