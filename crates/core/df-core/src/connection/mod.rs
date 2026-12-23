@@ -46,6 +46,7 @@ pub async fn open_session(
             )
             .await?,
         ),
+        Engine::Sqlite => Box::new(df_driver_sqlite::connect(&profile.config).await?),
         other => return Err(CoreError::UnsupportedEngine(other)),
     };
     tracing::info!(
