@@ -8,8 +8,8 @@ pub mod session;
 
 pub use catalog::{
     ColumnDefault, ColumnDefinition, ColumnInfo, ConstraintDefinition, ForeignKey, IndexDefinition,
-    IndexInfo, KeyInfo, SchemaObjects, TableDefinition, TableDetails, TableEntry, TypeAttribute,
-    TypeDefinition, TypeKind, ViewDefinition,
+    IndexInfo, KeyInfo, SchemaObjects, SequenceDefinition, TableDefinition, TableDetails,
+    TableEntry, TypeAttribute, TypeDefinition, TypeKind, ViewDefinition,
 };
 pub use config::{ConnectionConfig, Engine, SslMode};
 pub use error::{DriverError, ErrorKind};

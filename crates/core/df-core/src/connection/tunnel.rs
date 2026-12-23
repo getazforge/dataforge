@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, DriverError, ExecOutcome, RowStream, SchemaObjects, ServerInfo, Session,
-    TableDetails,
+    Canceller, Closer, DriverError, ExecOutcome, RowStream, SchemaObjects, SequenceDefinition,
+    ServerInfo, Session, TableDetails,
 };
 use forge_secrets::SecretStore;
 use forge_ssh::{SshConfig, SshError, Tunnel};
@@ -89,6 +89,13 @@ impl Session for TunneledSession {
         table: &str,
     ) -> Result<TableDetails, DriverError> {
         self.inner.describe_table(schema, table).await
+    }
+
+    async fn sequence_definitions(
+        &mut self,
+        schema: &str,
+    ) -> Result<Vec<SequenceDefinition>, DriverError> {
+        self.inner.sequence_definitions(schema).await
     }
 
     fn canceller(&self) -> Arc<dyn Canceller> {

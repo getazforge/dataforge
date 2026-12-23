@@ -190,3 +190,21 @@ pub struct TypeAttribute {
     pub type_name: String,
     pub collation: Option<String>,
 }
+
+/// A sequence, without its current value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SequenceDefinition {
+    pub schema: String,
+    pub name: String,
+    /// The type of its values, such as `bigint`.
+    pub data_type: String,
+    pub start: i64,
+    pub increment: i64,
+    pub min_value: i64,
+    pub max_value: i64,
+    pub cache: i64,
+    pub cycle: bool,
+    pub comment: Option<String>,
+    /// Table, in the sequence's schema, and column it is dropped with.
+    pub owned_by: Option<(String, String)>,
+}
