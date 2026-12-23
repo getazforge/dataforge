@@ -14,17 +14,14 @@ use df_core::{
     ConnectionProfile, CoreError, Explorer, OnError, QueryTab, ScriptMode, StatementResult,
     TableGrid, TxMode, open_session,
 };
-use df_driver_api::{Canceller, ConnectionConfig, Engine, SchemaObjects, Session, SslMode};
-use forge_secrets::{MemoryStore, Secret, SecretRef, SecretStore};
+use df_driver_api::{Canceller, SchemaObjects, Session};
+use forge_secrets::MemoryStore;
 use tokio::sync::{Mutex, mpsc, oneshot};
+
+use crate::dev_source;
 
 /// Rows the table grid reads per page.
 pub const PAGE_SIZE: usize = 200;
-
-/// The spike's only data source: the loopback-only `dfaudit-pg-a` container, whose
-/// throwaway password holds synthetic data only.
-const SOURCE: &str = "dfaudit-pg-a";
-const PASSWORD: &str = "Audit_pass1!";
 
 type Reply<T> = oneshot::Sender<Result<T, CoreError>>;
 
@@ -59,6 +56,13 @@ impl Backend {
             .name("df-core".into())
             .spawn(move || runtime.block_on(serve(core, receiver)))?;
         Ok(Self { commands })
+    }
+
+    /// A backend with no core behind it: every request fails, and nothing connects.
+    #[cfg(test)]
+    pub fn disconnected() -> Self {
+        let (commands, _) = mpsc::unbounded_channel();
+        Self { commands }
     }
 
     pub fn schemas(&self) -> impl Future<Output = Result<Vec<String>, String>> + use<> {
@@ -140,27 +144,10 @@ struct Core {
 }
 
 impl Core {
-    /// The password lives in an in-memory store, never in the OS keychain.
     fn new() -> anyhow::Result<Self> {
-        let secrets = MemoryStore::default();
-        secrets.set(&SecretRef::new(SOURCE), Secret::new(PASSWORD.to_owned()))?;
         Ok(Self {
-            profile: ConnectionProfile {
-                config: ConnectionConfig {
-                    name: SOURCE.to_owned(),
-                    engine: Engine::Postgres,
-                    host: "127.0.0.1".to_owned(),
-                    port: 55432,
-                    database: "shop".to_owned(),
-                    user: Some("audit".to_owned()),
-                    read_only: false,
-                    ssl_mode: SslMode::Disable,
-                },
-                password: Some(SecretRef::new(SOURCE)),
-                application_name: None,
-                ssh: None,
-            },
-            secrets,
+            profile: dev_source::profile(),
+            secrets: dev_source::secrets()?,
             explorer: Mutex::default(),
             grid: Mutex::default(),
             query: Mutex::default(),
@@ -238,7 +225,7 @@ impl Core {
         if let Some(canceller) = canceller
             && let Err(err) = canceller.cancel().await
         {
-            eprintln!("df-spike: cancel failed: {err}");
+            eprintln!("df-app: cancel failed: {err}");
         }
     }
 

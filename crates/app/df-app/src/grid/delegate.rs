@@ -1,4 +1,4 @@
-//! What the grid shows: synthetic cells, an open table read page by page through the
+//! What the grid shows: an open table read page by page through the
 //! core, or a query's result. Every server round trip runs on the core thread; its
 //! answer comes back in a GPUI task tagged with the generation that asked for it.
 
@@ -11,7 +11,6 @@ use gpui_kit::component::table::{Column, TableDelegate, TableState};
 use gpui_kit::*;
 
 use super::pages::Pages;
-use super::synthetic;
 use crate::backend::{Backend, PAGE_SIZE};
 
 /// Shown for a cell whose page is still being read.
@@ -19,7 +18,6 @@ const PENDING: &str = "…";
 
 #[derive(Debug)]
 enum Source {
-    Synthetic,
     /// Nothing to show: before the first action, while opening, or after a failure.
     Empty,
     Table(Pages),
@@ -36,7 +34,7 @@ pub enum Status {
 }
 
 pub struct GridDelegate {
-    backend: Option<Backend>,
+    backend: Backend,
     columns: Vec<Column>,
     source: Source,
     /// Bumped whenever the source changes, so answers for an older one are dropped.
@@ -48,32 +46,17 @@ pub struct GridDelegate {
 }
 
 impl GridDelegate {
-    pub fn synthetic() -> Self {
+    pub fn new(backend: Backend) -> Self {
         Self {
-            backend: None,
-            columns: synthetic::columns(),
-            source: Source::Synthetic,
+            backend,
+            columns: Vec::new(),
+            source: Source::Empty,
             generation: 0,
             fetching: false,
             visible: 0..0,
-            title: format!("orders ({} M rows)", synthetic::ROWS / 1_000_000),
-            status: Status::Idle(String::new()),
-        }
-    }
-
-    pub fn live(backend: Backend) -> Self {
-        Self {
-            backend: Some(backend),
-            columns: Vec::new(),
-            source: Source::Empty,
             title: "no table open".into(),
             status: Status::Idle("open a table from the explorer or run a statement".into()),
-            ..Self::synthetic()
         }
-    }
-
-    pub fn is_busy(&self) -> bool {
-        matches!(self.status, Status::Busy(..))
     }
 
     /// Rows of the open table held in memory, how many were read so far, and whether
@@ -87,10 +70,7 @@ impl GridDelegate {
 
     /// Shows `schema.table`: its first page now, later pages as the user scrolls.
     pub fn open_table(&mut self, schema: &str, table: &str, cx: &mut Context<TableState<Self>>) {
-        let Some(backend) = &self.backend else {
-            return;
-        };
-        let answer = backend.open_table(schema, table);
+        let answer = self.backend.open_table(schema, table);
         let generation = self.reset(format!("{schema}.{table}"), "opening");
         cx.spawn(async move |state, cx| {
             let window = answer.await;
@@ -105,10 +85,7 @@ impl GridDelegate {
 
     /// Runs `sql` in the console's query tab and shows its last result.
     pub fn run(&mut self, sql: &str, cx: &mut Context<TableState<Self>>) {
-        let Some(backend) = &self.backend else {
-            return;
-        };
-        let answer = backend.run(sql);
+        let answer = self.backend.run(sql);
         let generation = self.reset("console".into(), &format!("running {}", one_line(sql)));
         cx.spawn(async move |state, cx| {
             let results = answer.await;
@@ -194,14 +171,11 @@ impl GridDelegate {
 
     /// Moves the core's window to the 1-based `row`; one read at a time.
     fn fetch(&mut self, row: u64, cx: &mut Context<TableState<Self>>) {
-        let Some(backend) = &self.backend else {
-            return;
-        };
         if self.fetching {
             return;
         }
         self.fetching = true;
-        let answer = backend.goto_row(row);
+        let answer = self.backend.goto_row(row);
         let generation = self.generation;
         cx.spawn(async move |state, cx| {
             let window = answer.await;
@@ -236,7 +210,6 @@ impl GridDelegate {
 
     fn cell(&self, row: usize, col: usize) -> SharedString {
         let text = match &self.source {
-            Source::Synthetic => return synthetic::cell(row, col),
             Source::Empty => None,
             Source::Table(pages) => match pages.row(row as u64) {
                 Some(cells) => cells.get(col),
@@ -275,7 +248,6 @@ impl TableDelegate for GridDelegate {
 
     fn rows_count(&self, _: &App) -> usize {
         match &self.source {
-            Source::Synthetic => synthetic::ROWS,
             Source::Empty => 0,
             Source::Table(pages) => pages.known_rows() as usize,
             Source::Result(rows) => rows.len(),
@@ -320,5 +292,17 @@ impl TableDelegate for GridDelegate {
     ) {
         self.visible = visible.start as u64..visible.end as u64;
         self.fetch_missing(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::one_line;
+
+    #[test]
+    fn a_running_statement_is_shown_on_one_short_line() {
+        assert_eq!(one_line("select 1\n  from t"), "select 1 from t");
+        let long = one_line(&"é".repeat(80));
+        assert_eq!(long, format!("{}…", "é".repeat(60)));
     }
 }
