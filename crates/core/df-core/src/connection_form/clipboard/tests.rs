@@ -60,7 +60,7 @@ fn a_copy_pastes_back_as_the_same_data_source() {
                 for ssh in [None, Some(bastion())] {
                     let config = ConnectionConfig {
                         read_only,
-                        ssl_mode,
+                        ssl_mode: ssl_mode.clone(),
                         ..config(engine, user)
                     };
                     let source = ConnectionProfile {
@@ -251,13 +251,48 @@ fn refuses_a_copy_whose_tls_line_is_missing_or_unknown() {
         "",
         "tls: \n",
         "tls: prefer\n",
-        "tls: verify-full\n",
+        "tls: verify-ca\n",
+        "tls: verify-full\ntls-root-cert: \n",
+        "tls: verify-full\ntls-root-cert=ca.crt\n",
+        "tls: require\ntls-root-cert: ca.crt\n",
         "tls: Require\n",
         "tls=require\n",
         "tls: require\ntls: require\n",
     ] {
         let text = copy.replace("tls: require\n", line);
         assert_eq!(draft_from_clipboard(&text, &[]), None, "{text}");
+    }
+}
+
+#[test]
+fn verify_full_and_its_ca_file_paste_back() {
+    for root_cert in [None, Some(PathBuf::from("certs/CA: año .crt "))] {
+        let ssl_mode = SslMode::VerifyFull { root_cert };
+        for ssh in [None, Some(bastion())] {
+            let source = ConnectionProfile {
+                ssh,
+                ..profile(ConnectionConfig {
+                    ssl_mode: ssl_mode.clone(),
+                    ..config(Engine::Postgres, None)
+                })
+            };
+            let text = copy_data_source(&source).expect("the engine has a URL");
+            let pasted = draft_from_clipboard(&text, &[]).map(|draft| (draft.ssl_mode, draft.ssh));
+            assert_eq!(pasted, Some((ssl_mode.clone(), source.ssh)), "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_ca_file_that_would_not_paste_back_is_not_copied() {
+    for path in ["", "ca\n.crt", "ca\r.crt"] {
+        let config = ConnectionConfig {
+            ssl_mode: SslMode::VerifyFull {
+                root_cert: Some(PathBuf::from(path)),
+            },
+            ..config(Engine::Postgres, None)
+        };
+        assert_eq!(copy_data_source(&profile(config)), None, "{path:?}");
     }
 }
 

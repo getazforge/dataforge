@@ -544,6 +544,7 @@ dependencies = [
  "futures-util",
  "jiff",
  "rustls",
+ "thiserror",
  "tokio",
  "tokio-postgres",
  "tokio-postgres-rustls",

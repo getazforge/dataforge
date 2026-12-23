@@ -1,12 +1,18 @@
-//! SSL modes. The `require` tests need a server with TLS (locally the `dfaudit-pg-b`
-//! container) and run when `DF_TEST_PG_TLS_PORT` is set; the refusal test needs one
-//! without TLS and runs like the other driver tests, when `DF_TEST_PG_PORT` is set.
+//! SSL modes. The `require` and `verify-full` tests need a server with TLS (locally the
+//! `dfaudit-pg-b` container) and run when `DF_TEST_PG_TLS_PORT` is set; the refusal test
+//! needs one without TLS and runs like the other driver tests, when `DF_TEST_PG_PORT` is
+//! set.
+//!
+//! `verify-full` trusts that server's certificate, `certs/server.crt` under
+//! `DFAUDIT_HOME` (by default `~/.cache/dataforge-audit`), and connects to
+//! `DF_TEST_PG_TLS_HOST` (`localhost`), a name the certificate has to carry.
 //!
 //! The other variables are those of `postgres.rs`.
 
 // Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use df_driver_api::{ConnectionConfig, DriverError, Engine, ErrorKind, ExecOutcome, SslMode};
@@ -50,17 +56,82 @@ async fn tls_session() -> Option<PgSession> {
     Some(session.expect("connects over TLS"))
 }
 
-#[tokio::test]
-async fn require_encrypts_the_session() {
+async fn assert_encrypted(mut s: PgSession) {
     use df_driver_api::Session as _;
-    let Some(mut s) = tls_session().await else {
-        return;
-    };
     let sql = "select ssl from pg_stat_ssl where pid = pg_backend_pid()";
     let ExecOutcome::Rows(set) = s.execute(sql, 1).await.unwrap() else {
         panic!("expected rows");
     };
     assert_eq!(set.rows, [[Some("t".to_owned())]]);
+}
+
+#[tokio::test]
+async fn require_encrypts_the_session() {
+    let Some(s) = tls_session().await else {
+        return;
+    };
+    assert_encrypted(s).await;
+}
+
+fn server_certificate() -> PathBuf {
+    let home = std::env::var_os("DFAUDIT_HOME").map_or_else(
+        || PathBuf::from(var("HOME", "")).join(".cache/dataforge-audit"),
+        PathBuf::from,
+    );
+    home.join("certs/server.crt")
+}
+
+/// `None`, with the test skipped, when there is no TLS server to verify.
+async fn verify_full(host: &str, root_cert: PathBuf) -> Option<Result<PgSession, DriverError>> {
+    let Ok(port) = std::env::var("DF_TEST_PG_TLS_PORT") else {
+        eprintln!("DF_TEST_PG_TLS_PORT is not set; skipping");
+        return None;
+    };
+    let mode = SslMode::VerifyFull {
+        root_cert: Some(root_cert),
+    };
+    let config = ConnectionConfig {
+        host: host.to_owned(),
+        ..config(port.parse().expect("a port number"), mode)
+    };
+    let password = var("DF_TEST_PG_PASSWORD", "postgres");
+    Some(connect(&config, Some(&password)).await)
+}
+
+fn tls_host() -> String {
+    var("DF_TEST_PG_TLS_HOST", "localhost")
+}
+
+#[tokio::test]
+async fn verify_full_accepts_the_server_whose_certificate_is_the_ca_file() {
+    let Some(result) = verify_full(&tls_host(), server_certificate()).await else {
+        return;
+    };
+    assert_encrypted(result.expect("the certificate is trusted")).await;
+}
+
+#[tokio::test]
+async fn verify_full_refuses_a_certificate_of_another_authority() {
+    let other = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/other-ca.crt");
+    let Some(result) = verify_full(&tls_host(), other).await else {
+        return;
+    };
+    let err = result.unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Connection);
+    assert!(err.message.contains("certificate is not trusted"), "{err}");
+}
+
+#[tokio::test]
+async fn verify_full_refuses_a_host_the_certificate_does_not_name() {
+    let Some(result) = verify_full("127.0.0.1", server_certificate()).await else {
+        return;
+    };
+    let err = result.unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Connection);
+    assert!(
+        err.message.contains("not for the host name `127.0.0.1`"),
+        "{err}"
+    );
 }
 
 #[tokio::test]
