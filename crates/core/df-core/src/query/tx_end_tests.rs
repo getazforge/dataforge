@@ -1,0 +1,92 @@
+//! What a tab's transaction is after a commit that fails, or that cannot be made.
+
+use df_driver_api::Engine;
+
+use super::scripted::scripted_tab;
+use super::{CloseAnswer, ParamValues, QueryTab, ScriptMode, TxEnd, TxMode, TxState};
+use crate::CoreError;
+
+/// Each engine, and the transaction its tab holds after a failed commit.
+const ENGINES: [(Engine, TxState); 2] = [
+    (Engine::Postgres, TxState::Idle),
+    (Engine::Sqlite, TxState::InTransaction),
+];
+
+async fn run(tab: &mut QueryTab, sql: &str) -> bool {
+    let result = tab.run_statement(sql, &ParamValues::new()).await;
+    result.outcome.is_ok()
+}
+
+#[tokio::test]
+async fn a_failed_commit_leaves_what_the_engine_leaves() {
+    for (engine, after) in ENGINES {
+        let mut tab = scripted_tab(engine, TxMode::Manual, &["commit"]);
+        run(&mut tab, "insert").await;
+
+        assert!(tab.commit().await.is_err(), "{engine}");
+        assert_eq!(tab.tx_state(), after, "{engine}");
+
+        // The next statement begins again only where the transaction ended.
+        tab.take_sent();
+        run(&mut tab, "insert").await;
+        let begins = tab.take_sent().iter().any(|sql| sql == "begin");
+        assert_eq!(begins, after == TxState::Idle, "{engine}");
+    }
+}
+
+#[tokio::test]
+async fn a_typed_commit_that_fails_follows_the_same_rule() {
+    for (engine, after) in ENGINES {
+        for sql in ["commit", "end", "commit and chain"] {
+            let mut tab = scripted_tab(
+                engine,
+                TxMode::Manual,
+                &["commit", "end", "commit and chain"],
+            );
+            run(&mut tab, "insert").await;
+
+            assert!(!run(&mut tab, sql).await);
+            assert_eq!(tab.tx_state(), after, "{engine}: {sql}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_commit_the_server_cannot_parse_leaves_the_transaction_failed() {
+    let mut tab = scripted_tab(Engine::Postgres, TxMode::Manual, &["commit garbage"]);
+    run(&mut tab, "insert").await;
+    run(&mut tab, "commit garbage").await;
+    assert_eq!(tab.tx_state(), TxState::Failed);
+}
+
+#[tokio::test]
+async fn a_failed_transaction_is_only_rolled_back() {
+    for (engine, _) in ENGINES {
+        let mut tab = scripted_tab(engine, TxMode::Manual, &["nope"]);
+        run(&mut tab, "nope").await;
+        tab.take_sent();
+
+        let refused = tab.commit().await;
+        assert!(matches!(refused, Err(CoreError::TransactionFailed)));
+        let refused = tab.close(Some(CloseAnswer::Commit)).await;
+        assert!(matches!(refused, Err(CoreError::TransactionFailed)));
+        assert_eq!(tab.tx_state(), TxState::Failed, "{engine}");
+        assert!(tab.take_sent().is_empty(), "{engine}");
+
+        // Typed, it is sent, and the server's answer is the result.
+        assert!(run(&mut tab, "commit").await);
+        assert_eq!(tab.tx_state(), TxState::Idle, "{engine}");
+    }
+}
+
+#[tokio::test]
+async fn a_script_in_one_transaction_leaves_none_when_its_commit_fails() {
+    for (engine, _) in ENGINES {
+        let mut tab = scripted_tab(engine, TxMode::Auto, &["commit"]);
+        let run = tab
+            .run_script("insert", ScriptMode::SingleTransaction)
+            .await;
+        assert!(matches!(run.transaction, Some(TxEnd::Failed(_))));
+        assert_eq!(tab.tx_state(), TxState::Idle, "{engine}");
+    }
+}

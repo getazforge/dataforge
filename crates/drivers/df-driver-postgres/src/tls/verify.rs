@@ -1,4 +1,5 @@
-//! libpq's `verify-full`: the certificate has to chain to the CA file and name the host.
+//! libpq's `verify-ca` and `verify-full`: the certificate has to chain to the CA file and,
+//! for the latter, name the host.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -17,13 +18,27 @@ use super::error::TlsError;
 /// rustls's own verification, widened in the two places where it refuses what libpq
 /// accepts from a self-signed server.
 #[derive(Debug)]
-pub(super) struct VerifyFull {
+pub(super) struct CaFileVerifier {
     chain: Arc<WebPkiServerVerifier>,
     trusted: Vec<CertificateDer<'static>>,
+    names: NameCheck,
 }
 
-impl VerifyFull {
-    pub(super) fn from_file(path: &Path, provider: Arc<CryptoProvider>) -> Result<Self, TlsError> {
+/// What is asked of the name in a certificate the CA file vouches for.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum NameCheck {
+    /// It has to be the host's (`verify-full`).
+    Host,
+    /// Nothing (`verify-ca`).
+    Skip,
+}
+
+impl CaFileVerifier {
+    pub(super) fn from_file(
+        path: &Path,
+        names: NameCheck,
+        provider: Arc<CryptoProvider>,
+    ) -> Result<Self, TlsError> {
         let unreadable = |source| TlsError::UnreadableCaFile {
             path: path.to_owned(),
             source,
@@ -48,7 +63,11 @@ impl VerifyFull {
         let chain = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider)
             .build()
             .map_err(|err| invalid(rustls::Error::General(err.to_string())))?;
-        Ok(Self { chain, trusted })
+        Ok(Self {
+            chain,
+            trusted,
+            names,
+        })
     }
 }
 
@@ -93,7 +112,7 @@ fn check_name(
     }
 }
 
-impl ServerCertVerifier for VerifyFull {
+impl ServerCertVerifier for CaFileVerifier {
     fn verify_server_cert(
         &self,
         end_entity: &CertificateDer<'_>,
@@ -123,7 +142,9 @@ impl ServerCertVerifier for VerifyFull {
             }
             Err(err) => return Err(err),
         }
-        check_name(end_entity, server_name)?;
+        if let NameCheck::Host = self.names {
+            check_name(end_entity, server_name)?;
+        }
         Ok(ServerCertVerified::assertion())
     }
 

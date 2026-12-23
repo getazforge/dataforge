@@ -48,10 +48,11 @@ pub(super) async fn run(
         return Err(CoreError::UnsupportedEngine(engine));
     }
     // Without the file libpq would look for one of its own, which the driver never does.
-    if profile.config.ssl_mode == (SslMode::VerifyFull { root_cert: None }) {
+    let mode = &profile.config.ssl_mode;
+    if let SslMode::VerifyCa { root_cert: None } | SslMode::VerifyFull { root_cert: None } = mode {
         return Err(CoreError::Driver(DriverError::new(
             ErrorKind::Unsupported,
-            "verify-full needs a CA file: system root certificates are not supported yet",
+            format!("{mode} needs a CA file: system root certificates are not supported yet"),
         )));
     }
     let password = password(profile, secrets)?;
@@ -65,7 +66,7 @@ pub(super) async fn run(
         .as_ref()
         .map_or(&profile.config, |(_, local)| &local.config);
     let command = command(config);
-    let mut child = child(&command, &config.ssl_mode, password);
+    let mut child = child(&command, config, password);
     let output = child
         .output()
         .await
@@ -87,17 +88,26 @@ pub(super) async fn run(
     Err(tunnel_failure.map_or_else(|| CoreError::ToolFailed(Box::new(run)), CoreError::from))
 }
 
-fn child(command: &ToolCommand, ssl_mode: &SslMode, password: Option<&str>) -> Command {
+fn child(command: &ToolCommand, config: &ConnectionConfig, password: Option<&str>) -> Command {
     let mut child = Command::new(&command.program);
     child
         .args(&command.args)
         .stdin(Stdio::null())
         .kill_on_drop(true)
         // Always set: libpq's own default is `prefer`, which the driver never uses.
-        .env("PGSSLMODE", ssl_mode.to_string());
-    if let SslMode::VerifyFull {
+        .env("PGSSLMODE", config.ssl_mode.to_string());
+    match config.host_addr {
+        // libpq dials this and checks the certificate against `--host`.
+        Some(address) => child.env("PGHOSTADDR", address.to_string()),
+        // One inherited from our own environment would send the tool elsewhere.
+        None => child.env_remove("PGHOSTADDR"),
+    };
+    if let SslMode::VerifyCa {
         root_cert: Some(path),
-    } = ssl_mode
+    }
+    | SslMode::VerifyFull {
+        root_cert: Some(path),
+    } = &config.ssl_mode
     {
         child.env("PGSSLROOTCERT", path);
     }
@@ -110,6 +120,7 @@ fn child(command: &ToolCommand, ssl_mode: &SslMode, password: Option<&str>) -> C
 #[cfg(test)]
 mod tests {
     use std::ffi::OsStr;
+    use std::net::Ipv4Addr;
 
     use df_driver_api::{ConnectionConfig, Engine};
     use forge_secrets::{MemoryStore, Secret, SecretRef};
@@ -130,6 +141,7 @@ mod tests {
                 name: "shop".to_owned(),
                 engine: Engine::Postgres,
                 host: "127.0.0.1".to_owned(),
+                host_addr: None,
                 port: 5432,
                 database: "shop".to_owned(),
                 user: Some("audit".to_owned()),
@@ -148,7 +160,7 @@ mod tests {
         let (profile, _) = profile();
         let options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
         let command = crate::dump::command::dump(&profile.config, &options);
-        let child = child(&command, &profile.config.ssl_mode, Some(PASSWORD));
+        let child = child(&command, &profile.config, Some(PASSWORD));
         let child = child.as_std();
         assert!(
             child
@@ -168,15 +180,23 @@ mod tests {
         let (profile, _) = profile();
         let options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
         let command = crate::dump::command::dump(&profile.config, &options);
+        let verify_ca = SslMode::VerifyCa {
+            root_cert: Some("certs/my ca.crt".into()),
+        };
         let verify_full = SslMode::VerifyFull {
             root_cert: Some("certs/my ca.crt".into()),
         };
         for (ssl_mode, expected, root_cert) in [
             (SslMode::Disable, "disable", None),
             (SslMode::Require, "require", None),
+            (verify_ca, "verify-ca", Some("certs/my ca.crt")),
             (verify_full, "verify-full", Some("certs/my ca.crt")),
         ] {
-            let child = child(&command, &ssl_mode, None);
+            let config = ConnectionConfig {
+                ssl_mode,
+                ..profile.config.clone()
+            };
+            let child = child(&command, &config, None);
             let child = child.as_std();
             let env = |name| {
                 let mut envs = child.get_envs();
@@ -189,6 +209,26 @@ mod tests {
                     .get_args()
                     .all(|arg| !arg.to_string_lossy().contains("sslmode"))
             );
+        }
+    }
+
+    #[test]
+    fn the_address_to_dial_goes_in_the_environment_only() {
+        let (mut profile, _) = profile();
+        profile.config.host = "db.internal".to_owned();
+        let options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
+        for (host_addr, expected) in [
+            (None, None),
+            (Some(Ipv4Addr::LOCALHOST.into()), Some("127.0.0.1")),
+        ] {
+            profile.config.host_addr = host_addr;
+            let command = crate::dump::command::dump(&profile.config, &options);
+            let child = child(&command, &profile.config, None);
+            let child = child.as_std();
+            let mut envs = child.get_envs();
+            let value = envs.find_map(|(key, value)| (key == "PGHOSTADDR").then_some(value));
+            assert_eq!(value, Some(expected.map(OsStr::new)));
+            assert!(child.get_args().any(|arg| arg == "--host=db.internal"));
         }
     }
 
@@ -223,15 +263,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn verify_full_without_a_ca_file_starts_no_tool() {
+    async fn verifying_without_a_ca_file_starts_no_tool() {
         let (mut profile, secrets) = profile();
-        profile.config.ssl_mode = SslMode::VerifyFull { root_cert: None };
         let mut options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
         options.tool = "no-such-pg-dump".into();
-        let result = dump(&profile, &secrets, &options).await;
-        assert!(
-            matches!(result, Err(CoreError::Driver(ref err)) if err.kind == ErrorKind::Unsupported)
-        );
+        for ssl_mode in [
+            SslMode::VerifyCa { root_cert: None },
+            SslMode::VerifyFull { root_cert: None },
+        ] {
+            profile.config.ssl_mode = ssl_mode;
+            let result = dump(&profile, &secrets, &options).await;
+            assert!(
+                matches!(result, Err(CoreError::Driver(ref err)) if err.kind == ErrorKind::Unsupported)
+            );
+        }
     }
 
     #[tokio::test]

@@ -112,13 +112,31 @@ pub struct ViewDefinition {
 /// as the server prints it; names are unquoted.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TableDefinition {
-    /// An ordinary table. Partitioned and foreign tables need clauses not read here.
+    /// An ordinary table, which includes a partition that is not partitioned itself.
     pub ordinary: bool,
+    /// Set on a partitioned table: what follows `partition by`, such as `RANGE (at)`.
+    pub partition_key: Option<String>,
+    /// Set on a partition. Its columns, constraints and indexes are then only what it
+    /// adds to the parent's; a column has just the default, `not null` and comment of
+    /// its own.
+    pub partition_of: Option<PartitionOf>,
+    /// Schema and name of each partition of a partitioned table, by name.
+    pub partitions: Vec<(String, String)>,
+    pub comment: Option<String>,
     pub columns: Vec<ColumnDefinition>,
     /// Keys before checks before foreign keys.
     pub constraints: Vec<ConstraintDefinition>,
     /// Indexes that no constraint creates by itself.
     pub indexes: Vec<IndexDefinition>,
+}
+
+/// The partitioned table a partition belongs to, and which of its rows it holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartitionOf {
+    pub schema: String,
+    pub table: String,
+    /// As the server prints it, such as `FOR VALUES IN (1)` or `DEFAULT`.
+    pub bound: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -129,6 +147,7 @@ pub struct ColumnDefinition {
     pub collation: Option<String>,
     pub not_null: bool,
     pub default: ColumnDefault,
+    pub comment: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -187,4 +206,22 @@ pub struct TypeAttribute {
     pub name: String,
     pub type_name: String,
     pub collation: Option<String>,
+}
+
+/// A sequence, without its current value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SequenceDefinition {
+    pub schema: String,
+    pub name: String,
+    /// The type of its values, such as `bigint`.
+    pub data_type: String,
+    pub start: i64,
+    pub increment: i64,
+    pub min_value: i64,
+    pub max_value: i64,
+    pub cache: i64,
+    pub cycle: bool,
+    pub comment: Option<String>,
+    /// Table, in the sequence's schema, and column it is dropped with.
+    pub owned_by: Option<(String, String)>,
 }

@@ -1,5 +1,6 @@
 //! Connection profiles and the sessions opened from them.
 
+mod catalog;
 mod drivers;
 mod open_sessions;
 mod profiles;
@@ -13,8 +14,11 @@ use forge_ssh::SshConfig;
 use crate::CoreError;
 use drivers::Driver;
 
+pub use catalog::search_engines;
 pub use drivers::{BundledDriver, bundled_drivers};
 pub use open_sessions::{OpenSessions, SessionId, SessionInfo};
+#[cfg(test)]
+pub(crate) use profiles::Fixture;
 pub use profiles::{PasswordStorage, ProfileError, ProfileStore, SavedProfile};
 pub use test_connection::test_connection;
 pub(crate) use tunnel::through;
@@ -58,6 +62,7 @@ pub async fn open_session(
         data_source = profile.config.name,
         engine = %profile.config.engine,
         host = profile.config.host,
+        host_addr = profile.config.host_addr.map(tracing::field::display),
         port = profile.config.port,
         "session connected"
     );

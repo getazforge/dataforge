@@ -24,7 +24,7 @@ pub enum CoreError {
     TableNotFound(String),
     #[error("schema {0} was not found")]
     SchemaNotFound(String),
-    #[error("DDL for {0} cannot be generated: only ordinary tables are supported")]
+    #[error("DDL for {0} cannot be generated: only ordinary and partitioned tables are supported")]
     NoDdl(String),
     #[error("{0} was not found")]
     ObjectNotFound(String),
@@ -59,6 +59,8 @@ pub enum CoreError {
         "a transaction is already open: commit or roll it back before running a script in its own transaction"
     )]
     TransactionOpen,
+    #[error("the transaction failed: it can only be rolled back")]
+    TransactionFailed,
     #[error("a transaction is open: commit or roll it back before comparing schemas")]
     CompareInTransaction,
     #[error("schema {0} does not exist")]

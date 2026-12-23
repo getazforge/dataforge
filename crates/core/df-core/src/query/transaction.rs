@@ -1,3 +1,6 @@
+use df_driver_api::Engine;
+use df_sql::lexer::{TokenKind, tokenize};
+
 /// Who ends transactions: the server after each statement, or the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TxMode {
@@ -19,6 +22,41 @@ impl TxState {
     pub fn is_open(self) -> bool {
         self != Self::Idle
     }
+}
+
+/// The transaction after a commit that failed. SQLite keeps it open, for the data to be
+/// fixed and committed again. PostgreSQL has already rolled it back, as MySQL does.
+pub(crate) fn after_failed_commit(engine: Engine, state: TxState) -> TxState {
+    if engine == Engine::Sqlite && state.is_open() {
+        TxState::InTransaction
+    } else {
+        TxState::Idle
+    }
+}
+
+/// Whether the statement is a commit the server can run. One it cannot parse, such as
+/// `commit garbage`, ends nothing: it fails like any other statement.
+pub(super) fn is_commit(statement: &df_sql::Statement<'_>) -> bool {
+    let words: Vec<String> = tokenize(statement.text)
+        .iter()
+        .filter(|t| !t.kind.is_trivia())
+        .map(|t| (t.kind, t.text(statement.text)))
+        .filter(|&(_, text)| text != ";")
+        // Anything but a word cannot be part of a commit.
+        .map(|(kind, text)| match kind {
+            TokenKind::Word => text.to_ascii_lowercase(),
+            _ => String::new(),
+        })
+        .collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let ["commit" | "end", rest @ ..] = words.as_slice() else {
+        return false;
+    };
+    let rest = match rest {
+        ["work" | "transaction", rest @ ..] => rest,
+        _ => rest,
+    };
+    matches!(rest, [] | ["and", "chain"] | ["and", "no", "chain"])
 }
 
 /// What a statement does to the transaction, judged from its first keywords.
@@ -66,6 +104,45 @@ mod tests {
         assert_eq!(effect("commit"), TxEffect::Ends);
         assert_eq!(effect("rollback"), TxEffect::Ends);
         assert_eq!(effect("insert into t values (1)"), TxEffect::None);
+    }
+
+    #[test]
+    fn only_a_commit_the_server_can_parse_is_one() {
+        let commits = |sql: &str| is_commit(&df_sql::split(sql)[0]);
+        for sql in [
+            "commit",
+            "COMMIT work;",
+            "end transaction",
+            "/* a */ commit -- b",
+            "commit and chain",
+            "end and no chain",
+        ] {
+            assert!(commits(sql), "{sql}");
+        }
+        for sql in [
+            "commit garbage",
+            "commit 1",
+            "commit and",
+            "commit prepared 'a'",
+            "rollback",
+            "select 1",
+        ] {
+            assert!(!commits(sql), "{sql}");
+        }
+    }
+
+    #[test]
+    fn only_sqlite_keeps_a_transaction_whose_commit_failed() {
+        for state in [TxState::InTransaction, TxState::Failed] {
+            let after = |engine| after_failed_commit(engine, state);
+            assert_eq!(after(Engine::Sqlite), TxState::InTransaction);
+            assert_eq!(after(Engine::Postgres), TxState::Idle);
+            assert_eq!(after(Engine::MySql), TxState::Idle);
+        }
+        assert_eq!(
+            after_failed_commit(Engine::Sqlite, TxState::Idle),
+            TxState::Idle
+        );
     }
 
     #[test]

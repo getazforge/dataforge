@@ -1,4 +1,5 @@
 use std::fmt;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -36,7 +37,12 @@ pub struct ConnectionConfig {
     /// Display name, shown in prompts and logs.
     pub name: String,
     pub engine: Engine,
+    /// The server's host name or address: the name its certificate has to carry, and
+    /// what is dialled unless `host_addr` says otherwise.
     pub host: String,
+    /// When set, drivers connect to this address and `host` is only the name the server
+    /// is known by (the TLS name). It is where an open tunnel starts, so it is never saved.
+    pub host_addr: Option<IpAddr>,
     pub port: u16,
     pub database: String,
     /// `None` connects without credentials.
@@ -56,7 +62,12 @@ pub enum SslMode {
     /// Encrypted, or no connection at all. The server's certificate is not verified.
     Require,
     /// Encrypted, to a server whose certificate is signed by a trusted authority (or is
-    /// itself one of the trusted certificates) and names the host that was asked for.
+    /// itself one of the trusted certificates). The name in it is not checked.
+    VerifyCa {
+        /// As in [`SslMode::VerifyFull`].
+        root_cert: Option<PathBuf>,
+    },
+    /// [`SslMode::VerifyCa`], and the certificate names the host that was asked for.
     VerifyFull {
         /// PEM file of the only certificates to trust. `None` asks for the system's
         /// roots, which drivers do not support yet and refuse.
@@ -71,6 +82,7 @@ impl fmt::Display for SslMode {
         f.write_str(match self {
             Self::Disable => "disable",
             Self::Require => "require",
+            Self::VerifyCa { .. } => "verify-ca",
             Self::VerifyFull { .. } => "verify-full",
         })
     }
@@ -83,6 +95,7 @@ impl FromStr for SslMode {
         match name {
             "disable" => Ok(Self::Disable),
             "require" => Ok(Self::Require),
+            "verify-ca" => Ok(Self::VerifyCa { root_cert: None }),
             "verify-full" => Ok(Self::VerifyFull { root_cert: None }),
             other => Err(DriverError::new(
                 ErrorKind::Unsupported,
@@ -101,6 +114,10 @@ mod tests {
         assert_eq!("disable".parse(), Ok(SslMode::Disable));
         assert_eq!("require".parse(), Ok(SslMode::Require));
         assert_eq!(
+            "verify-ca".parse(),
+            Ok(SslMode::VerifyCa { root_cert: None })
+        );
+        assert_eq!(
             "verify-full".parse(),
             Ok(SslMode::VerifyFull { root_cert: None })
         );
@@ -109,7 +126,7 @@ mod tests {
 
     #[test]
     fn displays_the_name_it_parses() {
-        for name in ["disable", "require", "verify-full"] {
+        for name in ["disable", "require", "verify-ca", "verify-full"] {
             let shown = name.parse::<SslMode>().map(|mode| mode.to_string());
             assert_eq!(shown, Ok(name.to_owned()));
         }
@@ -117,7 +134,7 @@ mod tests {
 
     #[test]
     fn refuses_any_other_ssl_mode() {
-        for name in ["prefer", "verify-ca", "Require", ""] {
+        for name in ["allow", "prefer", "Require", ""] {
             let err = name.parse::<SslMode>().unwrap_err();
             assert_eq!(err.kind, ErrorKind::Unsupported, "{name}");
         }

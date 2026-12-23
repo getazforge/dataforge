@@ -1,7 +1,9 @@
-//! Table and index statements from their definitions.
+//! Table, comment and index statements from their definitions.
+
+use std::ops::Range;
 
 use df_driver_api::{ColumnDefault, ColumnDefinition, ConstraintDefinition, TableDefinition};
-use df_sql::ddl::{self, Column, Constraint, TableDesign};
+use df_sql::ddl::{self, Column, Constraint, Partitioning, TableDesign};
 use df_sql::quote::{ident, qualified};
 
 use super::order::dependency_order;
@@ -14,52 +16,70 @@ pub struct Named<'a> {
     pub definition: TableDefinition,
 }
 
-/// Creates `tables` in `target_schema`: each table with its unique indexes (a later
-/// foreign key may need one), then the foreign keys that close a cycle, then the other
-/// indexes.
+/// Creates `tables` in `target_schema`. When the first of them is already there, each
+/// stays in its own schema, as a partition may live in another one than its parent. Each
+/// partitioned table is directly followed by its partitions, and they are created
+/// together.
+///
+/// Each table comes with its comments and unique indexes (a later foreign key may need
+/// one), then the foreign keys that close a cycle, then the other indexes. A partitioned
+/// table and a partition have all their indexes at once.
 pub fn statements(tables: &[Named<'_>], target_schema: &str) -> Vec<String> {
-    let position = |constraint: &ConstraintDefinition| {
-        let (schema, name) = constraint.references.as_ref()?;
-        tables
-            .iter()
-            .position(|t| t.schema == schema && t.name == name)
+    let script = Script {
+        tables,
+        stays: tables.first().is_some_and(|t| t.schema == target_schema),
+        target_schema,
     };
-    let dependencies: Vec<Vec<usize>> = tables
+    let trees = script.trees();
+    let dependencies: Vec<Vec<usize>> = trees
         .iter()
-        .map(|table| {
-            let constraints = table.definition.constraints.iter();
-            constraints.filter_map(position).collect()
+        .map(|members| {
+            members
+                .clone()
+                .flat_map(|table| &tables[table].definition.constraints)
+                .filter_map(|c| script.referenced(c))
+                .filter_map(|table| trees.iter().position(|tree| tree.contains(&table)))
+                .collect()
         })
         .collect();
 
     let mut created = vec![false; tables.len()];
     let (mut statements, mut later_keys, mut indexes) = (Vec::new(), Vec::new(), Vec::new());
-    for index in dependency_order(&dependencies) {
+    let order = dependency_order(&dependencies);
+    for index in order.into_iter().flat_map(|tree| trees[tree].clone()) {
         let table = &tables[index];
+        let definition = &table.definition;
+        let schema = script.target(table);
         created[index] = true;
-        let (inline, deferred): (Vec<_>, Vec<_>) = table
-            .definition
-            .constraints
-            .iter()
-            .partition(|c| position(c).is_none_or(|referenced| created[referenced]));
+        let (inline, deferred): (Vec<_>, Vec<_>) = definition.constraints.iter().partition(|c| {
+            script
+                .referenced(c)
+                .is_none_or(|referenced| created[referenced])
+        });
 
-        statements.push(ddl::create_table(&TableDesign {
-            schema: target_schema.to_owned(),
-            table: table.name.to_owned(),
-            columns: table.definition.columns.iter().map(column).collect(),
-            constraints: inline
+        statements.push(ddl::create_partitioned_table(
+            &TableDesign {
+                schema: schema.to_owned(),
+                table: table.name.to_owned(),
+                columns: columns(definition),
+                constraints: inline.into_iter().map(|c| script.constraint(c)).collect(),
+                ..TableDesign::default()
+            },
+            &Partitioning {
+                by: definition.partition_key.clone(),
+                of: script.partition_of(table),
+            },
+        ));
+        statements.extend(comments(table, schema));
+        later_keys.extend(
+            deferred
                 .into_iter()
-                .map(|c| constraint(table, c, target_schema))
-                .collect(),
-            ..TableDesign::default()
-        }));
-        later_keys.extend(deferred.into_iter().map(|key| {
-            let key = constraint(table, key, target_schema);
-            ddl::add_constraint(target_schema, table.name, &key)
-        }));
-        for found in &table.definition.indexes {
-            let statement = create_statement(found, target_schema, found.unique);
-            if found.unique {
+                .map(|key| ddl::add_constraint(schema, table.name, &script.constraint(key))),
+        );
+        let in_a_tree = definition.partition_key.is_some() || definition.partition_of.is_some();
+        for found in &definition.indexes {
+            let statement = create_statement(found, schema, found.unique);
+            if found.unique || in_a_tree {
                 statements.push(statement);
             } else {
                 indexes.push(statement);
@@ -69,6 +89,129 @@ pub fn statements(tables: &[Named<'_>], target_schema: &str) -> Vec<String> {
     statements.extend(later_keys);
     statements.extend(indexes);
     statements
+}
+
+/// The tables being scripted and where they go.
+struct Script<'a> {
+    tables: &'a [Named<'a>],
+    stays: bool,
+    target_schema: &'a str,
+}
+
+impl Script<'_> {
+    fn target<'t>(&'t self, table: &Named<'t>) -> &'t str {
+        if self.stays {
+            table.schema
+        } else {
+            self.target_schema
+        }
+    }
+
+    fn position(&self, schema: &str, name: &str) -> Option<usize> {
+        self.tables
+            .iter()
+            .position(|t| t.schema == schema && t.name == name)
+    }
+
+    /// The table of the script a foreign key points to.
+    fn referenced(&self, constraint: &ConstraintDefinition) -> Option<usize> {
+        let (schema, name) = constraint.references.as_ref()?;
+        self.position(schema, name)
+    }
+
+    /// The tables as ranges: one that is not a partition of an earlier one, with the
+    /// partitions that follow it.
+    fn trees(&self) -> Vec<Range<usize>> {
+        let mut trees: Vec<Range<usize>> = Vec::new();
+        for (index, table) in self.tables.iter().enumerate() {
+            let parent = table.definition.partition_of.as_ref();
+            let parent = parent.and_then(|p| self.position(&p.schema, &p.table));
+            match trees.last_mut() {
+                Some(tree) if parent.is_some_and(|parent| tree.contains(&parent)) => {
+                    tree.end = index + 1;
+                }
+                _ => trees.push(index..index + 1),
+            }
+        }
+        trees
+    }
+
+    /// A partition follows a parent that is part of the script.
+    fn partition_of(&self, table: &Named<'_>) -> Option<ddl::PartitionOf> {
+        let parent = table.definition.partition_of.as_ref()?;
+        let schema = match self.position(&parent.schema, &parent.table) {
+            Some(found) => self.target(&self.tables[found]),
+            None => &parent.schema,
+        };
+        Some(ddl::PartitionOf {
+            schema: schema.to_owned(),
+            table: parent.table.clone(),
+            bound: parent.bound.clone(),
+        })
+    }
+
+    /// A foreign key to a table of the script follows it to its new schema.
+    fn constraint(&self, found: &ConstraintDefinition) -> Constraint {
+        let moved = self.referenced(found).map(|index| &self.tables[index]);
+        let definition = match moved {
+            Some(table) if self.target(table) != table.schema => {
+                // The server leaves the schema out when it is in the session's search path.
+                let target = format!(" REFERENCES {}(", qualified(self.target(table), table.name));
+                let full = format!(" REFERENCES {}(", qualified(table.schema, table.name));
+                let bare = format!(" REFERENCES {}(", ident(table.name));
+                let source = if found.definition.contains(&full) {
+                    full
+                } else {
+                    bare
+                };
+                found.definition.replacen(&source, &target, 1)
+            }
+            _ => found.definition.clone(),
+        };
+        Constraint {
+            name: found.name.clone(),
+            definition,
+        }
+    }
+}
+
+/// A partition lists only the columns it adds a clause to.
+fn columns(definition: &TableDefinition) -> Vec<Column> {
+    if definition.partition_of.is_none() {
+        return definition.columns.iter().map(column).collect();
+    }
+    definition
+        .columns
+        .iter()
+        .filter_map(|column| {
+            let clause = default_clause(&column.default);
+            (clause.is_some() || column.not_null).then(|| Column {
+                name: column.name.clone(),
+                data_type: clause.unwrap_or_default(),
+                not_null: column.not_null,
+            })
+        })
+        .collect()
+}
+
+/// The table's comment, then its columns' in column order.
+fn comments(table: &Named<'_>, target_schema: &str) -> Vec<String> {
+    let definition = &table.definition;
+    let own = definition
+        .comment
+        .as_deref()
+        .map(|comment| ddl::comment_on_table(target_schema, table.name, comment));
+    let columns = definition.columns.iter().filter_map(|column| {
+        let comment = column.comment.as_deref()?;
+        let name = &column.name;
+        Some(ddl::comment_on_column(
+            target_schema,
+            table.name,
+            name,
+            comment,
+        ))
+    });
+    own.into_iter().chain(columns).collect()
 }
 
 pub(crate) fn type_clause(column: &ColumnDefinition) -> String {
@@ -81,19 +224,9 @@ pub(crate) fn type_clause(column: &ColumnDefinition) -> String {
 /// The builder takes a column's type as SQL, so what follows the type goes with it.
 pub(crate) fn column(column: &ColumnDefinition) -> Column {
     let mut data_type = type_clause(column);
-    match &column.default {
-        ColumnDefault::None => {}
-        ColumnDefault::Expression(expression) => {
-            data_type.push_str(&format!(" default {expression}"));
-        }
-        ColumnDefault::Generated { expression, stored } => {
-            let storage = if *stored { "stored" } else { "virtual" };
-            data_type.push_str(&format!(" generated always as ({expression}) {storage}"));
-        }
-        ColumnDefault::Identity { always } => {
-            let when = if *always { "always" } else { "by default" };
-            data_type.push_str(&format!(" generated {when} as identity"));
-        }
+    if let Some(clause) = default_clause(&column.default) {
+        data_type.push(' ');
+        data_type.push_str(&clause);
     }
     Column {
         name: column.name.clone(),
@@ -102,29 +235,18 @@ pub(crate) fn column(column: &ColumnDefinition) -> Column {
     }
 }
 
-/// A foreign key of the table to itself follows the table to `target_schema`.
-fn constraint(table: &Named<'_>, found: &ConstraintDefinition, target_schema: &str) -> Constraint {
-    let itself = found
-        .references
-        .as_ref()
-        .is_some_and(|(schema, name)| schema == table.schema && name == table.name);
-    let definition = if itself && target_schema != table.schema {
-        // The server leaves the schema out when it is in the session's search path.
-        let target = format!(" REFERENCES {}(", qualified(target_schema, table.name));
-        let full = format!(" REFERENCES {}(", qualified(table.schema, table.name));
-        let bare = format!(" REFERENCES {}(", ident(table.name));
-        let source = if found.definition.contains(&full) {
-            full
-        } else {
-            bare
-        };
-        found.definition.replacen(&source, &target, 1)
-    } else {
-        found.definition.clone()
-    };
-    Constraint {
-        name: found.name.clone(),
-        definition,
+fn default_clause(default: &ColumnDefault) -> Option<String> {
+    match default {
+        ColumnDefault::None => None,
+        ColumnDefault::Expression(expression) => Some(format!("default {expression}")),
+        ColumnDefault::Generated { expression, stored } => {
+            let storage = if *stored { "stored" } else { "virtual" };
+            Some(format!("generated always as ({expression}) {storage}"))
+        }
+        ColumnDefault::Identity { always } => {
+            let when = if *always { "always" } else { "by default" };
+            Some(format!("generated {when} as identity"))
+        }
     }
 }
 

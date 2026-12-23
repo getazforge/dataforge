@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, DriverError, ErrorKind, ExecOutcome, RowStream, SchemaObjects, ServerInfo,
-    Session, TableDefinition, TableDetails, TypeDefinition, ViewDefinition,
+    Canceller, Closer, DriverError, ErrorKind, ExecOutcome, RowStream, SchemaObjects,
+    SequenceDefinition, ServerInfo, Session, TableDefinition, TableDetails, TypeDefinition,
+    ViewDefinition,
 };
 
 /// Has the schemas `a` and `b`, empty unless a test fills the catalog, and records what
@@ -17,6 +18,8 @@ pub(crate) struct Scripted {
     /// The definition of each table and materialized view, by name.
     pub(crate) tables: Vec<(String, TableDefinition)>,
     pub(crate) views: Vec<ViewDefinition>,
+    pub(crate) sequences: Vec<SequenceDefinition>,
+    pub(crate) types: Vec<TypeDefinition>,
 }
 
 #[async_trait]
@@ -55,7 +58,14 @@ impl Session for Scripted {
     }
 
     async fn type_definitions(&mut self, _: &str) -> Result<Vec<TypeDefinition>, DriverError> {
-        Ok(Vec::new())
+        Ok(self.types.clone())
+    }
+
+    async fn sequence_definitions(
+        &mut self,
+        _: &str,
+    ) -> Result<Vec<SequenceDefinition>, DriverError> {
+        Ok(self.sequences.clone())
     }
 
     async fn describe_view(
