@@ -1,0 +1,89 @@
+use super::command::{Command, Group, Id, Kinds};
+use super::destructive::Destructive;
+use crate::keymap::Action;
+
+const TABLES: Kinds = Kinds::TABLE.and(Kinds::PARTITION);
+/// The kinds that hold rows to read.
+const RELATIONS: Kinds = TABLES.and(Kinds::VIEW).and(Kinds::MATERIALIZED_VIEW);
+/// The kinds that live inside a schema, and so have a qualified name.
+const IN_SCHEMA: Kinds = RELATIONS.and(Kinds::ROUTINE);
+const EVERY_KIND: Kinds = IN_SCHEMA.and(Kinds::SCHEMA);
+/// The kinds that can be dropped and renamed. A routine is named with its argument types.
+const DROPPABLE: Kinds = RELATIONS.and(Kinds::SCHEMA);
+
+const fn action(action: Action, title: &'static str, group: Group, kinds: Kinds) -> Command {
+    Command::new(Id::Action(action), title, group, kinds)
+}
+
+const fn own(id: &'static str, title: &'static str, group: Group, kinds: Kinds) -> Command {
+    Command::new(Id::Own(id), title, group, kinds)
+}
+
+/// A command that changes an existing object, confirmed before it runs.
+const fn destructive(
+    operation: Destructive,
+    id: &'static str,
+    title: &'static str,
+    group: Group,
+    kinds: Kinds,
+) -> Command {
+    let mut command = own(id, title, group, kinds);
+    command.destructive = Some(operation);
+    command
+}
+
+/// In menu order, with the commands of a group next to each other.
+#[rustfmt::skip]
+static COMMANDS: [Command; 18] = [
+    action(Action::OpenData, "Open data", Group::Open, RELATIONS),
+    own("new_query", "New query", Group::Open, EVERY_KIND),
+    // A partition's columns are its parent's.
+    action(Action::EditTable, "Edit table", Group::Open, Kinds::TABLE),
+    own("copy_name", "Copy name", Group::Copy, EVERY_KIND),
+    // A schema's name is already qualified.
+    own("copy_qualified_name", "Copy qualified name", Group::Copy, IN_SCHEMA),
+    own("generate_ddl", "Generate DDL", Group::GenerateSql, EVERY_KIND),
+    own("export", "Export", Group::Transfer, RELATIONS),
+    own("import", "Import", Group::Transfer, TABLES),
+    action(Action::Refresh, "Refresh", Group::Change, EVERY_KIND),
+    destructive(Destructive::Rename, "rename", "Rename", Group::Change, DROPPABLE),
+    destructive(Destructive::Truncate, "truncate", "Truncate", Group::Change, TABLES),
+    destructive(Destructive::Drop, "drop", "Drop", Group::Drop, DROPPABLE),
+    action(Action::Execute, "Execute", Group::App, Kinds::NONE),
+    action(Action::ReformatCode, "Reformat code", Group::App, Kinds::NONE),
+    action(Action::New, "New", Group::App, Kinds::NONE),
+    action(Action::FindObject, "Find object", Group::App, Kinds::NONE),
+    action(Action::FindUsages, "Find usages", Group::App, Kinds::NONE),
+    action(Action::FindAction, "Find action", Group::App, Kinds::NONE),
+];
+
+/// Every registered command.
+pub fn commands() -> &'static [Command] {
+    &COMMANDS
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn ids_and_titles_are_unique() {
+        let ids: HashSet<_> = commands().iter().map(Command::id).collect();
+        let titles: HashSet<_> = commands().iter().map(Command::title).collect();
+        assert_eq!(ids.len(), commands().len());
+        assert_eq!(titles.len(), commands().len());
+    }
+
+    #[test]
+    fn every_action_of_the_keymap_is_a_command() {
+        for action in Action::ALL {
+            assert!(
+                commands().iter().any(|command| command.id() == action.id()),
+                "{}",
+                action.id()
+            );
+        }
+    }
+}

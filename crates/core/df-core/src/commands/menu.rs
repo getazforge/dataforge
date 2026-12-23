@@ -1,0 +1,71 @@
+use super::{Command, commands};
+use crate::goto::ObjectKind;
+
+/// The commands of an object's context menu in menu order, one list per group.
+pub fn menu(kind: &ObjectKind) -> Vec<Vec<&'static Command>> {
+    let applicable: Vec<_> = commands()
+        .iter()
+        .filter(|command| command.applies_to(kind))
+        .collect();
+    applicable
+        .chunk_by(|a, b| a.group() == b.group())
+        .map(<[_]>::to_vec)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each group as its ids, with groups split by `|`.
+    fn ids(kind: &ObjectKind) -> String {
+        let groups: Vec<String> = menu(kind)
+            .iter()
+            .map(|group| {
+                let ids: Vec<_> = group.iter().map(|command| command.id()).collect();
+                ids.join(" ")
+            })
+            .collect();
+        groups.join(" | ")
+    }
+
+    #[test]
+    fn each_kind_shows_only_its_commands() {
+        let partition = ObjectKind::Partition {
+            parent: "events".to_owned(),
+        };
+        let cases = [
+            (
+                ObjectKind::Table,
+                "open_data new_query edit_table | copy_name copy_qualified_name | generate_ddl \
+                 | export import | refresh rename truncate | drop",
+            ),
+            (
+                partition,
+                "open_data new_query | copy_name copy_qualified_name | generate_ddl \
+                 | export import | refresh rename truncate | drop",
+            ),
+            (
+                ObjectKind::View,
+                "open_data new_query | copy_name copy_qualified_name | generate_ddl \
+                 | export | refresh rename | drop",
+            ),
+            (
+                ObjectKind::MaterializedView,
+                "open_data new_query | copy_name copy_qualified_name | generate_ddl \
+                 | export | refresh rename | drop",
+            ),
+            (
+                ObjectKind::Routine,
+                "new_query | copy_name copy_qualified_name | generate_ddl | refresh",
+            ),
+            (
+                ObjectKind::Schema,
+                "new_query | copy_name | generate_ddl | refresh rename | drop",
+            ),
+        ];
+        for (kind, expected) in cases {
+            assert_eq!(ids(&kind), expected, "{kind:?}");
+        }
+    }
+}

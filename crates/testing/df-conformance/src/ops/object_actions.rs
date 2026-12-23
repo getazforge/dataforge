@@ -1,6 +1,6 @@
 //! `object_actions`: truncate and rename tables, confirming each statement.
 
-use df_core::{ConfirmAnswer, TableAction, TxMode};
+use df_core::{ConfirmAnswer, DbObject, ObjectAction, TxMode};
 use df_driver_api::Engine;
 
 use super::{OpError, OpOutcome, OpResult, Params, open_query_tab, split_table};
@@ -32,7 +32,7 @@ pub async fn run(env: &Env, _case: &Case, params: &Params<'_>) -> OpResult {
     Ok(outcome)
 }
 
-fn action(step: &Params<'_>) -> Result<TableAction, OpError> {
+fn action(step: &Params<'_>) -> Result<ObjectAction, OpError> {
     let (kind, params) = step.tagged()?;
     let target = || -> Result<(String, String), OpError> {
         let (schema, table) = split_table(params.str("table")?)?;
@@ -42,7 +42,7 @@ fn action(step: &Params<'_>) -> Result<TableAction, OpError> {
         "truncate" => {
             params.only(&["table", "restart_identity"])?;
             let (schema, table) = target()?;
-            Ok(TableAction::Truncate {
+            Ok(ObjectAction::Truncate {
                 schema,
                 table,
                 restart_identity: params.bool("restart_identity", false)?,
@@ -51,9 +51,11 @@ fn action(step: &Params<'_>) -> Result<TableAction, OpError> {
         "rename" => {
             params.only(&["table", "to"])?;
             let (schema, table) = target()?;
-            Ok(TableAction::Rename {
-                schema,
-                table,
+            Ok(ObjectAction::Rename {
+                object: DbObject::Table {
+                    schema,
+                    name: table,
+                },
                 new_name: params.str("to")?.to_owned(),
             })
         }

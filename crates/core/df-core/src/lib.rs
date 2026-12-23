@@ -4,6 +4,7 @@
 //! The command/event boundary and the session actors arrive with the UI (after O-02);
 //! until then these types are driven directly, as the conformance harness does.
 
+pub mod commands;
 pub mod compare;
 pub mod completion;
 pub mod connection;
@@ -50,7 +51,7 @@ pub use query::{
     StatementResult, TxEnd, TxMode, TxState,
 };
 pub use schema::{
-    Column, ConfirmAnswer, Confirmation, Constraint, ForeignKey, Index, ScriptConfirmation,
-    TableAction, TableChange, TableDesign, ViewChange,
+    Column, ConfirmAnswer, Confirmation, Constraint, DbObject, ForeignKey, Index, ObjectAction,
+    ScriptConfirmation, TableChange, TableDesign, ViewChange,
 };
 pub use value_panel::ValuePanel;

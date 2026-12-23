@@ -1,6 +1,6 @@
 //! `drop_object`: drop a table from the tree, through its confirmation.
 
-use df_core::{ConfirmAnswer, TableAction, TxMode};
+use df_core::{ConfirmAnswer, DbObject, ObjectAction, TxMode};
 use df_driver_api::Engine;
 
 use super::{Check, OpOutcome, OpResult, Params, open_query_tab, report_checks, split_table};
@@ -10,9 +10,11 @@ use crate::env::Env;
 pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     params.only(&["object", "if_exists", "cascade", "confirm"])?;
     let (schema, table) = split_table(params.str("object")?)?;
-    let action = TableAction::Drop {
-        schema: schema.to_owned(),
-        table: table.to_owned(),
+    let action = ObjectAction::Drop {
+        object: DbObject::Table {
+            schema: schema.to_owned(),
+            name: table.to_owned(),
+        },
         if_exists: params.bool("if_exists", false)?,
         cascade: params.bool("cascade", false)?,
     };
