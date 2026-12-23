@@ -1,5 +1,6 @@
 //! Connection profiles and the sessions opened from them.
 
+mod catalog;
 mod drivers;
 mod open_sessions;
 mod profiles;
@@ -13,6 +14,7 @@ use forge_ssh::SshConfig;
 use crate::CoreError;
 use drivers::Driver;
 
+pub use catalog::search_engines;
 pub use drivers::{BundledDriver, bundled_drivers};
 pub use open_sessions::{OpenSessions, SessionId, SessionInfo};
 #[cfg(test)]
