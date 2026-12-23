@@ -8,18 +8,18 @@ use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::GridPanel;
-use crate::backend::{Backend, BrowseCommand, Command};
+use crate::backend::{Backend, BrowseCommand, Command, Page};
 
 /// The core's end of the fake backend.
-struct Commands {
-    received: UnboundedReceiver<Command>,
+pub(super) struct Commands {
+    pub(super) received: UnboundedReceiver<Command>,
     /// Page reads, held unanswered: a failed read is asked again at once.
-    pages: Vec<BrowseCommand>,
+    pub(super) pages: Vec<BrowseCommand>,
 }
 
 impl Commands {
     /// The next command the grid sent, other than a page read.
-    fn next(&mut self) -> Option<BrowseCommand> {
+    pub(super) fn next(&mut self) -> Option<BrowseCommand> {
         loop {
             match self.received.try_recv().ok()? {
                 Command::Browse(read @ BrowseCommand::GotoRow(..)) => self.pages.push(read),
@@ -40,6 +40,10 @@ fn window(values: &[&str], has_more: bool) -> RowWindow {
         first_row: 0,
         has_more,
     }
+}
+
+fn page(values: &[&str], has_more: bool) -> Page {
+    window(values, has_more).into()
 }
 
 /// A grid showing `s.t`, whose first page holds 1, 2 and 3 of more rows.
@@ -73,16 +77,16 @@ fn open_table(
         panic!("expected the table to be opened");
     };
     reply
-        .send(Ok(window(&["1", "2", "3"], true)))
+        .send(Ok(page(&["1", "2", "3"], true)))
         .expect("the grid waits");
     cx.run_until_parked();
 }
 
-fn sent(commands: &mut Commands) -> BrowseCommand {
+pub(super) fn sent(commands: &mut Commands) -> BrowseCommand {
     commands.next().expect("the grid sent a command")
 }
 
-fn click(id: &'static str, cx: &mut VisualTestContext) {
+pub(super) fn click(id: &'static str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -96,13 +100,13 @@ fn type_into(id: &'static str, text: &str, cx: &mut VisualTestContext) {
     cx.simulate_input(text);
 }
 
-fn enter(cx: &mut VisualTestContext) {
+pub(super) fn enter(cx: &mut VisualTestContext) {
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
 }
 
 /// The accessible label of the element, if it is on screen.
-fn label(id: &'static str, cx: &mut VisualTestContext) -> Option<String> {
+pub(super) fn label(id: &'static str, cx: &mut VisualTestContext) -> Option<String> {
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -110,7 +114,7 @@ fn label(id: &'static str, cx: &mut VisualTestContext) -> Option<String> {
     })
 }
 
-fn shown(id: &'static str, cx: &mut VisualTestContext) -> bool {
+pub(super) fn shown(id: &'static str, cx: &mut VisualTestContext) -> bool {
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -141,7 +145,7 @@ fn applied(
     commands: &mut Commands,
 ) -> (
     (String, String),
-    tokio::sync::oneshot::Sender<Result<RowWindow, CoreError>>,
+    tokio::sync::oneshot::Sender<Result<Page, CoreError>>,
 ) {
     let BrowseCommand::ApplyFilter(filter, order, reply) = sent(commands) else {
         panic!("expected the filter to be applied");
@@ -170,7 +174,7 @@ fn enter_applies_both_fields_and_shows_the_new_window(cx: &mut TestAppContext) {
     assert_eq!(label("grid-status", cx).as_deref(), Some("filtering…"));
     enter(cx);
     assert!(commands.next().is_none());
-    reply.send(Ok(window(&["9", "8"], false))).expect("waits");
+    reply.send(Ok(page(&["9", "8"], false))).expect("waits");
 
     assert_eq!(rows(&panel, cx), ["9", "8"]);
     assert_eq!(
@@ -228,7 +232,7 @@ fn a_count_replaces_the_open_total_until_the_filter_changes(cx: &mut TestAppCont
     click("grid-where", cx);
     enter(cx);
     let (_, reply) = applied(&mut commands);
-    reply.send(Ok(window(&["1"], true))).expect("waits");
+    reply.send(Ok(page(&["1"], true))).expect("waits");
 
     assert_eq!(
         label("grid-rows", cx).as_deref(),
@@ -287,7 +291,7 @@ fn a_count_answered_after_its_filter_changed_is_dropped(cx: &mut TestAppContext)
     enter(cx);
     count.send(Ok(7)).expect("waits");
     let (_, reply) = applied(&mut commands);
-    reply.send(Ok(window(&["1"], true))).expect("waits");
+    reply.send(Ok(page(&["1"], true))).expect("waits");
 
     assert_eq!(
         label("grid-rows", cx).as_deref(),

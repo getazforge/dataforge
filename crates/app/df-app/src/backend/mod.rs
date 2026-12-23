@@ -15,7 +15,6 @@ mod query;
 use std::future::Future;
 use std::sync::Arc;
 
-use df_core::grid::Window;
 use df_core::{
     Confirmation, ConnectionProfile, CoreError, Explorer, QueryTab, TableGrid, open_session,
 };
@@ -25,6 +24,7 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 
 use crate::dev_source;
 pub use ddl::DdlRequest;
+pub use grid::{CellEdit, Edited, Page, Submitted};
 pub use query::{QueryCommand, RunReport, TxReport, TxRequest};
 
 /// Rows the table grid reads per page.
@@ -41,11 +41,15 @@ pub enum Command {
 pub enum BrowseCommand {
     Schemas(Reply<Vec<String>>),
     Schema(String, Reply<SchemaObjects>),
-    OpenTable(String, String, Reply<Window>),
+    OpenTable(String, String, Reply<Page>),
     /// Moves the open table's window to a 1-based row.
-    GotoRow(u64, Reply<Window>),
+    GotoRow(u64, Reply<Page>),
     /// Applies a WHERE and ORDER BY to the open table.
-    ApplyFilter(String, String, Reply<Window>),
+    ApplyFilter(String, String, Reply<Page>),
+    EditCell(CellEdit, Reply<Edited>),
+    /// Sends the pending changes; the number is the first row on screen.
+    Submit(u64, Reply<Submitted>),
+    Revert(Reply<()>),
     CountRows(Reply<u64>),
     /// Cancels the count on the server.
     StopCount,
@@ -256,6 +260,9 @@ impl Core {
             BrowseCommand::ApplyFilter(filter, order, reply) => {
                 answer(reply, self.apply_filter(&filter, &order).await)
             }
+            BrowseCommand::EditCell(edit, reply) => answer(reply, self.edit_cell(edit).await),
+            BrowseCommand::Submit(row, reply) => answer(reply, self.submit(row).await),
+            BrowseCommand::Revert(reply) => answer(reply, self.revert().await),
             BrowseCommand::CountRows(reply) => answer(reply, self.count_rows().await),
             BrowseCommand::StopCount => self.stop_grid(),
             BrowseCommand::RunAction(confirmation, reply) => {
