@@ -48,7 +48,9 @@ pub async fn connect_as(
         .ssl_mode(match config.ssl_mode {
             SslMode::Disable => PgSslMode::Disable,
             // The library only knows whether to encrypt; the connector does the checking.
-            SslMode::Require | SslMode::VerifyFull { .. } => PgSslMode::Require,
+            SslMode::Require | SslMode::VerifyCa { .. } | SslMode::VerifyFull { .. } => {
+                PgSslMode::Require
+            }
         })
         .connect_timeout(CONNECT_TIMEOUT);
     if let Some(address) = config.host_addr {
