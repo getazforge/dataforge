@@ -1,16 +1,19 @@
 //! Connection profiles and the sessions opened from them.
 
+mod drivers;
 mod open_sessions;
 mod profiles;
 mod test_connection;
 mod tunnel;
 
-use df_driver_api::{ConnectionConfig, Engine, Session};
+use df_driver_api::{ConnectionConfig, Session};
 use forge_secrets::{Secret, SecretRef, SecretStore};
 use forge_ssh::SshConfig;
 
 use crate::CoreError;
+use drivers::Driver;
 
+pub use drivers::{BundledDriver, bundled_drivers};
 pub use open_sessions::{OpenSessions, SessionId, SessionInfo};
 pub use profiles::{PasswordStorage, ProfileError, ProfileStore, SavedProfile};
 pub use test_connection::test_connection;
@@ -36,10 +39,12 @@ pub async fn open_session(
     if let Some(ssh) = &profile.ssh {
         return tunnel::open_tunneled(ssh, profile, secrets).await;
     }
+    let engine = profile.config.engine;
+    let driver = Driver::for_engine(engine).ok_or(CoreError::UnsupportedEngine(engine))?;
     let password = password(profile, secrets)?;
     let password = password.as_deref().map(String::as_str);
-    let session: Box<dyn Session> = match profile.config.engine {
-        Engine::Postgres => Box::new(
+    let session: Box<dyn Session> = match driver {
+        Driver::Postgres => Box::new(
             df_driver_postgres::connect_as(
                 &profile.config,
                 password,
@@ -47,8 +52,7 @@ pub async fn open_session(
             )
             .await?,
         ),
-        Engine::Sqlite => Box::new(df_driver_sqlite::connect(&profile.config).await?),
-        other => return Err(CoreError::UnsupportedEngine(other)),
+        Driver::Sqlite => Box::new(df_driver_sqlite::connect(&profile.config).await?),
     };
     tracing::info!(
         data_source = profile.config.name,
