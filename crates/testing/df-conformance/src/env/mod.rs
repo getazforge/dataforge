@@ -15,8 +15,11 @@ use forge_secrets::MemoryStore;
 
 pub use native::{Native, TextRows};
 
+/// The engine of a case that exercises the app alone, with no database.
+pub const NO_ENGINE: &str = "none";
+
 /// Engines whose cases this harness can run today; the others are reported pending.
-pub const SUPPORTED_ENGINES: &[&str] = &["postgres", "postgres-tls"];
+pub const SUPPORTED_ENGINES: &[&str] = &["postgres", "postgres-tls", NO_ENGINE];
 
 #[derive(Debug)]
 pub struct Env {

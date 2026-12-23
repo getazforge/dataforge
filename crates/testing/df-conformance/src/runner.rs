@@ -2,7 +2,7 @@
 
 use crate::case::Case;
 use crate::check;
-use crate::env::{Env, SUPPORTED_ENGINES};
+use crate::env::{Env, NO_ENGINE, SUPPORTED_ENGINES};
 use crate::ops::{self, OpError};
 
 #[derive(Debug)]
@@ -16,6 +16,13 @@ pub async fn run_case(env: &Env, case: &Case) -> Verdict {
     if !SUPPORTED_ENGINES.contains(&case.engine.as_str()) {
         return Verdict::Pending {
             reason: format!("engine `{}` is not supported yet", case.engine),
+        };
+    }
+    // Before anything runs: setup, teardown and state queries would all reach the
+    // default PostgreSQL source.
+    if let Some(reason) = database_use_without_engine(case) {
+        return Verdict::Fail {
+            reasons: vec![reason],
         };
     }
     let mut verdict = setup_and_run(env, case).await;
@@ -33,6 +40,28 @@ pub async fn run_case(env: &Env, case: &Case) -> Verdict {
         }
     }
     verdict
+}
+
+/// Why an engine-less case cannot run as written: it declares a step that needs a
+/// database.
+fn database_use_without_engine(case: &Case) -> Option<String> {
+    if case.engine != NO_ENGINE {
+        return None;
+    }
+    let declared: Vec<&str> = [
+        ("setup", !case.setup.is_empty()),
+        ("teardown", !case.teardown.is_empty()),
+        ("expect.state", !case.expect.state.is_empty()),
+    ]
+    .into_iter()
+    .filter_map(|(step, present)| present.then_some(step))
+    .collect();
+    (!declared.is_empty()).then(|| {
+        format!(
+            "a case with engine `{NO_ENGINE}` cannot declare {}",
+            declared.join(", ")
+        )
+    })
 }
 
 async fn setup_and_run(env: &Env, case: &Case) -> Verdict {
@@ -64,5 +93,37 @@ async fn setup_and_run(env: &Env, case: &Case) -> Verdict {
         Err(err) => Verdict::Fail {
             reasons: vec![format!("checking failed: {err:#}")],
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::database_use_without_engine;
+    use crate::case::Case;
+
+    fn case(engine: &str, extra: &str) -> Case {
+        let yaml = format!(
+            "{{id: X, parity_row: X, kind: parity, engine: {engine}, title: X, \
+             action: {{op: x}}, {extra}}}"
+        );
+        serde_yaml::from_str(&yaml).expect("a well-formed case")
+    }
+
+    #[test]
+    fn engineless_case_cannot_reach_a_database() {
+        let state = "expect: {state: [{query: select 1, rows: [[1]]}]}";
+        for (extra, step) in [
+            ("setup: [select 1], expect: {}", "setup"),
+            ("teardown: [select 1], expect: {}", "teardown"),
+            (state, "expect.state"),
+        ] {
+            let reason = database_use_without_engine(&case("none", extra));
+            assert!(reason.is_some_and(|r| r.ends_with(step)), "{step}");
+        }
+        assert_eq!(
+            database_use_without_engine(&case("none", "expect: {}")),
+            None
+        );
+        assert_eq!(database_use_without_engine(&case("postgres", state)), None);
     }
 }
