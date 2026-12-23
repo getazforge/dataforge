@@ -47,3 +47,22 @@ async fn refuses_to_switch_inside_a_transaction() {
     tab.rollback().await.expect("scripted rollback");
     assert!(tab.switch_schema("Order Data").await.is_ok());
 }
+
+#[tokio::test]
+async fn follows_the_database_of_a_mysql_tab() {
+    let mut tab = scripted_tab(Engine::MySql, TxMode::Auto, &["use missing"]);
+    tab.switch_schema("sales").await.expect("a known database");
+    assert_eq!(tab.take_sent(), ["use `sales`"]);
+    assert_eq!(tab.current_schema(), Some("sales"));
+
+    // A refused `use` leaves the database as it was.
+    tab.run_statement("use missing", &ParamValues::new()).await;
+    assert_eq!(tab.take_sent(), ["use missing"]);
+    assert_eq!(tab.current_schema(), Some("sales"));
+
+    // One the user runs is read back from the server.
+    tab.run_statement("use `Order Data`", &ParamValues::new())
+        .await;
+    assert_eq!(tab.take_sent(), ["use `Order Data`", "select database()"]);
+    assert_eq!(tab.current_schema(), Some("Order Data"));
+}
