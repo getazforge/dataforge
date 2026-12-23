@@ -7,6 +7,7 @@ mod index;
 mod object;
 mod routine;
 mod schema;
+mod sequence;
 pub mod sqlite;
 mod table;
 mod types;
@@ -25,6 +26,7 @@ pub use index::{
 };
 pub use routine::{lowercase_keywords, without_terminator};
 pub use schema::{drop_schema, rename_schema};
+pub use sequence::{Sequence, alter_sequence_owned_by, comment_on_sequence, create_sequence};
 pub use table::{comment_on_column, comment_on_table, drop_table, rename_table, truncate_table};
 pub use types::{create_composite, create_domain, create_enum, create_schema};
 pub use view::{

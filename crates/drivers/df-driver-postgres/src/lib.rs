@@ -17,7 +17,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use df_driver_api::{
     Canceller, Closer, DriverError, ExecOutcome, IndexDefinition, RowStream, SchemaObjects,
-    ServerInfo, Session, TableDefinition, TableDetails, TypeDefinition, ViewDefinition,
+    SequenceDefinition, ServerInfo, Session, TableDefinition, TableDetails, TypeDefinition,
+    ViewDefinition,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_postgres::Client;
@@ -93,6 +94,13 @@ impl Session for PgSession {
 
     async fn type_definitions(&mut self, schema: &str) -> Result<Vec<TypeDefinition>, DriverError> {
         definition::types(self, schema).await
+    }
+
+    async fn sequence_definitions(
+        &mut self,
+        schema: &str,
+    ) -> Result<Vec<SequenceDefinition>, DriverError> {
+        definition::sequences(self, schema).await
     }
 
     async fn describe_index(

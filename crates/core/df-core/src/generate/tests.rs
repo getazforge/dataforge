@@ -1,7 +1,8 @@
 //! The script of a whole schema, against a scripted session.
 
 use df_driver_api::{
-    ColumnDefinition, Engine, IndexDefinition, TableDefinition, TableEntry, ViewDefinition,
+    ColumnDefinition, Engine, IndexDefinition, SequenceDefinition, TableDefinition, TableEntry,
+    TypeDefinition, TypeKind, ViewDefinition,
 };
 
 use super::schema_ddl;
@@ -132,6 +133,78 @@ async fn a_table_comes_with_its_comments() {
          create table a.t (\n    x integer\n);\n\
          comment on table a.t is 'things';\n\
          comment on column a.t.x is 'size';\n\
+         create index t_x on a.t (x);\n"
+    );
+}
+
+fn sequence(name: &str, owned_by: Option<(&str, &str)>) -> SequenceDefinition {
+    SequenceDefinition {
+        schema: "a".to_owned(),
+        name: name.to_owned(),
+        data_type: "bigint".to_owned(),
+        start: 1,
+        increment: 1,
+        min_value: 1,
+        max_value: i64::MAX,
+        cache: 1,
+        cycle: false,
+        comment: None,
+        owned_by: owned_by.map(|(table, column)| (table.to_owned(), column.to_owned())),
+    }
+}
+
+#[tokio::test]
+async fn sequences_come_before_the_tables_and_are_owned_after_them() {
+    let mut session = with_a_table();
+    session.types = vec![TypeDefinition {
+        name: "mood".to_owned(),
+        kind: TypeKind::Enum { labels: Vec::new() },
+        depends_on: Vec::new(),
+    }];
+    session.sequences = vec![
+        SequenceDefinition {
+            start: 100,
+            comment: Some("numbers".to_owned()),
+            ..sequence("free", None)
+        },
+        sequence("owned", Some(("t", "x"))),
+    ];
+    session.objects.views = vec!["v".to_owned()];
+    session.views = vec![ViewDefinition {
+        source: "select nextval('a.free');".to_owned(),
+        ..view("v", false, &[])
+    }];
+
+    assert_eq!(
+        script(&mut session).await,
+        "create schema if not exists a;\n\
+         create type a.mood as enum ();\n\
+         create sequence a.free start with 100;\n\
+         comment on sequence a.free is 'numbers';\n\
+         create sequence a.owned;\n\
+         create table a.t (\n    x integer\n);\n\
+         create index t_x on a.t (x);\n\
+         alter sequence a.owned owned by a.t.x;\n\
+         create view a.v as\nselect nextval('a.free');\n"
+    );
+}
+
+#[tokio::test]
+async fn a_sequence_of_a_left_out_table_is_created_without_an_owner() {
+    let mut session = with_a_table();
+    session.objects.tables.push(TableEntry {
+        name: "parts".to_owned(),
+        partitioned: true,
+        ..TableEntry::default()
+    });
+    session.sequences = vec![sequence("s", Some(("parts", "x")))];
+
+    assert_eq!(
+        script(&mut session).await,
+        "-- not included, not an ordinary table: a.parts\n\
+         create schema if not exists a;\n\
+         create sequence a.s;\n\
+         create table a.t (\n    x integer\n);\n\
          create index t_x on a.t (x);\n"
     );
 }

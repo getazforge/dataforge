@@ -1,14 +1,17 @@
 //! DDL generated from the catalog: the script of one table, of one view, or of a whole
 //! schema.
 //!
-//! A schema script creates its types, then its tables, so that no foreign key points to
-//! a table created later, then their indexes, then its views and materialized views,
-//! each after the ones of the schema it reads. Tables and materialized views come with
-//! their comments and indexes. Partitioned and foreign tables, and the views that need
-//! them, are only named in a note. Routines, triggers, sequences, the comments of types,
+//! A schema script creates its types, then its sequences, so that column defaults can
+//! read them, then its tables, so that no foreign key points to a table created later,
+//! then their indexes, then the columns' ownership of sequences, then its views and
+//! materialized views, each after the ones of the schema it reads. Sequences, tables and
+//! materialized views come with their comments, and the last two with their indexes.
+//! Partitioned and foreign tables, and the views that need them, are only named in a
+//! note. Routines, triggers, the current values of sequences, the comments of types,
 //! constraints and view columns, owners and grants are not part of it.
 
 pub(crate) mod order;
+mod sequences;
 pub(crate) mod table;
 #[cfg(test)]
 mod tests;
@@ -56,6 +59,7 @@ pub async fn schema_ddl(
 ) -> Result<String, CoreError> {
     postgres_only(engine)?;
     let types = session.type_definitions(schema).await?;
+    let sequences = session.sequence_definitions(schema).await?;
     let objects = session.list_schema(schema).await?;
     // Listed under their parent, and no more part of the script than it is.
     let partitions: Vec<String> = objects
@@ -77,7 +81,9 @@ pub async fn schema_ddl(
 
     let mut statements = vec![df_sql::ddl::create_schema(schema)];
     statements.extend(types::statements(schema, &types));
+    statements.extend(sequences::statements(&sequences));
     statements.extend(table::statements(&tables, schema));
+    statements.extend(sequences::ownership(&sequences, &tables));
     let views = [objects.views, objects.materialized_views].concat();
     let unscripted = [left_out.as_slice(), &partitions].concat();
     let views = view::schema_statements(session, schema, &views, &unscripted).await?;

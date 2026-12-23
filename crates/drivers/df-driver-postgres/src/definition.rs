@@ -2,8 +2,8 @@
 //! constraints, index definitions) is printed by the server.
 
 use df_driver_api::{
-    ColumnDefault, ColumnDefinition, ConstraintDefinition, DriverError, TableDefinition,
-    TypeAttribute, TypeDefinition, TypeKind,
+    ColumnDefault, ColumnDefinition, ConstraintDefinition, DriverError, SequenceDefinition,
+    TableDefinition, TypeAttribute, TypeDefinition, TypeKind,
 };
 use tokio_postgres::Row;
 use tokio_postgres::types::ToSql;
@@ -15,15 +15,11 @@ const TABLE: &str = "\
 select c.relkind = 'r', pg_catalog.obj_description(c.oid, 'pg_class')
 from t join pg_catalog.pg_class c on c.oid = t.oid";
 
-/// The value before the comment tells a serial column: its default takes numbers from
-/// a sequence the column owns.
-const COLUMNS: &str = "\
-select a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
-  case when a.attcollation <> ty.typcollation
-    then pg_catalog.quote_ident(cn.nspname) || '.' || pg_catalog.quote_ident(co.collname) end,
-  a.attnotnull, a.attidentity::text, a.attgenerated::text,
-  pg_catalog.pg_get_expr(d.adbin, d.adrelid),
-  a.atttypid in ('int2'::regtype, 'int4'::regtype, 'int8'::regtype)
+/// Whether the column `a`, with the default `d`, is a serial one: an integer whose
+/// default takes numbers from a sequence the column owns. Null or false when not.
+macro_rules! serial {
+    () => {
+        "a.atttypid in ('int2'::regtype, 'int4'::regtype, 'int8'::regtype)
     and pg_catalog.pg_get_expr(d.adbin, d.adrelid) like 'nextval(%'
     and exists (
       select from pg_catalog.pg_depend uses
@@ -31,7 +27,21 @@ select a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
         and owns.objid = uses.refobjid and owns.deptype = 'a'
         and owns.refobjid = a.attrelid and owns.refobjsubid = a.attnum
       where uses.classid = 'pg_attrdef'::regclass and uses.objid = d.oid
-        and uses.refclassid = 'pg_class'::regclass),
+        and uses.refclassid = 'pg_class'::regclass)"
+    };
+}
+
+/// The value before the comment tells a serial column.
+const COLUMNS: &str = concat!(
+    "\
+select a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
+  case when a.attcollation <> ty.typcollation
+    then pg_catalog.quote_ident(cn.nspname) || '.' || pg_catalog.quote_ident(co.collname) end,
+  a.attnotnull, a.attidentity::text, a.attgenerated::text,
+  pg_catalog.pg_get_expr(d.adbin, d.adrelid),
+  ",
+    serial!(),
+    ",
   pg_catalog.col_description(a.attrelid, a.attnum)
 from t join pg_catalog.pg_attribute a on a.attrelid = t.oid
 join pg_catalog.pg_type ty on ty.oid = a.atttypid
@@ -39,7 +49,8 @@ left join pg_catalog.pg_collation co on co.oid = a.attcollation
 left join pg_catalog.pg_namespace cn on cn.oid = co.collnamespace
 left join pg_catalog.pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
 where a.attnum > 0 and not a.attisdropped
-order by a.attnum";
+order by a.attnum"
+);
 
 const CONSTRAINTS: &str = "\
 select con.conname, pg_catalog.pg_get_constraintdef(con.oid), rn.nspname, rc.relname
@@ -114,6 +125,61 @@ left join pg_catalog.pg_collation co on co.oid = a.attcollation
 left join pg_catalog.pg_namespace cn on cn.oid = co.collnamespace
 where n.nspname = $1 and t.typname = $2 and a.attnum > 0 and not a.attisdropped
 order by a.attnum";
+
+/// Sequences, except those an extension brings and those a column's own definition
+/// creates: an identity column's, and the one that makes a `not null` column serial
+/// (see [`column`]). `d` is the column that owns the sequence, `a` and `def` describe it.
+const SEQUENCES: &str = concat!(
+    "\
+select c.relname, pg_catalog.format_type(s.seqtypid, null), s.seqstart, s.seqincrement,
+  s.seqmin, s.seqmax, s.seqcache, s.seqcycle,
+  pg_catalog.obj_description(c.oid, 'pg_class'), t.relname, a.attname
+from pg_catalog.pg_sequence s
+join pg_catalog.pg_class c on c.oid = s.seqrelid
+join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+left join pg_catalog.pg_depend own on own.classid = 'pg_class'::regclass and own.objid = c.oid
+  and own.refclassid = 'pg_class'::regclass and own.refobjsubid > 0
+  and own.deptype in ('a', 'i')
+left join pg_catalog.pg_class t on t.oid = own.refobjid
+left join pg_catalog.pg_attribute a on a.attrelid = own.refobjid and a.attnum = own.refobjsubid
+left join pg_catalog.pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+where n.nspname = $1 and own.deptype is distinct from 'i'
+  and not exists (select from pg_catalog.pg_depend e
+    where e.classid = 'pg_class'::regclass and e.objid = c.oid and e.deptype = 'e')
+  and coalesce(not (a.attnotnull and ",
+    serial!(),
+    "
+    and exists (select from pg_catalog.pg_depend r
+      where r.classid = 'pg_attrdef'::regclass and r.objid = d.oid
+        and r.refclassid = 'pg_class'::regclass and r.refobjid = c.oid)), true)
+order by c.relname"
+);
+
+pub(crate) async fn sequences(
+    session: &mut PgSession,
+    schema: &str,
+) -> Result<Vec<SequenceDefinition>, DriverError> {
+    query(session, SEQUENCES, &[&schema])
+        .await?
+        .iter()
+        .map(|row| {
+            let owner: (Option<String>, Option<String>) = (get(row, 9)?, get(row, 10)?);
+            Ok(SequenceDefinition {
+                schema: schema.to_owned(),
+                name: get(row, 0)?,
+                data_type: get(row, 1)?,
+                start: get(row, 2)?,
+                increment: get(row, 3)?,
+                min_value: get(row, 4)?,
+                max_value: get(row, 5)?,
+                cache: get(row, 6)?,
+                cycle: get(row, 7)?,
+                comment: get(row, 8)?,
+                owned_by: owner.0.zip(owner.1),
+            })
+        })
+        .collect()
+}
 
 pub(crate) async fn table(
     session: &mut PgSession,
