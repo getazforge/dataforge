@@ -3,15 +3,16 @@
 use df_core::{Column, ConfirmAnswer, ForeignKey, Index, ScriptConfirmation, TableDesign, TxMode};
 use df_driver_api::Engine;
 
-use super::{OpError, OpOutcome, OpResult, Params, first_error, open_query_tab, split_table};
+use super::{OpError, OpOutcome, OpResult, Params, first_error, open_query_tab, table_of};
 use crate::case::Case;
 use crate::env::Env;
 
 pub async fn run(env: &Env, _case: &Case, params: &Params<'_>) -> OpResult {
-    let design = design(params)?;
+    let engine = env.default_profile().config.engine;
+    let design = design(engine, params)?;
     let mut tab = open_query_tab(env, TxMode::Auto, false).await?;
 
-    let run = ScriptConfirmation::create_table(Engine::Postgres, &design)?
+    let run = ScriptConfirmation::create_table(engine, &design)?
         .answer(ConfirmAnswer::Run, &mut tab)
         .await;
 
@@ -22,7 +23,7 @@ pub async fn run(env: &Env, _case: &Case, params: &Params<'_>) -> OpResult {
     })
 }
 
-fn design(params: &Params<'_>) -> Result<TableDesign, OpError> {
+fn design(engine: Engine, params: &Params<'_>) -> Result<TableDesign, OpError> {
     params.only(&[
         "table",
         "columns",
@@ -31,13 +32,13 @@ fn design(params: &Params<'_>) -> Result<TableDesign, OpError> {
         "indexes",
         "checks",
     ])?;
-    let (schema, table) = split_table(params.str("table")?)?;
+    let (schema, table) = table_of(engine, params.str("table")?)?;
     Ok(TableDesign {
         schema: schema.to_owned(),
         table: table.to_owned(),
         columns: items(params, "columns", column)?,
         primary_key: names(params, "primary_key")?,
-        foreign_keys: items(params, "foreign_keys", foreign_key)?,
+        foreign_keys: items(params, "foreign_keys", |key| foreign_key(engine, key))?,
         checks: items(params, "checks", check)?,
         indexes: items(params, "indexes", index)?,
         constraints: Vec::new(),
@@ -48,7 +49,7 @@ fn design(params: &Params<'_>) -> Result<TableDesign, OpError> {
 fn items<T>(
     params: &Params<'_>,
     key: &str,
-    read: fn(&Params<'_>) -> Result<T, OpError>,
+    read: impl Fn(&Params<'_>) -> Result<T, OpError>,
 ) -> Result<Vec<T>, OpError> {
     if params.is_unset(key) {
         return Ok(Vec::new());
@@ -73,9 +74,9 @@ pub(super) fn column(params: &Params<'_>) -> Result<Column, OpError> {
     })
 }
 
-fn foreign_key(params: &Params<'_>) -> Result<ForeignKey, OpError> {
+fn foreign_key(engine: Engine, params: &Params<'_>) -> Result<ForeignKey, OpError> {
     params.only(&["columns", "references", "ref_columns"])?;
-    let (schema, table) = split_table(params.str("references")?)?;
+    let (schema, table) = table_of(engine, params.str("references")?)?;
     Ok(ForeignKey {
         columns: names(params, "columns")?,
         ref_schema: schema.to_owned(),
