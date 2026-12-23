@@ -26,14 +26,27 @@ from pg_catalog.pg_namespace n
 where n.nspname in ('pg_catalog', 'information_schema')
 order by n.nspname";
 
+/// Each relation with the table it is listed under, empty for a top-level one. A
+/// partition goes under its parent only within one schema, so a tree starts again at
+/// every partition whose parent is elsewhere.
 const LIST_RELATIONS: &str = "\
-select c.relname, c.relkind::text, coalesce(parent.relname, '')
-from pg_catalog.pg_class c
-join pg_catalog.pg_namespace n on n.oid = c.relnamespace
-left join pg_catalog.pg_inherits i on c.relispartition and i.inhrelid = c.oid
-left join pg_catalog.pg_class parent on parent.oid = i.inhparent
-where n.nspname = $1 and c.relkind in ('r', 'p', 'v', 'm', 'f')
-order by c.relname";
+with recursive tree as (
+  select c.oid, c.relname, c.relkind, c.relnamespace, null::name as top
+  from pg_catalog.pg_class c
+  join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+  where n.nspname = $1 and c.relkind in ('r', 'p', 'v', 'm', 'f') and not exists (
+    select from pg_catalog.pg_inherits i
+    join pg_catalog.pg_class p on p.oid = i.inhparent
+    where c.relispartition and i.inhrelid = c.oid and p.relnamespace = c.relnamespace)
+  union all
+  select c.oid, c.relname, c.relkind, c.relnamespace, coalesce(t.top, t.relname)
+  from tree t
+  join pg_catalog.pg_inherits i on i.inhparent = t.oid
+  join pg_catalog.pg_class c
+    on c.oid = i.inhrelid and c.relispartition and c.relnamespace = t.relnamespace
+)
+select relname, relkind::text, coalesce(top, '') from tree
+order by relname";
 
 const LIST_ROUTINES: &str = "\
 select p.proname
@@ -154,17 +167,17 @@ pub(crate) async fn list_schema(
     schema: &str,
 ) -> Result<SchemaObjects, DriverError> {
     let mut objects = SchemaObjects::default();
-    // Keyed by name: a partition may arrive before its parent, and `name` sorts the
+    // Keyed by name: a partition may arrive before its top table, and `name` sorts the
     // same way here as in `pg_class` (C collation), so the order is kept.
     let mut tables: BTreeMap<String, TableEntry> = BTreeMap::new();
     for row in query(session, LIST_RELATIONS, &[&schema]).await? {
-        let (name, kind, parent): (String, String, String) =
+        let (name, kind, top): (String, String, String) =
             (get(&row, 0)?, get(&row, 1)?, get(&row, 2)?);
         match kind.as_str() {
             "v" => objects.views.push(name),
             "m" => objects.materialized_views.push(name),
-            _ if !parent.is_empty() => {
-                let entry = table_entry(&mut tables, parent);
+            _ if !top.is_empty() => {
+                let entry = table_entry(&mut tables, top);
                 entry.partitioned = true;
                 entry.partitions.push(name);
             }
