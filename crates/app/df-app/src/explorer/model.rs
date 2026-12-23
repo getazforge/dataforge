@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use df_core::ObjectKind;
 use df_driver_api::SchemaObjects;
 use gpui_kit::component::tree::TreeItem;
 use gpui_kit::*;
@@ -15,8 +16,29 @@ pub struct TreeModel {
     /// `None` until the server answers.
     schemas: Option<Result<Vec<Schema>, String>>,
     expanded: HashSet<SharedString>,
-    /// Nodes that open in the grid, with their schema and name.
-    openable: HashMap<SharedString, (String, String)>,
+    /// The nodes that stand for a database object; groups and placeholders are not here.
+    nodes: HashMap<SharedString, Node>,
+}
+
+/// The database object behind a tree node. A schema's `schema` is its own name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Node {
+    pub kind: ObjectKind,
+    pub schema: String,
+    pub name: String,
+}
+
+impl Node {
+    /// Whether the object holds rows to show in the grid.
+    pub fn opens(&self) -> bool {
+        matches!(
+            self.kind,
+            ObjectKind::Table
+                | ObjectKind::Partition { .. }
+                | ObjectKind::View
+                | ObjectKind::MaterializedView
+        )
+    }
 }
 
 #[derive(Debug)]
@@ -27,13 +49,21 @@ struct Schema {
 }
 
 impl TreeModel {
+    /// Replaces the schema list; a schema that is still there keeps its objects.
     pub fn set_schemas(&mut self, schemas: Result<Vec<String>, String>) {
+        let mut listed = match self.schemas.take() {
+            Some(Ok(schemas)) => schemas,
+            _ => Vec::new(),
+        };
         self.schemas = Some(schemas.map(|names| {
             names
                 .into_iter()
-                .map(|name| Schema {
-                    name,
-                    objects: None,
+                .map(|name| {
+                    let objects = listed
+                        .iter_mut()
+                        .find(|schema| schema.name == name)
+                        .and_then(|schema| schema.objects.take());
+                    Schema { name, objects }
                 })
                 .collect()
         }));
@@ -67,29 +97,33 @@ impl TreeModel {
         format!("s{SEP}{schema}").into()
     }
 
-    pub fn openable(&self, id: &SharedString) -> Option<&(String, String)> {
-        self.openable.get(id)
+    pub fn node(&self, id: &SharedString) -> Option<&Node> {
+        self.nodes.get(id)
     }
 
     pub fn items(&mut self) -> Vec<TreeItem> {
-        self.openable.clear();
+        self.nodes.clear();
         let schemas = match &self.schemas {
             None => return vec![TreeItem::new("loading", "connecting…")],
             Some(Err(err)) => return vec![TreeItem::new("error", format!("error: {err}"))],
             Some(Ok(schemas)) => schemas,
         };
-        let mut openable = HashMap::new();
+        let mut nodes = HashMap::new();
         let items = schemas
             .iter()
             .map(|schema| {
-                let children = schema_children(schema, &mut openable);
-                self.restore(
-                    TreeItem::new(Self::schema_id(&schema.name), schema.name.clone())
-                        .children(children),
-                )
+                let id = Self::schema_id(&schema.name);
+                let node = Node {
+                    kind: ObjectKind::Schema,
+                    schema: schema.name.clone(),
+                    name: schema.name.clone(),
+                };
+                nodes.insert(id.clone(), node);
+                let children = schema_children(schema, &mut nodes);
+                self.restore(TreeItem::new(id, schema.name.clone()).children(children))
             })
             .collect();
-        self.openable = openable;
+        self.nodes = nodes;
         items
     }
 
@@ -104,10 +138,7 @@ impl TreeModel {
     }
 }
 
-fn schema_children(
-    schema: &Schema,
-    openable: &mut HashMap<SharedString, (String, String)>,
-) -> Vec<TreeItem> {
+fn schema_children(schema: &Schema, nodes: &mut HashMap<SharedString, Node>) -> Vec<TreeItem> {
     let name = &schema.name;
     let objects = match &schema.objects {
         None => return vec![TreeItem::new(format!("p{SEP}{name}"), "loading…")],
@@ -119,23 +150,57 @@ fn schema_children(
         }
         Some(Ok(objects)) => objects,
     };
-    let mut open = |object: &str| {
-        let id: SharedString = format!("t{SEP}{name}{SEP}{object}").into();
-        openable.insert(id.clone(), (name.clone(), object.to_owned()));
+    let mut item = |id: String, kind: ObjectKind, object: &str| {
+        let id = SharedString::from(id);
+        let node = Node {
+            kind,
+            schema: name.clone(),
+            name: object.to_owned(),
+        };
+        nodes.insert(id.clone(), node);
         TreeItem::new(id, object.to_owned())
     };
+    // Relations share a schema's namespace, so their names alone tell them apart.
+    let relation = |object: &str| format!("t{SEP}{name}{SEP}{object}");
     let mut tables = Vec::new();
     for table in &objects.tables {
-        let partitions: Vec<TreeItem> = table.partitions.iter().map(|p| open(p)).collect();
-        tables.push(open(&table.name).children(partitions));
+        let partitions: Vec<TreeItem> = table
+            .partitions
+            .iter()
+            .map(|partition| {
+                let parent = table.name.clone();
+                item(
+                    relation(partition),
+                    ObjectKind::Partition { parent },
+                    partition,
+                )
+            })
+            .collect();
+        let table = item(relation(&table.name), ObjectKind::Table, &table.name);
+        tables.push(table.children(partitions));
     }
-    let views: Vec<TreeItem> = objects.views.iter().map(|v| open(v)).collect();
-    let matviews: Vec<TreeItem> = objects.materialized_views.iter().map(|v| open(v)).collect();
+    let views: Vec<TreeItem> = objects
+        .views
+        .iter()
+        .map(|view| item(relation(view), ObjectKind::View, view))
+        .collect();
+    let matviews: Vec<TreeItem> = objects
+        .materialized_views
+        .iter()
+        .map(|view| item(relation(view), ObjectKind::MaterializedView, view))
+        .collect();
+    // Overloads share a name, so a routine's id is its position.
     let routines: Vec<TreeItem> = objects
         .routines
         .iter()
         .enumerate()
-        .map(|(ix, r)| TreeItem::new(format!("r{SEP}{name}{SEP}{ix}"), r.clone()))
+        .map(|(ix, routine)| {
+            item(
+                format!("r{SEP}{name}{SEP}{ix}"),
+                ObjectKind::Routine,
+                routine,
+            )
+        })
         .collect();
     let groups = [
         ("tables", tables),
@@ -163,11 +228,20 @@ fn schema_children(
 
 #[cfg(test)]
 mod tests {
+    use df_core::ObjectKind;
     use df_driver_api::{SchemaObjects, TableEntry};
 
     use gpui_kit::component::tree::TreeItem;
 
-    use super::TreeModel;
+    use super::{Node, TreeModel};
+
+    fn node(kind: ObjectKind, name: &str) -> Node {
+        Node {
+            kind,
+            schema: "sales".into(),
+            name: name.into(),
+        }
+    }
 
     fn labels(items: &[TreeItem]) -> Vec<&str> {
         items.iter().map(|item| item.label.as_ref()).collect()
@@ -200,11 +274,66 @@ mod tests {
         assert!(items[0].is_expanded());
         let groups = &items[0].children;
         assert_eq!(labels(groups), ["tables (1)", "views (1)"]);
-        let table = &groups[0].children[0];
-        assert_eq!(
-            model.openable(&table.children[0].id),
-            Some(&("sales".to_owned(), "orders_2026".to_owned()))
+    }
+
+    #[test]
+    fn knows_the_object_behind_each_node() {
+        let mut model = TreeModel::default();
+        model.set_schemas(Ok(vec!["sales".into()]));
+        model.set_objects(
+            "sales",
+            Ok(SchemaObjects {
+                materialized_views: vec!["totals".into()],
+                routines: vec!["add".into(), "add".into()],
+                ..objects()
+            }),
         );
+
+        let items = model.items();
+        let schema = &items[0];
+        let groups = &schema.children;
+        let table = &groups[0].children[0];
+        let object = |item: &TreeItem| model.node(&item.id).cloned();
+
+        assert_eq!(object(schema), Some(node(ObjectKind::Schema, "sales")));
+        assert_eq!(object(table), Some(node(ObjectKind::Table, "orders")));
+        let partition = ObjectKind::Partition {
+            parent: "orders".into(),
+        };
+        assert_eq!(
+            object(&table.children[0]),
+            Some(node(partition, "orders_2026"))
+        );
+        assert_eq!(
+            object(&groups[1].children[0]),
+            Some(node(ObjectKind::View, "open_orders"))
+        );
+        assert_eq!(
+            object(&groups[2].children[0]),
+            Some(node(ObjectKind::MaterializedView, "totals"))
+        );
+        // Both overloads are there, each as its own node.
+        let routines = &groups[3].children;
+        assert_ne!(routines[0].id, routines[1].id);
+        for routine in routines {
+            assert_eq!(object(routine), Some(node(ObjectKind::Routine, "add")));
+        }
+        // A group is not an object.
+        assert_eq!(object(&groups[0]), None);
+    }
+
+    #[test]
+    fn a_new_schema_list_keeps_what_was_listed() {
+        let mut model = TreeModel::default();
+        model.set_schemas(Ok(vec!["sales".into(), "old".into()]));
+        model.set_objects("sales", Ok(objects()));
+
+        model.set_schemas(Ok(vec!["new".into(), "sales".into()]));
+
+        let items = model.items();
+        assert_eq!(labels(&items), ["new", "sales"]);
+        assert_eq!(labels(&items[0].children), ["loading…"]);
+        assert_eq!(labels(&items[1].children), ["tables (1)", "views (1)"]);
     }
 
     #[test]

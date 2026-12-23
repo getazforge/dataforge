@@ -69,9 +69,10 @@ impl ExplorerPanel {
     }
 
     fn open(&mut self, id: &SharedString, cx: &mut Context<Self>) {
-        if let Some((schema, table)) = self.model.openable(id) {
-            self.output
-                .update(cx, |output, cx| output.open_table(schema, table, cx));
+        if let Some(node) = self.model.node(id).filter(|node| node.opens()) {
+            self.output.update(cx, |output, cx| {
+                output.open_table(&node.schema, &node.name, cx)
+            });
         }
     }
 }
