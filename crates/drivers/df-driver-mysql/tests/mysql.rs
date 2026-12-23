@@ -188,6 +188,26 @@ async fn parameters_are_bound_as_values() {
 }
 
 #[tokio::test]
+async fn a_statement_missing_a_value_is_refused_and_the_session_stays() {
+    let Some(mut s) = session().await else { return };
+    for sql in ["select ?", "select :id"] {
+        let err = s.execute(sql, 10).await.unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Server, "{sql}: {err}");
+        assert_eq!(one(&mut s, "select 1").await.as_deref(), Some("1"));
+
+        let err = s.scan(sql).await.err().expect("refused");
+        assert_eq!(err.kind, ErrorKind::Server, "{sql}: {err}");
+        assert_eq!(one(&mut s, "select 1").await.as_deref(), Some("1"));
+    }
+    let err = s
+        .execute_with_params("select ?", &[None, None], 10)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Server);
+    assert_eq!(one(&mut s, "select 1").await.as_deref(), Some("1"));
+}
+
+#[tokio::test]
 async fn scan_reads_batches_until_the_result_ends() {
     let Some(mut s) = session().await else { return };
     run(&mut s, "set session cte_max_recursion_depth = 3000").await;

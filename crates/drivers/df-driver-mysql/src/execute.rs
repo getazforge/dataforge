@@ -2,7 +2,10 @@ use async_trait::async_trait;
 use df_driver_api::{Column, DriverError, ErrorKind, ExecOutcome, Row, RowSet, RowStream};
 use futures_util::StreamExt;
 use mysql_async::prelude::{Protocol, Queryable};
-use mysql_async::{BinaryProtocol, Conn, Params, QueryResult, ResultSetStream, Value};
+use mysql_async::{
+    BinaryProtocol, Conn, DriverError as ClientError, Params, QueryResult, ResultSetStream,
+    Statement, Value,
+};
 
 use crate::link::Link;
 use crate::{decode, error};
@@ -20,8 +23,15 @@ pub(crate) async fn run(
     params: &[Option<String>],
     max_rows: usize,
 ) -> Result<ExecOutcome, DriverError> {
-    let unprepared = match conn.exec_iter(sql, bound(params)).await {
-        Ok(result) => return read(result, max_rows).await,
+    let unprepared = match conn.prep(sql).await {
+        Ok(statement) => {
+            check_params(&statement, params.len())?;
+            let result = conn
+                .exec_iter(statement, bound(params))
+                .await
+                .map_err(error::from_mysql)?;
+            return read(result, max_rows).await;
+        }
         Err(mysql_async::Error::Server(e)) if e.code == NOT_PREPARABLE && params.is_empty() => sql,
         Err(e) => return Err(error::from_mysql(e)),
     };
@@ -30,6 +40,18 @@ pub(crate) async fn run(
         .await
         .map_err(error::from_mysql)?;
     read(result, max_rows).await
+}
+
+/// Refuses a statement that does not take `supplied` values, which includes one with a
+/// `:name` and no value. This has to happen before executing: `mysql_async` makes the same
+/// check there, but closes the connection on any error that did not come from the server.
+fn check_params(statement: &Statement, supplied: usize) -> Result<(), DriverError> {
+    let required = statement.num_params();
+    if usize::from(required) == supplied {
+        return Ok(());
+    }
+    let mismatch = ClientError::StmtParamsMismatch { required, supplied };
+    Err(error::from_mysql(mismatch.into()))
 }
 
 fn bound(params: &[Option<String>]) -> Params {
@@ -89,6 +111,7 @@ pub(crate) async fn scan<'a>(
 ) -> Result<MySqlRowStream<'a>, DriverError> {
     // Preparing tells whether there are rows before anything is run.
     let statement = conn.prep(sql).await.map_err(error::from_mysql)?;
+    check_params(&statement, 0)?;
     if statement.columns().is_empty() {
         return Err(DriverError::new(
             ErrorKind::Unsupported,
