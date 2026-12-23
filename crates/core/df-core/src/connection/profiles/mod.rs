@@ -12,6 +12,7 @@ use forge_secrets::{MemoryStore, Secret, SecretError, SecretRef, SecretStore};
 use serde::{Deserialize, Serialize};
 
 use super::ConnectionProfile;
+use crate::CoreError;
 
 /// How long a profile's password is remembered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,6 +162,31 @@ impl ProfileStore {
         Ok(Some(password))
     }
 
+    /// Runs `connect` with a store that holds only this profile's password, for
+    /// [`open_session`](super::open_session), [`test_connection`](super::test_connection),
+    /// [`dump`](crate::dump::dump) and [`restore`](crate::dump::restore). The password is
+    /// the one [`Self::password`] gives. One the server rejects is not kept for the
+    /// session, so the next call asks again.
+    pub async fn with_password<T>(
+        &self,
+        saved: &SavedProfile,
+        prompt: impl FnOnce(&ConnectionProfile) -> Option<Secret>,
+        connect: impl AsyncFnOnce(MemoryStore) -> Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        let secrets = MemoryStore::default();
+        let reference = saved.profile.password.as_ref();
+        if let (Some(reference), Some(password)) = (reference, self.password(saved, prompt)?) {
+            secrets.set(reference, password)?;
+        }
+        let result = connect(secrets).await;
+        if let (Some(reference), Err(error)) = (reference, &result)
+            && password_rejected(error)
+        {
+            self.session.delete(reference)?;
+        }
+        result
+    }
+
     fn remembered(&self, reference: &SecretRef) -> Result<Option<Secret>, SecretError> {
         match self.session.get(reference)? {
             Some(password) => Ok(Some(password)),
@@ -172,4 +198,12 @@ impl ProfileStore {
         self.session.delete(reference)?;
         self.keychain.delete(reference)
     }
+}
+
+/// Whether the server refused who is connecting: SQLSTATE class 28.
+fn password_rejected(error: &CoreError) -> bool {
+    error
+        .driver_error()
+        .and_then(|driver| driver.code.as_deref())
+        .is_some_and(|code| code.starts_with("28"))
 }
