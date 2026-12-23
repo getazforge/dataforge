@@ -18,26 +18,37 @@ impl<'a> Code<'a> {
         if crate::split(sql).len() != 1 {
             return Err(RefactorError::NotOneStatement);
         }
+        match Self::read(sql) {
+            (code, true) => Ok(code),
+            _ => Err(RefactorError::Unsupported("unbalanced parentheses")),
+        }
+    }
+
+    /// The tokens of a text that may be half-typed, and whether its parentheses all pair.
+    /// A `(` left open closes after the last token.
+    pub fn read(sql: &'a str) -> (Self, bool) {
         let mut tokens = tokenize(sql);
         tokens.retain(|t| !t.kind.is_trivia());
-        let mut closing = vec![0; tokens.len()];
+        let mut closing = vec![tokens.len(); tokens.len()];
         let mut open = Vec::new();
-        let unbalanced = RefactorError::Unsupported("unbalanced parentheses");
+        let mut balanced = true;
         for (i, token) in tokens.iter().enumerate() {
             match token.kind {
                 TokenKind::OpenParen => open.push(i),
-                TokenKind::CloseParen => closing[open.pop().ok_or(unbalanced.clone())?] = i,
+                TokenKind::CloseParen => match open.pop() {
+                    Some(at) => closing[at] = i,
+                    None => balanced = false,
+                },
                 _ => {}
             }
         }
-        if !open.is_empty() {
-            return Err(unbalanced);
-        }
-        Ok(Self {
+        balanced &= open.is_empty();
+        let code = Self {
             sql,
             tokens,
             closing,
-        })
+        };
+        (code, balanced)
     }
 
     pub fn len(&self) -> usize {

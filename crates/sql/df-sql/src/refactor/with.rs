@@ -36,10 +36,31 @@ pub(super) fn parse(code: &Code<'_>, at: usize) -> Result<Option<With>, Refactor
     if !code.is(at, "with") {
         return Ok(None);
     }
-    let unreadable = || RefactorError::Unsupported("a `with` clause that cannot be read");
     let recursive = code.is(at + 1, "recursive");
-    let mut i = at + 1 + usize::from(recursive);
     let mut ctes = Vec::new();
+    let end = read_list(code, at + 1 + usize::from(recursive), &mut ctes)?;
+    if code.is_any(end, &["search", "cycle"]) {
+        return Err(RefactorError::Unsupported("`search` and `cycle` clauses"));
+    }
+    Ok(Some(With { recursive, ctes }))
+}
+
+/// The names the `with` clauses of `statement` define, those of subqueries included. It
+/// reads half-typed text, keeping the names that come before what it cannot read.
+pub fn cte_names(statement: &str) -> Vec<String> {
+    let (code, _) = Code::read(statement);
+    let mut ctes = Vec::new();
+    for at in (0..code.len()).filter(|&at| code.is(at, "with")) {
+        let list = at + 1 + usize::from(code.is(at + 1, "recursive"));
+        // An error only ends the list: `with ordinality` and `with time zone` have none.
+        let _ = read_list(&code, list, &mut ctes);
+    }
+    ctes.into_iter().map(|cte| cte.name).collect()
+}
+
+/// Adds the expressions listed from token `i` to `ctes`; returns the token after them.
+fn read_list(code: &Code<'_>, mut i: usize, ctes: &mut Vec<Cte>) -> Result<usize, RefactorError> {
+    let unreadable = || RefactorError::Unsupported("a `with` clause that cannot be read");
     loop {
         let name_at = i;
         let name = code.name(i).ok_or_else(unreadable)?;
@@ -73,8 +94,37 @@ pub(super) fn parse(code: &Code<'_>, at: usize) -> Result<Option<With>, Refactor
         }
         i += 1;
     }
-    if code.is_any(i, &["search", "cycle"]) {
-        return Err(RefactorError::Unsupported("`search` and `cycle` clauses"));
+    Ok(i)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_the_expressions_of_half_typed_statements() {
+        let cases = [
+            (
+                "with a as (select 1), \"B\" (x) as materialized (select 2) select",
+                "a B",
+            ),
+            ("with recursive A as (select 1) select * from a join ", "a"),
+            (
+                "select * from (with b as (select 1) select * from b) s",
+                "b",
+            ),
+            ("with a as (select 1), b as (select x.", "a b"),
+            ("with a as (select 1)) select", "a"),
+            (
+                "with recursive a as (select 1) search depth first by x set o select",
+                "a",
+            ),
+            ("select * from f() with ordinality", ""),
+            ("select null::timestamp with time zone", ""),
+            ("with", ""),
+        ];
+        for (sql, expected) in cases {
+            assert_eq!(cte_names(sql).join(" "), expected, "{sql}");
+        }
     }
-    Ok(Some(With { recursive, ctes }))
 }
