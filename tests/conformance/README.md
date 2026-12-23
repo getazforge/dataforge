@@ -61,4 +61,4 @@ For `engine: mongodb` every `setup`, `oracle.apply`, `teardown` step and every `
 
 `env/` holds the compose file, the synthetic seeds and `seed_post.sh`.
 
-The Rust harness runs the cases against DataForge's core: `cargo run -p df-conformance -- [--case PATTERN]`. It starts only the containers it needs and reports cases whose operation is not implemented as pending.
+The Rust harness runs the cases against DataForge's core: `cargo run --release -p df-conformance -- [--case PATTERN]` (release, because the cases' time limits are for the shipped build). It starts only the containers it needs and reports cases whose operation is not implemented as pending.
