@@ -31,7 +31,7 @@ pub struct RunReport {
 }
 
 /// Kept outside the console's task, which is busy while a statement runs.
-type CancellerSlot = Arc<Mutex<Option<Arc<dyn Canceller>>>>;
+pub(super) type CancellerSlot = Arc<Mutex<Option<Arc<dyn Canceller>>>>;
 
 struct ConsoleSession {
     runs: mpsc::UnboundedSender<(String, Reply<RunReport>)>,
@@ -96,7 +96,7 @@ impl QuerySessions {
     }
 }
 
-fn cancel(slot: &CancellerSlot) {
+pub(super) fn cancel(slot: &CancellerSlot) {
     let canceller = lock(slot).clone();
     if let Some(canceller) = canceller {
         tokio::spawn(async move {
@@ -107,7 +107,7 @@ fn cancel(slot: &CancellerSlot) {
     }
 }
 
-fn lock(slot: &CancellerSlot) -> MutexGuard<'_, Option<Arc<dyn Canceller>>> {
+pub(super) fn lock(slot: &CancellerSlot) -> MutexGuard<'_, Option<Arc<dyn Canceller>>> {
     // Every use replaces or clones the value whole, so a poisoned lock holds a
     // consistent value.
     slot.lock().unwrap_or_else(PoisonError::into_inner)
