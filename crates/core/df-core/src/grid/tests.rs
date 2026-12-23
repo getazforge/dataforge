@@ -320,3 +320,15 @@ async fn a_rejected_filter_leaves_the_grid_as_it_was() {
         ]
     );
 }
+
+#[tokio::test]
+async fn following_a_foreign_key_on_mysql_is_refused() {
+    let mut grid = keyed(1).await;
+    grid.engine = Engine::MySql;
+    let session = Box::new(crate::test_session::Scripted::default());
+    let refused = grid.open_related(session, 0, "id").await.unwrap_err();
+    assert!(matches!(
+        refused,
+        CoreError::UnsupportedNavigation(Engine::MySql)
+    ));
+}

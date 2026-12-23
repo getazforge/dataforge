@@ -1,16 +1,17 @@
-//! The statements that submit a tab's pending changes. Identifiers are quoted with
-//! `df_sql::quote` and every value is a bound parameter, never part of the text.
+//! The statements that submit a tab's pending changes. Identifiers are quoted as the
+//! engine writes them and every value is a bound parameter, never part of the text.
 
 use df_driver_api::Engine;
-use df_sql::quote;
 
 use super::edit::{Change, RowId, Value};
+use super::quoting::{Quote, quote_for};
 
 /// A statement ready to send: what the DML preview lists is exactly what is sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dml {
     pub sql: String,
-    /// Bound in order to `$1`, `$2`, ..., or `?1`, `?2`, ... on SQLite.
+    /// Bound in order to `$1`, `$2`, ..., to `?1`, `?2`, ... on SQLite, or to each `?`
+    /// on MySQL.
     pub params: Vec<Value>,
 }
 
@@ -35,11 +36,13 @@ pub(super) fn statement(engine: Engine, table: &str, change: &Change) -> Dml {
             let filter = binder.row_filter(row);
             format!("update {table} set {set} where {filter}")
         }
-        Change::Insert { values } if values.is_empty() => {
-            format!("insert into {table} default values")
-        }
+        Change::Insert { values } if values.is_empty() => match engine {
+            // MySQL has no `default values`.
+            Engine::MySql => format!("insert into {table} () values ()"),
+            _ => format!("insert into {table} default values"),
+        },
         Change::Insert { values } => {
-            let columns: Vec<_> = values.iter().map(|(c, _)| quote::ident(c)).collect();
+            let columns: Vec<_> = values.iter().map(|(c, _)| (binder.quote)(c)).collect();
             let placeholders: Vec<_> = values.iter().map(|(_, v)| binder.bind(v)).collect();
             format!(
                 "insert into {table} ({}) values ({})",
@@ -58,28 +61,38 @@ pub(super) fn statement(engine: Engine, table: &str, change: &Change) -> Dml {
     }
 }
 
-/// Numbers placeholders in the order values are bound.
+/// Writes the names and placeholders of one statement, and collects its values.
 struct Binder {
+    quote: Quote,
     /// What the engine writes before a placeholder's number.
     sigil: char,
+    /// MySQL's placeholders take no number.
+    numbered: bool,
     params: Vec<Value>,
 }
 
 impl Binder {
     fn new(engine: Engine) -> Self {
-        let sigil = match engine {
-            Engine::Sqlite => '?',
-            _ => '$',
+        let (sigil, numbered) = match engine {
+            Engine::Sqlite => ('?', true),
+            Engine::MySql => ('?', false),
+            _ => ('$', true),
         };
         Self {
+            quote: quote_for(engine),
             sigil,
+            numbered,
             params: Vec::new(),
         }
     }
 
     fn bind(&mut self, value: &Value) -> String {
         self.params.push(value.clone());
-        format!("{}{}", self.sigil, self.params.len())
+        if self.numbered {
+            format!("{}{}", self.sigil, self.params.len())
+        } else {
+            self.sigil.to_string()
+        }
     }
 
     /// The condition that finds the row `row` names.
@@ -95,7 +108,7 @@ impl Binder {
         separator: &str,
     ) -> String {
         pairs
-            .map(|(column, value)| format!("{} = {}", quote::ident(column), self.bind(&value)))
+            .map(|(column, value)| format!("{} = {}", (self.quote)(column), self.bind(&value)))
             .collect::<Vec<_>>()
             .join(separator)
     }
@@ -158,6 +171,41 @@ mod tests {
             &Change::Insert { values: Vec::new() },
         );
         assert_eq!(dml.sql, "insert into t default values");
+    }
+
+    #[test]
+    fn mysql_quotes_in_backticks_and_leaves_placeholders_unnumbered() {
+        let id = row(&[("id", "7"), ("Part", "x")]);
+        let update = Change::Update {
+            row: id.clone(),
+            set: vec![("order".into(), text("a")), ("qty".into(), None)],
+        };
+        let dml = statement(Engine::MySql, "`shop`.`t`", &update);
+        assert_eq!(
+            dml.sql,
+            "update `shop`.`t` set `order` = ?, `qty` = ? where `id` = ? and `Part` = ?"
+        );
+        assert_eq!(dml.params, [text("a"), None, text("7"), text("x")]);
+
+        let dml = statement(Engine::MySql, "`shop`.`t`", &Change::Delete { row: id });
+        assert_eq!(
+            dml.sql,
+            "delete from `shop`.`t` where `id` = ? and `Part` = ?"
+        );
+        assert_eq!(dml.params, [text("7"), text("x")]);
+    }
+
+    #[test]
+    fn mysql_inserts_bind_every_value_or_take_the_defaults() {
+        let insert = Change::Insert {
+            values: vec![("id".into(), text("4")), ("label".into(), text("four"))],
+        };
+        let dml = statement(Engine::MySql, "`t`", &insert);
+        assert_eq!(dml.sql, "insert into `t` (`id`, `label`) values (?, ?)");
+
+        let empty = Change::Insert { values: Vec::new() };
+        let dml = statement(Engine::MySql, "`t`", &empty);
+        assert_eq!(dml.sql, "insert into `t` () values ()");
     }
 
     #[test]

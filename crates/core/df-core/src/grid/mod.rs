@@ -6,6 +6,7 @@ mod aggregate;
 mod dml;
 mod edit;
 pub mod find;
+mod quoting;
 mod related;
 mod sql;
 mod submit;
@@ -16,16 +17,15 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use df_driver_api::{
-    Canceller, Column, ColumnInfo, Engine, ExecOutcome, ForeignKey, Row, RowSet, Session,
-};
-use df_sql::quote;
-
 use crate::export::{self, ExportOptions};
 use crate::{CoreError, TxMode, TxState};
 pub use aggregate::{Aggregate, aggregate};
+use df_driver_api::{
+    Canceller, Column, ColumnInfo, Engine, ExecOutcome, ForeignKey, Row, RowSet, Session,
+};
 pub use dml::Dml;
 pub use edit::{Change, RowId, Value};
+use quoting::quote_for;
 use sql::TableQuery;
 
 /// The rows currently held by a table tab.
@@ -42,7 +42,7 @@ pub struct Window {
 #[derive(Debug)]
 pub struct TableGrid {
     session: Box<dyn Session>,
-    /// Decides the placeholders of the statements a submit sends.
+    /// Decides how the tab's statements write names and placeholders.
     engine: Engine,
     /// Already quoted.
     table: String,
@@ -106,7 +106,10 @@ impl TableGrid {
         let mut grid = Self {
             session,
             engine,
-            table: quote::qualified(schema, table),
+            table: {
+                let quote = quote_for(engine);
+                format!("{}.{}", quote(schema), quote(table))
+            },
             key,
             columns: details.columns,
             foreign_keys: details.foreign_keys,
@@ -235,6 +238,7 @@ impl TableGrid {
     fn query(&self) -> TableQuery<'_> {
         TableQuery {
             table: &self.table,
+            quote: quote_for(self.engine),
             filter: &self.filter,
             order: &self.order,
             key: &self.key,
