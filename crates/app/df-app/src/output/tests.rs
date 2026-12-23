@@ -1,6 +1,6 @@
 use std::time::{Duration, UNIX_EPOCH};
 
-use df_core::{CoreError, ScriptRun, StatementResult};
+use df_core::{CoreError, ScriptRun, StatementResult, TxState};
 use df_driver_api::{ExecOutcome, RowSet};
 use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::test::TestWindowExt;
@@ -71,6 +71,7 @@ fn answer(reply: Reply, statements: Vec<StatementResult>, not_run: usize) {
             not_run,
             transaction: None,
         },
+        tx_state: TxState::Idle,
     };
     reply.send(Ok(report)).expect("the console still waits");
 }

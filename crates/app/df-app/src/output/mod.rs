@@ -2,7 +2,7 @@
 //! from the explorer.
 
 mod console;
-mod log;
+pub(crate) mod log;
 #[cfg(test)]
 mod tests;
 

@@ -24,7 +24,7 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 
 use crate::dev_source;
 pub use ddl::DdlRequest;
-pub use query::{QueryCommand, RunReport};
+pub use query::{QueryCommand, RunReport, TxReport, TxRequest};
 
 /// Rows the table grid reads per page.
 pub const PAGE_SIZE: usize = 200;
@@ -147,6 +147,21 @@ impl Backend {
             Command::Query(QueryCommand::Run {
                 console,
                 sql,
+                reply,
+            })
+        })
+    }
+
+    /// Acts on the console's transaction, after the runs sent before.
+    pub fn transaction(
+        &self,
+        console: u64,
+        request: TxRequest,
+    ) -> impl Future<Output = Result<TxReport, String>> + use<> {
+        self.ask(move |reply| {
+            Command::Query(QueryCommand::Transaction {
+                console,
+                request,
                 reply,
             })
         })

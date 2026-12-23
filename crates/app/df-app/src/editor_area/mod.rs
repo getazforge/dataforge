@@ -1,6 +1,7 @@
 //! The consoles open as tabs in the editor area, the centre of the dock area, and
 //! the tab groups they are split into.
 
+mod closing;
 mod restore;
 #[cfg(test)]
 mod tests;
@@ -14,7 +15,7 @@ use gpui_kit::component::{Placement, WindowExt};
 use gpui_kit::*;
 
 use crate::backend::Backend;
-use crate::console::{CloseRequested, ConsolePanel, RunStarted, Script};
+use crate::console::{CloseRequested, ConsolePanel, Script, ShowOutput};
 use crate::output::{ConsoleOutput, OutputPanel};
 
 /// Opens, closes and splits consoles, and knows which one is active: the one that
@@ -26,11 +27,13 @@ pub struct EditorArea {
     consoles: BTreeMap<u64, Console>,
     active: Option<u64>,
     next_number: u64,
+    /// Listens to the dialog asking about a console's open transaction.
+    closing: Option<Subscription>,
 }
 
 struct Console {
     panel: Entity<ConsolePanel>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 /// A tab group as the dock area holds it.
@@ -56,6 +59,7 @@ impl EditorArea {
             consoles: BTreeMap::new(),
             active: None,
             next_number: 1,
+            closing: None,
         };
         this.open_console(window, cx);
         this
@@ -173,7 +177,7 @@ impl EditorArea {
 
     /// Removes a console and ends its session; a group left without tabs goes, and
     /// its split with it.
-    fn close(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
+    fn remove(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.panel_id(number) else {
             return;
         };
@@ -206,6 +210,8 @@ impl EditorArea {
                 this.activate(Some(number), cx)
             }),
             cx.observe(&editor, |_, _, cx| cx.notify()),
+            // The status bar shows the console's transaction.
+            cx.observe(&panel, |_, _, cx| cx.notify()),
             cx.subscribe_in(
                 &panel,
                 window,
@@ -214,7 +220,7 @@ impl EditorArea {
             cx.subscribe_in(
                 &panel,
                 window,
-                move |this, _, _: &RunStarted, window, cx| this.show_run(number, window, cx),
+                move |this, _, _: &ShowOutput, window, cx| this.show_output(number, window, cx),
             ),
         ];
         let console = Console {
@@ -243,8 +249,8 @@ impl EditorArea {
         cx.notify();
     }
 
-    /// Puts a console's run on screen, opening the output dock when it is closed.
-    fn show_run(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
+    /// Puts a console's output on screen, opening the output dock when it is closed.
+    fn show_output(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.activate(Some(number), cx);
         self.reveal_output(window, cx);
     }

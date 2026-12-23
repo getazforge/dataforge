@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
-use df_core::{CoreError, OnError, QueryTab, ScriptMode, ScriptRun, TxMode};
-use df_driver_api::Canceller;
+use df_core::{CloseAnswer, CoreError, OnError, QueryTab, ScriptMode, ScriptRun, TxMode, TxState};
+use df_driver_api::{Canceller, Engine};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -18,6 +18,11 @@ pub enum QueryCommand {
         sql: String,
         reply: Reply<RunReport>,
     },
+    Transaction {
+        console: u64,
+        request: TxRequest,
+        reply: Reply<TxReport>,
+    },
     Stop(u64),
     Close(u64),
 }
@@ -28,13 +33,37 @@ pub enum QueryCommand {
 pub struct RunReport {
     pub started: SystemTime,
     pub run: ScriptRun,
+    /// The console's transaction after the run.
+    pub tx_state: TxState,
+}
+
+/// What a console asks of its transaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TxRequest {
+    SetMode(TxMode),
+    Commit,
+    Rollback,
+    /// The answer given when a console with an open transaction is closed.
+    Close(CloseAnswer),
+}
+
+/// The console's transaction after a request, and why it was refused or failed.
+#[derive(Debug)]
+pub struct TxReport {
+    pub state: TxState,
+    pub error: Option<String>,
+}
+
+enum Request {
+    Run(String, Reply<RunReport>),
+    Transaction(TxRequest, Reply<TxReport>),
 }
 
 /// Kept outside the console's task, which is busy while a statement runs.
 pub(super) type CancellerSlot = Arc<Mutex<Option<Arc<dyn Canceller>>>>;
 
 struct ConsoleSession {
-    runs: mpsc::UnboundedSender<(String, Reply<RunReport>)>,
+    requests: mpsc::UnboundedSender<Request>,
     canceller: CancellerSlot,
     task: JoinHandle<()>,
 }
@@ -58,26 +87,31 @@ impl QuerySessions {
                 console,
                 sql,
                 reply,
-            } => self.run(console, sql, reply),
+            } => self.send(console, Request::Run(sql, reply)),
+            QueryCommand::Transaction {
+                console,
+                request,
+                reply,
+            } => self.send(console, Request::Transaction(request, reply)),
             QueryCommand::Stop(console) => self.stop(console),
             QueryCommand::Close(console) => self.close(console),
         }
     }
 
-    fn run(&mut self, console: u64, sql: String, reply: Reply<RunReport>) {
+    fn send(&mut self, console: u64, request: Request) {
         let session = self.consoles.entry(console).or_insert_with(|| {
-            let (runs, requests) = mpsc::unbounded_channel();
+            let (requests, received) = mpsc::unbounded_channel();
             let canceller = CancellerSlot::default();
-            let task = tokio::spawn(work(self.core.clone(), canceller.clone(), requests));
+            let task = tokio::spawn(work(self.core.clone(), canceller.clone(), received, None));
             ConsoleSession {
-                runs,
+                requests,
                 canceller,
                 task,
             }
         });
         // The task ends only when `close` removes it, so it is there to receive; if it
         // panicked, dropping the reply reports that to the console.
-        let _ = session.runs.send((sql, reply));
+        let _ = session.requests.send(request);
     }
 
     fn stop(&self, console: u64) {
@@ -116,24 +150,36 @@ pub(super) fn lock(slot: &CancellerSlot) -> MutexGuard<'_, Option<Arc<dyn Cancel
 async fn work(
     core: Arc<Core>,
     canceller: CancellerSlot,
-    mut requests: mpsc::UnboundedReceiver<(String, Reply<RunReport>)>,
+    mut requests: mpsc::UnboundedReceiver<Request>,
+    mut tab: Option<QueryTab>,
 ) {
-    let mut tab = None;
-    while let Some((sql, reply)) = requests.recv().await {
-        answer(reply, run(&core, &mut tab, &canceller, &sql).await);
+    // Kept beside the tab: it can be chosen before the first run opens the session.
+    let mut mode = TxMode::Auto;
+    while let Some(request) = requests.recv().await {
+        match request {
+            Request::Run(sql, reply) => {
+                answer(reply, run(&core, &mut tab, mode, &canceller, &sql).await);
+            }
+            Request::Transaction(request, reply) => {
+                let engine = core.profile.config.engine;
+                let report = transact(engine, tab.as_mut(), &mut mode, request).await;
+                answer(reply, Ok(report));
+            }
+        }
     }
 }
 
 async fn run(
     core: &Core,
     slot: &mut Option<QueryTab>,
+    mode: TxMode,
     canceller: &CancellerSlot,
     sql: &str,
 ) -> Result<RunReport, CoreError> {
     let tab = match slot {
         Some(tab) => tab,
         None => {
-            let tab = QueryTab::new(core.session().await?, &core.profile.config, TxMode::Auto);
+            let tab = QueryTab::new(core.session().await?, &core.profile.config, mode);
             *lock(canceller) = Some(tab.canceller());
             slot.insert(tab)
         }
@@ -142,26 +188,87 @@ async fn run(
     let run = tab
         .run_script(sql, ScriptMode::PerStatement(OnError::Stop))
         .await;
-    Ok(RunReport { started, run })
+    // A script stops at its first failure, so a failed commit is the last statement.
+    let commit_failed = run
+        .statements
+        .last()
+        .is_some_and(|last| last.outcome.is_err() && is_commit(&last.sql));
+    if commit_failed {
+        forget_failed_commit(core.profile.config.engine, tab).await;
+    }
+    Ok(RunReport {
+        started,
+        run,
+        tx_state: tab.tx_state(),
+    })
+}
+
+/// Without a tab there is no transaction, and only the mode can change.
+async fn transact(
+    engine: Engine,
+    mut tab: Option<&mut QueryTab>,
+    mode: &mut TxMode,
+    request: TxRequest,
+) -> TxReport {
+    let result = match tab.as_deref_mut() {
+        Some(tab) => apply(engine, tab, request).await,
+        None => Ok(()),
+    };
+    if let (TxRequest::SetMode(chosen), Ok(())) = (request, &result) {
+        *mode = chosen;
+    }
+    TxReport {
+        state: tab.map_or(TxState::Idle, |tab| tab.tx_state()),
+        error: result.err(),
+    }
+}
+
+async fn apply(engine: Engine, tab: &mut QueryTab, request: TxRequest) -> Result<(), String> {
+    match request {
+        // The core's message for this is about scripts.
+        TxRequest::SetMode(mode) => tab.set_tx_mode(mode).map_err(|_| {
+            "a transaction is open: commit or roll it back before switching to auto commit".into()
+        }),
+        TxRequest::Commit | TxRequest::Close(CloseAnswer::Commit) => commit(engine, tab).await,
+        TxRequest::Rollback => tab.rollback().await.map_err(|err| err.to_string()),
+        TxRequest::Close(answer) => tab
+            .close(Some(answer))
+            .await
+            .map(drop)
+            .map_err(|err| err.to_string()),
+    }
+}
+
+async fn commit(engine: Engine, tab: &mut QueryTab) -> Result<(), String> {
+    // PostgreSQL answers a commit of a failed transaction by rolling it back, without
+    // an error. A run queued before this request may have failed it.
+    if tab.tx_state() == TxState::Failed {
+        return Err("the transaction failed: it can only be rolled back".into());
+    }
+    let result = tab.commit().await;
+    if result.is_err() {
+        forget_failed_commit(engine, tab).await;
+    }
+    result.map_err(|err| err.to_string())
+}
+
+fn is_commit(sql: &str) -> bool {
+    let statements = df_sql::split(sql);
+    let keyword = statements
+        .first()
+        .and_then(df_sql::Statement::first_keyword);
+    matches!(keyword.as_deref(), Some("commit" | "end"))
+}
+
+/// PostgreSQL ends the transaction when its commit fails, but the tab still counts it
+/// as open and would not begin the next one: in manual mode that would commit on its
+/// own.
+async fn forget_failed_commit(engine: Engine, tab: &mut QueryTab) {
+    if engine == Engine::Postgres {
+        // Only brings the tab up to date, so its result changes nothing.
+        let _ = tab.rollback().await;
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use tokio::sync::oneshot;
-
-    use super::*;
-
-    #[tokio::test]
-    async fn closing_a_console_drops_its_session_and_its_pending_run() {
-        let core = Arc::new(Core::new().expect("the development source loads"));
-        let mut sessions = QuerySessions::new(core);
-        let (reply, answer) = oneshot::channel();
-        sessions.run(1, "select 1".into(), reply);
-
-        // Closed before the test's runtime gets to run the task: nothing connects.
-        sessions.close(1);
-
-        assert!(sessions.consoles.is_empty());
-        assert!(answer.await.is_err());
-    }
-}
+mod tests;

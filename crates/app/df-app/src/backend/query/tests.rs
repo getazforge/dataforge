@@ -1,0 +1,192 @@
+//! The console's task, on sessions of a SQLite file: real transactions, in process.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use df_core::{ConnectionProfile, open_session};
+use df_driver_api::{ExecOutcome, SslMode};
+use forge_secrets::MemoryStore;
+use tokio::sync::oneshot;
+
+use super::*;
+
+/// An empty database file of the test's own.
+fn database(name: &str) -> PathBuf {
+    // Next to the test binary, on disk; unit tests get no `CARGO_TARGET_TMPDIR`.
+    let binary = std::env::current_exe().expect("the test binary has a path");
+    let dir = binary.parent().expect("it is in a directory");
+    let file = dir.join(format!("query-{name}-{}.db", std::process::id()));
+    fs::write(&file, []).expect("the build output is writable");
+    file
+}
+
+async fn tab_on(file: &Path) -> QueryTab {
+    let mut profile: ConnectionProfile = Core::new().expect("the development source loads").profile;
+    profile.password = None;
+    profile.config.engine = Engine::Sqlite;
+    profile.config.database = file.display().to_string();
+    profile.config.user = None;
+    profile.config.ssl_mode = SslMode::Disable;
+    let session = open_session(&profile, &MemoryStore::default())
+        .await
+        .expect("SQLite opens the file");
+    QueryTab::new(session, &profile.config, TxMode::Auto)
+}
+
+async fn count(tab: &mut QueryTab) -> String {
+    let result = tab
+        .run_statement("select count(*) from t", &Default::default())
+        .await;
+    match result.outcome {
+        Ok(ExecOutcome::Rows(set)) => set.rows[0][0].clone().unwrap_or_default(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A console's task, to queue requests on before or while it runs.
+struct Console(mpsc::UnboundedSender<Request>);
+
+impl Console {
+    fn start(tab: Option<QueryTab>) -> Self {
+        let (requests, received) = mpsc::unbounded_channel();
+        // The engine of the development source, whose failed commits end the transaction.
+        let core = Arc::new(Core::new().expect("the development source loads"));
+        tokio::spawn(work(core, CancellerSlot::default(), received, tab));
+        Self(requests)
+    }
+
+    fn run(&self, sql: &str) -> oneshot::Receiver<Result<RunReport, CoreError>> {
+        let (reply, answer) = oneshot::channel();
+        assert!(self.0.send(Request::Run(sql.into(), reply)).is_ok());
+        answer
+    }
+
+    fn transaction(&self, request: TxRequest) -> oneshot::Receiver<Result<TxReport, CoreError>> {
+        let (reply, answer) = oneshot::channel();
+        assert!(self.0.send(Request::Transaction(request, reply)).is_ok());
+        answer
+    }
+}
+
+async fn ran(answer: oneshot::Receiver<Result<RunReport, CoreError>>) -> TxState {
+    let report = answer.await.expect("answered").expect("the run has a tab");
+    report.tx_state
+}
+
+async fn done(answer: oneshot::Receiver<Result<TxReport, CoreError>>) -> (TxState, bool) {
+    let report = answer.await.expect("answered").expect("always a report");
+    (report.state, report.error.is_none())
+}
+
+#[tokio::test]
+async fn mode_changes_commit_and_rollback_keep_their_place_among_the_runs() {
+    let file = database("order");
+    let mut other = tab_on(&file).await;
+    other
+        .run_statement("create table t (n int)", &Default::default())
+        .await;
+    let console = Console::start(Some(tab_on(&file).await));
+
+    // All queued at once: each must see what the ones before it did.
+    let auto = console.run("insert into t values (0)");
+    let manual = console.transaction(TxRequest::SetMode(TxMode::Manual));
+    let first = console.run("insert into t values (1)");
+    let refused = console.transaction(TxRequest::SetMode(TxMode::Auto));
+
+    assert_eq!(ran(auto).await, TxState::Idle);
+    assert_eq!(done(manual).await, (TxState::Idle, true));
+    assert_eq!(ran(first).await, TxState::InTransaction);
+    assert_eq!(done(refused).await, (TxState::InTransaction, false));
+    assert_eq!(count(&mut other).await, "1");
+
+    let commit = console.transaction(TxRequest::Commit);
+    let second = console.run("insert into t values (2)");
+    assert_eq!(done(commit).await, (TxState::Idle, true));
+    // The refused switch left the console in manual mode.
+    assert_eq!(ran(second).await, TxState::InTransaction);
+    assert_eq!(count(&mut other).await, "2");
+
+    let rollback = console.transaction(TxRequest::Rollback);
+    let auto = console.transaction(TxRequest::SetMode(TxMode::Auto));
+    let third = console.run("insert into t values (3)");
+    assert_eq!(done(rollback).await, (TxState::Idle, true));
+    assert_eq!(done(auto).await, (TxState::Idle, true));
+    assert_eq!(ran(third).await, TxState::Idle);
+    assert_eq!(count(&mut other).await, "3");
+}
+
+#[tokio::test]
+async fn a_mode_chosen_before_the_first_run_connects_nothing() {
+    let console = Console::start(None);
+
+    let manual = console.transaction(TxRequest::SetMode(TxMode::Manual));
+    let commit = console.transaction(TxRequest::Commit);
+
+    assert_eq!(done(manual).await, (TxState::Idle, true));
+    assert_eq!(done(commit).await, (TxState::Idle, true));
+}
+
+#[tokio::test]
+async fn a_failed_transaction_is_not_committed() {
+    let file = database("failed");
+    let console = Console::start(Some(tab_on(&file).await));
+    drop(console.transaction(TxRequest::SetMode(TxMode::Manual)));
+
+    let failed = console.run("select * from nope");
+    let commit = console.transaction(TxRequest::Commit);
+    let close = console.transaction(TxRequest::Close(CloseAnswer::Commit));
+    let rollback = console.transaction(TxRequest::Close(CloseAnswer::Rollback));
+
+    assert_eq!(ran(failed).await, TxState::Failed);
+    assert_eq!(done(commit).await, (TxState::Failed, false));
+    assert_eq!(done(close).await, (TxState::Failed, false));
+    assert_eq!(done(rollback).await, (TxState::Idle, true));
+}
+
+#[tokio::test]
+async fn after_a_failed_commit_manual_mode_begins_again() {
+    let file = database("deferred");
+    let mut other = tab_on(&file).await;
+    other
+        .run_statement("create table t (n int primary key)", &Default::default())
+        .await;
+    let console = Console::start(Some(tab_on(&file).await));
+    let setup = console.run(
+        "pragma foreign_keys = on; \
+         create table c (n int references t deferrable initially deferred)",
+    );
+    drop(console.transaction(TxRequest::SetMode(TxMode::Manual)));
+    drop(console.run("insert into c values (1)"));
+
+    let commit = console.transaction(TxRequest::Commit);
+    let next = console.run("insert into t values (9)");
+
+    ran(setup).await;
+    assert_eq!(done(commit).await, (TxState::Idle, false));
+    assert_eq!(ran(next).await, TxState::InTransaction);
+    assert_eq!(count(&mut other).await, "0");
+
+    // The same when the commit is a statement of a run.
+    drop(console.transaction(TxRequest::Rollback));
+    drop(console.run("insert into c values (1)"));
+    let typed = console.run("commit");
+    let next = console.run("insert into t values (9)");
+
+    assert_eq!(ran(typed).await, TxState::Idle);
+    assert_eq!(ran(next).await, TxState::InTransaction);
+    assert_eq!(count(&mut other).await, "0");
+}
+
+#[tokio::test]
+async fn closing_a_console_drops_its_session_and_its_pending_run() {
+    let core = Arc::new(Core::new().expect("the development source loads"));
+    let mut sessions = QuerySessions::new(core);
+    let (reply, answer) = oneshot::channel();
+    sessions.send(1, Request::Run("select 1".into(), reply));
+
+    // Closed before the test's runtime gets to run the task: nothing connects.
+    sessions.close(1);
+
+    assert!(sessions.consoles.is_empty());
+    assert!(answer.await.is_err());
+}
