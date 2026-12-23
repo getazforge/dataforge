@@ -1,6 +1,6 @@
 //! Following a foreign key: the row a cell points to, in its own table tab (GRD-018).
 
-use df_driver_api::{Column, ColumnInfo, ForeignKey, Session};
+use df_driver_api::{Column, ColumnInfo, Engine, ForeignKey, Session};
 use df_sql::quote;
 
 use super::TableGrid;
@@ -16,6 +16,10 @@ impl TableGrid {
         row: usize,
         column: &str,
     ) -> Result<TableGrid, CoreError> {
+        // The filter below is PostgreSQL's text, which MySQL would misread.
+        if self.engine == Engine::MySql {
+            return Err(CoreError::UnsupportedNavigation(self.engine));
+        }
         let values = self
             .window
             .rows

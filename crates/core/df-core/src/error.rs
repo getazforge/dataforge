@@ -86,6 +86,9 @@ pub enum CoreError {
         engine: Engine,
         option: &'static str,
     },
+    /// Refused before anything is sent.
+    #[error("DataForge cannot follow foreign keys on {0} yet")]
+    UnsupportedNavigation(Engine),
     #[error("column {0} does not exist in this table")]
     UnknownColumn(String),
     #[error("column {0} is not part of a foreign key")]

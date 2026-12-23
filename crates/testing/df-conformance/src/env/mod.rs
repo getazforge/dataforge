@@ -30,7 +30,14 @@ pub const SQLITE_OPS: &[&str] = &["create_table", "grid_edit", "modify_table"];
 pub const MYSQL_ENGINE: &str = "mysql";
 
 /// The operations that work on MySQL; its other cases are reported pending.
-pub const MYSQL_OPS: &[&str] = &["connect", "create_table", "modify_table", "switch_schema"];
+pub const MYSQL_OPS: &[&str] = &[
+    "connect",
+    "create_table",
+    "grid_edit",
+    "modify_table",
+    "run_script",
+    "switch_schema",
+];
 
 /// Engines whose cases this harness can run today; the others are reported pending.
 pub const SUPPORTED_ENGINES: &[&str] = &[

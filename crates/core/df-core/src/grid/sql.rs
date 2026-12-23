@@ -1,12 +1,14 @@
 //! The SELECT statements a table tab sends. The user's WHERE and ORDER BY text is sent
 //! as typed, so what the tab shows is exactly what the server ran (GRD-003).
 
-use df_sql::quote;
+use super::quoting::Quote;
 
 #[derive(Debug)]
 pub(super) struct TableQuery<'a> {
-    /// Already quoted, as produced by `df_sql::quote::qualified`.
+    /// Already quoted.
     pub table: &'a str,
+    /// How the engine writes the names the tab adds.
+    pub quote: Quote,
     pub filter: &'a str,
     pub order: &'a str,
     /// Primary-key column names; the default order.
@@ -39,7 +41,7 @@ impl TableQuery<'_> {
         let order: Vec<String> = self
             .key
             .iter()
-            .map(|k| format!("{} desc", quote::ident(k)))
+            .map(|k| format!("{} desc", (self.quote)(k)))
             .collect();
         Some(format!(
             "{} order by {} limit {limit}",
@@ -69,7 +71,7 @@ impl TableQuery<'_> {
         match self.locator {
             Some(locator) => format!(
                 "select {}, * from {}{}",
-                quote::ident(locator),
+                (self.quote)(locator),
                 self.table,
                 self.where_clause()
             ),
@@ -90,7 +92,7 @@ impl TableQuery<'_> {
             "" => Some(
                 self.key
                     .iter()
-                    .map(|k| quote::ident(k))
+                    .map(|k| (self.quote)(k))
                     .collect::<Vec<_>>()
                     .join(", "),
             ),
@@ -101,11 +103,15 @@ impl TableQuery<'_> {
 
 #[cfg(test)]
 mod tests {
+    use df_driver_api::Engine;
+
     use super::*;
+    use crate::grid::quoting::quote_for;
 
     fn query<'a>(filter: &'a str, order: &'a str, key: &'a [String]) -> TableQuery<'a> {
         TableQuery {
             table: "sales.orders",
+            quote: quote_for(Engine::Postgres),
             filter,
             order,
             key,
@@ -161,6 +167,24 @@ mod tests {
         assert_eq!(
             query("", "", &key).page(0, 2),
             "select * from sales.orders order by \"Order Id\" limit 2"
+        );
+    }
+
+    #[test]
+    fn mysql_pages_quote_names_in_backticks() {
+        let key = ["Order Id".to_owned(), "line".to_owned()];
+        let mysql = TableQuery {
+            table: "`shop`.`orders`",
+            quote: quote_for(Engine::MySql),
+            ..query("", "", &key)
+        };
+        assert_eq!(
+            mysql.page(500, 501),
+            "select * from `shop`.`orders` order by `Order Id`, `line` limit 501 offset 500"
+        );
+        assert_eq!(
+            mysql.last_rows(5).as_deref(),
+            Some("select * from `shop`.`orders` order by `Order Id` desc, `line` desc limit 5")
         );
     }
 
