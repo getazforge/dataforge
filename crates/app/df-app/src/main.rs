@@ -1,4 +1,4 @@
-//! The DataForge desktop app: a dock with an explorer tree, a SQL console and a grid,
+//! The DataForge desktop app: an explorer dock, a SQL console and an output dock,
 //! driving the headless core on a Tokio thread of its own (see `backend`).
 
 mod backend;
@@ -6,6 +6,8 @@ mod console;
 mod dev_source;
 mod explorer;
 mod grid;
+mod status_bar;
+mod toolbar;
 mod workspace;
 
 use gpui_kit::*;
