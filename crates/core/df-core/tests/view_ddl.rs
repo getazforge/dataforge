@@ -4,11 +4,11 @@
 // Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use df_core::{CoreError, view_ddl};
+use df_core::{CoreError, QueryTab, ScriptMode, TxMode, schema_ddl, view_ddl};
 use df_driver_api::{ConnectionConfig, Engine, Session, SslMode, ViewDefinition};
 use df_driver_postgres::{PgSession, connect};
 
-async fn session() -> Option<PgSession> {
+fn config() -> Option<(ConnectionConfig, String)> {
     let Ok(port) = std::env::var("DF_TEST_PG_PORT") else {
         eprintln!("DF_TEST_PG_PORT is not set; skipping");
         return None;
@@ -25,7 +25,11 @@ async fn session() -> Option<PgSession> {
         read_only: false,
         ssl_mode: SslMode::Disable,
     };
-    let password = var("DF_TEST_PG_PASSWORD", "postgres");
+    Some((config, var("DF_TEST_PG_PASSWORD", "postgres")))
+}
+
+async fn session() -> Option<PgSession> {
+    let (config, password) = config()?;
     Some(connect(&config, Some(&password)).await.expect("connects"))
 }
 
@@ -99,4 +103,68 @@ async fn a_view_script_creates_the_same_view_again() {
         matches!(table, Err(CoreError::ObjectNotFound(_))),
         "{table:?}"
     );
+}
+
+#[tokio::test]
+async fn a_schema_script_creates_its_views_on_an_empty_database() {
+    let Some((mut config, password)) = config() else {
+        return;
+    };
+    let mut s = connect(&config, Some(&password)).await.expect("connects");
+    let schema = format!("df_it_schema_views_{}", std::process::id());
+    let database = format!("{schema}_copy");
+    let drop_schema = format!("drop schema if exists {schema} cascade");
+    let drop_database = format!("drop database if exists {database} with (force)");
+    run(&mut s, &drop_schema).await;
+    run(&mut s, &drop_database).await;
+    // By name, each view comes before the one it reads.
+    for ddl in [
+        "create schema {s}",
+        "create table {s}.t (a int primary key, b text)",
+        "create view {s}.z_base as select a, b from {s}.t",
+        "create materialized view {s}.m as select a, b from {s}.z_base",
+        "create unique index m_a on {s}.m (a)",
+        "create view {s}.a_top as select a from {s}.z_base union select a from {s}.m",
+    ] {
+        run(&mut s, &ddl.replace("{s}", &schema)).await;
+    }
+    let script = schema_ddl(Engine::Postgres, &mut s, &schema)
+        .await
+        .expect("scripts");
+    run(
+        &mut s,
+        &format!("create database {database} template template0"),
+    )
+    .await;
+
+    config.database.clone_from(&database);
+    let target = connect(&config, Some(&password)).await.expect("connects");
+    let mut tab = QueryTab::new(Box::new(target), &config, TxMode::Auto);
+    let ran = tab.run_script(&script, ScriptMode::SingleTransaction).await;
+    drop(tab);
+    let mut copy = connect(&config, Some(&password)).await.expect("connects");
+    let mut views = Vec::new();
+    for name in ["z_base", "m", "a_top"] {
+        views.push((
+            s.describe_view(&schema, name).await.unwrap(),
+            copy.describe_view(&schema, name).await.unwrap(),
+        ));
+    }
+    let definition = copy.table_definition(&schema, "m").await.unwrap();
+    drop(copy);
+    run(&mut s, &drop_database).await;
+    run(&mut s, &drop_schema).await;
+
+    assert!(
+        ran.first_error().is_none() && ran.not_run == 0,
+        "{:?}\n{script}",
+        ran.first_error()
+    );
+    for (original, copy) in views {
+        assert!(original.is_some(), "{script}");
+        assert_eq!(copy, original, "{script}");
+    }
+    let indexes = definition.expect("the materialized view").indexes;
+    assert_eq!(indexes.len(), 1);
+    assert_eq!(indexes[0].name, "m_a");
 }

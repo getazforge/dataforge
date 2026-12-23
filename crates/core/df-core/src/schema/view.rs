@@ -55,6 +55,7 @@ mod tests {
             source: " SELECT 1;".to_owned(),
             comment: Some("old".to_owned()),
             options: Vec::new(),
+            reads: Vec::new(),
         };
         let change = |comment: Option<&str>, source: Option<&str>| ViewChange {
             comment: comment.map(str::to_owned),
@@ -85,6 +86,7 @@ mod tests {
             source: "select 1".to_owned(),
             comment: None,
             options: Vec::new(),
+            reads: Vec::new(),
         };
         let refused =
             ScriptConfirmation::modify_view(Engine::Postgres, &view, &ViewChange::default());

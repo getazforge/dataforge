@@ -1,8 +1,9 @@
-//! The script of one view or materialized view.
+//! The statements of views and materialized views.
 
 use df_driver_api::{Engine, IndexDefinition, Session, ViewDefinition};
 use df_sql::ddl;
 
+use super::order::dependency_order;
 use super::script;
 use crate::CoreError;
 use crate::schema::{create_statement, postgres_only};
@@ -16,18 +17,57 @@ pub async fn view_ddl(
     name: &str,
 ) -> Result<String, CoreError> {
     postgres_only(engine)?;
+    let (view, indexes) = read(session, schema, name).await?;
+    Ok(script(&statements(&view, &indexes)))
+}
+
+/// The statements of the views `names` of `schema`, each one after those of them it
+/// reads, and otherwise in the given order.
+pub(super) async fn schema_statements(
+    session: &mut dyn Session,
+    schema: &str,
+    names: &[String],
+) -> Result<Vec<String>, CoreError> {
+    let mut views = Vec::with_capacity(names.len());
+    for name in names {
+        views.push(read(session, schema, name).await?);
+    }
+    let position = |(read_schema, read_name): &(String, String)| {
+        names
+            .iter()
+            .position(|name| read_schema == schema && name == read_name)
+    };
+    let dependencies: Vec<Vec<usize>> = views
+        .iter()
+        .map(|(view, _)| view.reads.iter().filter_map(position).collect())
+        .collect();
+    Ok(dependency_order(&dependencies)
+        .into_iter()
+        .flat_map(|index| {
+            let (view, indexes) = &views[index];
+            statements(view, indexes)
+        })
+        .collect())
+}
+
+/// A view and its indexes, which only a materialized view can have.
+async fn read(
+    session: &mut dyn Session,
+    schema: &str,
+    name: &str,
+) -> Result<(ViewDefinition, Vec<IndexDefinition>), CoreError> {
     let view = session
         .describe_view(schema, name)
         .await?
         .ok_or_else(|| CoreError::ObjectNotFound(format!("view {schema}.{name}")))?;
-    // Only a materialized view can be indexed; its indexes are listed as a table's are.
+    // A materialized view's indexes are listed as a table's are.
     let indexes = if view.materialized {
         let definition = session.table_definition(schema, name).await?;
         definition.map(|found| found.indexes).unwrap_or_default()
     } else {
         Vec::new()
     };
-    Ok(script(&statements(&view, &indexes)))
+    Ok((view, indexes))
 }
 
 fn statements(view: &ViewDefinition, indexes: &[IndexDefinition]) -> Vec<String> {
@@ -38,6 +78,7 @@ fn statements(view: &ViewDefinition, indexes: &[IndexDefinition]) -> Vec<String>
         source,
         comment,
         options,
+        reads: _,
     } = view;
     let (create, comment_on): (fn(_, _, _, _) -> _, fn(_, _, _) -> _) = if *materialized {
         (
@@ -73,6 +114,7 @@ mod tests {
             source: " SELECT t.a\n   FROM s.t;".to_owned(),
             comment: comment.map(str::to_owned),
             options: Vec::new(),
+            reads: Vec::new(),
         }
     }
 

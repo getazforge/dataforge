@@ -82,6 +82,7 @@ mod tests {
             source: "select 1".to_owned(),
             comment: None,
             options: Vec::new(),
+            reads: Vec::new(),
         };
         let index = IndexDefinition {
             schema: "s".to_owned(),

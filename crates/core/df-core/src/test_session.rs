@@ -5,13 +5,18 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use df_driver_api::{
     Canceller, Closer, DriverError, ErrorKind, ExecOutcome, RowStream, SchemaObjects, ServerInfo,
-    Session, TableDetails,
+    Session, TableDefinition, TableDetails, TypeDefinition, ViewDefinition,
 };
 
-/// Has the schemas `a` and `b`, both empty, and records what reaches it.
+/// Has the schemas `a` and `b`, empty unless a test fills the catalog, and records what
+/// reaches it. Whatever the schema asked about, the catalog is the same.
 #[derive(Debug, Default)]
 pub(crate) struct Scripted {
     pub(crate) sent: Vec<String>,
+    pub(crate) objects: SchemaObjects,
+    /// The definition of each table and materialized view, by name.
+    pub(crate) tables: Vec<(String, TableDefinition)>,
+    pub(crate) views: Vec<ViewDefinition>,
 }
 
 #[async_trait]
@@ -37,7 +42,28 @@ impl Session for Scripted {
 
     async fn list_schema(&mut self, schema: &str) -> Result<SchemaObjects, DriverError> {
         self.sent.push(format!("list {schema}"));
-        Ok(SchemaObjects::default())
+        Ok(self.objects.clone())
+    }
+
+    async fn table_definition(
+        &mut self,
+        _schema: &str,
+        table: &str,
+    ) -> Result<Option<TableDefinition>, DriverError> {
+        let found = self.tables.iter().find(|(name, _)| name == table);
+        Ok(found.map(|(_, definition)| definition.clone()))
+    }
+
+    async fn type_definitions(&mut self, _: &str) -> Result<Vec<TypeDefinition>, DriverError> {
+        Ok(Vec::new())
+    }
+
+    async fn describe_view(
+        &mut self,
+        _schema: &str,
+        view: &str,
+    ) -> Result<Option<ViewDefinition>, DriverError> {
+        Ok(self.views.iter().find(|v| v.name == view).cloned())
     }
 
     async fn describe_table(&mut self, _: &str, _: &str) -> Result<TableDetails, DriverError> {
