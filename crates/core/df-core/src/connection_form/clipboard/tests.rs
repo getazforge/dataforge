@@ -12,6 +12,7 @@ fn config(engine: Engine, user: Option<&str>) -> ConnectionConfig {
         name: "pg-a".to_owned(),
         engine,
         host: "127.0.0.1".to_owned(),
+        host_addr: None,
         port: 55432,
         database: "shop".to_owned(),
         user: user.map(str::to_owned),

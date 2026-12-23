@@ -58,6 +58,7 @@ pub async fn open_session(
         data_source = profile.config.name,
         engine = %profile.config.engine,
         host = profile.config.host,
+        host_addr = profile.config.host_addr.map(tracing::field::display),
         port = profile.config.port,
         "session connected"
     );

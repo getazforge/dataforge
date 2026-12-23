@@ -51,6 +51,10 @@ pub async fn connect_as(
             SslMode::Require | SslMode::VerifyFull { .. } => PgSslMode::Require,
         })
         .connect_timeout(CONNECT_TIMEOUT);
+    if let Some(address) = config.host_addr {
+        // `host` is then only the name TLS checks.
+        pg.hostaddr(address);
+    }
     if let Some(user) = &config.user {
         pg.user(user);
     }
