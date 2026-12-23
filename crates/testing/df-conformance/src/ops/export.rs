@@ -43,7 +43,13 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
         header,
     };
 
-    let mut grid = open_grid(open_session(env, None).await?, table, DEFAULT_PAGE_SIZE).await?;
+    let mut grid = open_grid(
+        env,
+        open_session(env, None).await?,
+        table,
+        DEFAULT_PAGE_SIZE,
+    )
+    .await?;
     if let Some(order) = params.opt_str("order_by")? {
         grid.apply("", order).await?;
     }

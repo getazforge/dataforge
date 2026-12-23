@@ -2,7 +2,7 @@
 
 use crate::case::Case;
 use crate::check;
-use crate::env::{Env, NO_ENGINE, SUPPORTED_ENGINES};
+use crate::env::{Env, NO_ENGINE, SQLITE_ENGINE, SUPPORTED_ENGINES};
 use crate::ops::{self, OpError};
 
 #[derive(Debug)]
@@ -25,6 +25,21 @@ pub async fn run_case(env: &Env, case: &Case) -> Verdict {
             reasons: vec![reason],
         };
     }
+    // Lives to the end of the case: dropping it removes the database file.
+    let own_file;
+    let env = if case.engine == SQLITE_ENGINE {
+        own_file = match env.sqlite_case(&case.id) {
+            Ok(own_file) => own_file,
+            Err(err) => {
+                return Verdict::Fail {
+                    reasons: vec![format!("setup failed: {err:#}")],
+                };
+            }
+        };
+        &own_file.env
+    } else {
+        env
+    };
     let mut verdict = setup_and_run(env, case).await;
     for statement in &case.teardown {
         if let Err(err) = env.native.batch(statement).await {

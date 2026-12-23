@@ -1,10 +1,12 @@
 //! The test environment: the `dfaudit` containers, the data sources the cases name,
-//! and an independent native client for setup, teardown and state checks.
+//! the database file of a SQLite case, and an independent native client for setup,
+//! teardown and state checks.
 
 mod compose;
 pub mod fixtures;
 mod native;
 mod sources;
+mod sqlite;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,8 +20,10 @@ pub use native::{Native, TextRows};
 /// The engine of a case that exercises the app alone, with no database.
 pub const NO_ENGINE: &str = "none";
 
+pub const SQLITE_ENGINE: &str = "sqlite";
+
 /// Engines whose cases this harness can run today; the others are reported pending.
-pub const SUPPORTED_ENGINES: &[&str] = &["postgres", "postgres-tls", NO_ENGINE];
+pub const SUPPORTED_ENGINES: &[&str] = &["postgres", "postgres-tls", SQLITE_ENGINE, NO_ENGINE];
 
 #[derive(Debug)]
 pub struct Env {
@@ -28,8 +32,10 @@ pub struct Env {
     pub golden_dir: PathBuf,
     /// Where operations write files. On disk, not `/tmp`: exports can be large.
     pub work_dir: PathBuf,
-    /// Native client on the default PostgreSQL data source, outside the code under test.
+    /// Native client on the default data source, outside the code under test.
     pub native: Native,
+    /// The connection used when a case names none.
+    default_profile: ConnectionProfile,
 }
 
 impl Env {
@@ -54,6 +60,7 @@ impl Env {
             golden_dir: repo_root.join("tests/conformance/golden"),
             work_dir,
             native,
+            default_profile: sources::default_postgres(),
         })
     }
 
@@ -64,7 +71,7 @@ impl Env {
 
     /// The connection used when a case names none.
     pub fn default_profile(&self) -> ConnectionProfile {
-        sources::default_postgres()
+        self.default_profile.clone()
     }
 }
 
