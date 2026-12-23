@@ -2,6 +2,8 @@
 //! file holds the configuration and the secret reference, never the password (P-06).
 
 mod file;
+#[cfg(test)]
+mod fixture;
 mod manage;
 #[cfg(test)]
 mod tests;
@@ -14,6 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use super::ConnectionProfile;
 use crate::CoreError;
+#[cfg(test)]
+pub(crate) use fixture::Fixture;
 
 /// How long a profile's password is remembered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

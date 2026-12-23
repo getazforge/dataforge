@@ -26,6 +26,7 @@ fn test_server(read_only: bool) -> Option<(ConnectionConfig, String)> {
         name: "test".into(),
         engine: Engine::MySql,
         host: var("DF_TEST_MYSQL_HOST", "127.0.0.1"),
+        host_addr: None,
         port: port.parse().expect("DF_TEST_MYSQL_PORT is a port number"),
         database: var("DF_TEST_MYSQL_DB", "shop"),
         user: Some(var("DF_TEST_MYSQL_USER", "audit")),

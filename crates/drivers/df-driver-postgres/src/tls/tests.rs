@@ -14,7 +14,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 
 use super::common_name::common_name;
 use super::connector;
-use super::verify_full::VerifyFull;
+use super::verify::{CaFileVerifier, NameCheck};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -28,8 +28,18 @@ fn certificate(name: &str) -> CertificateDer<'static> {
 
 /// What `verify-full` with the CA file `ca` says about `server` answering for `host`.
 fn verify(ca: &str, server: &str, host: &str, now: UnixTime) -> Result<(), rustls::Error> {
+    verify_names(NameCheck::Host, ca, server, host, now)
+}
+
+fn verify_names(
+    names: NameCheck,
+    ca: &str,
+    server: &str,
+    host: &str,
+    now: UnixTime,
+) -> Result<(), rustls::Error> {
     let provider = Arc::new(aws_lc_rs::default_provider());
-    let verifier = VerifyFull::from_file(&fixture(ca), provider).expect("a fixture CA");
+    let verifier = CaFileVerifier::from_file(&fixture(ca), names, provider).expect("a fixture CA");
     let host = ServerName::try_from(host.to_owned()).expect("a host name");
     verifier
         .verify_server_cert(&certificate(server), &[], &host, &[], now)
@@ -74,18 +84,33 @@ fn refuses_a_host_the_certificate_does_not_name() {
 }
 
 #[test]
+fn verify_ca_does_not_check_the_name() {
+    for (ca, server, host) in [
+        ("self-signed.crt", "self-signed.crt", "127.0.0.1"),
+        ("self-signed.crt", "self-signed.crt", "db.invalid"),
+        ("ca.crt", "leaf-cn.crt", "db.invalid"),
+        ("ca.crt", "leaf-san.crt", "db.invalid"),
+    ] {
+        let result = verify_names(NameCheck::Skip, ca, server, host, UnixTime::now());
+        assert_eq!(result, Ok(()), "{server} as {host}");
+    }
+}
+
+#[test]
 fn refuses_a_certificate_the_ca_file_does_not_vouch_for() {
     for (server, host) in [
         ("self-signed.crt", "localhost"),
         ("leaf-cn.crt", "db.example"),
         ("leaf-san.crt", "db.example"),
     ] {
-        let result = verify("other-ca.crt", server, host, UnixTime::now());
-        assert_eq!(
-            result,
-            Err(CertificateError::UnknownIssuer.into()),
-            "{server}"
-        );
+        for names in [NameCheck::Host, NameCheck::Skip] {
+            let result = verify_names(names, "other-ca.crt", server, host, UnixTime::now());
+            assert_eq!(
+                result,
+                Err(CertificateError::UnknownIssuer.into()),
+                "{server}, {names:?}"
+            );
+        }
     }
 }
 
@@ -93,16 +118,19 @@ fn refuses_a_certificate_the_ca_file_does_not_vouch_for() {
 fn refuses_the_supplied_certificate_once_it_has_expired() {
     let two_centuries = Duration::from_secs(200 * 366 * 24 * 3600);
     let later = UnixTime::since_unix_epoch(two_centuries);
-    let result = verify("self-signed.crt", "self-signed.crt", "localhost", later);
-    assert!(
-        matches!(
-            result,
-            Err(rustls::Error::InvalidCertificate(
-                CertificateError::Expired | CertificateError::ExpiredContext { .. }
-            ))
-        ),
-        "{result:?}"
-    );
+    for names in [NameCheck::Host, NameCheck::Skip] {
+        let ca = "self-signed.crt";
+        let result = verify_names(names, ca, ca, "localhost", later);
+        assert!(
+            matches!(
+                result,
+                Err(rustls::Error::InvalidCertificate(
+                    CertificateError::Expired | CertificateError::ExpiredContext { .. }
+                ))
+            ),
+            "{names:?}: {result:?}"
+        );
+    }
 }
 
 #[test]
@@ -125,11 +153,18 @@ fn types_the_errors_of_the_ca_file() {
             "holds no certificate",
         ),
     ] {
-        let err = connector(&SslMode::VerifyFull { root_cert })
-            .err()
-            .expect("a refusal");
-        assert_eq!(err.kind, kind, "{err}");
-        assert!(err.message.contains(message), "{err}");
+        let verify_ca = SslMode::VerifyCa {
+            root_cert: root_cert.clone(),
+        };
+        for mode in [verify_ca, SslMode::VerifyFull { root_cert }] {
+            let err = connector(&mode).err().expect("a refusal");
+            assert_eq!(err.kind, kind, "{err}");
+            assert!(err.message.contains(message), "{err}");
+            // The refusal for want of a file says which mode asked for one.
+            if kind == ErrorKind::Unsupported {
+                assert!(err.message.starts_with(&format!("{mode} ")), "{err}");
+            }
+        }
     }
 }
 

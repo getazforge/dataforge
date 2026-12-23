@@ -25,7 +25,7 @@ pub use index::{
 };
 pub use routine::{lowercase_keywords, without_terminator};
 pub use schema::{drop_schema, rename_schema};
-pub use table::{drop_table, rename_table, truncate_table};
+pub use table::{comment_on_column, comment_on_table, drop_table, rename_table, truncate_table};
 pub use types::{create_composite, create_domain, create_enum, create_schema};
 pub use view::{
     comment_on_materialized_view, comment_on_view, create_materialized_view, create_view,

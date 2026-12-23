@@ -9,8 +9,8 @@
 //! read-only: false
 //! ```
 //!
-//! `tls: verify-full` is followed by `tls-root-cert`, the path of the CA file, when the
-//! data source has one.
+//! `tls: verify-ca` and `tls: verify-full` are followed by `tls-root-cert`, the path of the
+//! CA file, when the data source has one.
 //!
 //! A data source behind an SSH bastion has, after `tls`, one line for each member of
 //! its [`SshConfig`]: `ssh-host`, `ssh-port`, `ssh-user`, `ssh-key-file` and
@@ -47,7 +47,10 @@ pub fn copy_data_source(profile: &ConnectionProfile) -> Option<String> {
     let name = config.name.replace(char::is_control, " ");
     let tls = &config.ssl_mode;
     let root_cert = match tls {
-        SslMode::VerifyFull {
+        SslMode::VerifyCa {
+            root_cert: Some(path),
+        }
+        | SslMode::VerifyFull {
             root_cert: Some(path),
         } => root_cert_line(path)?,
         _ => String::new(),
@@ -119,7 +122,7 @@ fn parse_copy(text: &str) -> Option<DataSourceDraft> {
     let engine = value(&mut lines, "engine")?;
     let fields: ConnectionFields = value(&mut lines, "url")?.parse().ok()?;
     let mut ssl_mode = value(&mut lines, "tls")?.parse().ok()?;
-    if let SslMode::VerifyFull { root_cert } = &mut ssl_mode
+    if let SslMode::VerifyCa { root_cert } | SslMode::VerifyFull { root_cert } = &mut ssl_mode
         && lines.peek()?.starts_with("tls-root-cert")
     {
         let path = value(&mut lines, "tls-root-cert").filter(|path| !path.is_empty())?;

@@ -20,6 +20,7 @@ async fn session() -> Option<PgSession> {
         name: "test".into(),
         engine: Engine::Postgres,
         host: var("DF_TEST_PG_HOST", "127.0.0.1"),
+        host_addr: None,
         port: port.parse().expect("DF_TEST_PG_PORT is a port number"),
         database: var("DF_TEST_PG_DB", "postgres"),
         user: Some(var("DF_TEST_PG_USER", "postgres")),
@@ -66,6 +67,9 @@ async fn defines_a_table_by_what_recreates_it() {
             "alter table {s}.t alter column loose drop not null",
             "create index t_lower_idx on {s}.t (lower(label)) where n > 1",
             "create table {s}.parts (at date) partition by range (at)",
+            "comment on table {s}.t is 'things'",
+            "comment on column {s}.t.n is 'how many'",
+            "comment on column {s}.t.label is 'the user''s\n\"label\"'",
         ],
     )
     .await;
@@ -76,6 +80,12 @@ async fn defines_a_table_by_what_recreates_it() {
     drop_schema(&mut s, &schema).await;
 
     assert!(table.ordinary);
+    assert_eq!(table.comment.as_deref(), Some("things"));
+    let comments: Vec<Option<&str>> = table.columns.iter().map(|c| c.comment.as_deref()).collect();
+    assert_eq!(comments[2], Some("how many"));
+    assert_eq!(comments[4], Some("the user's\n\"label\""));
+    assert_eq!(comments.iter().flatten().count(), 2);
+    assert_eq!(parts.comment, None);
     assert!(!parts.ordinary);
     assert_eq!(missing, None);
     let defaults: Vec<&ColumnDefault> = table.columns.iter().map(|c| &c.default).collect();

@@ -1,0 +1,245 @@
+mod apply;
+
+use forge_secrets::{Secret, SecretRef, SecretStore};
+
+use super::*;
+use crate::connection::{BundledDriver, Fixture, PasswordStorage, search_engines};
+
+fn driver(name: &str) -> BundledDriver {
+    search_engines(name)[0]
+}
+
+fn secret(value: &str) -> Secret {
+    Secret::new(value.into())
+}
+
+/// A store holding `names`, each with the keychain password `pw-<name>`.
+fn stored(fixture: &Fixture, names: &[&str]) -> ProfileStore {
+    let store = fixture.open();
+    let mut editor = DataSourceEditor::load(&store).unwrap();
+    for name in names {
+        let id = editor.create(driver("postgres"));
+        editor.rename(id, name).unwrap();
+        editor
+            .set_password(id, secret(&format!("pw-{name}")))
+            .unwrap();
+    }
+    editor.apply(&store).unwrap();
+    store
+}
+
+fn id(editor: &DataSourceEditor, name: &str) -> SourceId {
+    editor
+        .sources()
+        .find(|(_, saved)| saved.profile.config.name == name)
+        .unwrap()
+        .0
+}
+
+fn names(editor: &DataSourceEditor) -> Vec<String> {
+    editor
+        .sources()
+        .map(|(_, saved)| saved.profile.config.name.clone())
+        .collect()
+}
+
+fn changes(editor: &DataSourceEditor) -> Vec<(ChangeKind, String)> {
+    editor
+        .changes()
+        .into_iter()
+        .map(|change| (change.kind, change.name))
+        .collect()
+}
+
+fn reference(saved: &SavedProfile) -> SecretRef {
+    saved.profile.password.clone().unwrap()
+}
+
+/// Each saved name with the keychain password it leads to.
+fn on_disk(fixture: &Fixture) -> Vec<(String, Option<String>)> {
+    fixture
+        .open()
+        .load_all()
+        .unwrap()
+        .into_iter()
+        .map(|saved| {
+            let password = saved.profile.password.as_ref().and_then(|reference| {
+                let secret = fixture.keychain.get(reference).unwrap();
+                secret.map(|secret| secret.to_string())
+            });
+            (saved.profile.config.name, password)
+        })
+        .collect()
+}
+
+fn entry(name: &str, password: &str) -> (String, Option<String>) {
+    (name.into(), Some(password.into()))
+}
+
+#[test]
+fn loading_changes_nothing() {
+    let fixture = Fixture::new("editor-load");
+    let store = stored(&fixture, &["b", "a"]);
+    let editor = DataSourceEditor::load(&store).unwrap();
+    assert_eq!(names(&editor), ["a", "b"]);
+    assert!(!editor.has_unsaved_changes());
+    assert_eq!(editor.changes(), []);
+}
+
+#[test]
+fn a_created_data_source_is_named_after_its_engine() {
+    let fixture = Fixture::new("editor-create");
+    let mut editor = DataSourceEditor::load(&fixture.open()).unwrap();
+    let postgres = editor.create(driver("postgres"));
+    let sqlite = editor.create(driver("sqlite"));
+    editor.create(driver("postgres"));
+    assert_eq!(names(&editor), ["PostgreSQL", "SQLite", "PostgreSQL [2]"]);
+
+    let config = &editor.get(postgres).unwrap().profile.config;
+    assert_eq!((config.host.as_str(), config.port), ("localhost", 5432));
+    let config = &editor.get(sqlite).unwrap().profile.config;
+    assert_eq!((config.host.as_str(), config.port), ("", 0));
+    assert!(editor.has_unsaved_changes());
+    assert_eq!(changes(&editor)[1], (ChangeKind::Added, "SQLite".into()));
+    assert!(!fixture.directory.exists());
+}
+
+#[test]
+fn an_edit_is_unsaved_until_it_is_undone() {
+    let fixture = Fixture::new("editor-edit");
+    let store = stored(&fixture, &["a"]);
+    let mut editor = DataSourceEditor::load(&store).unwrap();
+    let a = id(&editor, "a");
+    let original = editor.get(a).unwrap().clone();
+
+    let mut edited = original.clone();
+    edited.profile.config.host = "db.example".into();
+    edited.profile.config.host_addr = Some([127, 0, 0, 1].into());
+    editor.edit(a, edited).unwrap();
+    assert_eq!(editor.get(a).unwrap().profile.config.host, "db.example");
+    assert_eq!(editor.get(a).unwrap().profile.config.host_addr, None);
+    assert_eq!(changes(&editor), [(ChangeKind::Changed, "a".into())]);
+    assert_eq!(store.load("a").unwrap(), original);
+
+    editor.edit(a, original).unwrap();
+    assert!(!editor.has_unsaved_changes());
+}
+
+#[test]
+fn the_editor_keeps_its_own_secret_references() {
+    let fixture = Fixture::new("editor-references");
+    let store = stored(&fixture, &["a", "b"]);
+    let mut editor = DataSourceEditor::load(&store).unwrap();
+    let (a, b) = (id(&editor, "a"), id(&editor, "b"));
+    let original = editor.get(a).unwrap().clone();
+
+    let mut edited = original.clone();
+    edited.profile.password = editor.get(b).unwrap().profile.password.clone();
+    editor.edit(a, edited).unwrap();
+    assert!(!editor.has_unsaved_changes());
+
+    let mut without = original.clone();
+    without.profile.password = None;
+    editor.edit(a, without).unwrap();
+    editor.edit(a, original).unwrap();
+    assert!(!editor.has_unsaved_changes());
+}
+
+#[test]
+fn a_name_another_data_source_has_is_refused() {
+    let fixture = Fixture::new("editor-clash");
+    let store = stored(&fixture, &["a", "b"]);
+    let mut editor = DataSourceEditor::load(&store).unwrap();
+    let b = id(&editor, "b");
+    let taken = Err(EditError::NameTaken("a".into()));
+
+    assert_eq!(editor.rename(b, "a"), taken);
+    let mut edited = editor.get(b).unwrap().clone();
+    edited.profile.config.name = "a".into();
+    assert_eq!(editor.edit(b, edited), taken);
+    assert!(!editor.has_unsaved_changes());
+    assert_eq!(editor.rename(b, "b"), Ok(()));
+
+    // A removed data source frees its name.
+    editor.delete(id(&editor, "a")).unwrap();
+    assert_eq!(editor.rename(b, "a"), Ok(()));
+}
+
+#[test]
+fn a_duplicate_has_a_name_and_a_reference_of_its_own() {
+    let fixture = Fixture::new("editor-duplicate");
+    let store = stored(&fixture, &["a"]);
+    let mut editor = DataSourceEditor::load(&store).unwrap();
+    let a = id(&editor, "a");
+    let copy = editor.duplicate(a).unwrap();
+    let again = editor.duplicate(a).unwrap();
+
+    assert_eq!(names(&editor), ["a", "a [2]", "a [3]"]);
+    let references = [a, copy, again].map(|id| reference(editor.get(id).unwrap()));
+    assert_ne!(references[0], references[1]);
+    assert_ne!(references[1], references[2]);
+    assert_eq!(
+        changes(&editor),
+        [
+            (ChangeKind::Added, "a [2]".into()),
+            (ChangeKind::Added, "a [3]".into())
+        ]
+    );
+}
+
+#[test]
+fn deleting_an_added_data_source_leaves_no_change() {
+    let fixture = Fixture::new("editor-delete");
+    let store = stored(&fixture, &["a"]);
+    let mut editor = DataSourceEditor::load(&store).unwrap();
+    let added = editor.create(driver("sqlite"));
+    editor.delete(added).unwrap();
+    assert!(!editor.has_unsaved_changes());
+
+    let a = id(&editor, "a");
+    editor.delete(a).unwrap();
+    assert!(names(&editor).is_empty());
+    assert_eq!(changes(&editor), [(ChangeKind::Removed, "a".into())]);
+    assert_eq!(on_disk(&fixture), [entry("a", "pw-a")]);
+    assert_eq!(editor.delete(a), Err(EditError::UnknownSource));
+    assert_eq!(editor.rename(a, "c"), Err(EditError::UnknownSource));
+    assert_eq!(editor.duplicate(added), Err(EditError::UnknownSource));
+    assert_eq!(
+        editor.set_password(a, secret("x")),
+        Err(EditError::UnknownSource)
+    );
+}
+
+#[test]
+fn discard_returns_to_what_is_saved_and_applying_then_writes_nothing() {
+    let fixture = Fixture::new("editor-discard");
+    let store = stored(&fixture, &["a", "b"]);
+    let before = fixture.files();
+    let mut editor = DataSourceEditor::load(&store).unwrap();
+    let a = id(&editor, "a");
+    editor.create(driver("sqlite"));
+    editor.duplicate(a).unwrap();
+    editor.set_password(a, secret("other")).unwrap();
+    editor.rename(a, "c").unwrap();
+    editor.delete(id(&editor, "b")).unwrap();
+
+    editor.discard();
+    assert!(!editor.has_unsaved_changes());
+    assert_eq!(names(&editor), ["a", "b"]);
+    editor.apply(&store).unwrap();
+    assert_eq!(fixture.files(), before);
+    assert_eq!(on_disk(&fixture), [entry("a", "pw-a"), entry("b", "pw-b")]);
+}
+
+#[test]
+fn debug_output_leaves_passwords_out() {
+    let fixture = Fixture::new("editor-debug");
+    let mut editor = DataSourceEditor::load(&fixture.open()).unwrap();
+    let added = editor.create(driver("postgres"));
+    editor.set_password(added, secret("hunter2")).unwrap();
+    assert_eq!(
+        editor.get(added).unwrap().storage,
+        PasswordStorage::Keychain
+    );
+    assert!(!format!("{editor:?}").contains("hunter2"));
+}
