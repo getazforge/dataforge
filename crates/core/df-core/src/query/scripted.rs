@@ -1,0 +1,115 @@
+//! A tab on a session that runs nothing and fails the statements a test names.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use df_driver_api::{
+    Canceller, Closer, ConnectionConfig, DriverError, Engine, ErrorKind, ExecOutcome, RowStream,
+    SchemaObjects, ServerInfo, Session, SslMode, TableDetails,
+};
+
+use super::{QueryTab, TxMode};
+
+/// Has the schemas `sales` and `Order Data`.
+#[derive(Debug)]
+struct Scripted {
+    sent: Vec<String>,
+    failing: &'static [&'static str],
+}
+
+#[async_trait]
+impl Session for Scripted {
+    async fn execute_with_params(
+        &mut self,
+        sql: &str,
+        _params: &[Option<String>],
+        _max_rows: usize,
+    ) -> Result<ExecOutcome, DriverError> {
+        self.sent.push(sql.to_owned());
+        if self.failing.contains(&sql) {
+            return Err(DriverError::new(ErrorKind::Server, "refused"));
+        }
+        Ok(ExecOutcome::Command { rows_affected: 0 })
+    }
+
+    async fn scan(&mut self, _: &str) -> Result<Box<dyn RowStream + '_>, DriverError> {
+        Err(unscripted())
+    }
+
+    async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError> {
+        Ok(vec!["Order Data".to_owned(), "sales".to_owned()])
+    }
+
+    async fn list_schema(&mut self, _: &str) -> Result<SchemaObjects, DriverError> {
+        Err(unscripted())
+    }
+
+    async fn describe_table(&mut self, _: &str, _: &str) -> Result<TableDetails, DriverError> {
+        Err(unscripted())
+    }
+
+    fn canceller(&self) -> Arc<dyn Canceller> {
+        Arc::new(Inert)
+    }
+
+    fn closer(&self) -> Arc<dyn Closer> {
+        Arc::new(Inert)
+    }
+
+    fn take_sent(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.sent)
+    }
+
+    fn take_notices(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+
+    async fn server_info(&mut self) -> Result<ServerInfo, DriverError> {
+        Err(unscripted())
+    }
+}
+
+fn unscripted() -> DriverError {
+    DriverError::new(ErrorKind::Unsupported, "not scripted")
+}
+
+#[derive(Debug)]
+struct Inert;
+
+#[async_trait]
+impl Canceller for Inert {
+    async fn cancel(&self) -> Result<(), DriverError> {
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Closer for Inert {
+    async fn close(&self) {}
+
+    fn is_closed(&self) -> bool {
+        false
+    }
+}
+
+pub(super) fn scripted_tab(
+    engine: Engine,
+    mode: TxMode,
+    failing: &'static [&'static str],
+) -> QueryTab {
+    let config = ConnectionConfig {
+        name: "scripted".to_owned(),
+        engine,
+        host: String::new(),
+        port: 0,
+        user: None,
+        database: String::new(),
+        read_only: false,
+        ssl_mode: SslMode::Disable,
+    };
+    let session = Scripted {
+        sent: Vec::new(),
+        failing,
+    };
+    QueryTab::new(Box::new(session), &config, mode)
+}

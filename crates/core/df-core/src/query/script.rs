@@ -123,9 +123,20 @@ impl QueryTab {
         let ended = if all_succeeded {
             self.commit().await.map(|()| TxEnd::Committed)
         } else {
-            self.rollback().await.map(|()| TxEnd::RolledBack)
+            self.rollback()
+                .await
+                .map(|()| TxEnd::RolledBack)
+                .map_err(CoreError::from)
         };
-        ended.unwrap_or_else(|err| TxEnd::Failed(err.into()))
+        match ended {
+            Ok(end) => end,
+            Err(err) => {
+                // SQLite keeps a transaction whose commit failed; the script's own must
+                // not outlive the run. The commit's error is the one to report.
+                let _ = self.rollback().await;
+                TxEnd::Failed(err)
+            }
+        }
     }
 }
 
