@@ -3,9 +3,10 @@
 //!
 //! A schema script creates its types, then its tables, so that no foreign key points to
 //! a table created later, then their indexes, then its views and materialized views,
-//! each after the ones of the schema it reads. A materialized view comes with its
-//! comment and indexes. Routines, triggers, sequences, the comments of types and
-//! tables, owners and grants are not part of it.
+//! each after the ones of the schema it reads. Tables and materialized views come with
+//! their comments and indexes. Partitioned and foreign tables, and the views that need
+//! them, are only named in a note. Routines, triggers, sequences, the comments of types,
+//! constraints and view columns, owners and grants are not part of it.
 
 pub(crate) mod order;
 pub(crate) mod table;
@@ -56,6 +57,12 @@ pub async fn schema_ddl(
     postgres_only(engine)?;
     let types = session.type_definitions(schema).await?;
     let objects = session.list_schema(schema).await?;
+    // Listed under their parent, and no more part of the script than it is.
+    let partitions: Vec<String> = objects
+        .tables
+        .iter()
+        .flat_map(|table| table.partitions.clone())
+        .collect();
     let (read, left_out) = read_listed(session, schema, objects.tables).await?;
     let (names, definitions): (Vec<String>, Vec<TableDefinition>) = read.into_iter().unzip();
     let tables: Vec<table::Named> = names
@@ -72,17 +79,32 @@ pub async fn schema_ddl(
     statements.extend(types::statements(schema, &types));
     statements.extend(table::statements(&tables, schema));
     let views = [objects.views, objects.materialized_views].concat();
-    statements.extend(view::schema_statements(session, schema, &views).await?);
-    let notes: String = left_out
+    let unscripted = [left_out.as_slice(), &partitions].concat();
+    let views = view::schema_statements(session, schema, &views, &unscripted).await?;
+    statements.extend(views.statements);
+
+    let tables_left_out = left_out
         .iter()
-        .map(|name| {
-            format!(
-                "-- not included, not an ordinary table: {}\n",
-                df_sql::quote::qualified(schema, name).replace(['\r', '\n'], " ")
-            )
-        })
-        .collect();
+        .map(|name| note(schema, "not an ordinary table", name));
+    let views_left_out = views.left_out.iter().map(|(name, read)| {
+        let read = df_sql::quote::qualified(schema, read);
+        note(
+            schema,
+            &format!("reads {read}, which is not included"),
+            name,
+        )
+    });
+    let notes: String = tables_left_out.chain(views_left_out).collect();
     Ok(notes + &script(&statements))
+}
+
+/// A comment line about an object the script leaves out. A name or reason cannot end it.
+fn note(schema: &str, reason: &str, name: &str) -> String {
+    let line = format!(
+        "not included, {reason}: {}",
+        df_sql::quote::qualified(schema, name)
+    );
+    format!("-- {}\n", line.replace(['\r', '\n'], " "))
 }
 
 /// The ordinary tables of `schema` in the listing's order, so the same schema always

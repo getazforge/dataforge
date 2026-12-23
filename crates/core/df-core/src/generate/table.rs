@@ -1,4 +1,4 @@
-//! Table and index statements from their definitions.
+//! Table, comment and index statements from their definitions.
 
 use df_driver_api::{ColumnDefault, ColumnDefinition, ConstraintDefinition, TableDefinition};
 use df_sql::ddl::{self, Column, Constraint, TableDesign};
@@ -14,8 +14,8 @@ pub struct Named<'a> {
     pub definition: TableDefinition,
 }
 
-/// Creates `tables` in `target_schema`: each table with its unique indexes (a later
-/// foreign key may need one), then the foreign keys that close a cycle, then the other
+/// Creates `tables` in `target_schema`: each table with its comments and unique indexes
+/// (a later foreign key may need one), then the foreign keys that close a cycle, then the other
 /// indexes.
 pub fn statements(tables: &[Named<'_>], target_schema: &str) -> Vec<String> {
     let position = |constraint: &ConstraintDefinition| {
@@ -53,6 +53,7 @@ pub fn statements(tables: &[Named<'_>], target_schema: &str) -> Vec<String> {
                 .collect(),
             ..TableDesign::default()
         }));
+        statements.extend(comments(table, target_schema));
         later_keys.extend(deferred.into_iter().map(|key| {
             let key = constraint(table, key, target_schema);
             ddl::add_constraint(target_schema, table.name, &key)
@@ -69,6 +70,26 @@ pub fn statements(tables: &[Named<'_>], target_schema: &str) -> Vec<String> {
     statements.extend(later_keys);
     statements.extend(indexes);
     statements
+}
+
+/// The table's comment, then its columns' in column order.
+fn comments(table: &Named<'_>, target_schema: &str) -> Vec<String> {
+    let definition = &table.definition;
+    let own = definition
+        .comment
+        .as_deref()
+        .map(|comment| ddl::comment_on_table(target_schema, table.name, comment));
+    let columns = definition.columns.iter().filter_map(|column| {
+        let comment = column.comment.as_deref()?;
+        let name = &column.name;
+        Some(ddl::comment_on_column(
+            target_schema,
+            table.name,
+            name,
+            comment,
+        ))
+    });
+    own.into_iter().chain(columns).collect()
 }
 
 pub(crate) fn type_clause(column: &ColumnDefinition) -> String {

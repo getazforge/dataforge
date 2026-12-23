@@ -11,11 +11,11 @@ use tokio_postgres::types::ToSql;
 use crate::PgSession;
 use crate::catalog::{TABLE_OID, describe_index, get, query};
 
-const IS_ORDINARY: &str = "\
-select c.relkind = 'r'
+const TABLE: &str = "\
+select c.relkind = 'r', pg_catalog.obj_description(c.oid, 'pg_class')
 from t join pg_catalog.pg_class c on c.oid = t.oid";
 
-/// The fourth value from the end tells a serial column: its default takes numbers from
+/// The value before the comment tells a serial column: its default takes numbers from
 /// a sequence the column owns.
 const COLUMNS: &str = "\
 select a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
@@ -31,7 +31,8 @@ select a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
         and owns.objid = uses.refobjid and owns.deptype = 'a'
         and owns.refobjid = a.attrelid and owns.refobjsubid = a.attnum
       where uses.classid = 'pg_attrdef'::regclass and uses.objid = d.oid
-        and uses.refclassid = 'pg_class'::regclass)
+        and uses.refclassid = 'pg_class'::regclass),
+  pg_catalog.col_description(a.attrelid, a.attnum)
 from t join pg_catalog.pg_attribute a on a.attrelid = t.oid
 join pg_catalog.pg_type ty on ty.oid = a.atttypid
 left join pg_catalog.pg_collation co on co.oid = a.attcollation
@@ -120,11 +121,12 @@ pub(crate) async fn table(
     table: &str,
 ) -> Result<Option<TableDefinition>, DriverError> {
     let params: [&(dyn ToSql + Sync); 2] = [&schema, &table];
-    let Some(row) = of_table(session, IS_ORDINARY, &params).await?.pop() else {
+    let Some(row) = of_table(session, TABLE, &params).await?.pop() else {
         return Ok(None);
     };
     let mut definition = TableDefinition {
         ordinary: get(&row, 0)?,
+        comment: get(&row, 1)?,
         ..TableDefinition::default()
     };
     for row in of_table(session, COLUMNS, &params).await? {
@@ -180,6 +182,7 @@ fn column(row: &Row) -> Result<ColumnDefinition, DriverError> {
         collation: get(row, 2)?,
         not_null,
         default,
+        comment: get(row, 8)?,
     })
 }
 
