@@ -1,3 +1,5 @@
+use df_driver_api::SslMode;
+
 use super::{ConnectionFields, UrlError};
 
 /// The data source a paste or a URL proposes, for the user to confirm. It is not saved and holds
@@ -9,6 +11,8 @@ pub struct DataSourceDraft {
     pub name: String,
     pub fields: ConnectionFields,
     pub read_only: bool,
+    /// Only a copied data source carries it: a URL and a file get the default.
+    pub ssl_mode: SslMode,
 }
 
 impl DataSourceDraft {
@@ -22,6 +26,7 @@ impl DataSourceDraft {
             name,
             fields,
             read_only: false,
+            ssl_mode: SslMode::default(),
         })
     }
 }
