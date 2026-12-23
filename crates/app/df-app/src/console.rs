@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use anyhow::Result;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
+use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::component::input::{CompletionProvider, Editor, EditorState, Rope, RopeExt};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{IconName, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::backend::Backend;
@@ -20,11 +20,18 @@ const KEYWORDS: [&str; 16] = [
     "update", "set", "delete", "join", "left", "commit",
 ];
 
+/// The name the console goes by in a captured layout. Its number, saved next to it,
+/// tells the consoles apart.
+pub const PANEL_NAME: &str = "ConsolePanel";
+
+/// The close button of the console's tab was clicked.
+pub struct CloseRequested;
+
 /// SQL console: a highlighted editor with keyword completion. Run sends the statement
 /// under the caret, or the selection, to the core's query tab and shows its result in
 /// the grid; Stop cancels it on the server.
 pub struct ConsolePanel {
-    focus_handle: FocusHandle,
+    number: u64,
     editor: Entity<EditorState>,
     backend: Backend,
     grid: Entity<GridPanel>,
@@ -32,6 +39,7 @@ pub struct ConsolePanel {
 
 impl ConsolePanel {
     pub fn new(
+        number: u64,
         backend: Backend,
         grid: Entity<GridPanel>,
         window: &mut Window,
@@ -47,11 +55,15 @@ impl ConsolePanel {
             state.lsp_mut().completion_provider = Some(Rc::new(SqlCompletions));
         });
         Self {
-            focus_handle: cx.focus_handle(),
+            number,
             editor,
             backend,
             grid,
         }
+    }
+
+    pub fn name(&self) -> SharedString {
+        format!("Console {}", self.number).into()
     }
 
     pub fn editor(&self) -> &Entity<EditorState> {
@@ -82,7 +94,12 @@ impl ConsolePanel {
                 Button::new("run")
                     .primary()
                     .label("Run")
-                    .on_click(cx.listener(|this, _, _, cx| this.run(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        // Buttons take no focus, and the console that runs is the
+                        // one the status bar and a new tab should follow.
+                        this.editor.focus_handle(cx).focus(window, cx);
+                        this.run(cx);
+                    })),
             )
             .child(
                 Button::new("stop")
@@ -148,21 +165,43 @@ fn word_start(text: &Rope, offset: usize) -> usize {
 
 impl EventEmitter<PanelEvent> for ConsolePanel {}
 
+impl EventEmitter<CloseRequested> for ConsolePanel {}
+
+/// Focusing a console, as clicking its tab does, puts the caret in its editor.
 impl Focusable for ConsolePanel {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.editor.focus_handle(cx)
     }
 }
 
 impl BasePanel for ConsolePanel {
     fn panel_name(&self) -> &'static str {
-        "ConsolePanel"
+        PANEL_NAME
+    }
+
+    fn dump(&self, _: &App) -> PanelState {
+        let mut state = PanelState::new(PANEL_NAME);
+        state.info = PanelInfo::panel(self.number.into());
+        state
     }
 }
 
 impl Panel for ConsolePanel {
-    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        "Console"
+    // The close button is part of the title because the locked dock area offers
+    // none of its own.
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex().gap_1().child(self.name()).child(
+            Button::new(("close-console", self.number))
+                .icon(IconName::Close)
+                .xsmall()
+                .ghost()
+                .tab_stop(false)
+                .on_click(cx.listener(|_, _, _, cx| {
+                    // The click would otherwise also select the tab being closed.
+                    cx.stop_propagation();
+                    cx.emit(CloseRequested);
+                })),
+        )
     }
 }
 
