@@ -34,6 +34,7 @@ impl Database {
             name: "test".to_owned(),
             engine: Engine::Sqlite,
             host: String::new(),
+            host_addr: None,
             port: 0,
             database: file.to_str().unwrap().to_owned(),
             user: None,

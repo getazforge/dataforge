@@ -92,6 +92,7 @@ fn tab(mode: TxMode) -> QueryTab {
         name: "scripted".to_owned(),
         engine: Engine::Postgres,
         host: String::new(),
+        host_addr: None,
         port: 0,
         user: None,
         database: String::new(),

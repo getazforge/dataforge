@@ -120,6 +120,7 @@ mod tests {
             name: "shop".to_owned(),
             engine: Engine::Postgres,
             host: "db.example".to_owned(),
+            host_addr: None,
             port: 5433,
             database: "shop".to_owned(),
             user: Some("audit".to_owned()),

@@ -56,8 +56,11 @@ pub async fn connect(
 }
 
 fn options(config: &ConnectionConfig, password: Option<&str>) -> Opts {
+    let address = config
+        .host_addr
+        .map_or_else(|| config.host.clone(), |address| address.to_string());
     OptsBuilder::default()
-        .ip_or_hostname(config.host.clone())
+        .ip_or_hostname(address)
         .tcp_port(config.port)
         .db_name(Some(config.database.clone()).filter(|name| !name.is_empty()))
         .user(config.user.clone())
@@ -73,9 +76,29 @@ fn options(config: &ConnectionConfig, password: Option<&str>) -> Opts {
 #[cfg(test)]
 mod tests {
     use std::io;
-    use std::net::TcpListener;
+    use std::net::{Ipv4Addr, TcpListener};
 
     use super::*;
+
+    #[test]
+    fn a_host_address_is_dialled_instead_of_the_host() {
+        let mut config = ConnectionConfig {
+            name: "test".to_owned(),
+            engine: Engine::MySql,
+            host: "db.internal".to_owned(),
+            host_addr: None,
+            port: 3306,
+            database: "shop".to_owned(),
+            user: None,
+            read_only: false,
+            ssl_mode: SslMode::Disable,
+        };
+        assert_eq!(options(&config, None).ip_or_hostname(), "db.internal");
+
+        config.host_addr = Some(Ipv4Addr::LOCALHOST.into());
+
+        assert_eq!(options(&config, None).ip_or_hostname(), "127.0.0.1");
+    }
 
     #[tokio::test]
     async fn refuses_tls_before_opening_a_socket() -> io::Result<()> {
@@ -87,6 +110,7 @@ mod tests {
                 name: "test".to_owned(),
                 engine: Engine::MySql,
                 host: "127.0.0.1".to_owned(),
+                host_addr: None,
                 port: listener.local_addr()?.port(),
                 database: "shop".to_owned(),
                 user: None,
