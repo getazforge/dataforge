@@ -31,6 +31,7 @@ fn table<'a>(name: &'a str, constraints: Vec<ConstraintDefinition>) -> Named<'a>
             columns: vec![column_of("int", false, ColumnDefault::None)],
             constraints,
             indexes: Vec::new(),
+            ..TableDefinition::default()
         },
     }
 }

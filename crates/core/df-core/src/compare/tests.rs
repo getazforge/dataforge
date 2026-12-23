@@ -47,6 +47,7 @@ fn table(
         columns: columns.to_vec(),
         constraints: Vec::new(),
         indexes: indexes.to_vec(),
+        ..TableDefinition::default()
     };
     (name.to_owned(), definition)
 }

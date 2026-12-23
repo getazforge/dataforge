@@ -24,7 +24,7 @@ pub enum CoreError {
     TableNotFound(String),
     #[error("schema {0} was not found")]
     SchemaNotFound(String),
-    #[error("DDL for {0} cannot be generated: only ordinary tables are supported")]
+    #[error("DDL for {0} cannot be generated: only ordinary and partitioned tables are supported")]
     NoDdl(String),
     #[error("{0} was not found")]
     ObjectNotFound(String),
