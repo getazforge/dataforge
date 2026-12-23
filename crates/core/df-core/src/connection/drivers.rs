@@ -1,0 +1,57 @@
+//! The drivers built into DataForge: one per engine a session can be opened for.
+
+use df_driver_api::Engine;
+
+/// A driver the build bundles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BundledDriver {
+    pub engine: Engine,
+    pub name: &'static str,
+    pub version: &'static str,
+}
+
+/// `open_session` matches on this, not on [`Engine`], so it opens only what [`ALL`]
+/// lists: a variant without an arm there does not compile, and one missing from [`ALL`]
+/// is never constructed, which the lints reject.
+///
+/// [`ALL`]: Driver::ALL
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Driver {
+    Postgres,
+    Sqlite,
+}
+
+impl Driver {
+    const ALL: [Self; 2] = [Self::Postgres, Self::Sqlite];
+
+    pub(super) fn for_engine(engine: Engine) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|driver| driver.describe().engine == engine)
+    }
+
+    fn describe(self) -> BundledDriver {
+        let (engine, name, version) = match self {
+            Self::Postgres => (
+                Engine::Postgres,
+                df_driver_postgres::NAME,
+                df_driver_postgres::VERSION,
+            ),
+            Self::Sqlite => (
+                Engine::Sqlite,
+                df_driver_sqlite::NAME,
+                df_driver_sqlite::VERSION,
+            ),
+        };
+        BundledDriver {
+            engine,
+            name,
+            version,
+        }
+    }
+}
+
+/// Every driver in this build; none is downloaded.
+pub fn bundled_drivers() -> impl Iterator<Item = BundledDriver> {
+    Driver::ALL.into_iter().map(Driver::describe)
+}

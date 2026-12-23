@@ -2,16 +2,30 @@
 //! each. Column types and check expressions pass through unchanged, as in `create`.
 
 use super::create::{Column, Constraint, column_definition, constraint_definition};
-use crate::quote::{ident, qualified};
+use crate::quote::{Quote, ident, qualified_with};
 
 pub fn rename_column(schema: &str, table: &str, name: &str, new_name: &str) -> String {
-    let change = format!("rename column {} to {}", ident(name), ident(new_name));
-    alter_table(schema, table, &change)
+    rename_column_with(ident, schema, table, name, new_name)
+}
+
+pub(super) fn rename_column_with(
+    quote: Quote,
+    schema: &str,
+    table: &str,
+    name: &str,
+    new_name: &str,
+) -> String {
+    let change = format!("rename column {} to {}", quote(name), quote(new_name));
+    alter_table(quote, schema, table, &change)
 }
 
 pub fn add_column(schema: &str, table: &str, column: &Column) -> String {
-    let change = format!("add column {}", column_definition(column));
-    alter_table(schema, table, &change)
+    add_column_with(ident, schema, table, column)
+}
+
+pub(super) fn add_column_with(quote: Quote, schema: &str, table: &str, column: &Column) -> String {
+    let change = format!("add column {}", column_definition(column, quote));
+    alter_table(quote, schema, table, &change)
 }
 
 pub fn retype_column(schema: &str, table: &str, name: &str, data_type: &str) -> String {
@@ -35,26 +49,32 @@ pub fn drop_default(schema: &str, table: &str, name: &str) -> String {
 }
 
 pub fn drop_column(schema: &str, table: &str, name: &str) -> String {
-    alter_table(schema, table, &format!("drop column {}", ident(name)))
+    drop_column_with(ident, schema, table, name)
+}
+
+pub(super) fn drop_column_with(quote: Quote, schema: &str, table: &str, name: &str) -> String {
+    let change = format!("drop column {}", quote(name));
+    alter_table(quote, schema, table, &change)
 }
 
 /// The constraint is left unnamed, so the server names it by its own convention.
 pub fn add_check(schema: &str, table: &str, expression: &str) -> String {
-    alter_table(schema, table, &format!("add check ({expression})"))
+    alter_table(ident, schema, table, &format!("add check ({expression})"))
 }
 
 pub fn add_constraint(schema: &str, table: &str, constraint: &Constraint) -> String {
-    let change = format!("add {}", constraint_definition(constraint));
-    alter_table(schema, table, &change)
+    let change = format!("add {}", constraint_definition(constraint, ident));
+    alter_table(ident, schema, table, &change)
 }
 
 fn alter_column(schema: &str, table: &str, name: &str, change: &str) -> String {
     let change = format!("alter column {} {change}", ident(name));
-    alter_table(schema, table, &change)
+    alter_table(ident, schema, table, &change)
 }
 
-fn alter_table(schema: &str, table: &str, change: &str) -> String {
-    format!("alter table {} {change}", qualified(schema, table))
+fn alter_table(quote: Quote, schema: &str, table: &str, change: &str) -> String {
+    let table = qualified_with(quote, schema, table);
+    format!("alter table {table} {change}")
 }
 
 #[cfg(test)]

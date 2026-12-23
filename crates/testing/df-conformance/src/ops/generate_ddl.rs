@@ -3,6 +3,7 @@
 
 use anyhow::{Result, anyhow};
 use df_core::{ConnectionProfile, QueryTab, ScriptMode, ScriptRun, TxMode};
+use df_driver_api::Engine;
 use df_sql::quote;
 
 use super::{
@@ -27,7 +28,8 @@ async fn table(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     let (schema, table) = split_table(params.str("object")?)?;
     let target = params.opt_str("run_in_schema")?.unwrap_or(schema);
     let mut session = open_session(env, None).await?;
-    let script = df_core::table_ddl(session.as_mut(), schema, table, target).await?;
+    let script =
+        df_core::table_ddl(Engine::Postgres, session.as_mut(), schema, table, target).await?;
     let mut sent = session.take_sent();
 
     let mut error = None;
@@ -65,7 +67,7 @@ fn table_contents(script: &str, name: &str) -> Check {
 async fn schema(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     let schema = params.str("object")?;
     let mut session = open_session(env, None).await?;
-    let script = df_core::schema_ddl(session.as_mut(), schema).await?;
+    let script = df_core::schema_ddl(Engine::Postgres, session.as_mut(), schema).await?;
     let mut sent = session.take_sent();
 
     let database = format!("cf_ddl_{}", std::process::id());

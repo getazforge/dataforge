@@ -49,6 +49,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     }
     let edits = edits(params)?;
     let mut grid = open_grid(
+        env,
         open_session(env, None).await?,
         params.str("table")?,
         DEFAULT_PAGE_SIZE,

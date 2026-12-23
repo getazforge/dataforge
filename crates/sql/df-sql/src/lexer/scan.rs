@@ -152,6 +152,7 @@ fn is_word_start(c: char) -> bool {
     c.is_alphabetic() || c == '_'
 }
 
-fn is_word_continue(c: char) -> bool {
+/// Whether `c` can continue a bare word, so that two such characters are one word.
+pub fn is_word_continue(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '$'
 }

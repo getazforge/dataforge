@@ -489,6 +489,7 @@ dependencies = [
  "forge-log",
  "forge-secrets",
  "regex",
+ "rusqlite",
  "serde",
  "serde_yaml",
  "tokio",

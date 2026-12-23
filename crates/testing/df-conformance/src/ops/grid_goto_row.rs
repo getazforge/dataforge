@@ -24,7 +24,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
 
     let session = open_session(env, None).await?;
     let rss_before = rss_mb();
-    let mut grid = open_grid(session, table, DEFAULT_PAGE_SIZE).await?;
+    let mut grid = open_grid(env, session, table, DEFAULT_PAGE_SIZE).await?;
     grid.goto_row(row).await?;
     let rss_after = rss_mb();
     let window = grid.window().clone();

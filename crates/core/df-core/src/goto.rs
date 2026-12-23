@@ -1,5 +1,8 @@
 //! "Go to database object": finds objects by part of their name among those the
-//! explorer has already listed. Searching never reaches the server (EXP-009).
+//! explorers of the open connections have already listed. Searching never reaches a
+//! server (EXP-009).
+
+use std::sync::Arc;
 
 use df_driver_api::SchemaObjects;
 
@@ -20,6 +23,8 @@ pub enum ObjectKind {
 /// The path that selects an object's node in the tree. A schema's `name` is its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObjectPath {
+    /// The label the caller gave the connection that holds the object.
+    pub connection: Arc<str>,
     pub schema: String,
     pub kind: ObjectKind,
     pub name: String,
@@ -29,6 +34,7 @@ pub struct ObjectPath {
 #[derive(Debug)]
 pub struct ObjectIndex {
     /// Shorter names first, then alphabetical: the order of equally good matches.
+    /// Those that still tie keep the order of their connections.
     entries: Vec<Entry>,
 }
 
@@ -40,10 +46,11 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(schema: &str, kind: ObjectKind, name: &str) -> Self {
+    fn new(connection: &Arc<str>, schema: &str, kind: ObjectKind, name: &str) -> Self {
         Self {
             key: name.to_lowercase(),
             path: ObjectPath {
+                connection: Arc::clone(connection),
                 schema: schema.to_owned(),
                 kind,
                 name: name.to_owned(),
@@ -64,12 +71,21 @@ impl Entry {
 }
 
 impl ObjectIndex {
-    /// Indexes each schema and its objects, usually [`crate::Explorer::listed`].
-    pub fn new<'a>(schemas: impl IntoIterator<Item = (&'a str, &'a SchemaObjects)>) -> Self {
+    /// Indexes the schemas of each connection, usually its [`crate::Explorer::listed`].
+    /// A connection is told apart by its label, which must be unique, such as the data
+    /// source's name.
+    pub fn new<'a, S>(connections: impl IntoIterator<Item = (&'a str, S)>) -> Self
+    where
+        S: IntoIterator<Item = (&'a str, &'a SchemaObjects)>,
+    {
         let mut entries = Vec::new();
-        for (schema, objects) in schemas {
-            add_schema(&mut entries, schema, objects);
+        for (connection, schemas) in connections {
+            let connection = Arc::from(connection);
+            for (schema, objects) in schemas {
+                add_schema(&mut entries, &connection, schema, objects);
+            }
         }
+        // A stable sort, so that ties keep the order the connections came in.
         entries.sort_by(|a, b| a.rank().cmp(&b.rank()));
         // Overloaded routines are listed once per signature but are one name in the tree.
         entries.dedup_by(|a, b| a.path == b.path);
@@ -101,15 +117,21 @@ impl ObjectIndex {
     }
 }
 
-fn add_schema(entries: &mut Vec<Entry>, schema: &str, objects: &SchemaObjects) {
-    entries.push(Entry::new(schema, ObjectKind::Schema, schema));
+fn add_schema(
+    entries: &mut Vec<Entry>,
+    connection: &Arc<str>,
+    schema: &str,
+    objects: &SchemaObjects,
+) {
+    let entry = |kind, name: &str| Entry::new(connection, schema, kind, name);
+    entries.push(entry(ObjectKind::Schema, schema));
     for table in &objects.tables {
-        entries.push(Entry::new(schema, ObjectKind::Table, &table.name));
+        entries.push(entry(ObjectKind::Table, &table.name));
         entries.extend(table.partitions.iter().map(|partition| {
             let kind = ObjectKind::Partition {
                 parent: table.name.clone(),
             };
-            Entry::new(schema, kind, partition)
+            entry(kind, partition)
         }));
     }
     let named = [
@@ -118,16 +140,14 @@ fn add_schema(entries: &mut Vec<Entry>, schema: &str, objects: &SchemaObjects) {
         (ObjectKind::Routine, &objects.routines),
     ];
     for (kind, names) in named {
-        entries.extend(
-            names
-                .iter()
-                .map(|name| Entry::new(schema, kind.clone(), name)),
-        );
+        entries.extend(names.iter().map(|name| entry(kind.clone(), name)));
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use df_driver_api::TableEntry;
 
     use super::*;
@@ -154,11 +174,26 @@ mod tests {
             tables: vec![table("categories", &[])],
             ..SchemaObjects::default()
         };
-        ObjectIndex::new([("catalog", &catalog), ("archive", &archive)])
+        ObjectIndex::new([("shop", [("catalog", &catalog), ("archive", &archive)])])
+    }
+
+    fn tables(names: impl IntoIterator<Item = String>) -> SchemaObjects {
+        SchemaObjects {
+            tables: names
+                .into_iter()
+                .map(|name| TableEntry {
+                    name,
+                    ..TableEntry::default()
+                })
+                .collect(),
+            ..SchemaObjects::default()
+        }
     }
 
     fn label(path: &ObjectPath) -> String {
-        let ObjectPath { schema, kind, name } = path;
+        let ObjectPath {
+            schema, kind, name, ..
+        } = path;
         match kind {
             ObjectKind::Schema => format!("schema {name}"),
             ObjectKind::Table => format!("table {schema}.{name}"),
@@ -213,6 +248,87 @@ mod tests {
         for (case, query, limit, expected) in cases {
             let found: Vec<String> = index.search(query, *limit).into_iter().map(label).collect();
             assert_eq!(found, *expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn search_spans_connections() {
+        let named = |names: &[&str]| tables(names.iter().map(|n| (*n).to_owned()));
+        let prod = named(&["orders", "purchase_orders"]);
+        let dev = named(&["orders", "orders_archive", "users"]);
+        let empty = SchemaObjects::default();
+        // Not in alphabetical order, so that ties show the order given here.
+        let index = ObjectIndex::new([
+            ("prod", [("sales", &prod)]),
+            ("dev", [("sales", &dev)]),
+            ("new", [("sales", &empty)]),
+        ]);
+
+        let cases: &[(&str, &str, usize, &[&str])] = &[
+            (
+                "the same table in two connections, in the order given",
+                "orders",
+                2,
+                &["prod: table sales.orders", "dev: table sales.orders"],
+            ),
+            (
+                "a prefix match beats a shorter list's substring match",
+                "ord",
+                20,
+                &[
+                    "prod: table sales.orders",
+                    "dev: table sales.orders",
+                    "dev: table sales.orders_archive",
+                    "prod: table sales.purchase_orders",
+                ],
+            ),
+            (
+                "the limit cuts across connections",
+                "ord",
+                3,
+                &[
+                    "prod: table sales.orders",
+                    "dev: table sales.orders",
+                    "dev: table sales.orders_archive",
+                ],
+            ),
+            (
+                "a schema of the same name stays one per connection",
+                "sales",
+                20,
+                &[
+                    "prod: schema sales",
+                    "dev: schema sales",
+                    "new: schema sales",
+                ],
+            ),
+            ("empty query", "", 20, &[]),
+        ];
+        for (case, query, limit, expected) in cases {
+            let found: Vec<String> = index
+                .search(query, *limit)
+                .into_iter()
+                .map(|path| format!("{}: {}", path.connection, label(path)))
+                .collect();
+            assert_eq!(found, *expected, "{case}");
+        }
+    }
+
+    /// The bound of EXP-009, over five connections of 20 000 objects each.
+    #[test]
+    fn search_of_100k_objects_in_five_connections_is_fast() {
+        // One of each connection's objects is the schema itself.
+        let objects = tables((1..20_000).map(|i| format!("synthetic_table_{i:05}")));
+        let labels = ["c1", "c2", "c3", "c4", "c5"];
+        let index = ObjectIndex::new(labels.map(|label| (label, [("synthetic", &objects)])));
+        assert_eq!(index.entries.len(), 100_000);
+
+        // One query the index can stop early, and two that scan all of it.
+        for query in ["syn", "19999", "no_such_name"] {
+            let started = Instant::now();
+            std::hint::black_box(index.search(query, 50));
+            let taken = started.elapsed();
+            assert!(taken < Duration::from_millis(30), "{query}: {taken:?}");
         }
     }
 }

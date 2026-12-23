@@ -2,6 +2,7 @@
 //! PostgreSQL dialect first; other dialects are added when their drivers land.
 
 pub mod ddl;
+pub mod dialect;
 pub mod explain;
 pub mod format;
 pub mod keywords;
@@ -13,6 +14,7 @@ pub mod references;
 pub mod requalify;
 pub mod splitter;
 
+pub use dialect::Dialect;
 pub use params::{Placeholders, placeholders};
 pub use requalify::requalify;
 pub use splitter::{Statement, split, statement_at};

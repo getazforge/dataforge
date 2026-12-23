@@ -14,6 +14,7 @@ mod disconnect;
 mod drop_object;
 mod dump_restore;
 mod edit_routine_source;
+mod editor;
 mod explain;
 mod export;
 mod generate_ddl;
@@ -29,6 +30,7 @@ mod import;
 mod inspect;
 mod introspect;
 mod keymap;
+mod list_drivers;
 mod log_capture;
 mod modify_index;
 mod modify_table;
@@ -133,6 +135,13 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "explain" => explain::run(env, case, &params).await,
         "edit_routine_source" => edit_routine_source::run(env, case, &params).await,
         "dump_restore" => dump_restore::run(env, case, &params).await,
+        "editor_find"
+        | "editor_replace_all"
+        | "editor_toggle_line_comment"
+        | "editor_duplicate_line"
+        | "editor_toggle_case"
+        | "editor_select_all_occurrences"
+        | "editor_join_lines" => editor::run(case, &params),
         "export" => export::run(env, case, &params).await,
         "generate_ddl" => generate_ddl::run(env, case, &params).await,
         "goto_object" => goto_object::run(env, case, &params).await,
@@ -151,6 +160,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "modify_table" => modify_table::run(env, case, &params).await,
         "modify_view" => modify_view::run(env, case, &params).await,
         "keymap_compare" => keymap::run(case, &params),
+        "list_drivers" => list_drivers::run(env, case, &params).await,
         "object_actions" => object_actions::run(env, case, &params).await,
         "open_table" => open_table::run(env, case, &params).await,
         "open_value_panel" => open_value_panel::run(env, case, &params).await,
@@ -220,15 +230,19 @@ pub async fn open_session(
 /// Rows per page when a case does not say: the first batch of a table tab.
 pub const DEFAULT_PAGE_SIZE: usize = 500;
 
-/// A table tab on an already open session.
+/// A table tab on an already open session of the case's engine.
 pub async fn open_grid(
+    env: &Env,
     session: Box<dyn Session>,
     table: &str,
     page_size: usize,
 ) -> Result<TableGrid, OpError> {
-    let (schema, name) = split_table(table)?;
-    // The harness runs no other engine yet.
-    let engine = Engine::Postgres;
+    let engine = env.default_profile().config.engine;
+    // A SQLite case names a table of the file itself without its schema, `main`.
+    let (schema, name) = match engine {
+        Engine::Sqlite if !table.contains('.') => ("main", table),
+        _ => split_table(table)?,
+    };
     Ok(TableGrid::open(session, engine, schema, name, page_size).await?)
 }
 

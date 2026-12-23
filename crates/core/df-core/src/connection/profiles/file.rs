@@ -151,6 +151,20 @@ pub(super) fn read(path: &Path) -> Result<SavedProfile, ProfileError> {
     })
 }
 
+pub(super) fn exists(path: &Path) -> Result<bool, ProfileError> {
+    path.try_exists().map_err(|source| ProfileError::Io {
+        path: path.to_owned(),
+        source,
+    })
+}
+
+pub(super) fn remove(path: &Path) -> Result<(), ProfileError> {
+    fs::remove_file(path).map_err(|source| ProfileError::Io {
+        path: path.to_owned(),
+        source,
+    })
+}
+
 /// Replaces the file whole: it is written beside the old one and renamed over it, so a
 /// crash leaves one or the other.
 pub(super) fn write(path: &Path, saved: &SavedProfile) -> Result<(), ProfileError> {

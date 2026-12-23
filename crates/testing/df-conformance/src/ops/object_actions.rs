@@ -1,6 +1,7 @@
 //! `object_actions`: truncate and rename tables, confirming each statement.
 
 use df_core::{ConfirmAnswer, TableAction, TxMode};
+use df_driver_api::Engine;
 
 use super::{OpError, OpOutcome, OpResult, Params, open_query_tab, split_table};
 use crate::case::Case;
@@ -18,7 +19,10 @@ pub async fn run(env: &Env, _case: &Case, params: &Params<'_>) -> OpResult {
 
     let mut outcome = OpOutcome::default();
     for action in actions {
-        let result = action.preview().answer(ConfirmAnswer::Run, &mut tab).await;
+        let result = action
+            .preview(Engine::Postgres)?
+            .answer(ConfirmAnswer::Run, &mut tab)
+            .await;
         outcome.error = result.and_then(|r| r.outcome.err().map(|e| e.to_string()));
         if outcome.error.is_some() {
             break;

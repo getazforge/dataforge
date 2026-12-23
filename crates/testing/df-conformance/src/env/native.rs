@@ -1,12 +1,16 @@
-//! A plain `tokio-postgres` client, independent of DataForge's driver, so that setup,
-//! teardown and state checks do not depend on the code under test.
+//! A plain `tokio-postgres` or `rusqlite` client, independent of DataForge's drivers,
+//! so that setup, teardown and state checks do not depend on the code under test.
 
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use df_core::ConnectionProfile;
 use df_sql::quote;
 use forge_secrets::SecretStore;
+use rusqlite::Connection;
+use rusqlite::types::ValueRef;
 use tokio_postgres::{Client, NoTls, SimpleQueryMessage};
 
 /// Rows as the server prints them; `None` is NULL.
@@ -17,8 +21,9 @@ pub type TextRows = Vec<Vec<Option<String>>>;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(600);
 
 #[derive(Debug)]
-pub struct Native {
-    client: Client,
+pub enum Native {
+    Postgres(Client),
+    Sqlite(Mutex<Connection>),
 }
 
 impl Native {
@@ -57,35 +62,34 @@ impl Native {
         tokio::spawn(async move {
             let _ = connection.await;
         });
-        Ok(Self { client })
+        Ok(Self::Postgres(client))
+    }
+
+    /// Creates the database file at `path`, empty.
+    pub fn create_sqlite(path: &Path) -> Result<Self> {
+        let connection = Connection::open(path)
+            .with_context(|| format!("creating the database `{}`", path.display()))?;
+        Ok(Self::Sqlite(Mutex::new(connection)))
     }
 
     /// Runs one or more statements separated by semicolons.
     pub async fn batch(&self, sql: &str) -> Result<()> {
-        self.client
-            .batch_execute(sql)
-            .await
-            .with_context(|| format!("running `{sql}`"))
+        match self {
+            Self::Postgres(client) => client.batch_execute(sql).await.map_err(anyhow::Error::from),
+            Self::Sqlite(connection) => lock(connection)
+                .execute_batch(sql)
+                .map_err(anyhow::Error::from),
+        }
+        .with_context(|| format!("running `{sql}`"))
     }
 
-    /// The rows of the last statement in `sql`, as text.
+    /// The rows of the last statement in `sql`, as text. SQLite takes one statement.
     pub async fn rows(&self, sql: &str) -> Result<TextRows> {
-        let mut rows = Vec::new();
-        for message in self
-            .client
-            .simple_query(sql)
-            .await
-            .with_context(|| format!("running `{sql}`"))?
-        {
-            if let SimpleQueryMessage::Row(row) = message {
-                rows.push(
-                    (0..row.len())
-                        .map(|i| row.get(i).map(str::to_owned))
-                        .collect(),
-                );
-            }
+        match self {
+            Self::Postgres(client) => postgres_rows(client, sql).await,
+            Self::Sqlite(connection) => sqlite_rows(&lock(connection), sql),
         }
-        Ok(rows)
+        .with_context(|| format!("running `{sql}`"))
     }
 
     /// The single value of a one-row, one-column query.
@@ -120,4 +124,49 @@ impl Native {
             .filter_map(|row| row.into_iter().next().flatten())
             .collect())
     }
+}
+
+/// A panic while the lock was held leaves the connection as usable as before.
+fn lock(connection: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
+    connection.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+async fn postgres_rows(client: &Client, sql: &str) -> Result<TextRows> {
+    let mut rows = Vec::new();
+    for message in client.simple_query(sql).await? {
+        if let SimpleQueryMessage::Row(row) = message {
+            rows.push(
+                (0..row.len())
+                    .map(|i| row.get(i).map(str::to_owned))
+                    .collect(),
+            );
+        }
+    }
+    Ok(rows)
+}
+
+fn sqlite_rows(connection: &Connection, sql: &str) -> Result<TextRows> {
+    let mut statement = connection.prepare(sql)?;
+    let width = statement.column_count();
+    let mut found = statement.query([])?;
+    let mut rows = Vec::new();
+    while let Some(row) = found.next()? {
+        rows.push(
+            (0..width)
+                .map(|i| sqlite_text(row.get_ref(i)?))
+                .collect::<Result<_>>()?,
+        );
+    }
+    Ok(rows)
+}
+
+fn sqlite_text(value: ValueRef<'_>) -> Result<Option<String>> {
+    Ok(match value {
+        ValueRef::Null => None,
+        ValueRef::Integer(number) => Some(number.to_string()),
+        // `{:?}` keeps the point of a whole number, as SQLite does.
+        ValueRef::Real(number) => Some(format!("{number:?}")),
+        ValueRef::Text(text) => Some(std::str::from_utf8(text)?.to_owned()),
+        ValueRef::Blob(_) => bail!("a state query cannot compare a blob"),
+    })
 }

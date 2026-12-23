@@ -34,6 +34,25 @@ pub(super) fn default_postgres() -> ConnectionProfile {
     postgres_profile(name, port, ssl_mode)
 }
 
+/// The database file of a SQLite case.
+pub(super) fn sqlite_file(path: &str) -> ConnectionProfile {
+    ConnectionProfile {
+        config: ConnectionConfig {
+            name: "sqlite".to_owned(),
+            engine: Engine::Sqlite,
+            host: String::new(),
+            port: 0,
+            database: path.to_owned(),
+            user: None,
+            read_only: false,
+            ssl_mode: SslMode::Disable,
+        },
+        password: None,
+        application_name: None,
+        ssh: None,
+    }
+}
+
 /// Puts each data source's password in the in-memory store; the OS keychain is never
 /// used by tests (P-06).
 pub(super) fn store_passwords(store: &MemoryStore) -> Result<()> {

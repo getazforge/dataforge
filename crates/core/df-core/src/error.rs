@@ -2,12 +2,16 @@ use df_driver_api::{DriverError, Engine};
 use forge_secrets::SecretError;
 use forge_ssh::SshError;
 
+use crate::connection::ProfileError;
+
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
     #[error(transparent)]
     Driver(#[from] DriverError),
     #[error(transparent)]
     Secret(#[from] SecretError),
+    #[error(transparent)]
+    Profile(#[from] ProfileError),
     #[error(transparent)]
     Ssh(#[from] SshError),
     #[error(transparent)]
@@ -63,6 +67,21 @@ pub enum CoreError {
         "table {0} has no primary key, and its rows cannot be told apart on the server: it is read-only in the grid"
     )]
     NotEditable(String),
+    /// Refused before anything is sent.
+    #[error("{engine} cannot {change} on an existing table")]
+    UnsupportedChange {
+        engine: Engine,
+        change: crate::schema::TableChange,
+    },
+    /// Refused before anything is sent.
+    #[error("DataForge cannot change the structure of {0} databases yet")]
+    UnsupportedDdl(Engine),
+    /// Refused before anything is sent.
+    #[error("`{option}` is not supported on {engine}")]
+    UnsupportedOption {
+        engine: Engine,
+        option: &'static str,
+    },
     #[error("column {0} does not exist in this table")]
     UnknownColumn(String),
     #[error("column {0} is not part of a foreign key")]

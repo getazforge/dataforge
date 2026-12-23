@@ -15,6 +15,7 @@ df-sql.workspace = true
 forge-log.workspace = true
 forge-secrets.workspace = true
 regex.workspace = true
+rusqlite.workspace = true
 serde.workspace = true
 serde_yaml.workspace = true
 tokio.workspace = true

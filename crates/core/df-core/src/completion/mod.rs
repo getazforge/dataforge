@@ -4,11 +4,13 @@
 
 mod from;
 mod join;
+mod resolve;
 
 use df_sql::quote;
 use df_sql::references::{from_site, join_site, qualifier_at, table_references};
 use df_sql::statement_at;
 
+use self::resolve::{CurrentSchema, schema_of};
 use crate::{CoreError, Explorer};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,21 +35,39 @@ pub enum SuggestionKind {
 /// foreign key connects to the query, then the other tables of its schemas and of
 /// `current_schema`. After `from`, the tables of every schema. In both, those of
 /// `current_schema`, the tab's, come first. After a dot, the columns in table order, or
-/// none when the word before it does not stand for a table of the statement. All come
-/// from the explorer's cache, which loads on first use.
+/// none when the word before it does not stand for a table of the statement. A table
+/// written without its schema is that of `current_schema`. All come from the explorer's
+/// cache, which loads on first use.
 pub async fn complete(
     text: &str,
     caret: usize,
     current_schema: Option<&str>,
     explorer: &mut Explorer,
 ) -> Result<Vec<Suggestion>, CoreError> {
+    let statement = statement_at(text, caret).map_or("", |s| s.text);
     if let Some(site) = join_site(text, caret) {
-        return join::suggest(&site, current_schema, explorer).await;
+        return join::suggest(&site, statement, current_schema, explorer).await;
     }
     if from_site(text, caret) {
         return from::suggest(current_schema, explorer).await;
     }
-    let Some((schema, table)) = table_before_dot(text, caret) else {
+    if qualifier_at(text, caret).is_none() {
+        return Ok(Vec::new());
+    }
+    // Only a statement that leaves a schema out needs the current one's tables.
+    let current = match current_schema {
+        Some(name)
+            if table_references(statement)
+                .iter()
+                .any(|r| r.schema.is_none()) =>
+        {
+            let tables = &explorer.schema(name).await?.tables;
+            let names = tables.iter().map(|t| t.name.clone());
+            Some(CurrentSchema::new(name, names, statement))
+        }
+        _ => None,
+    };
+    let Some((schema, table)) = table_before_dot(text, caret, current.as_ref()) else {
         return Ok(Vec::new());
     };
     let details = explorer.table(&schema, &table).await?;
@@ -70,21 +90,24 @@ fn outside(schema: &str, current_schema: Option<&str>) -> bool {
 }
 
 /// The `(schema, table)` that the word before the dot stands for in the caret's
-/// statement: an alias first, then a table's own name. A table written without its
-/// schema depends on the search path, so it does not resolve.
-fn table_before_dot(text: &str, caret: usize) -> Option<(String, String)> {
+/// statement: an alias first, then a table's own name.
+fn table_before_dot(
+    text: &str,
+    caret: usize,
+    current: Option<&CurrentSchema<'_>>,
+) -> Option<(String, String)> {
     let word = qualifier_at(text, caret)?.name;
-    let mut references = table_references(statement_at(text, caret)?.text);
-    let at = references
+    let references = table_references(statement_at(text, caret)?.text);
+    let reference = references
         .iter()
-        .position(|r| r.alias.as_ref().is_some_and(|alias| alias.name == word))
+        .find(|r| r.alias.as_ref().is_some_and(|alias| alias.name == word))
         .or_else(|| {
             references
                 .iter()
-                .position(|r| r.schema.is_some() && r.table.name == word)
+                .find(|r| r.table.name == word && schema_of(r, current).is_some())
         })?;
-    let reference = references.swap_remove(at);
-    Some((reference.schema?.name, reference.table.name))
+    let schema = schema_of(reference, current)?;
+    Some((schema.to_owned(), reference.table.name.clone()))
 }
 
 #[cfg(test)]
@@ -135,7 +158,59 @@ mod tests {
         for (marked, expected) in cases {
             let caret = marked.find('|').expect("every case marks its caret");
             let text = marked.replacen('|', "", 1);
-            let table = table_before_dot(&text, caret).map(|(s, t)| format!("{s}.{t}"));
+            let table = table_before_dot(&text, caret, None).map(|(s, t)| format!("{s}.{t}"));
+            assert_eq!(table.as_deref(), expected, "{marked}");
+        }
+    }
+
+    #[test]
+    fn resolves_a_table_written_without_its_schema_to_the_current_one() {
+        let orders = Some("sales.orders");
+        // The current schema has `orders`, `Order Lines` and `totals`. `|` marks the caret.
+        let cases = [
+            ("select o.| from orders o", orders),
+            ("select orders.| from orders", orders),
+            ("select o.| from Orders as o", orders),
+            (
+                "select l.| from \"Order Lines\" l",
+                Some("sales.Order Lines"),
+            ),
+            (
+                "select \"Order Lines\".| from \"Order Lines\"",
+                Some("sales.Order Lines"),
+            ),
+            // A written schema stays.
+            ("select o.| from archive.orders o", Some("archive.orders")),
+            // The current schema does not have it.
+            ("select i.| from invoices i", None),
+            ("select o.| from \"Orders\" o", None),
+            (
+                "select invoices.| from invoices join archive.invoices i on true",
+                Some("archive.invoices"),
+            ),
+            // The statement's own `with` takes the name.
+            ("with orders as (select 1) select o.| from orders o", None),
+            (
+                "with totals as (select 1) select totals.| from totals",
+                None,
+            ),
+            (
+                "with totals as (select 1) select o.| from orders o, totals",
+                orders,
+            ),
+            (
+                "with orders as (select 1) select 1; select o.| from orders o",
+                orders,
+            ),
+        ];
+        for (marked, expected) in cases {
+            let caret = marked.find('|').expect("every case marks its caret");
+            let text = marked.replacen('|', "", 1);
+            let statement = statement_at(&text, caret).map_or("", |s| s.text);
+            let tables = ["orders", "Order Lines", "totals"].map(str::to_owned);
+            let current = CurrentSchema::new("sales", tables, statement);
+            let table = table_before_dot(&text, caret, Some(&current));
+            let table = table.map(|(s, t)| format!("{s}.{t}"));
             assert_eq!(table.as_deref(), expected, "{marked}");
         }
     }

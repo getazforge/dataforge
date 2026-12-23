@@ -5,7 +5,7 @@ use df_core::{
     ConfirmAnswer, Diagram, DiagramCloseOutcome, DiscardAnswer, Explorer, Loss, NodeAction,
     Position, TableChange, TxMode,
 };
-use df_driver_api::{ColumnInfo, ForeignKey, TableDetails};
+use df_driver_api::{ColumnInfo, Engine, ForeignKey, TableDetails};
 
 use super::{
     Check, OpError, OpOutcome, OpResult, Params, first_error, open_query_tab, open_session,
@@ -81,7 +81,7 @@ pub async fn new_column(env: &Env, case: &Case, params: &Params<'_>) -> OpResult
     let mut prompt = None;
     if params.bool("confirm", true)? {
         let run = edit
-            .confirmation()
+            .confirmation(Engine::Postgres)?
             .answer(ConfirmAnswer::Run, &mut tab)
             .await;
         outcome.error = run.as_ref().and_then(first_error);
