@@ -105,12 +105,27 @@ join pg_catalog.pg_am am on am.oid = c.relam
 left join pg_catalog.pg_tablespace ts on ts.oid = c.reltablespace
 where n.nspname = $1 and c.relname = $2";
 
+/// What the view reads is what its `_RETURN` rule depends on; any other rule on a view
+/// is about writing to it. The two arrays pair up by position.
 const VIEW_DEFINITION: &str = "\
 select pg_catalog.pg_get_viewdef(c.oid, true), pg_catalog.obj_description(c.oid, 'pg_class'),
-  coalesce(c.reloptions, '{}')
+  coalesce(c.reloptions, '{}'), c.relkind = 'm', reads.schemas, reads.names
 from pg_catalog.pg_class c
 join pg_catalog.pg_namespace n on n.oid = c.relnamespace
-where n.nspname = $1 and c.relname = $2 and c.relkind = 'v'";
+cross join lateral (
+  select coalesce(array_agg(rn.nspname::text order by rn.nspname, r.relname), '{}') as schemas,
+    coalesce(array_agg(r.relname::text order by rn.nspname, r.relname), '{}') as names
+  from pg_catalog.pg_class r
+  join pg_catalog.pg_namespace rn on rn.oid = r.relnamespace
+  where r.oid <> c.oid and r.relkind in ('r', 'p', 'v', 'm', 'f') and r.oid in (
+    select d.refobjid
+    from pg_catalog.pg_rewrite w
+    join pg_catalog.pg_depend d
+      on d.classid = 'pg_catalog.pg_rewrite'::regclass and d.objid = w.oid
+    where w.ev_class = c.oid and w.rulename = '_RETURN'
+      and d.refclassid = 'pg_catalog.pg_class'::regclass)
+) reads
+where n.nspname = $1 and c.relname = $2 and c.relkind in ('v', 'm')";
 
 const ROUTINE_SOURCE: &str = "\
 select pg_catalog.pg_get_functiondef($1::text::pg_catalog.regprocedure)";
@@ -250,12 +265,15 @@ pub(crate) async fn describe_view(
     let Some(row) = rows.first() else {
         return Ok(None);
     };
+    let (schemas, names): (Vec<String>, Vec<String>) = (get(row, 4)?, get(row, 5)?);
     Ok(Some(ViewDefinition {
         schema: schema.to_owned(),
         name: view.to_owned(),
         source: get(row, 0)?,
         comment: get(row, 1)?,
         options: get(row, 2)?,
+        materialized: get(row, 3)?,
+        reads: schemas.into_iter().zip(names).collect(),
     }))
 }
 

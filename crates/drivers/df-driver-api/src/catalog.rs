@@ -96,12 +96,16 @@ pub struct IndexDefinition {
 pub struct ViewDefinition {
     pub schema: String,
     pub name: String,
+    pub materialized: bool,
     /// The view's query, as the server prints it.
     pub source: String,
     pub comment: Option<String>,
     /// `name=value` settings such as `security_invoker=true`; replacing a view drops
     /// the ones the new statement does not repeat.
     pub options: Vec<String>,
+    /// Schema and name of each table, view or materialized view the query reads,
+    /// without the view itself.
+    pub reads: Vec<(String, String)>,
 }
 
 /// What it takes to create a table again. Expressions, types and definitions are SQL

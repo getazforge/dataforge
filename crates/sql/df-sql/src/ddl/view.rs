@@ -24,17 +24,43 @@ pub fn rename_materialized_view(schema: &str, name: &str, new_name: &str) -> Str
     rename_statement("materialized view", &name, &ident(new_name))
 }
 
-/// Replaces the view's query. `source` is SQL the user writes and passes through
-/// unchanged; `options` are the view's `name=value` settings, which the server resets
-/// unless the statement repeats them.
+/// `source` is SQL the user writes and passes through unchanged; `options` are the view's
+/// `name=value` settings.
+pub fn create_view(schema: &str, name: &str, options: &[String], source: &str) -> String {
+    view_statement("create view", schema, name, options, source)
+}
+
+/// Created empty: reading the source's rows is left to a `refresh`.
+pub fn create_materialized_view(
+    schema: &str,
+    name: &str,
+    options: &[String],
+    source: &str,
+) -> String {
+    let head = "create materialized view";
+    let statement = view_statement(head, schema, name, options, source);
+    format!("{statement}\nwith no data")
+}
+
+/// Replaces the view's query. The server resets the options the statement does not repeat.
 pub fn replace_view(schema: &str, name: &str, options: &[String], source: &str) -> String {
+    view_statement("create or replace view", schema, name, options, source)
+}
+
+fn view_statement(
+    head: &str,
+    schema: &str,
+    name: &str,
+    options: &[String],
+    source: &str,
+) -> String {
     let with = if options.is_empty() {
         String::new()
     } else {
         format!(" with ({})", options.join(", "))
     };
     format!(
-        "create or replace view {}{with} as\n{}",
+        "{head} {}{with} as\n{}",
         qualified(schema, name),
         without_terminator(source)
     )
@@ -42,17 +68,53 @@ pub fn replace_view(schema: &str, name: &str, options: &[String], source: &str) 
 
 /// An empty comment removes it.
 pub fn comment_on_view(schema: &str, name: &str, comment: &str) -> String {
+    comment_statement("view", schema, name, comment)
+}
+
+/// An empty comment removes it.
+pub fn comment_on_materialized_view(schema: &str, name: &str, comment: &str) -> String {
+    comment_statement("materialized view", schema, name, comment)
+}
+
+fn comment_statement(kind: &str, schema: &str, name: &str, comment: &str) -> String {
     let comment = if comment.is_empty() {
         "null".to_owned()
     } else {
         literal(comment)
     };
-    format!("comment on view {} is {comment}", qualified(schema, name))
+    format!("comment on {kind} {} is {comment}", qualified(schema, name))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn creates_both_kinds_of_view() {
+        let options = ["fillfactor=70".to_owned()];
+        let cases = [
+            (
+                create_view("s", "v", &[], " SELECT 1;"),
+                "create view s.v as\nSELECT 1",
+            ),
+            (
+                create_view("Sales", "a\"b", &options, "select 1\n"),
+                "create view \"Sales\".\"a\"\"b\" with (fillfactor=70) as\nselect 1",
+            ),
+            (
+                create_materialized_view("s", "order", &[], "select 1;\n"),
+                "create materialized view s.\"order\" as\nselect 1\nwith no data",
+            ),
+            (
+                create_materialized_view("s", "v", &options, " SELECT a\n   FROM t;"),
+                "create materialized view s.v with (fillfactor=70) as\nSELECT a\n   FROM t\n\
+                 with no data",
+            ),
+        ];
+        for (statement, expected) in cases {
+            assert_eq!(statement, expected);
+        }
+    }
 
     #[test]
     fn replaces_a_view_keeping_its_options() {
@@ -109,13 +171,20 @@ mod tests {
     }
 
     #[test]
-    fn comments_on_a_view() {
+    fn comments_on_both_kinds_of_view() {
         let cases = [
-            ("the user's", "comment on view s.v is 'the user''s'"),
-            ("", "comment on view s.v is null"),
+            (
+                comment_on_view("s", "v", "the user's"),
+                "comment on view s.v is 'the user''s'",
+            ),
+            (comment_on_view("s", "v", ""), "comment on view s.v is null"),
+            (
+                comment_on_materialized_view("s", "My View", "totals"),
+                "comment on materialized view s.\"My View\" is 'totals'",
+            ),
         ];
-        for (comment, expected) in cases {
-            assert_eq!(comment_on_view("s", "v", comment), expected);
+        for (statement, expected) in cases {
+            assert_eq!(statement, expected);
         }
     }
 }

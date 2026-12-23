@@ -24,6 +24,10 @@ impl ScriptConfirmation {
         change: &ViewChange,
     ) -> Result<Self, CoreError> {
         postgres_only(engine)?;
+        if view.materialized {
+            let name = format!("{}.{}", view.schema, view.name);
+            return Err(CoreError::NotReplaceable(name));
+        }
         let comment = change
             .comment
             .as_deref()
@@ -47,9 +51,11 @@ mod tests {
         let view = ViewDefinition {
             schema: "s".to_owned(),
             name: "v".to_owned(),
+            materialized: false,
             source: " SELECT 1;".to_owned(),
             comment: Some("old".to_owned()),
             options: Vec::new(),
+            reads: Vec::new(),
         };
         let change = |comment: Option<&str>, source: Option<&str>| ViewChange {
             comment: comment.map(str::to_owned),
@@ -69,5 +75,21 @@ mod tests {
                 .expect("supported");
             assert_eq!(confirmation.script(), expected);
         }
+    }
+
+    #[test]
+    fn refuses_a_materialized_view() {
+        let view = ViewDefinition {
+            schema: "s".to_owned(),
+            name: "m".to_owned(),
+            materialized: true,
+            source: "select 1".to_owned(),
+            comment: None,
+            options: Vec::new(),
+            reads: Vec::new(),
+        };
+        let refused =
+            ScriptConfirmation::modify_view(Engine::Postgres, &view, &ViewChange::default());
+        assert!(matches!(refused, Err(CoreError::NotReplaceable(name)) if name == "s.m"));
     }
 }
