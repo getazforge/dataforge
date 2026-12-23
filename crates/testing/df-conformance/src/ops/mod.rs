@@ -135,6 +135,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "drop_object" => drop_object::run(env, case, &params).await,
         "explain" => explain::run(env, case, &params).await,
         "edit_routine_source" => edit_routine_source::run(env, case, &params).await,
+        "dump" => dump_restore::dump_scope(case, &params),
         "dump_restore" => dump_restore::run(env, case, &params).await,
         "editor_find"
         | "editor_replace_all"
