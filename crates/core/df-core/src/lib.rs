@@ -51,7 +51,7 @@ pub use query::{
     StatementResult, TxEnd, TxMode, TxState,
 };
 pub use schema::{
-    Column, ConfirmAnswer, Confirmation, Constraint, ForeignKey, Index, ScriptConfirmation,
-    TableAction, TableChange, TableDesign, ViewChange,
+    Column, ConfirmAnswer, Confirmation, Constraint, DbObject, ForeignKey, Index, ObjectAction,
+    ScriptConfirmation, TableChange, TableDesign, ViewChange,
 };
 pub use value_panel::ValuePanel;

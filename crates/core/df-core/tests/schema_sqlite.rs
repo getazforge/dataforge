@@ -9,8 +9,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use df_core::{
-    Column, ConfirmAnswer, Constraint, ForeignKey, Index, QueryTab, ScriptConfirmation,
-    TableAction, TableChange, TableDesign, TxEnd, TxMode,
+    Column, ConfirmAnswer, Constraint, DbObject, ForeignKey, Index, ObjectAction, QueryTab,
+    ScriptConfirmation, TableChange, TableDesign, TxEnd, TxMode,
 };
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, Session, SslMode};
 use df_driver_sqlite::{SqliteSession, connect};
@@ -60,7 +60,7 @@ impl Database {
     }
 
     /// Confirms the action and expects the server to accept it.
-    async fn act(&mut self, action: TableAction) {
+    async fn act(&mut self, action: ObjectAction) {
         let confirmation = action.preview(Engine::Sqlite).unwrap();
         let result = confirmation
             .answer(ConfirmAnswer::Run, &mut self.tab)
@@ -206,7 +206,7 @@ async fn truncates_renames_and_drops_a_table() {
     let schema = || "main".to_owned();
     let tables = "select name from sqlite_master where type = 'table'";
 
-    db.act(TableAction::Truncate {
+    db.act(ObjectAction::Truncate {
         schema: schema(),
         table: "index".to_owned(),
         restart_identity: false,
@@ -217,17 +217,19 @@ async fn truncates_renames_and_drops_a_table() {
         [row(&["0"])]
     );
 
-    db.act(TableAction::Rename {
+    let table = |name: &str| DbObject::Table {
         schema: schema(),
-        table: "index".to_owned(),
+        name: name.to_owned(),
+    };
+    db.act(ObjectAction::Rename {
+        object: table("index"),
         new_name: "set".to_owned(),
     })
     .await;
     assert_eq!(db.rows(tables).await, [row(&["set"])]);
 
-    db.act(TableAction::Drop {
-        schema: schema(),
-        table: "set".to_owned(),
+    db.act(ObjectAction::Drop {
+        object: table("set"),
         if_exists: false,
         cascade: false,
     })

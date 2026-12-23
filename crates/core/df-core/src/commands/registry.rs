@@ -8,6 +8,8 @@ const RELATIONS: Kinds = TABLES.and(Kinds::VIEW).and(Kinds::MATERIALIZED_VIEW);
 /// The kinds that live inside a schema, and so have a qualified name.
 const IN_SCHEMA: Kinds = RELATIONS.and(Kinds::ROUTINE);
 const EVERY_KIND: Kinds = IN_SCHEMA.and(Kinds::SCHEMA);
+/// The kinds that can be dropped and renamed. A routine is named with its argument types.
+const DROPPABLE: Kinds = RELATIONS.and(Kinds::SCHEMA);
 
 const fn action(action: Action, title: &'static str, group: Group, kinds: Kinds) -> Command {
     Command::new(Id::Action(action), title, group, kinds)
@@ -17,14 +19,15 @@ const fn own(id: &'static str, title: &'static str, group: Group, kinds: Kinds) 
     Command::new(Id::Own(id), title, group, kinds)
 }
 
-/// A command on an existing table, confirmed before it runs.
+/// A command that changes an existing object, confirmed before it runs.
 const fn destructive(
     operation: Destructive,
     id: &'static str,
     title: &'static str,
     group: Group,
+    kinds: Kinds,
 ) -> Command {
-    let mut command = own(id, title, group, TABLES);
+    let mut command = own(id, title, group, kinds);
     command.destructive = Some(operation);
     command
 }
@@ -43,9 +46,9 @@ static COMMANDS: [Command; 18] = [
     own("export", "Export", Group::Transfer, RELATIONS),
     own("import", "Import", Group::Transfer, TABLES),
     action(Action::Refresh, "Refresh", Group::Change, EVERY_KIND),
-    destructive(Destructive::Rename, "rename", "Rename", Group::Change),
-    destructive(Destructive::Truncate, "truncate", "Truncate", Group::Change),
-    destructive(Destructive::Drop, "drop", "Drop", Group::Drop),
+    destructive(Destructive::Rename, "rename", "Rename", Group::Change, DROPPABLE),
+    destructive(Destructive::Truncate, "truncate", "Truncate", Group::Change, TABLES),
+    destructive(Destructive::Drop, "drop", "Drop", Group::Drop, DROPPABLE),
     action(Action::Execute, "Execute", Group::App, Kinds::NONE),
     action(Action::ReformatCode, "Reformat code", Group::App, Kinds::NONE),
     action(Action::New, "New", Group::App, Kinds::NONE),

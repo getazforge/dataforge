@@ -10,7 +10,7 @@ mod routine;
 mod script;
 mod view;
 
-pub use actions::{Confirmation, TableAction};
+pub use actions::{Confirmation, DbObject, ObjectAction};
 pub use alter::TableChange;
 pub use df_sql::ddl::{Column, Constraint, ForeignKey, Index, TableDesign};
 pub(crate) use dialect::postgres_only;

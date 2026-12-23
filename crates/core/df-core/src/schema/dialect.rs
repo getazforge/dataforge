@@ -33,8 +33,8 @@ mod tests {
     use super::*;
     use crate::test_session::Scripted;
     use crate::{
-        ScriptConfirmation, TableAction, TableDesign, TxState, ViewChange, compare_schemas,
-        schema_ddl, table_ddl,
+        DbObject, ObjectAction, ScriptConfirmation, TableDesign, TxState, ViewChange,
+        compare_schemas, schema_ddl, table_ddl,
     };
 
     #[test]
@@ -46,9 +46,10 @@ mod tests {
             (Engine::MongoDb, "MongoDB"),
             (Engine::Redis, "Redis"),
         ];
-        let rename = TableAction::Rename {
-            schema: "s".to_owned(),
-            table: "t".to_owned(),
+        let rename = ObjectAction::Rename {
+            object: DbObject::Schema {
+                name: "s".to_owned(),
+            },
             new_name: "u".to_owned(),
         };
         for (engine, name) in cases {
