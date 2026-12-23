@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, DriverError, ErrorKind, ExecOutcome, RowStream, SchemaObjects, ServerInfo,
-    Session, TableDetails,
+    Canceller, Closer, DriverError, ExecOutcome, RowStream, SchemaObjects, ServerInfo, Session,
+    TableDetails,
 };
 use mysql_async::Conn;
 
@@ -83,8 +83,8 @@ impl Session for MySqlSession {
         catalog::list_schemas(self).await
     }
 
-    async fn list_schema(&mut self, _schema: &str) -> Result<SchemaObjects, DriverError> {
-        Err(no_catalog())
+    async fn list_schema(&mut self, schema: &str) -> Result<SchemaObjects, DriverError> {
+        catalog::list_schema(self, schema).await
     }
 
     async fn describe_table(
@@ -115,11 +115,4 @@ impl Session for MySqlSession {
     async fn server_info(&mut self) -> Result<ServerInfo, DriverError> {
         server_info::read(self).await
     }
-}
-
-fn no_catalog() -> DriverError {
-    DriverError::new(
-        ErrorKind::Unsupported,
-        "the MySQL driver cannot list a schema's objects yet",
-    )
 }
