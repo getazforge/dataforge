@@ -118,3 +118,57 @@ async fn a_materialized_view_comes_before_the_view_that_reads_it() {
          create view a.v as\nselect v;\n"
     );
 }
+
+#[tokio::test]
+async fn a_table_comes_with_its_comments() {
+    let mut session = with_a_table();
+    let definition = &mut session.tables[0].1;
+    definition.comment = Some("things".to_owned());
+    definition.columns[0].comment = Some("size".to_owned());
+
+    assert_eq!(
+        script(&mut session).await,
+        "create schema if not exists a;\n\
+         create table a.t (\n    x integer\n);\n\
+         comment on table a.t is 'things';\n\
+         comment on column a.t.x is 'size';\n\
+         create index t_x on a.t (x);\n"
+    );
+}
+
+#[tokio::test]
+async fn views_that_need_a_left_out_table_are_left_out_too() {
+    let mut session = with_a_table();
+    session.objects.tables.push(TableEntry {
+        name: "parts".to_owned(),
+        partitions: vec!["parts_1".to_owned()],
+        partitioned: true,
+    });
+    // `above` sorts before the views it needs.
+    session.objects.views = ["above", "kept", "on_partition", "over_parts"]
+        .map(str::to_owned)
+        .to_vec();
+    session.objects.materialized_views = vec!["m".to_owned()];
+    session.views = vec![
+        view("above", false, &[("a", "t"), ("a", "m")]),
+        // Another schema's `parts` is not this one.
+        view("kept", false, &[("b", "parts")]),
+        view("on_partition", false, &[("a", "parts_1")]),
+        view("over_parts", false, &[("a", "parts")]),
+        view("m", true, &[("a", "over_parts")]),
+    ];
+    session
+        .tables
+        .push(("m".to_owned(), table(&["x"], vec![index("m", "m_x")])));
+
+    let notes = "-- not included, not an ordinary table: a.parts\n\
+        -- not included, reads a.parts_1, which is not included: a.on_partition\n\
+        -- not included, reads a.parts, which is not included: a.over_parts\n\
+        -- not included, reads a.over_parts, which is not included: a.m\n\
+        -- not included, reads a.m, which is not included: a.above\n";
+    let kept = "create view a.kept as\nselect kept;\n";
+    assert_eq!(
+        script(&mut session).await,
+        format!("{notes}{TABLE_SCRIPT}{kept}")
+    );
+}

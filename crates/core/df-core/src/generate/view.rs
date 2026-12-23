@@ -21,13 +21,23 @@ pub async fn view_ddl(
     Ok(script(&statements(&view, &indexes)))
 }
 
-/// The statements of the views `names` of `schema`, each one after those of them it
-/// reads, and otherwise in the given order.
+/// The views of a schema script.
+pub(super) struct SchemaViews {
+    pub(super) statements: Vec<String>,
+    /// Each view that cannot be created, with the relation it reads that the script
+    /// does not create.
+    pub(super) left_out: Vec<(String, String)>,
+}
+
+/// The views `names` of `schema`, each one after those of them it reads, and otherwise
+/// in the given order. One that reads a relation in `unscripted`, or such a view, is
+/// left out.
 pub(super) async fn schema_statements(
     session: &mut dyn Session,
     schema: &str,
     names: &[String],
-) -> Result<Vec<String>, CoreError> {
+    unscripted: &[String],
+) -> Result<SchemaViews, CoreError> {
     let mut views = Vec::with_capacity(names.len());
     for name in names {
         views.push(read(session, schema, name).await?);
@@ -41,13 +51,47 @@ pub(super) async fn schema_statements(
         .iter()
         .map(|(view, _)| view.reads.iter().filter_map(position).collect())
         .collect();
-    Ok(dependency_order(&dependencies)
+    let order = dependency_order(&dependencies);
+    let ordered: Vec<&ViewDefinition> = order.iter().map(|&index| &views[index].0).collect();
+    let left_out = unscriptable(schema, &ordered, unscripted);
+    let statements = order
         .into_iter()
-        .flat_map(|index| {
-            let (view, indexes) = &views[index];
-            statements(view, indexes)
-        })
-        .collect())
+        .map(|index| &views[index])
+        .filter(|(view, _)| !left_out.iter().any(|(name, _)| *name == view.name))
+        .flat_map(|(view, indexes)| statements(view, indexes))
+        .collect();
+    Ok(SchemaViews {
+        statements,
+        left_out,
+    })
+}
+
+/// Searches until nothing new is found, since views that read each other in a cycle
+/// cannot all come after what they read.
+fn unscriptable(
+    schema: &str,
+    views: &[&ViewDefinition],
+    unscripted: &[String],
+) -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = Vec::new();
+    loop {
+        let missing =
+            |name: &String| unscripted.contains(name) || found.iter().any(|(view, _)| view == name);
+        let next = views
+            .iter()
+            .filter(|view| !missing(&view.name))
+            .find_map(|view| {
+                let (_, read) = view
+                    .reads
+                    .iter()
+                    .find(|(read_schema, read)| read_schema == schema && missing(read))?;
+                Some((view.name.clone(), read.clone()))
+            });
+        let Some(next) = next else {
+            return found;
+        };
+        found.push(next);
+    }
 }
 
 /// A view and its indexes, which only a materialized view can have.
