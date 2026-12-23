@@ -1,0 +1,127 @@
+//! The command palette: commands by name, and database objects after `@`, in a
+//! dialog over the window.
+
+mod keys;
+mod results;
+#[cfg(test)]
+mod tests;
+mod view;
+
+use df_core::commands::Command;
+use gpui_kit::component::WindowExt;
+use gpui_kit::component::dialog::DialogId;
+use gpui_kit::component::dock::{DockArea, DockPlacement};
+use gpui_kit::*;
+
+use crate::editor_area::EditorArea;
+use crate::explorer::{ExplorerPanel, Node};
+pub use keys::{CONTEXT, OpenCommands, OpenObjects, bind_keys};
+use results::AppCommand;
+use view::{Palette, PaletteEvent};
+
+const WIDTH: Pixels = px(640.);
+const TOP: Pixels = px(96.);
+
+/// Opens the palette and does what is chosen in it.
+pub struct PaletteHost {
+    dock_area: Entity<DockArea>,
+    explorer: Entity<ExplorerPanel>,
+    editors: Entity<EditorArea>,
+    /// Command ids, the latest used first. Kept only while the window lives: where
+    /// the app's local store is, is undecided.
+    recent: Vec<&'static str>,
+    open: Option<(DialogId, Subscription)>,
+}
+
+impl PaletteHost {
+    pub fn new(
+        dock_area: Entity<DockArea>,
+        explorer: Entity<ExplorerPanel>,
+        editors: Entity<EditorArea>,
+    ) -> Self {
+        Self {
+            dock_area,
+            explorer,
+            editors,
+            recent: Vec::new(),
+            open: None,
+        }
+    }
+
+    /// Opens the palette with `query` already typed.
+    pub fn open(&mut self, query: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        // Another dialog, such as a confirmation, is answered first.
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let explorer = self.explorer.clone();
+        let recent = self.recent.clone();
+        let has_console = self.editors.read(cx).active_console().is_some();
+        let palette = cx.new(|cx| Palette::new(query, explorer, recent, has_console, window, cx));
+        let events = cx.subscribe_in(&palette, window, Self::chosen);
+        let view = palette.clone();
+        let dialog = window.open_dialog(cx, move |dialog, _, _| {
+            dialog
+                .w(WIDTH)
+                .margin_top(TOP)
+                .p_0()
+                .close_button(false)
+                .child(view.clone())
+        });
+        palette.focus_handle(cx).focus(window, cx);
+        self.open = Some((dialog, events));
+    }
+
+    fn chosen(
+        &mut self,
+        _: &Entity<Palette>,
+        event: &PaletteEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Closing first gives the focus back before the choice moves it elsewhere.
+        if let Some((dialog, _)) = &self.open {
+            window.close_dialog_by_id(*dialog, cx);
+        }
+        match event {
+            PaletteEvent::Run(command) => self.run(command, window, cx),
+            PaletteEvent::Reveal(node) => self.reveal(node, window, cx),
+            PaletteEvent::OpenData(node) => {
+                self.explorer
+                    .update(cx, |explorer, cx| explorer.open_data(node, cx));
+            }
+            PaletteEvent::Dismiss => {}
+        }
+    }
+
+    fn run(&mut self, command: &'static Command, window: &mut Window, cx: &mut Context<Self>) {
+        self.recent.retain(|id| *id != command.id());
+        self.recent.insert(0, command.id());
+        match AppCommand::of(command) {
+            Some(AppCommand::Execute) => {
+                if let Some(console) = self.editors.read(cx).active_console().cloned() {
+                    console.update(cx, |console, cx| console.execute(window, cx));
+                }
+            }
+            Some(AppCommand::FindObject) => self.open("@", window, cx),
+            Some(AppCommand::FindAction) => self.open("", window, cx),
+            None => self.explorer.update(cx, |explorer, cx| {
+                if let Some(node) = explorer.selected_node(cx).cloned() {
+                    explorer.run_command(command, &node, window, cx);
+                }
+            }),
+        }
+    }
+
+    fn reveal(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) {
+        self.dock_area.update(cx, |area, cx| {
+            // A zoomed panel covers the docks.
+            area.set_zoomed_out(window, cx);
+            if !area.is_dock_open(DockPlacement::Left) {
+                area.toggle_dock(DockPlacement::Left, window, cx);
+            }
+        });
+        self.explorer
+            .update(cx, |explorer, cx| explorer.reveal(node, window, cx));
+    }
+}

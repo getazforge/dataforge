@@ -8,6 +8,7 @@ mod editor_area;
 mod explorer;
 mod grid;
 mod output;
+mod palette;
 mod status_bar;
 mod toolbar;
 mod workspace;
