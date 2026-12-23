@@ -59,7 +59,11 @@ pub(super) fn drop_column_with(quote: Quote, schema: &str, table: &str, name: &s
 
 /// The constraint is left unnamed, so the server names it by its own convention.
 pub fn add_check(schema: &str, table: &str, expression: &str) -> String {
-    alter_table(ident, schema, table, &format!("add check ({expression})"))
+    add_check_with(ident, schema, table, expression)
+}
+
+pub(super) fn add_check_with(quote: Quote, schema: &str, table: &str, expression: &str) -> String {
+    alter_table(quote, schema, table, &format!("add check ({expression})"))
 }
 
 pub fn add_constraint(schema: &str, table: &str, constraint: &Constraint) -> String {

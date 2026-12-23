@@ -4,6 +4,7 @@
 mod alter;
 mod create;
 mod index;
+pub mod mysql;
 mod object;
 mod routine;
 mod schema;
