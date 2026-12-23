@@ -78,6 +78,7 @@ mod tests {
         let view = ViewDefinition {
             schema: "s".to_owned(),
             name: "v".to_owned(),
+            materialized: false,
             source: "select 1".to_owned(),
             comment: None,
             options: Vec::new(),

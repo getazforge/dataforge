@@ -77,7 +77,7 @@ pub trait Session: Send + fmt::Debug {
         Err(unsupported("index definitions"))
     }
 
-    /// `None` when `schema` has no view of that name.
+    /// `None` when `schema` has no view or materialized view of that name.
     async fn describe_view(
         &mut self,
         _schema: &str,
