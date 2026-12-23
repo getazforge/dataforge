@@ -73,6 +73,15 @@ pub enum CoreError {
         engine: Engine,
         change: crate::schema::TableChange,
     },
+    /// Refused before anything is sent.
+    #[error("DataForge cannot change the structure of {0} databases yet")]
+    UnsupportedDdl(Engine),
+    /// Refused before anything is sent.
+    #[error("`{option}` is not supported on {engine}")]
+    UnsupportedOption {
+        engine: Engine,
+        option: &'static str,
+    },
     #[error("column {0} does not exist in this table")]
     UnknownColumn(String),
     #[error("column {0} is not part of a foreign key")]

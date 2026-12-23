@@ -1,9 +1,13 @@
 //! The statements SQLite writes differently. It qualifies the object being created, never
 //! the table that object points at. Renaming, adding and dropping a column have
 //! PostgreSQL's syntax (3.35 and later).
+//!
+//! The statements on a whole table quote every name: SQLite reserves words PostgreSQL
+//! doesn't, such as `index` and `set`.
 
 use super::create::{ForeignKey, Index, TableDesign, names, table_statement};
-use crate::quote::{ident, qualified};
+use super::table::{drop_statement, rename_statement};
+use crate::quote::{ident, qualified, quoted_ident};
 
 /// A foreign key stays within its table's schema, so the referenced table is bare. One
 /// that names another schema keeps it: SQLite then refuses the script instead of
@@ -20,6 +24,25 @@ pub fn create_design_index(schema: &str, table: &str, index: &Index) -> String {
         ident(table),
         names(&index.columns)
     )
+}
+
+pub fn drop_table(schema: &str, name: &str, if_exists: bool) -> String {
+    drop_statement(&quoted_table(schema, name), if_exists)
+}
+
+/// SQLite has no `truncate`. A `delete` fires the table's delete triggers, and its foreign
+/// key actions reach the rows that reference it.
+pub fn truncate_table(schema: &str, name: &str) -> String {
+    format!("delete from {}", quoted_table(schema, name))
+}
+
+/// The table stays in its schema: `new_name` is a bare name.
+pub fn rename_table(schema: &str, name: &str, new_name: &str) -> String {
+    rename_statement(&quoted_table(schema, name), &quoted_ident(new_name))
+}
+
+fn quoted_table(schema: &str, name: &str) -> String {
+    format!("{}.{}", quoted_ident(schema), quoted_ident(name))
 }
 
 fn referenced_table(schema: &str, key: &ForeignKey) -> String {

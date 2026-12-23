@@ -4,6 +4,7 @@
 mod actions;
 mod alter;
 mod create;
+mod dialect;
 mod index;
 mod routine;
 mod script;

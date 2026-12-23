@@ -1,5 +1,6 @@
-//! The table designer's scripts on a real SQLite file, as the cases
-//! `SCH-001-create-table-sqlite` and `SCH-002-modify-table-sqlite` set them up.
+//! The table designer's scripts and the database tree's table actions on a real SQLite
+//! file. The designer's tests set up what the cases `SCH-001-create-table-sqlite` and
+//! `SCH-002-modify-table-sqlite` do.
 
 // Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
 #![allow(clippy::unwrap_used)]
@@ -8,8 +9,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use df_core::{
-    Column, ConfirmAnswer, ForeignKey, Index, QueryTab, ScriptConfirmation, TableChange,
-    TableDesign, TxEnd, TxMode,
+    Column, ConfirmAnswer, ForeignKey, Index, QueryTab, ScriptConfirmation, TableAction,
+    TableChange, TableDesign, TxEnd, TxMode,
 };
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, Session, SslMode};
 use df_driver_sqlite::{SqliteSession, connect};
@@ -56,6 +57,16 @@ impl Database {
             .unwrap();
         assert!(run.first_error().is_none(), "{:?}", run.first_error());
         assert!(matches!(run.transaction, Some(TxEnd::Committed)));
+    }
+
+    /// Confirms the action and expects the server to accept it.
+    async fn act(&mut self, action: TableAction) {
+        let confirmation = action.preview(Engine::Sqlite).unwrap();
+        let result = confirmation
+            .answer(ConfirmAnswer::Run, &mut self.tab)
+            .await
+            .unwrap();
+        assert!(result.outcome.is_ok(), "{:?}", result.outcome);
     }
 
     async fn rows(&mut self, sql: &str) -> Vec<Row> {
@@ -114,8 +125,8 @@ async fn creates_the_table_with_its_keys_index_and_check() {
         constraints: Vec::new(),
     };
 
-    db.run(ScriptConfirmation::create_table(Engine::Sqlite, &design))
-        .await;
+    let confirmation = ScriptConfirmation::create_table(Engine::Sqlite, &design).unwrap();
+    db.run(confirmation).await;
 
     assert_eq!(
         db.rows("select count(*) from pragma_table_info('cf_child')")
@@ -178,5 +189,49 @@ async fn renames_adds_and_drops_a_column_keeping_the_data() {
         db.rows("select id, new_name from cf_alt").await,
         [row(&["1", "a"])]
     );
+    db.remove();
+}
+
+#[tokio::test]
+async fn truncates_renames_and_drops_a_table() {
+    // `index` is a word SQLite reserves and PostgreSQL does not.
+    let mut db = Database::create(
+        "table-actions-sqlite",
+        &[
+            r#"create table "index" (id integer primary key)"#,
+            r#"insert into "index" values (1), (2)"#,
+        ],
+    )
+    .await;
+    let schema = || "main".to_owned();
+    let tables = "select name from sqlite_master where type = 'table'";
+
+    db.act(TableAction::Truncate {
+        schema: schema(),
+        table: "index".to_owned(),
+        restart_identity: false,
+    })
+    .await;
+    assert_eq!(
+        db.rows(r#"select count(*) from "index""#).await,
+        [row(&["0"])]
+    );
+
+    db.act(TableAction::Rename {
+        schema: schema(),
+        table: "index".to_owned(),
+        new_name: "set".to_owned(),
+    })
+    .await;
+    assert_eq!(db.rows(tables).await, [row(&["set"])]);
+
+    db.act(TableAction::Drop {
+        schema: schema(),
+        table: "set".to_owned(),
+        if_exists: false,
+        cascade: false,
+    })
+    .await;
+    assert!(db.rows(tables).await.is_empty());
     db.remove();
 }

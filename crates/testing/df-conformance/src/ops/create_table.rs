@@ -11,7 +11,7 @@ pub async fn run(env: &Env, _case: &Case, params: &Params<'_>) -> OpResult {
     let design = design(params)?;
     let mut tab = open_query_tab(env, TxMode::Auto, false).await?;
 
-    let run = ScriptConfirmation::create_table(Engine::Postgres, &design)
+    let run = ScriptConfirmation::create_table(Engine::Postgres, &design)?
         .answer(ConfirmAnswer::Run, &mut tab)
         .await;
 
