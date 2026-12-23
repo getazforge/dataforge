@@ -6,6 +6,7 @@ use df_driver_api::ExecOutcome;
 
 use super::TableGrid;
 use super::dml::Dml;
+use crate::query::after_failed_commit;
 use crate::{CoreError, TxMode, TxState};
 
 /// Undoes a failed submit inside a transaction the user already had open.
@@ -95,7 +96,7 @@ impl TableGrid {
     async fn close_scope(&mut self, scope: Scope, succeeded: bool) -> Result<(), CoreError> {
         let sql = match (scope, succeeded) {
             (Scope::Transaction, true) if self.mode == TxMode::Manual => return Ok(()),
-            (Scope::Transaction, true) => "commit".to_owned(),
+            (Scope::Transaction, true) => return self.commit_submit().await,
             (Scope::Transaction, false) => {
                 self.state = TxState::Idle;
                 "rollback".to_owned()
@@ -106,12 +107,31 @@ impl TableGrid {
         self.run(&sql).await
     }
 
-    async fn end_transaction(&mut self, sql: &str) -> Result<(), CoreError> {
-        if self.state.is_open() {
-            self.run(sql).await?;
-            self.state = TxState::Idle;
+    /// Commits a submit's own transaction. Nothing may stay open when that fails, or
+    /// the next submit could not begin.
+    async fn commit_submit(&mut self) -> Result<(), CoreError> {
+        let committed = self.run("commit").await;
+        if committed.is_err() && after_failed_commit(self.engine, TxState::InTransaction).is_open()
+        {
+            // The commit's error is the one to report.
+            let _ = self.run("rollback").await;
         }
-        self.reload().await
+        committed
+    }
+
+    async fn end_transaction(&mut self, sql: &str) -> Result<(), CoreError> {
+        let mut ended = Ok(());
+        if self.state.is_open() {
+            ended = self.run(sql).await;
+            self.state = match &ended {
+                Ok(()) => TxState::Idle,
+                Err(_) if sql == "commit" => after_failed_commit(self.engine, self.state),
+                Err(_) => self.state,
+            };
+        }
+        // Also after a failure: the server may have discarded the rows shown.
+        let reloaded = self.reload().await;
+        ended.and(reloaded)
     }
 
     async fn run(&mut self, sql: &str) -> Result<(), CoreError> {

@@ -3,10 +3,10 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use df_driver_api::{Canceller, ConnectionConfig, DriverError, ExecOutcome, Session};
+use df_driver_api::{Canceller, ConnectionConfig, DriverError, Engine, ExecOutcome, Session};
 
 use super::close::{CloseAnswer, CloseOutcome, ClosePrompt};
-use super::transaction::{TxEffect, TxMode, TxState, effect_of};
+use super::transaction::{TxEffect, TxMode, TxState, after_failed_commit, effect_of, is_commit};
 use crate::CoreError;
 
 /// Rows read for a result before the user asks for more (P-04).
@@ -20,6 +20,8 @@ pub type ParamValues = BTreeMap<String, Option<String>>;
 pub struct QueryTab {
     pub(super) session: Box<dyn Session>,
     connection: String,
+    /// Decides what a failed commit leaves behind.
+    engine: Engine,
     read_only: bool,
     mode: TxMode,
     state: TxState,
@@ -48,6 +50,7 @@ impl QueryTab {
         Self {
             session,
             connection: connection.name.clone(),
+            engine: connection.engine,
             read_only: connection.read_only,
             mode,
             state: TxState::Idle,
@@ -98,12 +101,30 @@ impl QueryTab {
             .await
     }
 
-    pub async fn commit(&mut self) -> Result<(), DriverError> {
-        self.end_transaction("commit").await
+    /// Stores the open transaction. A failed one is refused: PostgreSQL would answer by
+    /// rolling it back, without an error.
+    pub async fn commit(&mut self) -> Result<(), CoreError> {
+        // Not `tx_state`: with the connection lost that reads `Idle`, and the user
+        // would be told it was stored. Sending the commit reports the loss.
+        match self.state {
+            TxState::Idle => return Ok(()),
+            TxState::Failed => return Err(CoreError::TransactionFailed),
+            TxState::InTransaction => {}
+        }
+        if let Err(err) = self.session.execute("commit", 0).await {
+            self.state = after_failed_commit(self.engine, self.state);
+            return Err(err.into());
+        }
+        self.state = TxState::Idle;
+        Ok(())
     }
 
     pub async fn rollback(&mut self) -> Result<(), DriverError> {
-        self.end_transaction("rollback").await
+        if self.state.is_open() {
+            self.session.execute("rollback", 0).await?;
+            self.state = TxState::Idle;
+        }
+        Ok(())
     }
 
     /// Stops the running statement; the session stays usable.
@@ -113,10 +134,7 @@ impl QueryTab {
 
     /// Closes the tab. With an open transaction and no `answer` nothing happens and the
     /// prompt to show is returned.
-    pub async fn close(
-        &mut self,
-        answer: Option<CloseAnswer>,
-    ) -> Result<CloseOutcome, DriverError> {
+    pub async fn close(&mut self, answer: Option<CloseAnswer>) -> Result<CloseOutcome, CoreError> {
         if !self.tx_state().is_open() {
             return Ok(CloseOutcome::Closed);
         }
@@ -130,7 +148,10 @@ impl QueryTab {
                 ],
             })),
             Some(CloseAnswer::Commit) => self.commit().await.map(|()| CloseOutcome::Closed),
-            Some(CloseAnswer::Rollback) => self.rollback().await.map(|()| CloseOutcome::Closed),
+            Some(CloseAnswer::Rollback) => {
+                self.rollback().await?;
+                Ok(CloseOutcome::Closed)
+            }
             Some(CloseAnswer::Cancel) => Ok(CloseOutcome::StayedOpen),
         }
     }
@@ -217,7 +238,10 @@ impl QueryTab {
             }
             Err(err) => Err(err),
         };
-        self.state = next_state(self.state, effect, outcome.is_ok());
+        self.state = match &outcome {
+            Err(_) if is_commit(statement) => after_failed_commit(self.engine, self.state),
+            _ => next_state(self.state, effect, outcome.is_ok()),
+        };
         // The server's error is left out: it can quote bound values and row data.
         let rows = match &outcome {
             Ok(ExecOutcome::Rows(set)) => Some(set.rows.len() as u64),
@@ -250,14 +274,6 @@ impl QueryTab {
         if self.mode == TxMode::Manual && self.state == TxState::Idle && effect == TxEffect::None {
             self.session.execute("begin", 0).await?;
             self.state = TxState::InTransaction;
-        }
-        Ok(())
-    }
-
-    async fn end_transaction(&mut self, sql: &str) -> Result<(), DriverError> {
-        if self.state.is_open() {
-            self.session.execute(sql, 0).await?;
-            self.state = TxState::Idle;
         }
         Ok(())
     }

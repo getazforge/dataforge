@@ -19,6 +19,7 @@ fn config() -> Option<(ConnectionConfig, String)> {
         name: "test".into(),
         engine: Engine::Postgres,
         host: var("DF_TEST_PG_HOST", "127.0.0.1"),
+        host_addr: None,
         port: port.parse().expect("DF_TEST_PG_PORT is a port number"),
         database: var("DF_TEST_PG_DB", "postgres"),
         user: Some(var("DF_TEST_PG_USER", "postgres")),

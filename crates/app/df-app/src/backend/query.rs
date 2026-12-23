@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use df_core::{CloseAnswer, CoreError, OnError, QueryTab, ScriptMode, ScriptRun, TxMode, TxState};
-use df_driver_api::{Canceller, Engine};
+use df_driver_api::Canceller;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -161,8 +161,7 @@ async fn work(
                 answer(reply, run(&core, &mut tab, mode, &canceller, &sql).await);
             }
             Request::Transaction(request, reply) => {
-                let engine = core.profile.config.engine;
-                let report = transact(engine, tab.as_mut(), &mut mode, request).await;
+                let report = transact(tab.as_mut(), &mut mode, request).await;
                 answer(reply, Ok(report));
             }
         }
@@ -188,14 +187,6 @@ async fn run(
     let run = tab
         .run_script(sql, ScriptMode::PerStatement(OnError::Stop))
         .await;
-    // A script stops at its first failure, so a failed commit is the last statement.
-    let commit_failed = run
-        .statements
-        .last()
-        .is_some_and(|last| last.outcome.is_err() && is_commit(&last.sql));
-    if commit_failed {
-        forget_failed_commit(core.profile.config.engine, tab).await;
-    }
     Ok(RunReport {
         started,
         run,
@@ -205,13 +196,12 @@ async fn run(
 
 /// Without a tab there is no transaction, and only the mode can change.
 async fn transact(
-    engine: Engine,
     mut tab: Option<&mut QueryTab>,
     mode: &mut TxMode,
     request: TxRequest,
 ) -> TxReport {
     let result = match tab.as_deref_mut() {
-        Some(tab) => apply(engine, tab, request).await,
+        Some(tab) => apply(tab, request).await,
         None => Ok(()),
     };
     if let (TxRequest::SetMode(chosen), Ok(())) = (request, &result) {
@@ -223,50 +213,21 @@ async fn transact(
     }
 }
 
-async fn apply(engine: Engine, tab: &mut QueryTab, request: TxRequest) -> Result<(), String> {
+async fn apply(tab: &mut QueryTab, request: TxRequest) -> Result<(), String> {
     match request {
         // The core's message for this is about scripts.
         TxRequest::SetMode(mode) => tab.set_tx_mode(mode).map_err(|_| {
             "a transaction is open: commit or roll it back before switching to auto commit".into()
         }),
-        TxRequest::Commit | TxRequest::Close(CloseAnswer::Commit) => commit(engine, tab).await,
+        TxRequest::Commit | TxRequest::Close(CloseAnswer::Commit) => {
+            tab.commit().await.map_err(|err| err.to_string())
+        }
         TxRequest::Rollback => tab.rollback().await.map_err(|err| err.to_string()),
         TxRequest::Close(answer) => tab
             .close(Some(answer))
             .await
             .map(drop)
             .map_err(|err| err.to_string()),
-    }
-}
-
-async fn commit(engine: Engine, tab: &mut QueryTab) -> Result<(), String> {
-    // PostgreSQL answers a commit of a failed transaction by rolling it back, without
-    // an error. A run queued before this request may have failed it.
-    if tab.tx_state() == TxState::Failed {
-        return Err("the transaction failed: it can only be rolled back".into());
-    }
-    let result = tab.commit().await;
-    if result.is_err() {
-        forget_failed_commit(engine, tab).await;
-    }
-    result.map_err(|err| err.to_string())
-}
-
-fn is_commit(sql: &str) -> bool {
-    let statements = df_sql::split(sql);
-    let keyword = statements
-        .first()
-        .and_then(df_sql::Statement::first_keyword);
-    matches!(keyword.as_deref(), Some("commit" | "end"))
-}
-
-/// PostgreSQL ends the transaction when its commit fails, but the tab still counts it
-/// as open and would not begin the next one: in manual mode that would commit on its
-/// own.
-async fn forget_failed_commit(engine: Engine, tab: &mut QueryTab) {
-    if engine == Engine::Postgres {
-        // Only brings the tab up to date, so its result changes nothing.
-        let _ = tab.rollback().await;
     }
 }
 

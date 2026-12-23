@@ -59,6 +59,8 @@ pub enum CoreError {
         "a transaction is already open: commit or roll it back before running a script in its own transaction"
     )]
     TransactionOpen,
+    #[error("the transaction failed: it can only be rolled back")]
+    TransactionFailed,
     #[error("a transaction is open: commit or roll it back before comparing schemas")]
     CompareInTransaction,
     #[error("schema {0} does not exist")]

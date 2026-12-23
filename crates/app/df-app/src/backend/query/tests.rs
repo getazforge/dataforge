@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use df_core::{ConnectionProfile, open_session};
-use df_driver_api::{ExecOutcome, SslMode};
+use df_driver_api::{Engine, ExecOutcome, SslMode};
 use forge_secrets::MemoryStore;
 use tokio::sync::oneshot;
 
@@ -49,7 +49,6 @@ struct Console(mpsc::UnboundedSender<Request>);
 impl Console {
     fn start(tab: Option<QueryTab>) -> Self {
         let (requests, received) = mpsc::unbounded_channel();
-        // The engine of the development source, whose failed commits end the transaction.
         let core = Arc::new(Core::new().expect("the development source loads"));
         tokio::spawn(work(core, CancellerSlot::default(), received, tab));
         Self(requests)
@@ -144,7 +143,7 @@ async fn a_failed_transaction_is_not_committed() {
 }
 
 #[tokio::test]
-async fn after_a_failed_commit_manual_mode_begins_again() {
+async fn a_failed_commit_leaves_the_console_in_its_transaction() {
     let file = database("deferred");
     let mut other = tab_on(&file).await;
     other
@@ -162,7 +161,8 @@ async fn after_a_failed_commit_manual_mode_begins_again() {
     let next = console.run("insert into t values (9)");
 
     ran(setup).await;
-    assert_eq!(done(commit).await, (TxState::Idle, false));
+    // SQLite keeps the transaction, for the data to be fixed.
+    assert_eq!(done(commit).await, (TxState::InTransaction, false));
     assert_eq!(ran(next).await, TxState::InTransaction);
     assert_eq!(count(&mut other).await, "0");
 
@@ -172,7 +172,7 @@ async fn after_a_failed_commit_manual_mode_begins_again() {
     let typed = console.run("commit");
     let next = console.run("insert into t values (9)");
 
-    assert_eq!(ran(typed).await, TxState::Idle);
+    assert_eq!(ran(typed).await, TxState::InTransaction);
     assert_eq!(ran(next).await, TxState::InTransaction);
     assert_eq!(count(&mut other).await, "0");
 }
