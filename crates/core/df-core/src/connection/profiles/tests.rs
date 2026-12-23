@@ -1,6 +1,7 @@
 mod manage;
 
 use std::fs;
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -62,6 +63,7 @@ fn saved(name: &str, storage: PasswordStorage) -> SavedProfile {
                 name: name.into(),
                 engine: Engine::Postgres,
                 host: "db.example".into(),
+                host_addr: None,
                 port: 5432,
                 database: "shop".into(),
                 user: Some("audit".into()),
@@ -111,6 +113,19 @@ fn keychain_passwords_survive_a_restart_and_stay_out_of_the_files() {
     let password = store.password(&loaded, no_prompt).unwrap().unwrap();
     assert_eq!(password.as_str(), "pw-keychain");
     assert!(fixture.files().iter().all(|f| !f.contains("pw-keychain")));
+}
+
+/// It is where an open tunnel starts: it means nothing once the tunnel closes.
+#[test]
+fn the_address_to_dial_is_never_saved() {
+    let fixture = Fixture::new("host-address");
+    let mut profile = saved("tunnelled", PasswordStorage::Never);
+    profile.profile.config.host_addr = Some(Ipv4Addr::LOCALHOST.into());
+    fixture.open().save(&profile, None).unwrap();
+
+    assert!(fixture.files().iter().all(|f| !f.contains("127.0.0.1")));
+    let loaded = fixture.open().load("tunnelled").unwrap();
+    assert_eq!(loaded.profile.config.host_addr, None);
 }
 
 #[test]

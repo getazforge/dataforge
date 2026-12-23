@@ -29,6 +29,7 @@ fn profile(ssh_port: &str, dir: &Path) -> (ConnectionProfile, MemoryStore) {
             name: "test".to_owned(),
             engine: Engine::Postgres,
             host: var("DF_TEST_PG_HOST", "pg-a"),
+            host_addr: None,
             port: 5432,
             database: var("DF_TEST_PG_DB", "shop"),
             user: Some(var("DF_TEST_PG_USER", "audit")),

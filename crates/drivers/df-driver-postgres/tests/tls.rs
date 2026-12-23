@@ -29,6 +29,7 @@ fn config(port: u16, ssl_mode: SslMode) -> ConnectionConfig {
         name: "test".into(),
         engine: Engine::Postgres,
         host: var("DF_TEST_PG_HOST", "127.0.0.1"),
+        host_addr: None,
         port,
         database: var("DF_TEST_PG_DB", "postgres"),
         user: Some(var("DF_TEST_PG_USER", "postgres")),

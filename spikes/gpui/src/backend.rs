@@ -150,6 +150,7 @@ impl Core {
                     name: SOURCE.to_owned(),
                     engine: Engine::Postgres,
                     host: "127.0.0.1".to_owned(),
+                    host_addr: None,
                     port: 55432,
                     database: "shop".to_owned(),
                     user: Some("audit".to_owned()),

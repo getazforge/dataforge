@@ -1,4 +1,5 @@
 use std::fmt;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -36,7 +37,12 @@ pub struct ConnectionConfig {
     /// Display name, shown in prompts and logs.
     pub name: String,
     pub engine: Engine,
+    /// The server's host name or address: the name its certificate has to carry, and
+    /// what is dialled unless `host_addr` says otherwise.
     pub host: String,
+    /// When set, drivers connect to this address and `host` is only the name the server
+    /// is known by (the TLS name). It is where an open tunnel starts, so it is never saved.
+    pub host_addr: Option<IpAddr>,
     pub port: u16,
     pub database: String,
     /// `None` connects without credentials.
