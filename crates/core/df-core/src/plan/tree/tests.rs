@@ -212,7 +212,7 @@ fn output_that_is_not_one_complete_plan_is_an_error() {
 
 #[tokio::test]
 async fn an_engine_without_a_tree_is_refused_before_anything_is_sent() {
-    for engine in [Engine::MariaDb, Engine::Sqlite, Engine::SqlServer] {
+    for engine in [Engine::MariaDb, Engine::Sqlite, Engine::MongoDb] {
         let config = ConnectionConfig {
             name: "scripted".to_owned(),
             engine,

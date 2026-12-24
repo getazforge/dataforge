@@ -38,6 +38,13 @@ pub fn set_mysql_json_version(version: u8) -> String {
     format!("set session explain_json_format_version = {version}")
 }
 
+/// Makes a SQL Server session answer every statement with its estimated plan, as XML,
+/// instead of running it. Each of the two must be alone in its batch.
+pub const SET_MSSQL_SHOWPLAN_ON: &str = "set showplan_xml on";
+
+/// Has the session run statements again.
+pub const SET_MSSQL_SHOWPLAN_OFF: &str = "set showplan_xml off";
+
 /// `statement` is the user's SQL and is appended unchanged. `None` when `dialect` cannot
 /// ask for that plan: SQLite, SQL Server, and MySQL without costs.
 ///
