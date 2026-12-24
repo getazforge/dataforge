@@ -7,7 +7,9 @@
 #[path = "../../../../drivers/df-driver-mysql/tests/support/mod.rs"]
 mod driver;
 
-pub use driver::{DropOnExit, run, session, var};
+// Each test binary uses its own part of these.
+#[allow(unused_imports)]
+pub use driver::{DropOnExit, connect_test, run, session, test_server, var};
 
 use df_driver_mysql::MySqlSession;
 
