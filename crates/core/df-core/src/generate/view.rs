@@ -4,20 +4,27 @@ use df_driver_api::{Engine, IndexDefinition, Session, ViewDefinition};
 use df_sql::ddl;
 
 use super::order::dependency_order;
-use super::script;
+use super::{mysql_view, script};
 use crate::CoreError;
 use crate::schema::{create_statement, postgres_only};
 
 /// The script of a view or a materialized view, in its own schema: the statement that
 /// creates it, its comment and its indexes. A materialized view is created empty.
+///
+/// On MySQL the schema is the database, and it is the one statement that creates the view.
 pub async fn view_ddl(
     engine: Engine,
     session: &mut dyn Session,
     schema: &str,
     name: &str,
 ) -> Result<String, CoreError> {
-    postgres_only(engine)?;
+    if engine != Engine::MySql {
+        postgres_only(engine)?;
+    }
     let (view, indexes) = read(session, schema, name).await?;
+    if engine == Engine::MySql {
+        return Ok(script(&[mysql_view::statement(&view)?]));
+    }
     Ok(script(&statements(&view, &indexes)))
 }
 

@@ -109,6 +109,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p df-driver-mysql --test mysql
       - run: cargo test -p df-driver-mysql --test definition
+      - run: cargo test -p df-driver-mysql --test view
       - run: cargo test -p df-core --test grid_mysql
       - run: cargo test -p df-core --test value_panel_mysql
       - run: cargo test -p df-core --test retype_mysql
@@ -117,6 +118,7 @@ jobs:
           -e 'grant all on `df\_it\_%`.* to audit'
       - run: cargo test -p df-core --test actions_mysql
       - run: cargo test -p df-core --test table_ddl_mysql
+      - run: cargo test -p df-core --test view_ddl_mysql
 
   conformance:
     name: Conformance suite (PostgreSQL)
