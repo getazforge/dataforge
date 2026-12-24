@@ -12,8 +12,10 @@ use crate::catalog::{flag, query, text};
 use crate::describe;
 
 const TABLE: &str = "select table_type = 'BASE TABLE', create_options like '%partitioned%', \
-       table_comment, table_collation \
-     from information_schema.tables \
+       table_comment, table_collation, \
+       table_collation = (select default_collation_name from information_schema.schemata s \
+         where s.schema_name = t.table_schema) \
+     from information_schema.tables t \
      where table_schema = ? and table_name = ?";
 
 /// `None` when there is no such table. The partitions of a partitioned table are not
@@ -29,14 +31,16 @@ pub(crate) async fn table(
     };
     let base = flag(&row, 0);
     let comment = text(&row, 2);
-    let collation = text(&row, 3);
+    // What a column may leave unsaid. A table's own collation has no field, so under
+    // one that is not the database's every column says its own.
+    let inherited = flag(&row, 4).then(|| text(&row, 3));
     let mut definition = TableDefinition {
         ordinary: base && !flag(&row, 1),
         // A view's "comment" is the word `VIEW`.
         comment: (base && !comment.is_empty()).then_some(comment),
         ..TableDefinition::default()
     };
-    definition.columns = column::read(session, schema, table, &collation).await?;
+    definition.columns = column::read(session, schema, table, inherited.as_deref()).await?;
     constraint::read(session, schema, table, &mut definition).await?;
     Ok(Some(definition))
 }

@@ -1,6 +1,7 @@
 //! The keys, checks, foreign keys and indexes of a definition.
 
 use df_driver_api::{ConstraintDefinition, DriverError, IndexDefinition, Row, TableDefinition};
+use df_sql::ddl::mysql::literal;
 use df_sql::quote::mysql_ident;
 
 use super::expression::as_written;
@@ -49,7 +50,7 @@ pub(super) async fn read(
         let kind = if key.primary { "PRIMARY KEY" } else { "UNIQUE" };
         definition.constraints.push(ConstraintDefinition {
             name: key.name.clone(),
-            definition: format!("{kind} ({})", index.parts.join(", ")),
+            definition: key_definition(kind, index),
             references: None,
         });
     }
@@ -78,6 +79,18 @@ pub(super) async fn read(
         .map(|index| index_definition(schema, table, index))
         .collect();
     Ok(())
+}
+
+/// A key is its index too, so what the index has besides its parts is said here.
+fn key_definition(kind: &str, index: &Index) -> String {
+    let mut definition = format!("{kind} ({})", index.parts.join(", "));
+    if let Some(comment) = &index.comment {
+        definition += &format!(" COMMENT {}", literal(comment));
+    }
+    if !index.visible {
+        definition += " INVISIBLE";
+    }
+    definition
 }
 
 fn add_index_part(indexes: &mut Vec<Index>, row: &Row) {
