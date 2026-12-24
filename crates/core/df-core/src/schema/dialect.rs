@@ -35,7 +35,7 @@ mod tests {
     use super::*;
     use crate::test_session::Scripted;
     use crate::{
-        DbObject, ObjectAction, ScriptConfirmation, TableChange, TableDesign, TxState, ViewChange,
+        DbObject, ObjectAction, ScriptConfirmation, TableDesign, TxState, ViewChange,
         compare_schemas, schema_ddl, table_ddl, view_ddl,
     };
 
@@ -66,15 +66,11 @@ mod tests {
     }
 
     #[test]
-    fn sql_server_creates_tables_and_refuses_to_change_them() {
+    fn sql_server_creates_and_modifies_tables_and_refuses_object_actions() {
         let engine = Engine::SqlServer;
         assert!(ScriptConfirmation::create_table(engine, &TableDesign::default()).is_ok());
-        let add = TableChange::AddCheck {
-            expression: "n > 0".to_owned(),
-        };
+        assert!(ScriptConfirmation::modify_table(engine, "s", "t", &[]).is_ok());
         let refusals = [
-            ScriptConfirmation::modify_table(engine, "s", "t", &[add]).err(),
-            ScriptConfirmation::modify_table(engine, "s", "t", &[]).err(),
             drop(table("t"), false, false).preview(engine).err(),
             truncate("t", true).preview(engine).err(),
             rename(table("t"), "u").preview(engine).err(),
