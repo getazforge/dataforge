@@ -4,6 +4,8 @@ mod ddl;
 mod menu;
 mod model;
 #[cfg(test)]
+mod mysql_tests;
+#[cfg(test)]
 pub(crate) mod tests;
 
 use df_core::ObjectIndex;
