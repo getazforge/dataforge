@@ -14,16 +14,12 @@ impl Default for ExplainOptions {
 }
 
 /// `statement` is the user's SQL and is appended unchanged.
+///
+/// The option list is always written, even for the defaults: without it a statement
+/// starting with `analyze` would be read as an option of `explain`, and be executed.
 pub fn explain(statement: &str, options: ExplainOptions) -> String {
-    let mut list = Vec::new();
-    if !options.costs {
-        list.push("costs off");
-    }
-    if list.is_empty() {
-        format!("explain {statement}")
-    } else {
-        format!("explain ({}) {statement}", list.join(", "))
-    }
+    let costs = if options.costs { "on" } else { "off" };
+    format!("explain (costs {costs}) {statement}")
 }
 
 #[cfg(test)]
@@ -31,10 +27,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn options_appear_only_when_they_differ_from_the_server_default() {
+    fn the_option_list_is_written_even_for_the_defaults() {
         assert_eq!(
             explain("select 1", ExplainOptions::default()),
-            "explain select 1"
+            "explain (costs on) select 1"
         );
         assert_eq!(
             explain("select 1", ExplainOptions { costs: false }),
