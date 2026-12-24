@@ -51,6 +51,11 @@ pub fn add_check(schema: &str, table: &str, expression: &str) -> String {
     add_check_with(quote, schema, table, expression)
 }
 
+/// A string literal as MySQL reads it, where a backslash escapes.
+pub fn literal(value: &str) -> String {
+    crate::quote::literal(&value.replace('\\', "\\\\"))
+}
+
 fn quote(name: &str) -> Cow<'_, str> {
     Cow::Owned(mysql_ident(name))
 }

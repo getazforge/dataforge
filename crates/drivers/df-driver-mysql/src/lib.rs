@@ -5,6 +5,7 @@ mod catalog;
 mod close;
 mod connect;
 mod decode;
+mod definition;
 mod describe;
 mod error;
 mod execute;
@@ -16,7 +17,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use df_driver_api::{
     Canceller, Closer, DriverError, ExecOutcome, Param, RowStream, SchemaObjects, ServerInfo,
-    Session, TableDetails,
+    Session, TableDefinition, TableDetails,
 };
 use mysql_async::Conn;
 
@@ -93,6 +94,14 @@ impl Session for MySqlSession {
         table: &str,
     ) -> Result<TableDetails, DriverError> {
         describe::describe_table(self, schema, table).await
+    }
+
+    async fn table_definition(
+        &mut self,
+        schema: &str,
+        table: &str,
+    ) -> Result<Option<TableDefinition>, DriverError> {
+        definition::table(self, schema, table).await
     }
 
     fn canceller(&self) -> Arc<dyn Canceller> {
