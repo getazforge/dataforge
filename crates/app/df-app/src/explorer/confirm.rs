@@ -1,7 +1,7 @@
 //! The content of the dialog that confirms a destructive command: its options, the
 //! statement it will run, and the server's answer when it fails. It runs nothing.
 
-use df_core::{Confirmation, ObjectAction};
+use df_core::{Confirmation, DbObject, ObjectAction};
 use df_driver_api::Engine;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
@@ -16,9 +16,50 @@ pub enum ConfirmEvent {
     Stop,
 }
 
+/// What the dialog shows for an action beyond its statement, which depends on the engine.
+struct EngineFit {
+    /// Whether the user chooses the drop's or the truncate's option.
+    offers_option: bool,
+    warning: Option<&'static str>,
+}
+
+/// Fits the dialog to `engine`. An option it does not offer is set to the one value
+/// the engine takes.
+fn fit(engine: Engine, action: &mut ObjectAction) -> EngineFit {
+    let mut fit = EngineFit {
+        offers_option: !matches!(action, ObjectAction::Rename { .. }),
+        warning: None,
+    };
+    if engine != Engine::MySql {
+        return fit;
+    }
+    match action {
+        ObjectAction::Drop {
+            object, cascade, ..
+        } => {
+            *cascade = false;
+            fit.offers_option = false;
+            // Unlike a PostgreSQL schema, a database that is not empty drops too.
+            if matches!(object, DbObject::Schema { .. }) {
+                fit.warning = Some("Drops all its tables, views and data.");
+            }
+        }
+        // `truncate` always restarts `auto_increment`.
+        ObjectAction::Truncate {
+            restart_identity, ..
+        } => {
+            *restart_identity = true;
+            fit.offers_option = false;
+        }
+        ObjectAction::Rename { .. } => {}
+    }
+    fit
+}
+
 pub struct ConfirmView {
     action: ObjectAction,
     engine: Engine,
+    fit: EngineFit,
     /// Only for a rename.
     name: Option<Entity<InputState>>,
     running: bool,
@@ -29,7 +70,7 @@ pub struct ConfirmView {
 impl ConfirmView {
     /// For a rename, `current_name` is what the name field starts with.
     pub fn new(
-        action: ObjectAction,
+        mut action: ObjectAction,
         current_name: &str,
         engine: Engine,
         window: &mut Window,
@@ -56,9 +97,11 @@ impl ConfirmView {
                 }
             })
         });
+        let fit = fit(engine, &mut action);
         Self {
             action,
             engine,
+            fit,
             name,
             running: false,
             error: None,
@@ -104,8 +147,11 @@ impl ConfirmView {
         cx.notify();
     }
 
-    /// The box of the drop's or the truncate's option.
+    /// The box of the drop's or the truncate's option, where the engine offers it.
     fn option(&self, cx: &mut Context<Self>) -> Option<Checkbox> {
+        if !self.fit.offers_option {
+            return None;
+        }
         let (id, label, checked) = match self.action {
             ObjectAction::Drop { cascade, .. } => ("cascade", "Cascade", cascade),
             ObjectAction::Truncate {
@@ -200,6 +246,11 @@ impl Render for ConfirmView {
             .children(self.name.as_ref().map(Input::new))
             .children(self.option(cx))
             .children(statement)
+            .children(
+                self.fit
+                    .warning
+                    .map(|warning| message("confirm-warning", warning.into())),
+            )
             .children(refusal.map(|refusal| message("confirm-refusal", refusal)))
             .children(
                 self.error
