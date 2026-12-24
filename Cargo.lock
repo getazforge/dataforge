@@ -1752,8 +1752,10 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_yaml",
+ "tiberius",
  "tokio",
  "tokio-postgres",
+ "tokio-util",
 ]
 
 [[package]]

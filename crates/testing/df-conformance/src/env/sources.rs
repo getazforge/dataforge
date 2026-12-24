@@ -18,6 +18,9 @@ pub(super) const TLS_SERVICE: &str = "pg-b";
 /// The compose service and data source for MySQL, where the cases log in as `root`.
 pub(super) const MYSQL_SERVICE: &str = "mysql";
 
+/// The compose service and data source for SQL Server, where the cases log in as `sa`.
+pub(super) const MSSQL_SERVICE: &str = "mssql";
+
 /// (name, port, SSL mode) of each PostgreSQL data source; the first is the default.
 const POSTGRES_SOURCES: [(&str, u16, SslMode); 2] = [
     (DEFAULT_SERVICE, 55432, SslMode::Disable),
@@ -27,6 +30,9 @@ const POSTGRES_SOURCES: [(&str, u16, SslMode); 2] = [
 pub(super) fn profile(name: &str) -> Result<ConnectionProfile> {
     if name == MYSQL_SERVICE {
         return Ok(mysql());
+    }
+    if name == MSSQL_SERVICE {
+        return Ok(mssql());
     }
     POSTGRES_SOURCES
         .into_iter()
@@ -46,6 +52,16 @@ pub(super) fn mysql() -> ConnectionProfile {
         Engine::MySql,
         53306,
         "root",
+        SslMode::Disable,
+    )
+}
+
+pub(super) fn mssql() -> ConnectionProfile {
+    server_profile(
+        MSSQL_SERVICE,
+        Engine::SqlServer,
+        51433,
+        "sa",
         SslMode::Disable,
     )
 }
@@ -76,7 +92,7 @@ pub(super) fn store_passwords(store: &MemoryStore) -> Result<()> {
     let password =
         std::env::var("DFAUDIT_PASSWORD").unwrap_or_else(|_| DEFAULT_PASSWORD.to_owned());
     let postgres = POSTGRES_SOURCES.map(|(name, ..)| name);
-    for name in postgres.into_iter().chain([MYSQL_SERVICE]) {
+    for name in postgres.into_iter().chain([MYSQL_SERVICE, MSSQL_SERVICE]) {
         store.set(&SecretRef::new(name), Secret::new(password.clone()))?;
     }
     Ok(())

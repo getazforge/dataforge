@@ -1,7 +1,5 @@
 //! The MySQL server: waiting for its seed, and the environment of one MySQL case.
 
-use std::sync::Arc;
-
 use anyhow::{Result, bail};
 use forge_secrets::SecretStore;
 
@@ -24,13 +22,6 @@ pub(super) async fn wait_for_seed(secrets: &dyn SecretStore) -> Result<()> {
 impl Env {
     /// The environment whose default data source and native client are on MySQL.
     pub async fn mysql_case(&self) -> Result<Env> {
-        let profile = sources::mysql();
-        Ok(Env {
-            secrets: Arc::clone(&self.secrets),
-            golden_dir: self.golden_dir.clone(),
-            work_dir: self.work_dir.clone(),
-            native: Native::connect(&profile, self.secrets.as_ref()).await?,
-            default_profile: profile,
-        })
+        self.case_on(sources::mysql()).await
     }
 }
