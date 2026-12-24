@@ -155,6 +155,7 @@ mod tests {
             span: 0..sql.len(),
             line: 1,
             outcome,
+            started_at: UNIX_EPOCH,
             elapsed: Duration::from_millis(millis),
             notices: Vec::new(),
         }
