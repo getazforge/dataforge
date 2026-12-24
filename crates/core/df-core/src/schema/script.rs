@@ -166,7 +166,7 @@ mod tests {
             .await
             .expect("confirmed");
 
-        let create = "create table [shop].[a;b] (\n    [it's] int\n)";
+        let create = "create table [shop].[a;b] (\n    [it's] int null\n)";
         assert_eq!(tab.take_sent(), ["begin transaction", create, "commit"]);
         assert!(matches!(run.transaction, Some(TxEnd::Committed)));
     }

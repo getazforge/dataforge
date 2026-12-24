@@ -1,14 +1,24 @@
 //! `create table` and its indexes.
 
+use super::column::with_nullability;
 use super::quote;
-use crate::ddl::create::{Index, Partitioning, TableDesign, names, table_statement};
+use crate::ddl::create::{Column, Index, Partitioning, TableDesign, names, table_statement};
 use crate::quote::qualified_with;
 
-/// A column without `not null` is left to take nulls, as it does in the ODBC-style
-/// sessions of the driver.
+/// Every column says whether it takes nulls.
 pub fn create_table(design: &TableDesign) -> String {
+    let columns = design.columns.iter().map(|column| Column {
+        name: column.name.clone(),
+        data_type: with_nullability(&column.data_type, column.not_null),
+        // Written with the type.
+        not_null: false,
+    });
+    let design = TableDesign {
+        columns: columns.collect(),
+        ..design.clone()
+    };
     table_statement(
-        design,
+        &design,
         &Partitioning::default(),
         quote,
         |key| qualified_with(quote, &key.ref_schema, &key.ref_table),
@@ -29,7 +39,7 @@ pub fn create_design_index(schema: &str, table: &str, index: &Index) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ddl::{Column, Constraint, ForeignKey};
+    use crate::ddl::{Constraint, ForeignKey};
 
     fn strings(values: &[&str]) -> Vec<String> {
         values.iter().map(|v| (*v).to_owned()).collect()
@@ -65,7 +75,7 @@ mod tests {
         };
         assert_eq!(
             create_table(&design),
-            "create table [dbo].[order] (\n    [id] int not null,\n    [a]]b] int,\n    \
+            "create table [dbo].[order] (\n    [id] int not null,\n    [a]]b] int null,\n    \
              primary key ([id]),\n    \
              foreign key ([a]]b]) references [other].[key] ([id]),\n    \
              check (id > 0),\n    constraint [rank] unique (id)\n)"
