@@ -42,7 +42,7 @@ pub(super) async fn ensure_running(compose_file: &Path, service: &str) -> Result
 
 /// Starts `service` unless its container is already running.
 pub(super) async fn start(compose_file: &Path, service: &str) -> Result<()> {
-    let container = format!("{PROJECT}-{service}");
+    let container = container_name(service);
     match container_running(&container).await? {
         Some(true) => Ok(()),
         Some(false) => docker(&["start", &container]).await,
@@ -55,9 +55,19 @@ pub(super) async fn start(compose_file: &Path, service: &str) -> Result<()> {
     }
 }
 
+/// Runs `command` inside the service's container.
+pub(super) async fn exec(service: &str, command: &[&str]) -> Result<()> {
+    let container = container_name(service);
+    docker(&[&["exec", container.as_str()], command].concat()).await
+}
+
+fn container_name(service: &str) -> String {
+    format!("{PROJECT}-{service}")
+}
+
 /// Waits until `probe` succeeds inside the service's container.
 async fn wait_until_ready(service: &str, probe: &[&str], needs: &str) -> Result<()> {
-    let container = format!("{PROJECT}-{service}");
+    let container = container_name(service);
     let started = Instant::now();
     loop {
         let ready = Command::new("docker")
