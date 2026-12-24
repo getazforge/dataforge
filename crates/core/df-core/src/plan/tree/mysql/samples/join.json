@@ -1,0 +1,65 @@
+{
+  "query": "/* select#1 */ select `c`.`id` AS `id`,`c`.`email` AS `email`,`c`.`full_name` AS `full_name`,`c`.`country` AS `country`,`c`.`birth_date` AS `birth_date`,`c`.`loyalty_points` AS `loyalty_points`,`c`.`created_at` AS `created_at`,`o`.`id` AS `id`,`o`.`customer_id` AS `customer_id`,`o`.`status` AS `status`,`o`.`ordered_at` AS `ordered_at`,`o`.`total` AS `total` from `shop`.`customers` `c` join `shop`.`orders` `o` where ((`o`.`customer_id` = `c`.`id`) and (`c`.`id` between 1 and 3))",
+  "inputs": [
+    {
+      "inputs": [
+        {
+          "alias": "c",
+          "ranges": [
+            "(1 <= id <= 3)"
+          ],
+          "covering": false,
+          "operation": "Index range scan on c using PRIMARY over (1 <= id <= 3)",
+          "index_name": "PRIMARY",
+          "table_name": "customers",
+          "access_type": "index",
+          "schema_name": "shop",
+          "used_columns": [
+            "id",
+            "email",
+            "full_name",
+            "country",
+            "birth_date",
+            "loyalty_points",
+            "created_at"
+          ],
+          "estimated_rows": 3.0,
+          "index_access_type": "index_range_scan",
+          "estimated_total_cost": 0.8610444123936937
+        }
+      ],
+      "condition": "(c.id between 1 and 3)",
+      "operation": "Filter: (c.id between 1 and 3)",
+      "access_type": "filter",
+      "estimated_rows": 3.0,
+      "estimated_total_cost": 0.8610444123936937
+    },
+    {
+      "alias": "o",
+      "covering": false,
+      "operation": "Index lookup on o using fk_ord_cust (customer_id=c.id)",
+      "index_name": "fk_ord_cust",
+      "table_name": "orders",
+      "access_type": "index",
+      "schema_name": "shop",
+      "used_columns": [
+        "id",
+        "customer_id",
+        "status",
+        "ordered_at",
+        "total"
+      ],
+      "estimated_rows": 1.9648000001907349,
+      "lookup_condition": "customer_id=c.id",
+      "index_access_type": "index_lookup",
+      "estimated_total_cost": 0.5566933333873748
+    }
+  ],
+  "join_type": "inner join",
+  "operation": "Nested loop inner join",
+  "query_type": "select",
+  "access_type": "join",
+  "estimated_rows": 5.894400000572205,
+  "join_algorithm": "nested_loop",
+  "estimated_total_cost": 2.9240844125939653
+}

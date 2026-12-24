@@ -1,0 +1,57 @@
+{
+  "query": "/* select#1 */ select `c`.`id` AS `id`,(/* select#2 */ select count(0) from `shop`.`orders` `o` where (`o`.`customer_id` = `c`.`id`)) AS `(select count(*) from orders o where o.customer_id = c.id)` from `shop`.`customers` `c` where (`c`.`country` = 'DO')",
+  "inputs": [
+    {
+      "alias": "c",
+      "operation": "Table scan on c",
+      "table_name": "customers",
+      "access_type": "table",
+      "schema_name": "shop",
+      "used_columns": [
+        "id",
+        "country"
+      ],
+      "estimated_rows": 4911.0,
+      "estimated_total_cost": 498.1
+    }
+  ],
+  "condition": "(c.country = 'DO')",
+  "operation": "Filter: (c.country = 'DO')",
+  "query_type": "select",
+  "access_type": "filter",
+  "estimated_rows": 491.10000731796026,
+  "estimated_total_cost": 498.1,
+  "inputs_from_select_list": [
+    {
+      "inputs": [
+        {
+          "alias": "o",
+          "covering": true,
+          "operation": "Covering index lookup on o using fk_ord_cust (customer_id=c.id)",
+          "index_name": "fk_ord_cust",
+          "table_name": "orders",
+          "access_type": "index",
+          "schema_name": "shop",
+          "used_columns": [
+            "customer_id"
+          ],
+          "estimated_rows": 1.9648000001907349,
+          "lookup_condition": "customer_id=c.id",
+          "index_access_type": "index_lookup",
+          "estimated_total_cost": 0.44695017545776294
+        }
+      ],
+      "heading": "Select #2 (subquery in projection; dependent)",
+      "subquery": true,
+      "dependent": true,
+      "functions": [
+        "count(0)"
+      ],
+      "operation": "Aggregate: count(0)",
+      "access_type": "aggregate",
+      "estimated_rows": 1.0,
+      "subquery_location": "projection",
+      "estimated_total_cost": 0.6434301754768365
+    }
+  ]
+}

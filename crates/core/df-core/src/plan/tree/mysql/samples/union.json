@@ -1,0 +1,67 @@
+{
+  "query": "/* select#1 */ select `shop`.`customers`.`full_name` AS `full_name` from `shop`.`customers` where (`shop`.`customers`.`id` < 3) union /* select#2 */ select `shop`.`categories`.`name` AS `name` from `shop`.`categories`",
+  "inputs": [
+    {
+      "union": true,
+      "inputs": [
+        {
+          "inputs": [
+            {
+              "ranges": [
+                "(id < 3)"
+              ],
+              "covering": false,
+              "operation": "Index range scan on customers using PRIMARY over (id < 3)",
+              "index_name": "PRIMARY",
+              "table_name": "customers",
+              "access_type": "index",
+              "schema_name": "shop",
+              "used_columns": [
+                "id",
+                "full_name"
+              ],
+              "estimated_rows": 2.0,
+              "index_access_type": "index_range_scan",
+              "estimated_total_cost": 0.9099999999999999
+            }
+          ],
+          "condition": "(customers.id < 3)",
+          "operation": "Filter: (customers.id < 3)",
+          "access_type": "filter",
+          "estimated_rows": 2.0,
+          "estimated_total_cost": 0.9099999999999999
+        },
+        {
+          "covering": true,
+          "operation": "Covering index scan on categories using name",
+          "index_name": "name",
+          "table_name": "categories",
+          "access_type": "index",
+          "schema_name": "shop",
+          "used_columns": [
+            "name"
+          ],
+          "estimated_rows": 5.0,
+          "index_access_type": "index_scan",
+          "estimated_total_cost": 0.75
+        }
+      ],
+      "operation": "Union materialize with deduplication",
+      "access_type": "materialize",
+      "deduplication": true,
+      "estimated_rows": 7.0,
+      "estimated_total_cost": 2.36,
+      "estimated_first_row_cost": 2.36
+    }
+  ],
+  "operation": "Table scan on <union temporary>",
+  "query_type": "select",
+  "table_name": "<union temporary>",
+  "access_type": "table",
+  "used_columns": [
+    "full_name"
+  ],
+  "estimated_rows": 7.0,
+  "estimated_total_cost": 4.9475,
+  "estimated_first_row_cost": 2.729642857142857
+}

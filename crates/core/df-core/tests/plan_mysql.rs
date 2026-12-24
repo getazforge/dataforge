@@ -1,10 +1,10 @@
-//! Raw plans from a real MySQL server's `shop` database. Runs when `DF_TEST_MYSQL_PORT`
+//! Raw plans and plan trees from a real MySQL server's `shop` database. Runs when `DF_TEST_MYSQL_PORT`
 //! is set; see `df-driver-mysql/tests/mysql.rs` for the variables.
 
 // Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use df_core::plan::raw_plan;
+use df_core::plan::{PlanNode, plan_tree, raw_plan};
 use df_core::{CoreError, QueryTab, TxMode};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, SslMode};
 use df_driver_mysql::connect;
@@ -58,6 +58,104 @@ async fn scratch(tab: &mut QueryTab) {
 async fn assert_untouched(tab: &mut QueryTab) {
     let left = rows(tab, "select n from df_plan_scratch").await;
     assert_eq!(left, [[Some("1".to_owned())]]);
+}
+
+async fn tree(tab: &mut QueryTab, statement: &str) -> Result<PlanNode, CoreError> {
+    plan_tree(Engine::MySql, tab, statement).await
+}
+
+fn uses(node: &PlanNode, index: &str) -> bool {
+    node.index.as_deref() == Some(index) || node.children.iter().any(|c| uses(c, index))
+}
+
+async fn json_version(tab: &mut QueryTab) -> String {
+    let found = rows(tab, "select @@session.explain_json_format_version").await;
+    found[0][0].clone().expect("the variable has a value")
+}
+
+#[tokio::test]
+async fn a_join_reads_as_a_tree_and_leaves_the_session_as_it_was() {
+    let Some(mut tab) = tab().await else {
+        return;
+    };
+    let join = "select * from customers c join orders o on o.customer_id = c.id \
+                where c.id between 1 and 3";
+    let before = json_version(&mut tab).await;
+    tab.take_sent();
+
+    let plan = tree(&mut tab, join).await.unwrap();
+
+    assert!(uses(&plan, "fk_ord_cust"), "{plan:#?}");
+    assert_eq!(
+        tab.take_sent(),
+        [
+            "select @@session.explain_json_format_version".to_owned(),
+            "set session explain_json_format_version = 2".to_owned(),
+            format!("explain format=json {join}"),
+            format!("set session explain_json_format_version = {before}"),
+        ]
+    );
+    assert_eq!(json_version(&mut tab).await, before);
+}
+
+#[tokio::test]
+async fn the_session_gets_its_json_version_back_when_the_explain_fails() {
+    let Some(mut tab) = tab().await else {
+        return;
+    };
+    for version in ["1", "2"] {
+        rows(
+            &mut tab,
+            &format!("set session explain_json_format_version = {version}"),
+        )
+        .await;
+
+        let failed = tree(&mut tab, "select * from df_no_such_table").await;
+
+        let code = failed
+            .as_ref()
+            .err()
+            .and_then(CoreError::driver_error)
+            .and_then(|e| e.code.as_deref());
+        assert_eq!(code, Some("1146"), "{failed:?}");
+        assert_eq!(json_version(&mut tab).await, version);
+    }
+}
+
+#[tokio::test]
+async fn asking_for_the_tree_of_a_delete_changes_nothing() {
+    let Some(mut tab) = tab().await else {
+        return;
+    };
+    scratch(&mut tab).await;
+
+    // From one table MySQL has no plan tree to give; from a join it has.
+    let single = tree(&mut tab, "delete from df_plan_scratch").await;
+    let joined = tree(
+        &mut tab,
+        "delete s from df_plan_scratch s join orders o on o.id = s.n",
+    )
+    .await;
+
+    assert!(
+        matches!(single, Err(CoreError::UnexpectedResult(_))),
+        "{single:?}"
+    );
+    assert!(!joined.unwrap().children.is_empty());
+    assert_untouched(&mut tab).await;
+}
+
+#[tokio::test]
+async fn a_second_statement_is_refused_before_the_session_is_touched() {
+    let Some(mut tab) = tab().await else {
+        return;
+    };
+    tab.take_sent();
+
+    let refused = tree(&mut tab, "select 1; select 2").await;
+
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(tab.take_sent(), Vec::<String>::new());
 }
 
 #[tokio::test]
