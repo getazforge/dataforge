@@ -108,6 +108,13 @@ pub struct ViewDefinition {
     pub reads: Vec<(String, String)>,
 }
 
+/// The character set and collation a schema's tables get when they name none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SchemaDefaults {
+    pub character_set: String,
+    pub collation: String,
+}
+
 /// What it takes to create a table again. Expressions, types and definitions are SQL
 /// as the server prints it; names are unquoted.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

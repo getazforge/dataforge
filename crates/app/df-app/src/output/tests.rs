@@ -50,6 +50,7 @@ fn statement(sql: &str, outcome: Result<ExecOutcome, CoreError>) -> StatementRes
         span: 0..sql.len(),
         line: 1,
         outcome,
+        started_at: UNIX_EPOCH,
         elapsed: Duration::from_millis(3),
         notices: Vec::new(),
     }

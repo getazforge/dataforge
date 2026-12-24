@@ -242,3 +242,11 @@ async fn defines_the_sequences_that_no_column_definition_creates() {
         ]
     );
 }
+
+#[tokio::test]
+async fn a_schema_has_no_character_set_of_its_own() {
+    let Some(mut session) = session().await else {
+        return;
+    };
+    assert_eq!(session.schema_defaults("public").await.unwrap(), None);
+}

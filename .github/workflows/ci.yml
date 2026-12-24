@@ -91,7 +91,7 @@ jobs:
           MYSQL_DATABASE: shop
           MYSQL_USER: audit
           MYSQL_PASSWORD: mysql
-          MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+          MYSQL_ROOT_PASSWORD: mysql
         ports: ["3306:3306"]
         # Over TCP: the temporary server that initialises the database does not listen.
         options: >-
@@ -101,11 +101,25 @@ jobs:
           --health-retries 60
     env:
       DF_TEST_MYSQL_PORT: "3306"
+      # The account may create databases of its own, granted below.
+      DF_TEST_MYSQL_CREATE_DATABASE: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p df-driver-mysql --test mysql
+      - run: cargo test -p df-driver-mysql --test definition
+      - run: cargo test -p df-driver-mysql --test view
+      - run: cargo test -p df-core --test grid_mysql
+      - run: cargo test -p df-core --test value_panel_mysql
+      - run: cargo test -p df-core --test retype_mysql
+      - run: >-
+          docker exec ${{ job.services.mysql.id }} mysql -uroot -pmysql
+          -e 'grant all on `df\_it\_%`.* to audit'
+      - run: cargo test -p df-core --test actions_mysql
+      - run: cargo test -p df-core --test table_ddl_mysql
+      - run: cargo test -p df-core --test view_ddl_mysql
+      - run: cargo test -p df-core --test schema_ddl_mysql
 
   conformance:
     name: Conformance suite (PostgreSQL)

@@ -65,36 +65,120 @@ mod tests {
         }
     }
 
-    #[test]
-    fn mysql_creates_and_modifies_tables_and_nothing_else() {
-        assert!(ScriptConfirmation::create_table(Engine::MySql, &TableDesign::default()).is_ok());
-        assert!(ScriptConfirmation::modify_table(Engine::MySql, "s", "t", &[]).is_ok());
+    fn mysql(action: &ObjectAction) -> Result<String, String> {
+        action
+            .preview(Engine::MySql)
+            .map(|confirmation| confirmation.statement().to_owned())
+            .map_err(|error| error.to_string())
+    }
 
-        let table = || DbObject::Table {
-            schema: "s".to_owned(),
-            name: "t".to_owned(),
-        };
-        let actions = [
-            ObjectAction::Drop {
-                object: table(),
-                if_exists: false,
-                cascade: false,
-            },
-            ObjectAction::Rename {
-                object: table(),
-                new_name: "u".to_owned(),
-            },
-            ObjectAction::Truncate {
-                schema: "s".to_owned(),
-                table: "t".to_owned(),
-                restart_identity: false,
-            },
+    fn table(name: &str) -> DbObject {
+        DbObject::Table {
+            schema: "shop".to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    fn view(name: &str) -> DbObject {
+        DbObject::View {
+            schema: "shop".to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    fn materialized_view() -> DbObject {
+        DbObject::MaterializedView {
+            schema: "shop".to_owned(),
+            name: "m".to_owned(),
+        }
+    }
+
+    fn database(name: &str) -> DbObject {
+        DbObject::Schema {
+            name: name.to_owned(),
+        }
+    }
+
+    fn drop(object: DbObject, if_exists: bool, cascade: bool) -> ObjectAction {
+        ObjectAction::Drop {
+            object,
+            if_exists,
+            cascade,
+        }
+    }
+
+    fn rename(object: DbObject, new_name: &str) -> ObjectAction {
+        ObjectAction::Rename {
+            object,
+            new_name: new_name.to_owned(),
+        }
+    }
+
+    fn truncate(table: &str, restart_identity: bool) -> ObjectAction {
+        ObjectAction::Truncate {
+            schema: "shop".to_owned(),
+            table: table.to_owned(),
+            restart_identity,
+        }
+    }
+
+    #[test]
+    fn mysql_writes_each_action_with_every_name_in_backticks() {
+        let cases = [
+            (
+                drop(table("order"), false, false),
+                "drop table `shop`.`order`",
+            ),
+            (
+                drop(table("a`; b"), true, false),
+                "drop table if exists `shop`.`a``; b`",
+            ),
+            (drop(view("v"), false, false), "drop view `shop`.`v`"),
+            (
+                drop(view("v"), true, false),
+                "drop view if exists `shop`.`v`",
+            ),
+            (
+                drop(database("My Db"), false, false),
+                "drop database `My Db`",
+            ),
+            (
+                drop(database("d"), true, false),
+                "drop database if exists `d`",
+            ),
+            (
+                rename(table("t"), "New `Name"),
+                "rename table `shop`.`t` to `shop`.`New ``Name`",
+            ),
+            (
+                rename(view("v"), "w"),
+                "rename table `shop`.`v` to `shop`.`w`",
+            ),
+            (truncate("t", true), "truncate table `shop`.`t`"),
         ];
-        for action in actions {
-            let refusal = action.preview(Engine::MySql).expect_err("refused");
+        for (action, statement) in cases {
+            assert_eq!(mysql(&action), Ok(statement.to_owned()));
+        }
+    }
+
+    #[test]
+    fn mysql_refuses_what_its_syntax_lacks_and_names_it() {
+        let cases = [
+            (drop(table("t"), false, true), "cascade"),
+            (drop(view("v"), false, true), "cascade"),
+            (drop(database("d"), true, true), "cascade"),
+            (
+                drop(materialized_view(), false, false),
+                "drop materialized view",
+            ),
+            (rename(materialized_view(), "n"), "rename materialized view"),
+            (rename(database("d"), "e"), "rename database"),
+            (truncate("t", false), "keep identity"),
+        ];
+        for (action, option) in cases {
             assert_eq!(
-                refusal.to_string(),
-                "DataForge cannot change the structure of MySQL databases yet"
+                mysql(&action),
+                Err(format!("`{option}` is not supported on MySQL"))
             );
         }
     }
@@ -137,15 +221,21 @@ mod tests {
                 ScriptConfirmation::modify_view(engine, &view, &change).err(),
                 ScriptConfirmation::modify_index(engine, &index, true).err(),
                 ScriptConfirmation::edit_routine(engine, "select 1").err(),
-                table_ddl(engine, &mut session, "a", "t", "b").await.err(),
-                schema_ddl(engine, &mut session, "a").await.err(),
-                view_ddl(engine, &mut session, "a", "v").await.err(),
                 compare_schemas(engine, &mut session, TxState::Idle, "a", "b")
                     .await
                     .err(),
             ];
             let message = format!("DataForge cannot change the structure of {name} databases yet");
-            for refusal in refusals {
+            // MySQL's tables, views and databases have scripts of their own.
+            let scripts = match engine {
+                Engine::MySql => Vec::new(),
+                _ => vec![
+                    schema_ddl(engine, &mut session, "a").await.err(),
+                    table_ddl(engine, &mut session, "a", "t", "b").await.err(),
+                    view_ddl(engine, &mut session, "a", "v").await.err(),
+                ],
+            };
+            for refusal in refusals.into_iter().chain(scripts) {
                 assert_eq!(refusal.expect("refused").to_string(), message);
             }
             assert!(session.sent.is_empty(), "{name}: {:?}", session.sent);

@@ -1,14 +1,16 @@
 //! What `information_schema` says one table is made of, one query per piece.
 
 use df_driver_api::{
-    ColumnInfo, DriverError, ExecOutcome, ForeignKey, IndexInfo, KeyInfo, Row, Session,
-    TableDetails,
+    ColumnInfo, DriverError, ForeignKey, IndexInfo, KeyInfo, Param, Row, TableDetails,
 };
 
 use crate::MySqlSession;
+use crate::catalog::{flag, query, text};
 
 /// `column_type` is the type as declared, such as `varchar(20)` or `enum('a','b')`.
-const COLUMNS: &str = "select column_name, column_type, is_nullable = 'YES' \
+/// What follows the third column is read only for a table's definition.
+const COLUMNS: &str = "select column_name, column_type, is_nullable = 'YES', data_type, \
+       collation_name, column_default, extra, generation_expression, column_comment, srs_id \
      from information_schema.columns \
      where table_schema = ? and table_name = ? \
      order by ordinal_position";
@@ -23,16 +25,24 @@ const KEYS: &str = "select c.constraint_name, c.constraint_type = 'PRIMARY KEY',
        and c.constraint_type in ('PRIMARY KEY', 'UNIQUE') \
      order by c.constraint_name, k.ordinal_position";
 
-const FOREIGN_KEYS: &str = "select constraint_name, column_name, referenced_table_schema, \
-       referenced_table_name, referenced_column_name \
-     from information_schema.key_column_usage \
-     where table_schema = ? and table_name = ? and referenced_table_name is not null \
-     order by constraint_name, ordinal_position";
+/// The rules, last, are read only for a table's definition.
+const FOREIGN_KEYS: &str = "select k.constraint_name, k.column_name, \
+       k.referenced_table_schema, k.referenced_table_name, k.referenced_column_name, \
+       r.delete_rule, r.update_rule \
+     from information_schema.key_column_usage k \
+     join information_schema.referential_constraints r \
+       on r.constraint_schema = k.constraint_schema and r.table_name = k.table_name \
+       and r.constraint_name = k.constraint_name \
+     where k.table_schema = ? and k.table_name = ? and k.referenced_table_name is not null \
+     order by k.constraint_name, k.ordinal_position";
 
-const INDEXES: &str = "select distinct index_name, non_unique = 0 \
+/// One row per part of each index. What follows the second column is read only for a
+/// table's definition.
+const INDEXES: &str = "select index_name, non_unique = 0, column_name, sub_part, \
+       collation = 'D', expression, index_type, index_comment, is_visible = 'YES' \
      from information_schema.statistics \
      where table_schema = ? and table_name = ? \
-     order by index_name";
+     order by index_name, seq_in_index";
 
 /// A table that does not exist has no columns. MySQL has no row address, so there is no
 /// row locator: the rows of a table without a primary key cannot be told apart.
@@ -41,9 +51,9 @@ pub(crate) async fn describe_table(
     schema: &str,
     table: &str,
 ) -> Result<TableDetails, DriverError> {
-    let params = [Some(schema.to_owned()), Some(table.to_owned())];
+    let params = params(schema, table);
     let mut details = TableDetails::default();
-    for row in query(session, COLUMNS, &params).await? {
+    for row in columns(session, &params).await? {
         let type_name = text(&row, 1);
         details.columns.push(ColumnInfo {
             name: text(&row, 0),
@@ -52,30 +62,65 @@ pub(crate) async fn describe_table(
             nullable: flag(&row, 2),
         });
     }
-    for row in query(session, KEYS, &params).await? {
-        add_key_column(&mut details.keys, &row);
-    }
-    for row in query(session, FOREIGN_KEYS, &params).await? {
+    details.keys = keys(session, &params).await?;
+    for row in foreign_keys(session, &params).await? {
         add_foreign_key_column(&mut details.foreign_keys, &row);
     }
-    for row in query(session, INDEXES, &params).await? {
-        details.indexes.push(IndexInfo {
-            name: text(&row, 0),
-            unique: flag(&row, 1),
-        });
+    for row in index_parts(session, &params).await? {
+        let name = text(&row, 0);
+        if details
+            .indexes
+            .last()
+            .is_none_or(|index| index.name != name)
+        {
+            details.indexes.push(IndexInfo {
+                name,
+                unique: flag(&row, 1),
+            });
+        }
     }
     Ok(details)
 }
 
-async fn query(
+/// The parameters of the queries about one table.
+pub(crate) fn params(schema: &str, table: &str) -> [Option<Param>; 2] {
+    [schema, table].map(|name| Some(Param::Text(name.to_owned())))
+}
+
+/// The rows of [`COLUMNS`], in the table's order.
+pub(crate) async fn columns(
     session: &mut MySqlSession,
-    sql: &str,
-    params: &[Option<String>],
+    params: &[Option<Param>],
 ) -> Result<Vec<Row>, DriverError> {
-    match session.execute_with_params(sql, params, usize::MAX).await? {
-        ExecOutcome::Rows(set) => Ok(set.rows),
-        ExecOutcome::Command { .. } => Ok(Vec::new()),
+    query(session, COLUMNS, params).await
+}
+
+/// The primary key and the unique constraints.
+pub(crate) async fn keys(
+    session: &mut MySqlSession,
+    params: &[Option<Param>],
+) -> Result<Vec<KeyInfo>, DriverError> {
+    let mut keys = Vec::new();
+    for row in query(session, KEYS, params).await? {
+        add_key_column(&mut keys, &row);
     }
+    Ok(keys)
+}
+
+/// The rows of [`FOREIGN_KEYS`], those of one key together.
+pub(crate) async fn foreign_keys(
+    session: &mut MySqlSession,
+    params: &[Option<Param>],
+) -> Result<Vec<Row>, DriverError> {
+    query(session, FOREIGN_KEYS, params).await
+}
+
+/// The rows of [`INDEXES`], those of one index together and in its order.
+pub(crate) async fn index_parts(
+    session: &mut MySqlSession,
+    params: &[Option<Param>],
+) -> Result<Vec<Row>, DriverError> {
+    query(session, INDEXES, params).await
 }
 
 /// Appends one column of a key; the rows of a key come together, in key order.
@@ -106,16 +151,6 @@ fn add_foreign_key_column(keys: &mut Vec<ForeignKey>, row: &Row) {
             referenced_columns: vec![referenced],
         }),
     }
-}
-
-/// The cell at `index`; none of the columns read here is nullable.
-fn text(row: &Row, index: usize) -> String {
-    row.get(index).cloned().flatten().unwrap_or_default()
-}
-
-/// A comparison, which MySQL answers with 1 or 0.
-fn flag(row: &Row, index: usize) -> bool {
-    text(row, index) == "1"
 }
 
 /// The labels in a column type such as `enum('a','it''s')`; empty for other types.

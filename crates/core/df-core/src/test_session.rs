@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, DriverError, ErrorKind, ExecOutcome, RowStream, SchemaObjects,
-    SequenceDefinition, ServerInfo, Session, TableDefinition, TableDetails, TypeDefinition,
-    ViewDefinition,
+    Canceller, Closer, DriverError, ErrorKind, ExecOutcome, RowStream, SchemaDefaults,
+    SchemaObjects, SequenceDefinition, ServerInfo, Session, TableDefinition, TableDetails,
+    TypeDefinition, ViewDefinition,
 };
 
 /// Has the schemas `a` and `b`, empty unless a test fills the catalog, and records what
@@ -15,6 +15,9 @@ use df_driver_api::{
 pub(crate) struct Scripted {
     pub(crate) sent: Vec<String>,
     pub(crate) objects: SchemaObjects,
+    pub(crate) defaults: Option<SchemaDefaults>,
+    /// Views whose definition the driver refuses.
+    pub(crate) refused: Vec<String>,
     /// The definition of each table and materialized view, by name.
     pub(crate) tables: Vec<(String, TableDefinition)>,
     pub(crate) views: Vec<ViewDefinition>,
@@ -27,7 +30,7 @@ impl Session for Scripted {
     async fn execute_with_params(
         &mut self,
         sql: &str,
-        _params: &[Option<String>],
+        _params: &[Option<df_driver_api::Param>],
         _max_rows: usize,
     ) -> Result<ExecOutcome, DriverError> {
         self.sent.push(sql.to_owned());
@@ -46,6 +49,10 @@ impl Session for Scripted {
     async fn list_schema(&mut self, schema: &str) -> Result<SchemaObjects, DriverError> {
         self.sent.push(format!("list {schema}"));
         Ok(self.objects.clone())
+    }
+
+    async fn schema_defaults(&mut self, _: &str) -> Result<Option<SchemaDefaults>, DriverError> {
+        Ok(self.defaults.clone())
     }
 
     async fn table_definition(
@@ -73,6 +80,10 @@ impl Session for Scripted {
         _schema: &str,
         view: &str,
     ) -> Result<Option<ViewDefinition>, DriverError> {
+        if self.refused.iter().any(|name| name == view) {
+            let message = format!("the view {view} is refused");
+            return Err(DriverError::new(ErrorKind::Unsupported, message));
+        }
         Ok(self.views.iter().find(|v| v.name == view).cloned())
     }
 
