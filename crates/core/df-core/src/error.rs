@@ -102,6 +102,9 @@ pub enum CoreError {
     /// Refused while editing, before anything is sent.
     #[error("column {0} holds bytes: write them as 0x followed by pairs of hex digits")]
     InvalidHex(String),
+    /// Refused before anything is sent.
+    #[error("DataForge cannot show the plan tree of {0} databases yet")]
+    UnsupportedPlanTree(Engine),
     #[error("column {0} does not exist in this table")]
     UnknownColumn(String),
     #[error("column {0} is not part of a foreign key")]
