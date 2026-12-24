@@ -3,10 +3,11 @@
 //! user's filter and sort run on the server. Edits wait in the tab until submitted.
 
 mod aggregate;
+pub(crate) mod bytes;
 mod dml;
 mod edit;
 pub mod find;
-mod quoting;
+pub(crate) mod quoting;
 mod related;
 mod sql;
 mod submit;

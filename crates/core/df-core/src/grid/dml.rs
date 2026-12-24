@@ -1,10 +1,12 @@
 //! The statements that submit a tab's pending changes. Identifiers are quoted as the
 //! engine writes them and every value is a bound parameter, never part of the text.
 
-use df_driver_api::Engine;
+use df_driver_api::{ColumnInfo, Engine, Param};
 
+use super::bytes;
 use super::edit::{Change, RowId, Value};
 use super::quoting::{Quote, quote_for};
+use crate::CoreError;
 
 /// A statement ready to send: what the DML preview lists is exactly what is sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12,27 +14,45 @@ pub struct Dml {
     pub sql: String,
     /// Bound in order to `$1`, `$2`, ..., to `?1`, `?2`, ... on SQLite, or to each `?`
     /// on MySQL.
-    pub params: Vec<Value>,
+    pub params: Vec<Option<Param>>,
 }
 
 impl Dml {
-    /// `select {list}` from the one row of `table` (already quoted) that `row` names.
-    pub(crate) fn select_row(engine: Engine, list: &str, table: &str, row: &RowId) -> Self {
-        let mut binder = Binder::new(engine);
+    /// `select {list}` from the one row of `table` (already quoted, made of `columns`) that
+    /// `row` names. Refuses a key of a byte column that does not spell bytes.
+    pub(crate) fn select_row(
+        engine: Engine,
+        list: &str,
+        table: &str,
+        columns: &[ColumnInfo],
+        row: &RowId,
+    ) -> Result<Self, CoreError> {
+        for (column, value) in &row.0 {
+            let holds_bytes = bytes::byte_type(engine, columns, column).is_some();
+            if holds_bytes && bytes::from_shown(value).is_none() {
+                return Err(CoreError::InvalidHex(column.clone()));
+            }
+        }
+        let mut binder = Binder::new(engine, columns);
         let filter = binder.row_filter(row);
-        Self {
+        Ok(Self {
             sql: format!("select {list} from {table} where {filter}"),
             params: binder.params,
-        }
+        })
     }
 }
 
-/// The statement for `change` on `table`, which is already quoted.
-pub(super) fn statement(engine: Engine, table: &str, change: &Change) -> Dml {
-    let mut binder = Binder::new(engine);
+/// The statement for `change` on `table`, which is already quoted and made of `columns`.
+pub(super) fn statement(
+    engine: Engine,
+    table: &str,
+    columns: &[ColumnInfo],
+    change: &Change,
+) -> Dml {
+    let mut binder = Binder::new(engine, columns);
     let sql = match change {
         Change::Update { row, set } => {
-            let set = binder.pairs(set.iter().map(|(c, v)| (c, v.clone())), ", ");
+            let set = binder.assignments(set);
             let filter = binder.row_filter(row);
             format!("update {table} set {set} where {filter}")
         }
@@ -43,7 +63,7 @@ pub(super) fn statement(engine: Engine, table: &str, change: &Change) -> Dml {
         },
         Change::Insert { values } => {
             let columns: Vec<_> = values.iter().map(|(c, _)| (binder.quote)(c)).collect();
-            let placeholders: Vec<_> = values.iter().map(|(_, v)| binder.bind(v)).collect();
+            let placeholders: Vec<_> = values.iter().map(|(c, v)| binder.bind(c, v)).collect();
             format!(
                 "insert into {table} ({}) values ({})",
                 columns.join(", "),
@@ -62,23 +82,28 @@ pub(super) fn statement(engine: Engine, table: &str, change: &Change) -> Dml {
 }
 
 /// Writes the names and placeholders of one statement, and collects its values.
-struct Binder {
+struct Binder<'c> {
+    engine: Engine,
+    /// Their types say which values are bytes.
+    columns: &'c [ColumnInfo],
     quote: Quote,
     /// What the engine writes before a placeholder's number.
     sigil: char,
     /// MySQL's placeholders take no number.
     numbered: bool,
-    params: Vec<Value>,
+    params: Vec<Option<Param>>,
 }
 
-impl Binder {
-    fn new(engine: Engine) -> Self {
+impl<'c> Binder<'c> {
+    fn new(engine: Engine, columns: &'c [ColumnInfo]) -> Self {
         let (sigil, numbered) = match engine {
             Engine::Sqlite => ('?', true),
             Engine::MySql => ('?', false),
             _ => ('$', true),
         };
         Self {
+            engine,
+            columns,
             quote: quote_for(engine),
             sigil,
             numbered,
@@ -86,8 +111,20 @@ impl Binder {
         }
     }
 
-    fn bind(&mut self, value: &Value) -> String {
-        self.params.push(value.clone());
+    // A byte column's text is checked before it gets here (`check_bytes` for a change,
+    // `select_row` for a key), so the `expect` cannot fail; binding it as text instead
+    // would store the characters.
+    #[allow(clippy::expect_used)]
+    fn bind(&mut self, column: &str, value: &Value) -> String {
+        let holds_bytes = bytes::byte_type(self.engine, self.columns, column).is_some();
+        let param = value.as_ref().map(|text| {
+            if holds_bytes {
+                Param::Bytes(bytes::from_shown(text).expect("checked `0x` hex"))
+            } else {
+                Param::Text(text.clone())
+            }
+        });
+        self.params.push(param);
         if self.numbered {
             format!("{}{}", self.sigil, self.params.len())
         } else {
@@ -97,20 +134,29 @@ impl Binder {
 
     /// The condition that finds the row `row` names.
     fn row_filter(&mut self, row: &RowId) -> String {
-        let pairs = row.0.iter().map(|(c, v)| (c, Some(v.clone())));
-        self.pairs(pairs, " and ")
+        row.0
+            .iter()
+            .map(|(column, value)| {
+                let mut placeholder = self.bind(column, &Some(value.clone()));
+                // MySQL finds no row by comparing a BIT column with bytes: they have to
+                // be read as the number they spell, all 64 bits of it.
+                if bytes::byte_type(self.engine, self.columns, column) == Some("bit") {
+                    placeholder = format!("cast(conv(hex({placeholder}), 16, 10) as unsigned)");
+                }
+                format!("{} = {placeholder}", (self.quote)(column))
+            })
+            .collect::<Vec<_>>()
+            .join(" and ")
     }
 
-    /// `column = placeholder` for each pair, joined by `separator`.
-    fn pairs<'a>(
-        &mut self,
-        pairs: impl Iterator<Item = (&'a String, Value)>,
-        separator: &str,
-    ) -> String {
-        pairs
-            .map(|(column, value)| format!("{} = {}", (self.quote)(column), self.bind(&value)))
+    /// The assignments of an update.
+    fn assignments(&mut self, set: &[(String, Value)]) -> String {
+        set.iter()
+            .map(|(column, value)| {
+                format!("{} = {}", (self.quote)(column), self.bind(column, value))
+            })
             .collect::<Vec<_>>()
-            .join(separator)
+            .join(", ")
     }
 }
 
@@ -121,6 +167,22 @@ mod tests {
 
     fn text(value: &str) -> Value {
         Some(value.to_owned())
+    }
+
+    fn param(value: &str) -> Option<Param> {
+        Some(Param::Text(value.to_owned()))
+    }
+
+    fn columns(declared: &[(&str, &str)]) -> Vec<ColumnInfo> {
+        declared
+            .iter()
+            .map(|&(name, type_name)| ColumnInfo {
+                name: name.into(),
+                type_name: type_name.into(),
+                nullable: true,
+                enum_labels: Vec::new(),
+            })
+            .collect()
     }
 
     fn row(pairs: &[(&str, &str)]) -> RowId {
@@ -138,12 +200,12 @@ mod tests {
             row: row(&[("id", "1"), ("Part", "x")]),
             set: vec![("label".into(), text("it's")), ("qty".into(), None)],
         };
-        let dml = statement(Engine::Postgres, "catalog.t", &change);
+        let dml = statement(Engine::Postgres, "catalog.t", &[], &change);
         assert_eq!(
             dml.sql,
             "update catalog.t set label = $1, qty = $2 where id = $3 and \"Part\" = $4"
         );
-        assert_eq!(dml.params, [text("it's"), None, text("1"), text("x")]);
+        assert_eq!(dml.params, [param("it's"), None, param("1"), param("x")]);
     }
 
     #[test]
@@ -151,16 +213,16 @@ mod tests {
         let insert = Change::Insert {
             values: vec![("id".into(), text("4")), ("label".into(), text("four"))],
         };
-        let dml = statement(Engine::Postgres, "t", &insert);
+        let dml = statement(Engine::Postgres, "t", &[], &insert);
         assert_eq!(dml.sql, "insert into t (id, label) values ($1, $2)");
-        assert_eq!(dml.params, [text("4"), text("four")]);
+        assert_eq!(dml.params, [param("4"), param("four")]);
 
         let delete = Change::Delete {
             row: row(&[("ctid", "(0,1)")]),
         };
-        let dml = statement(Engine::Postgres, "t", &delete);
+        let dml = statement(Engine::Postgres, "t", &[], &delete);
         assert_eq!(dml.sql, "delete from t where ctid = $1");
-        assert_eq!(dml.params, [text("(0,1)")]);
+        assert_eq!(dml.params, [param("(0,1)")]);
     }
 
     #[test]
@@ -168,6 +230,7 @@ mod tests {
         let dml = statement(
             Engine::Postgres,
             "t",
+            &[],
             &Change::Insert { values: Vec::new() },
         );
         assert_eq!(dml.sql, "insert into t default values");
@@ -180,19 +243,24 @@ mod tests {
             row: id.clone(),
             set: vec![("order".into(), text("a")), ("qty".into(), None)],
         };
-        let dml = statement(Engine::MySql, "`shop`.`t`", &update);
+        let dml = statement(Engine::MySql, "`shop`.`t`", &[], &update);
         assert_eq!(
             dml.sql,
             "update `shop`.`t` set `order` = ?, `qty` = ? where `id` = ? and `Part` = ?"
         );
-        assert_eq!(dml.params, [text("a"), None, text("7"), text("x")]);
+        assert_eq!(dml.params, [param("a"), None, param("7"), param("x")]);
 
-        let dml = statement(Engine::MySql, "`shop`.`t`", &Change::Delete { row: id });
+        let dml = statement(
+            Engine::MySql,
+            "`shop`.`t`",
+            &[],
+            &Change::Delete { row: id },
+        );
         assert_eq!(
             dml.sql,
             "delete from `shop`.`t` where `id` = ? and `Part` = ?"
         );
-        assert_eq!(dml.params, [text("7"), text("x")]);
+        assert_eq!(dml.params, [param("7"), param("x")]);
     }
 
     #[test]
@@ -200,11 +268,11 @@ mod tests {
         let insert = Change::Insert {
             values: vec![("id".into(), text("4")), ("label".into(), text("four"))],
         };
-        let dml = statement(Engine::MySql, "`t`", &insert);
+        let dml = statement(Engine::MySql, "`t`", &[], &insert);
         assert_eq!(dml.sql, "insert into `t` (`id`, `label`) values (?, ?)");
 
         let empty = Change::Insert { values: Vec::new() };
-        let dml = statement(Engine::MySql, "`t`", &empty);
+        let dml = statement(Engine::MySql, "`t`", &[], &empty);
         assert_eq!(dml.sql, "insert into `t` () values ()");
     }
 
@@ -214,7 +282,44 @@ mod tests {
             row: row(&[("rowid", "1")]),
             set: vec![("qty".into(), text("99"))],
         };
-        let dml = statement(Engine::Sqlite, "main.t", &change);
+        let dml = statement(Engine::Sqlite, "main.t", &[], &change);
         assert_eq!(dml.sql, "update main.t set qty = ?1 where rowid = ?2");
+    }
+
+    #[test]
+    fn byte_columns_bind_the_bytes_of_their_hex_and_the_rest_bind_text() {
+        let change = Change::Update {
+            row: row(&[("id", "0x00FF")]),
+            set: vec![
+                ("data".into(), text("0x41")),
+                ("empty".into(), text("0x")),
+                ("cleared".into(), None),
+                ("label".into(), text("0x41")),
+            ],
+        };
+        let columns = columns(&[
+            ("id", "bit(16)"),
+            ("data", "varbinary(8)"),
+            ("empty", "blob"),
+            ("cleared", "binary(4)"),
+            ("label", "text"),
+        ]);
+        let dml = statement(Engine::MySql, "`t`", &columns, &change);
+        assert_eq!(
+            dml.sql,
+            "update `t` set `data` = ?, `empty` = ?, `cleared` = ?, `label` = ? \
+             where `id` = cast(conv(hex(?), 16, 10) as unsigned)"
+        );
+        let bytes = |b: &[u8]| Some(Param::Bytes(b.to_vec()));
+        assert_eq!(
+            dml.params,
+            [
+                bytes(&[0x41]),
+                bytes(&[]),
+                None,
+                param("0x41"),
+                bytes(&[0x00, 0xFF]),
+            ]
+        );
     }
 }

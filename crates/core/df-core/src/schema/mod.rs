@@ -6,6 +6,7 @@ mod alter;
 mod create;
 mod dialect;
 mod index;
+mod retype;
 mod routine;
 mod script;
 mod view;

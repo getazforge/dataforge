@@ -109,17 +109,21 @@ impl ConsolePanel {
     }
 
     fn run_at_caret(&mut self, cx: &mut Context<Self>) {
+        if let Some(sql) = self.statement_at_caret(cx) {
+            self.run(sql, cx);
+        }
+    }
+
+    /// The selection, or else the statement under the caret.
+    fn statement_at_caret(&self, cx: &App) -> Option<String> {
         let editor = self.editor.read(cx);
         let selection = editor.selected_range();
-        let sql = if selection.is_empty() {
+        if selection.is_empty() {
             let script = editor.value();
             df_sql::statement_at(&script, editor.cursor())
                 .map(|statement| statement.text.to_owned())
         } else {
             Some(editor.selected_value().to_string())
-        };
-        if let Some(sql) = sql {
-            self.run(sql, cx);
         }
     }
 
@@ -132,9 +136,23 @@ impl ConsolePanel {
 
     fn run(&mut self, sql: String, cx: &mut Context<Self>) {
         let answer = self.backend.run(self.number, &sql);
-        let answer = self.learning_tx_state(answer, cx);
+        let answer = self.learning_tx_state(answer, |report| report.tx_state, cx);
         self.output
             .update(cx, |output, cx| output.await_run(sql, answer, cx));
+        cx.emit(ShowOutput);
+    }
+
+    fn explain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.focus_handle(cx).focus(window, cx);
+        // A selection may hold nothing but blanks and comments.
+        let statement = self.statement_at_caret(cx);
+        let Some(sql) = statement.filter(|sql| !df_sql::split(sql).is_empty()) else {
+            return;
+        };
+        let answer = self.backend.explain(self.number, &sql);
+        let answer = self.learning_tx_state(answer, |report| report.tx_state, cx);
+        self.output
+            .update(cx, |output, cx| output.await_plan(sql, answer, window, cx));
         cx.emit(ShowOutput);
     }
 
@@ -157,6 +175,11 @@ impl ConsolePanel {
                         this.editor.focus_handle(cx).focus(window, cx);
                         this.run_script(cx);
                     })),
+            )
+            .child(
+                Button::new("explain")
+                    .label("Explain")
+                    .on_click(cx.listener(|this, _, window, cx| this.explain(window, cx))),
             )
             .child(
                 Button::new("stop")

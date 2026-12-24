@@ -26,6 +26,7 @@ mod grid_find;
 mod grid_goto_row;
 mod grid_navigate_related;
 mod grid_show_query;
+mod history;
 mod import;
 mod inspect;
 mod introspect;
@@ -154,6 +155,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "grid_goto_row" => grid_goto_row::run(env, case, &params).await,
         "grid_show_query" => grid_show_query::run(env, case, &params).await,
         "grid_navigate_related" => grid_navigate_related::run(env, case, &params).await,
+        "history" => history::run(env, case, &params).await,
         "import" => import::run(env, case, &params).await,
         "import_preview" => import::preview(env, case, &params).await,
         "inspect" => inspect::run(env, case, &params).await,

@@ -6,12 +6,44 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Caret, SavedTab, WorkspaceError};
+use super::{Caret, QueryHistory, SavedTab, WorkspaceError};
 use crate::json_file;
 
-#[derive(Serialize, Deserialize)]
-struct WorkspaceFile {
+/// Everything saved for a project. Each save replaces one part and keeps the other.
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct WorkspaceFile {
     tabs: Vec<TabShape>,
+    /// Absent in files written before there was a history.
+    #[serde(default)]
+    pub(super) history: QueryHistory,
+}
+
+impl WorkspaceFile {
+    pub(super) fn tabs(self) -> Vec<SavedTab> {
+        self.tabs
+            .into_iter()
+            .map(|tab| SavedTab {
+                data_source: tab.data_source,
+                text: tab.text,
+                caret: Caret {
+                    line: tab.line,
+                    column: tab.column,
+                },
+            })
+            .collect()
+    }
+
+    pub(super) fn set_tabs(&mut self, tabs: &[SavedTab]) {
+        self.tabs = tabs
+            .iter()
+            .map(|tab| TabShape {
+                data_source: tab.data_source.clone(),
+                text: tab.text.clone(),
+                line: tab.caret.line,
+                column: tab.caret.column,
+            })
+            .collect();
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -28,10 +60,10 @@ pub(super) fn path(directory: &Path, project: &str) -> PathBuf {
         .join(format!("{}.json", json_file::escape(project)))
 }
 
-pub(super) fn read(path: &Path) -> Result<Vec<SavedTab>, WorkspaceError> {
+pub(super) fn read(path: &Path) -> Result<WorkspaceFile, WorkspaceError> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(WorkspaceFile::default()),
         Err(source) => {
             return Err(WorkspaceError::Io {
                 path: path.to_owned(),
@@ -39,38 +71,14 @@ pub(super) fn read(path: &Path) -> Result<Vec<SavedTab>, WorkspaceError> {
             });
         }
     };
-    let file: WorkspaceFile =
-        serde_json::from_slice(&bytes).map_err(|source| WorkspaceError::Parse {
-            path: path.to_owned(),
-            source,
-        })?;
-    Ok(file
-        .tabs
-        .into_iter()
-        .map(|tab| SavedTab {
-            data_source: tab.data_source,
-            text: tab.text,
-            caret: Caret {
-                line: tab.line,
-                column: tab.column,
-            },
-        })
-        .collect())
+    serde_json::from_slice(&bytes).map_err(|source| WorkspaceError::Parse {
+        path: path.to_owned(),
+        source,
+    })
 }
 
-pub(super) fn write(path: &Path, tabs: &[SavedTab]) -> Result<(), WorkspaceError> {
-    let file = WorkspaceFile {
-        tabs: tabs
-            .iter()
-            .map(|tab| TabShape {
-                data_source: tab.data_source.clone(),
-                text: tab.text.clone(),
-                line: tab.caret.line,
-                column: tab.caret.column,
-            })
-            .collect(),
-    };
-    json_file::replace(path, &file).map_err(|source| WorkspaceError::Io {
+pub(super) fn write(path: &Path, file: &WorkspaceFile) -> Result<(), WorkspaceError> {
+    json_file::replace(path, file).map_err(|source| WorkspaceError::Io {
         path: path.to_owned(),
         source,
     })

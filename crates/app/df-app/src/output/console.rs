@@ -1,4 +1,5 @@
-//! The output of one console: its messages log and the result tabs of its last run.
+//! The output of one console: its messages log, the result tabs of its last run and
+//! the last plan it asked for.
 
 use std::time::SystemTime;
 
@@ -8,7 +9,8 @@ use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::log::{self, LogEntry, MessagesLog, Outcome};
-use crate::backend::{Backend, RunReport};
+use super::plan::PlanView;
+use crate::backend::{Backend, Plan, PlanReport, RunReport};
 use crate::grid::GridPanel;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,13 +18,16 @@ pub enum View {
     #[default]
     Messages,
     Result(usize),
+    Plan,
 }
 
 pub struct ConsoleOutput {
     log: MessagesLog,
     results: ResultTabs,
     view: View,
-    /// Runs sent and not yet answered.
+    /// The last plan; `None` until one arrives.
+    plan: Option<Entity<PlanView>>,
+    /// Runs and explains sent and not yet answered.
     running: usize,
     list: ListState,
     grid: Entity<GridPanel>,
@@ -34,6 +39,7 @@ impl ConsoleOutput {
             log: MessagesLog::default(),
             results: ResultTabs::default(),
             view: View::default(),
+            plan: None,
             running: 0,
             list: ListState::new(0, ListAlignment::Top, px(200.)),
             grid: cx.new(|cx| GridPanel::new(backend, window, cx)),
@@ -47,6 +53,10 @@ impl ConsoleOutput {
 
     pub fn results(&self) -> &ResultTabs {
         &self.results
+    }
+
+    pub fn plan(&self) -> Option<&Entity<PlanView>> {
+        self.plan.as_ref()
     }
 
     pub fn view(&self) -> View {
@@ -79,6 +89,62 @@ impl ConsoleOutput {
             let _ = this.update(cx, |this, cx| this.finish(&sql, answer, cx));
         })
         .detach();
+    }
+
+    /// Shows the plan of `sql` when it arrives; a failure is logged as a run's is.
+    pub fn await_plan(
+        &mut self,
+        sql: String,
+        answer: impl Future<Output = Result<PlanReport, String>> + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.running += 1;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let plan = answer
+                .await
+                .and_then(|report| report.plan.map_err(|err| err.to_string()));
+            // The console may have closed while it ran.
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.finish_plan(&sql, plan, window, cx)
+            });
+        })
+        .detach();
+    }
+
+    fn finish_plan(
+        &mut self,
+        sql: &str,
+        plan: Result<Plan, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.running -= 1;
+        match plan {
+            Ok(Plan { text, tree }) => {
+                // Without its tree the plan is still worth reading as text.
+                let tree = match tree {
+                    Ok(root) => Some(root),
+                    Err(error) => {
+                        self.log_failure(sql, error.to_string());
+                        None
+                    }
+                };
+                self.plan = Some(cx.new(|cx| PlanView::new(text, tree, window, cx)));
+                self.select(View::Plan, cx);
+            }
+            Err(error) => {
+                self.log_failure(sql, error);
+                self.select(View::Messages, cx);
+            }
+        }
+    }
+
+    fn log_failure(&mut self, sql: &str, error: String) {
+        let logged = self.log.entries().len();
+        self.log.record_failure(SystemTime::now(), sql, error);
+        self.list_entries_from(logged);
     }
 
     /// Logs something done outside a run; a failure brings the messages on screen.
@@ -202,6 +268,10 @@ fn entry_row(ix: usize, entry: &LogEntry, cx: &App) -> AnyElement {
 impl Render for ConsoleOutput {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match self.view {
+            View::Plan => div()
+                .size_full()
+                .children(self.plan.clone())
+                .into_any_element(),
             View::Messages => self.messages(cx).into_any_element(),
             View::Result(_) => self.grid.clone().into_any_element(),
         }

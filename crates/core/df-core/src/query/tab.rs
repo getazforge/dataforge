@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use df_driver_api::{Canceller, ConnectionConfig, DriverError, Engine, ExecOutcome, Session};
 
@@ -39,6 +39,7 @@ pub struct StatementResult {
     /// 1-based line of the script where the statement starts.
     pub line: usize,
     pub outcome: Result<ExecOutcome, CoreError>,
+    pub started_at: SystemTime,
     pub elapsed: Duration,
     /// Messages the server raised while it ran, such as `raise notice`.
     pub notices: Vec<String>,
@@ -181,6 +182,7 @@ impl QueryTab {
         values: &ParamValues,
         max_rows: usize,
     ) -> StatementResult {
+        let started_at = SystemTime::now();
         let started = Instant::now();
         let outcome = match self.prepare(statement, values) {
             Ok((sql, params)) => self.send(statement, &sql, &params, max_rows).await,
@@ -191,6 +193,7 @@ impl QueryTab {
             span: statement.span.clone(),
             line,
             outcome,
+            started_at,
             elapsed: started.elapsed(),
             notices: self.session.take_notices(),
         }
@@ -202,7 +205,7 @@ impl QueryTab {
         &self,
         statement: &df_sql::Statement<'_>,
         values: &ParamValues,
-    ) -> Result<(String, Vec<Option<String>>), CoreError> {
+    ) -> Result<(String, Vec<Option<df_driver_api::Param>>), CoreError> {
         if self.read_only && statement.is_write() {
             let keyword = statement.first_keyword().unwrap_or_default();
             return Err(CoreError::ReadOnly(keyword));
@@ -217,7 +220,7 @@ impl QueryTab {
             .names
             .into_iter()
             .map(|name| match values.get(&name) {
-                Some(value) => Ok(value.clone()),
+                Some(value) => Ok(value.clone().map(df_driver_api::Param::Text)),
                 None => Err(CoreError::MissingParameter(name)),
             })
             .collect::<Result<_, _>>()?;
@@ -228,7 +231,7 @@ impl QueryTab {
         &mut self,
         statement: &df_sql::Statement<'_>,
         sql: &str,
-        params: &[Option<String>],
+        params: &[Option<df_driver_api::Param>],
         max_rows: usize,
     ) -> Result<ExecOutcome, CoreError> {
         let effect = effect_of(statement);

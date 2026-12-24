@@ -67,8 +67,17 @@ pub(super) fn add_check_with(quote: Quote, schema: &str, table: &str, expression
 }
 
 pub fn add_constraint(schema: &str, table: &str, constraint: &Constraint) -> String {
-    let change = format!("add {}", constraint_definition(constraint, ident));
-    alter_table(ident, schema, table, &change)
+    add_constraint_with(ident, schema, table, constraint)
+}
+
+pub(super) fn add_constraint_with(
+    quote: Quote,
+    schema: &str,
+    table: &str,
+    constraint: &Constraint,
+) -> String {
+    let change = format!("add {}", constraint_definition(constraint, quote));
+    alter_table(quote, schema, table, &change)
 }
 
 fn alter_column(schema: &str, table: &str, name: &str, change: &str) -> String {

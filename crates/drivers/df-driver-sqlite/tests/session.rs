@@ -8,7 +8,7 @@ mod common;
 use std::time::Duration;
 
 use common::{TestDb, run};
-use df_driver_api::{Engine, ErrorKind, ExecOutcome, RowSet, Session};
+use df_driver_api::{Engine, ErrorKind, ExecOutcome, Param, RowSet, Session};
 use df_driver_sqlite::{SqliteSession, connect};
 
 /// Counts for ever: only a cancel ends it.
@@ -21,6 +21,10 @@ async fn rows(session: &mut SqliteSession, sql: &str) -> RowSet {
         ExecOutcome::Rows(set) => set,
         ExecOutcome::Command { .. } => panic!("no rows from {sql}"),
     }
+}
+
+fn text(value: &str) -> Option<Param> {
+    Some(Param::Text(value.to_owned()))
 }
 
 fn row(values: &[Option<&str>]) -> Vec<Option<String>> {
@@ -133,7 +137,7 @@ async fn binds_parameters_as_values() {
     let mut session = db.connect().await;
     run(&mut session, "create table t (id integer, note text)").await;
     let hostile = "'); drop table t; --";
-    let params = [Some("7".to_owned()), Some(hostile.to_owned())];
+    let params = [text("7"), text(hostile)];
     let outcome = session
         .execute_with_params("insert into t values (?1, ?2)", &params, 1)
         .await
@@ -143,7 +147,7 @@ async fn binds_parameters_as_values() {
     let outcome = session
         .execute_with_params(
             "select id, typeof(id), note, ? from t where id = ?",
-            &[None, Some("7".to_owned())],
+            &[None, text("7")],
             10,
         )
         .await
@@ -157,6 +161,21 @@ async fn binds_parameters_as_values() {
     );
     let err = session.execute("select ?1", 1).await.unwrap_err();
     assert_eq!(err.kind, ErrorKind::Server);
+}
+
+#[tokio::test]
+async fn binds_bytes_as_a_blob() {
+    let db = TestDb::new("bytes");
+    let mut session = db.connect().await;
+    let bytes = Some(Param::Bytes(vec![0x00, 0xFF]));
+    let outcome = session
+        .execute_with_params("select typeof(?1), hex(?1)", &[bytes], 1)
+        .await
+        .unwrap();
+    let ExecOutcome::Rows(set) = outcome else {
+        panic!("no rows");
+    };
+    assert_eq!(set.rows, [row(&[Some("blob"), Some("00FF")])]);
 }
 
 #[tokio::test]

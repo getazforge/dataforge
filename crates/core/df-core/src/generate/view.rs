@@ -4,20 +4,27 @@ use df_driver_api::{Engine, IndexDefinition, Session, ViewDefinition};
 use df_sql::ddl;
 
 use super::order::dependency_order;
-use super::script;
+use super::{mysql_view, script};
 use crate::CoreError;
 use crate::schema::{create_statement, postgres_only};
 
 /// The script of a view or a materialized view, in its own schema: the statement that
 /// creates it, its comment and its indexes. A materialized view is created empty.
+///
+/// On MySQL the schema is the database, and it is the one statement that creates the view.
 pub async fn view_ddl(
     engine: Engine,
     session: &mut dyn Session,
     schema: &str,
     name: &str,
 ) -> Result<String, CoreError> {
-    postgres_only(engine)?;
+    if engine != Engine::MySql {
+        postgres_only(engine)?;
+    }
     let (view, indexes) = read(session, schema, name).await?;
+    if engine == Engine::MySql {
+        return Ok(script(&[mysql_view::statement(&view)?]));
+    }
     Ok(script(&statements(&view, &indexes)))
 }
 
@@ -42,28 +49,41 @@ pub(super) async fn schema_statements(
     for name in names {
         views.push(read(session, schema, name).await?);
     }
-    let position = |(read_schema, read_name): &(String, String)| {
-        names
-            .iter()
-            .position(|name| read_schema == schema && name == read_name)
-    };
-    let dependencies: Vec<Vec<usize>> = views
-        .iter()
-        .map(|(view, _)| view.reads.iter().filter_map(position).collect())
-        .collect();
-    let order = dependency_order(&dependencies);
-    let ordered: Vec<&ViewDefinition> = order.iter().map(|&index| &views[index].0).collect();
-    let left_out = unscriptable(schema, &ordered, unscripted);
+    let definitions: Vec<&ViewDefinition> = views.iter().map(|(view, _)| view).collect();
+    let (order, left_out) = in_read_order(schema, &definitions, unscripted);
     let statements = order
         .into_iter()
         .map(|index| &views[index])
-        .filter(|(view, _)| !left_out.iter().any(|(name, _)| *name == view.name))
         .flat_map(|(view, indexes)| statements(view, indexes))
         .collect();
     Ok(SchemaViews {
         statements,
         left_out,
     })
+}
+
+/// The positions of the views of `schema` a script creates, each one after those it
+/// reads, and each view left out with the relation it reads that the script does not
+/// create: one in `unscripted`, or another such view.
+pub(super) fn in_read_order(
+    schema: &str,
+    views: &[&ViewDefinition],
+    unscripted: &[String],
+) -> (Vec<usize>, Vec<(String, String)>) {
+    let position = |(read_schema, read_name): &(String, String)| {
+        views
+            .iter()
+            .position(|view| read_schema == schema && view.name == *read_name)
+    };
+    let dependencies: Vec<Vec<usize>> = views
+        .iter()
+        .map(|view| view.reads.iter().filter_map(position).collect())
+        .collect();
+    let mut order = dependency_order(&dependencies);
+    let ordered: Vec<&ViewDefinition> = order.iter().map(|&index| views[index]).collect();
+    let left_out = unscriptable(schema, &ordered, unscripted);
+    order.retain(|&index| !left_out.iter().any(|(name, _)| *name == views[index].name));
+    (order, left_out)
 }
 
 /// Searches until nothing new is found, since views that read each other in a cycle

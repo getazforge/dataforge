@@ -113,12 +113,24 @@ pub(crate) async fn read_tables(
     session: &mut dyn Session,
     schema: &str,
 ) -> Result<(Vec<(String, TableDefinition)>, Vec<String>), CoreError> {
+    let entries = session.list_schema(schema).await?.tables;
+    read_ordinary(session, schema, &entries).await
+}
+
+/// [`read_tables`] of a schema that is already listed.
+pub(super) async fn read_ordinary(
+    session: &mut dyn Session,
+    schema: &str,
+    entries: &[TableEntry],
+) -> Result<(Vec<(String, TableDefinition)>, Vec<String>), CoreError> {
     let mut tables = Vec::new();
     let mut left_out = Vec::new();
-    for entry in session.list_schema(schema).await?.tables {
+    for entry in entries {
         match session.table_definition(schema, &entry.name).await? {
-            Some(definition) if definition.ordinary => tables.push((entry.name, definition)),
-            _ => left_out.push(entry.name),
+            Some(definition) if definition.ordinary => {
+                tables.push((entry.name.clone(), definition));
+            }
+            _ => left_out.push(entry.name.clone()),
         }
     }
     Ok((tables, left_out))

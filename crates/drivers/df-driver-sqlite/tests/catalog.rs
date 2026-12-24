@@ -6,7 +6,7 @@
 mod common;
 
 use common::{TestDb, run};
-use df_driver_api::{ForeignKey, IndexInfo, KeyInfo, Session};
+use df_driver_api::{ForeignKey, IndexInfo, KeyInfo, Param, Session};
 use df_driver_sqlite::SqliteSession;
 
 fn names(values: &[&str]) -> Vec<String> {
@@ -32,7 +32,7 @@ async fn lists_schemas_tables_and_views() {
     session
         .execute_with_params(
             "attach database ?1 as \"the other\"",
-            &[Some(other.to_str().unwrap().to_owned())],
+            &[Some(Param::Text(other.to_str().unwrap().to_owned()))],
             1,
         )
         .await

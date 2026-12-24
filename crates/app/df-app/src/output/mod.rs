@@ -1,8 +1,9 @@
-//! The output dock: the focused console's messages and results, and the table opened
-//! from the explorer.
+//! The output dock: the focused console's messages, results and plan, and the table
+//! opened from the explorer.
 
 mod console;
 pub(crate) mod log;
+mod plan;
 #[cfg(test)]
 mod tests;
 
@@ -76,7 +77,7 @@ impl OutputPanel {
         cx.notify();
     }
 
-    /// Messages and each result of the console, then the table.
+    /// Messages, each result and the plan of the console, then the table.
     fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut labels = Vec::new();
         let mut selected = None;
@@ -90,9 +91,12 @@ impl OutputPanel {
                     .iter()
                     .map(|tab| SharedString::from(tab.title.clone())),
             );
+            let results = output.results().tabs().len();
+            labels.extend(output.plan().map(|_| SharedString::from("Plan")));
             selected = Some(match output.view() {
                 View::Messages => 0,
                 View::Result(ix) => ix + 1,
+                View::Plan => results + 1,
             });
         }
         let table_index = labels.len();
@@ -116,8 +120,15 @@ impl OutputPanel {
         if let Some((output, _)) = &self.console
             && !self.table_selected
         {
-            let view = ix.checked_sub(1).map_or(View::Messages, View::Result);
-            output.update(cx, |output, cx| output.select(view, cx));
+            output.update(cx, |output, cx| {
+                let view = match ix.checked_sub(1) {
+                    None => View::Messages,
+                    Some(ix) if ix < output.results().tabs().len() => View::Result(ix),
+                    // The only tab of a console after its results.
+                    Some(_) => View::Plan,
+                };
+                output.select(view, cx);
+            });
         }
         cx.notify();
     }

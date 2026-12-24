@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 async-trait.workspace = true
 df-driver-api.workspace = true
+df-sql.workspace = true
 futures-util.workspace = true
 mysql_async.workspace = true
 tokio.workspace = true
