@@ -29,6 +29,15 @@ impl Default for ExplainOptions {
     }
 }
 
+/// Reads which shape of `explain format=json` a MySQL session writes: 1, the query
+/// blocks, or 2, the tree of steps that `format=tree` prints.
+pub const READ_MYSQL_JSON_VERSION: &str = "select @@session.explain_json_format_version";
+
+/// Chooses that shape for the MySQL session.
+pub fn set_mysql_json_version(version: u8) -> String {
+    format!("set session explain_json_format_version = {version}")
+}
+
 /// `statement` is the user's SQL and is appended unchanged. `None` when `dialect` cannot
 /// ask for that plan: SQLite, and MySQL without costs.
 ///

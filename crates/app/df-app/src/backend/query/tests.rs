@@ -236,7 +236,10 @@ async fn a_live_mysql_explain_brings_the_text_without_a_tree() {
     let plan = report.expect("it connects").plan.expect("a plan");
     println!("{}", plan.text);
     assert!(plan.text.contains("fk_ord_cust"), "{}", plan.text);
-    assert!(matches!(plan.tree, Err(CoreError::UnsupportedPlanTree(_))));
+    assert_eq!(
+        plan.tree.expect("a tree").index.as_deref(),
+        Some("fk_ord_cust")
+    );
 }
 
 #[tokio::test]

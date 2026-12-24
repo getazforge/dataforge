@@ -30,7 +30,7 @@ pub async fn raw_plan(
     Ok(lines.join("\n"))
 }
 
-fn explain_sql(
+pub(super) fn explain_sql(
     engine: Engine,
     statement: &str,
     options: ExplainOptions,
