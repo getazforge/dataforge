@@ -15,6 +15,7 @@
 mod mysql;
 #[cfg(test)]
 mod mysql_tests;
+mod mysql_view;
 pub(crate) mod order;
 #[cfg(test)]
 mod partition_tests;
