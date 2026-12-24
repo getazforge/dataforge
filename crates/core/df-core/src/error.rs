@@ -92,6 +92,9 @@ pub enum CoreError {
     /// Refused before anything is sent.
     #[error("DataForge cannot follow foreign keys on {0} yet")]
     UnsupportedNavigation(Engine),
+    /// Refused before anything is sent.
+    #[error("DataForge cannot show the plan tree of {0} databases yet")]
+    UnsupportedPlanTree(Engine),
     #[error("column {0} does not exist in this table")]
     UnknownColumn(String),
     #[error("column {0} is not part of a foreign key")]

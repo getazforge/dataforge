@@ -1,4 +1,4 @@
-//! Query plans, as the server explains them.
+//! The plan as the text the server wrote.
 
 use df_driver_api::ExecOutcome;
 use df_sql::explain::{ExplainOptions, explain};
