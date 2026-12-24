@@ -86,13 +86,13 @@ pub(super) fn sqlite_file(path: &str) -> ConnectionProfile {
     }
 }
 
-/// Puts each data source's password in the in-memory store; the OS keychain is never
-/// used by tests (P-06).
 /// The password of every server of the stack.
 pub(super) fn password() -> String {
     std::env::var("DFAUDIT_PASSWORD").unwrap_or_else(|_| DEFAULT_PASSWORD.to_owned())
 }
 
+/// Puts each data source's password in the in-memory store; the OS keychain is never
+/// used by tests (P-06).
 pub(super) fn store_passwords(store: &MemoryStore) -> Result<()> {
     let password = password();
     let postgres = POSTGRES_SOURCES.map(|(name, ..)| name);
