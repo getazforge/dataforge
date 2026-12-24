@@ -157,6 +157,7 @@ jobs:
           docker exec ${{ job.services.mssql.id }} /opt/mssql-tools18/bin/sqlcmd
           -S localhost -U sa -P 'Audit_pass1!' -C -b -Q 'create database shop'
       - run: cargo test -p df-driver-mssql --test mssql
+      - run: cargo test -p df-driver-mssql --test definition
       # Holds the cancel tests: cancelling relies on `tiberius` internals, so a version
       # bump must not break it unnoticed.
       - run: cargo test -p df-driver-mssql --test session

@@ -55,7 +55,7 @@ pub(crate) async fn list_schema(
             // `partitions` stays empty: a partition is not a table of its own.
             "t" => objects.tables.push(TableEntry {
                 name,
-                partitioned: text(&row, 2) == "1",
+                partitioned: flag(&row, 2),
                 ..TableEntry::default()
             }),
             "v" => objects.views.push(name),
@@ -65,7 +65,7 @@ pub(crate) async fn list_schema(
     Ok(objects)
 }
 
-async fn query(
+pub(crate) async fn query(
     session: &mut MssqlSession,
     sql: &str,
     params: &[Option<Param>],
@@ -76,7 +76,16 @@ async fn query(
     }
 }
 
-/// The cell at `index`; none of the columns the catalog queries read is nullable.
-fn text(row: &Row, index: usize) -> String {
-    row.get(index).cloned().flatten().unwrap_or_default()
+/// The cell at `index`, for a column that is never null.
+pub(crate) fn text(row: &Row, index: usize) -> String {
+    cell(row, index).unwrap_or_default()
+}
+
+pub(crate) fn cell(row: &Row, index: usize) -> Option<String> {
+    row.get(index).cloned().flatten()
+}
+
+/// A `bit` column or a `case` that gives 0 or 1.
+pub(crate) fn flag(row: &Row, index: usize) -> bool {
+    text(row, index) == "1"
 }

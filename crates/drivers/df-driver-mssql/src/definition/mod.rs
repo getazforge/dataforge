@@ -1,0 +1,48 @@
+//! What it takes to create a table again, read from the `sys.*` catalog views. Names are
+//! unquoted; types, expressions and definitions are SQL that can be written back.
+//!
+//! Comments stay `None`: SQL Server keeps them in extended properties, which are not read.
+//! Neither are an identity's seed and increment, or whether a constraint or an index is
+//! disabled.
+
+mod column;
+mod constraint;
+mod index;
+
+use df_driver_api::{DriverError, Param, TableDefinition};
+
+use crate::MssqlSession;
+use crate::catalog::{flag, query, text};
+
+/// The object's id and whether it is an ordinary table: not a view, and not partitioned,
+/// temporal, memory-optimized or external.
+const TABLE: &str = "select o.object_id, \
+       case when t.temporal_type = 0 and t.is_memory_optimized = 0 and t.is_external = 0 \
+         and not exists (select 1 from sys.indexes i \
+           join sys.partition_schemes p on p.data_space_id = i.data_space_id \
+           where i.object_id = o.object_id and i.index_id in (0, 1)) then 1 else 0 end \
+     from sys.objects o \
+     join sys.schemas s on s.schema_id = o.schema_id \
+     left join sys.tables t on t.object_id = o.object_id \
+     where s.name = ? and o.name = ? and o.type in ('U', 'V')";
+
+/// `None` when there is no such table. Names match as the database's collation has it.
+pub(crate) async fn table(
+    session: &mut MssqlSession,
+    schema: &str,
+    table: &str,
+) -> Result<Option<TableDefinition>, DriverError> {
+    let params = [schema, table].map(|name| Some(Param::Text(name.to_owned())));
+    let Some(row) = query(session, TABLE, &params).await?.pop() else {
+        return Ok(None);
+    };
+    let object = [Some(Param::Text(text(&row, 0)))];
+    let mut definition = TableDefinition {
+        ordinary: flag(&row, 1),
+        columns: column::read(session, &object).await?,
+        ..TableDefinition::default()
+    };
+    definition.constraints = constraint::read(session, &object).await?;
+    definition.indexes = index::read(session, &object, schema, table).await?;
+    Ok(Some(definition))
+}
