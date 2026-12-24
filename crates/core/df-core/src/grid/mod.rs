@@ -239,7 +239,7 @@ impl TableGrid {
     fn query(&self) -> TableQuery<'_> {
         TableQuery {
             table: &self.table,
-            quote: quote_for(self.engine),
+            engine: self.engine,
             filter: &self.filter,
             order: &self.order,
             key: &self.key,

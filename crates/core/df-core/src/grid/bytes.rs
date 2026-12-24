@@ -1,5 +1,5 @@
-//! MySQL's columns of bytes: the grid shows their cells as `0x…` hex, and sends them back
-//! as the bytes that text stands for.
+//! Columns of bytes on MySQL and SQL Server: the grid shows their cells as `0x…` hex, and
+//! sends them back as the bytes that text stands for.
 
 use df_driver_api::{ColumnInfo, Engine};
 
@@ -14,6 +14,9 @@ const MYSQL_BYTE_TYPES: [&str; 7] = [
     "bit",
 ];
 
+/// SQL Server's, which refuses to read them from text. `timestamp` is `rowversion`.
+const MSSQL_BYTE_TYPES: [&str; 4] = ["binary", "varbinary", "image", "timestamp"];
+
 /// The type of the column `name` when its values are sent as bytes, without its length.
 /// PostgreSQL and SQLite read the text of theirs themselves.
 pub(crate) fn byte_type(
@@ -21,13 +24,15 @@ pub(crate) fn byte_type(
     columns: &[ColumnInfo],
     name: &str,
 ) -> Option<&'static str> {
-    if engine != Engine::MySql {
-        return None;
-    }
+    let byte_types: &'static [&str] = match engine {
+        Engine::MySql => &MYSQL_BYTE_TYPES,
+        Engine::SqlServer => &MSSQL_BYTE_TYPES,
+        _ => return None,
+    };
     let declared = &columns.iter().find(|c| c.name == name)?.type_name;
     // The declared type may end in a length, as in `varbinary(16)`.
     let base = declared.split('(').next()?;
-    MYSQL_BYTE_TYPES.into_iter().find(|t| *t == base)
+    byte_types.iter().copied().find(|t| *t == base)
 }
 
 /// The bytes of a cell as shown, `0x` and pairs of hex digits.
