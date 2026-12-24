@@ -200,6 +200,32 @@ async fn an_explain_runs_in_the_console_transaction() {
     assert_eq!(done(commit).await, (TxState::Failed, false));
 }
 
+/// A live check against the development source: a join that reaches one side by its
+/// index. Run it with `cargo test -p df-app -- --ignored`.
+#[tokio::test]
+#[ignore = "needs the dfaudit-pg-a container"]
+async fn a_live_explain_brings_the_text_and_the_tree() {
+    const JOIN: &str = "select * from sales.orders o \
+                        join sales.order_items i on i.order_id = o.id where o.id = 1";
+    let mut core = Core::new().expect("the development source loads");
+    let mut slot = None;
+    let canceller = CancellerSlot::default();
+
+    let report = explain(&core, &mut slot, TxMode::Auto, &canceller, JOIN).await;
+    let plan = report.expect("it connects").plan.expect("a plan");
+    let tree = plan.tree.expect("a tree");
+    println!("{}\n{tree:#?}", plan.text);
+    assert!(plan.text.contains("Index"), "{}", plan.text);
+    assert!(!tree.children.is_empty());
+
+    // Refused before anything is sent, so the text is still there.
+    core.profile.config.engine = Engine::MySql;
+    let report = explain(&core, &mut slot, TxMode::Auto, &canceller, JOIN).await;
+    let plan = report.expect("it has a tab").plan.expect("a plan");
+    assert!(matches!(plan.tree, Err(CoreError::UnsupportedPlanTree(_))));
+    assert!(plan.text.contains("Index"));
+}
+
 #[tokio::test]
 async fn closing_a_console_drops_its_session_and_its_pending_run() {
     let core = Arc::new(Core::new().expect("the development source loads"));

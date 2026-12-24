@@ -1,12 +1,15 @@
 //! Explain, from the console's button to its output, against the fake backend.
 
+use df_core::plan::PlanNode;
 use df_core::{CoreError, TxState};
+use df_driver_api::Engine;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::oneshot;
 
-use crate::backend::{Backend, Command, PlanReport, QueryCommand};
+use super::PlanMode;
+use crate::backend::{Backend, Command, Plan, PlanReport, QueryCommand};
 use crate::console::ConsolePanel;
 use crate::output::log::Outcome;
 use crate::output::{ConsoleOutput, View};
@@ -53,18 +56,78 @@ fn explain(commands: &mut Commands, cx: &mut VisualTestContext) -> (String, Repl
     }
 }
 
+/// A sort over a scan, as `plan_tree` reads it.
+fn tree() -> PlanNode {
+    PlanNode {
+        node_type: "Sort".into(),
+        sort_keys: vec!["id".into()],
+        children: vec![PlanNode {
+            node_type: "Seq Scan".into(),
+            relation: Some("orders".into()),
+            extra: vec![("Filter".into(), "(id > 0)".into())],
+            ..PlanNode::default()
+        }],
+        ..PlanNode::default()
+    }
+}
+
+/// Answers with the plan's text and its tree, or with why there is no plan.
 fn answer(
     reply: Reply,
     plan: Result<&str, CoreError>,
     tx_state: TxState,
     cx: &mut VisualTestContext,
 ) {
-    let report = PlanReport {
-        plan: plan.map(str::to_owned),
-        tx_state,
-    };
+    let plan = plan.map(|text| Plan {
+        text: text.to_owned(),
+        tree: Ok(tree()),
+    });
+    send(reply, plan, tx_state, cx);
+}
+
+fn send(
+    reply: Reply,
+    plan: Result<Plan, CoreError>,
+    tx_state: TxState,
+    cx: &mut VisualTestContext,
+) {
+    let report = PlanReport { plan, tx_state };
     reply.send(Ok(report)).expect("the console still waits");
     cx.run_until_parked();
+}
+
+/// Draws the window and returns the accessible labels of the properties on screen.
+fn properties(cx: &mut VisualTestContext) -> Vec<String> {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        (0..3usize)
+            .filter_map(|ix| window.try_find(("plan-property", ix)))
+            .filter_map(|element| element.label().map(str::to_owned))
+            .collect()
+    })
+}
+
+fn on_screen(id: (&'static str, usize), cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.try_find(id).is_some()
+    })
+}
+
+fn press(id: (&'static str, usize), cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+    });
+}
+
+fn mode(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<PlanMode> {
+    output(workspace, cx).read_with(cx, |output, cx| {
+        output.plan().map(|plan| plan.read(cx).mode())
+    })
 }
 
 fn console(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<ConsolePanel> {
@@ -83,7 +146,7 @@ fn showing(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> (View, 
     output(workspace, cx).read_with(cx, |output, cx| {
         let text = output
             .plan()
-            .map(|state| state.read(cx).value().to_string());
+            .map(|plan| plan.read(cx).text().read(cx).value().to_string());
         (output.view(), text)
     })
 }
@@ -155,4 +218,73 @@ fn the_console_learns_the_transaction_an_explain_left(cx: &mut TestAppContext) {
 
     let state = console(&workspace, cx).read_with(cx, |console, _| console.tx_state());
     assert_eq!(state, TxState::InTransaction);
+}
+
+#[gpui_kit::test]
+fn a_plan_opens_as_a_tree_and_the_switch_shows_its_text(cx: &mut TestAppContext) {
+    let (workspace, mut commands, cx) = open(cx);
+    let (_, reply) = explain(&mut commands, cx);
+    answer(reply, Ok(PLAN), TxState::Idle, cx);
+
+    assert_eq!(mode(&workspace, cx), Some(PlanMode::Tree));
+    // The root is selected.
+    assert_eq!(properties(cx), ["Sort Key: id"]);
+
+    click("plan-text", cx);
+    assert_eq!(mode(&workspace, cx), Some(PlanMode::Text));
+    assert!(properties(cx).is_empty());
+    click("plan-tree", cx);
+    assert_eq!(mode(&workspace, cx), Some(PlanMode::Tree));
+    assert_eq!(properties(cx), ["Sort Key: id"]);
+
+    // A new plan opens as a tree whatever the last one showed.
+    click("plan-text", cx);
+    let (_, reply) = explain(&mut commands, cx);
+    answer(reply, Ok(PLAN), TxState::Idle, cx);
+    assert_eq!(mode(&workspace, cx), Some(PlanMode::Tree));
+}
+
+#[gpui_kit::test]
+fn the_properties_follow_the_selected_row_and_the_chevron_collapses(cx: &mut TestAppContext) {
+    let (_, mut commands, cx) = open(cx);
+    let (_, reply) = explain(&mut commands, cx);
+    answer(reply, Ok(PLAN), TxState::Idle, cx);
+
+    press(("row", 1usize), cx);
+    assert_eq!(properties(cx), ["Filter: (id > 0)"]);
+
+    // The click also selects the collapsed row.
+    press(("plan-toggle", 0usize), cx);
+    assert!(!on_screen(("row", 1usize), cx));
+    assert_eq!(properties(cx), ["Sort Key: id"]);
+    press(("plan-toggle", 0usize), cx);
+    assert!(on_screen(("row", 1usize), cx));
+}
+
+#[gpui_kit::test]
+fn a_plan_without_a_tree_keeps_its_text_and_logs_why(cx: &mut TestAppContext) {
+    let (workspace, mut commands, cx) = open(cx);
+    set_script(&workspace, "select 1", cx);
+    let (_, reply) = explain(&mut commands, cx);
+    let error = CoreError::UnsupportedPlanTree(Engine::MySql);
+    let message = error.to_string();
+    let plan = Plan {
+        text: PLAN.into(),
+        tree: Err(error),
+    };
+
+    send(reply, Ok(plan), TxState::Idle, cx);
+
+    assert_eq!(showing(&workspace, cx), (View::Plan, Some(PLAN.to_owned())));
+    assert_eq!(mode(&workspace, cx), Some(PlanMode::Text));
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("plan-tree").is_none(), "there is no switch");
+    });
+    output(&workspace, cx).read_with(cx, |output, _| {
+        let entries = output.log().entries();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].statement, "select 1");
+        assert_eq!(entries[0].outcome, Outcome::Failed(message));
+    });
 }
