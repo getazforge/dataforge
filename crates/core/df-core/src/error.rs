@@ -81,6 +81,9 @@ pub enum CoreError {
         change: crate::schema::TableChange,
     },
     /// Refused before anything is sent.
+    #[error("changing a column's type on {0} needs the table as it is on the server")]
+    DefinitionNeeded(Engine),
+    /// Refused before anything is sent.
     #[error("DataForge cannot change the structure of {0} databases yet")]
     UnsupportedDdl(Engine),
     /// Refused before anything is sent.

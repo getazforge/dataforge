@@ -33,14 +33,97 @@ pub fn add_column(schema: &str, table: &str, column: &Column) -> String {
     add_column_with(quote, schema, table, column)
 }
 
-/// `modify column` redefines the whole column: a `not null`, default or comment that
-/// `data_type` does not repeat is lost.
-pub fn retype_column(schema: &str, table: &str, name: &str, data_type: &str) -> String {
-    format!(
+/// What a column has besides its name and type.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ColumnAttributes {
+    /// Set when it differs from the table's.
+    pub collation: Option<String>,
+    pub not_null: bool,
+    pub value: ColumnValue,
+    pub comment: Option<String>,
+}
+
+/// Where a column's value comes from when a row does not give one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ColumnValue {
+    #[default]
+    Unset,
+    /// What follows `default`, as SQL: it may carry an `on update` clause.
+    Default(String),
+    Generated {
+        expression: String,
+        stored: bool,
+    },
+    AutoIncrement,
+}
+
+/// `modify column` redefines the whole column, so what the column has is repeated:
+/// MySQL drops whatever the statement leaves out.
+pub fn retype_column(
+    schema: &str,
+    table: &str,
+    name: &str,
+    data_type: &str,
+    attributes: &ColumnAttributes,
+) -> String {
+    let mut statement = format!(
         "alter table {} modify column {} {data_type}",
         qualified_with(quote, schema, table),
         quote(name)
-    )
+    );
+    if let Some(collation) = attributes.collation.as_deref()
+        && takes_collation(data_type)
+    {
+        statement += &format!(" collate {collation}");
+    }
+    if let ColumnValue::Generated { expression, stored } = &attributes.value {
+        let kind = if *stored { "stored" } else { "virtual" };
+        statement += &format!(" generated always as ({expression}) {kind}");
+    }
+    if attributes.not_null {
+        statement += " not null";
+    }
+    match &attributes.value {
+        ColumnValue::Default(value) => statement += &format!(" default {value}"),
+        ColumnValue::AutoIncrement => statement += " auto_increment",
+        ColumnValue::Unset | ColumnValue::Generated { .. } => {}
+    }
+    if let Some(comment) = &attributes.comment {
+        statement += &format!(" comment {}", literal(comment));
+    }
+    statement
+}
+
+/// Whether the column's collation goes with `data_type`: a text type that does not name
+/// its own. MySQL refuses a second `collate`, and a collation of another character set.
+fn takes_collation(data_type: &str) -> bool {
+    let data_type = data_type.trim().to_ascii_lowercase();
+    let end = data_type
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(data_type.len());
+    matches!(
+        &data_type[..end],
+        "char"
+            | "character"
+            | "varchar"
+            | "nchar"
+            | "nvarchar"
+            | "national"
+            | "tinytext"
+            | "text"
+            | "mediumtext"
+            | "longtext"
+            | "long"
+            | "enum"
+            | "set"
+    ) && !["collate", "character set", "charset"]
+        .iter()
+        .any(|clause| data_type.contains(clause))
+}
+
+/// A string literal as MySQL reads it, where a backslash escapes.
+pub fn literal(value: &str) -> String {
+    crate::quote::literal(&value.replace('\\', "\\\\"))
 }
 
 pub fn drop_column(schema: &str, table: &str, name: &str) -> String {
@@ -49,11 +132,6 @@ pub fn drop_column(schema: &str, table: &str, name: &str) -> String {
 
 pub fn add_check(schema: &str, table: &str, expression: &str) -> String {
     add_check_with(quote, schema, table, expression)
-}
-
-/// A string literal as MySQL reads it, where a backslash escapes.
-pub fn literal(value: &str) -> String {
-    crate::quote::literal(&value.replace('\\', "\\\\"))
 }
 
 fn quote(name: &str) -> Cow<'_, str> {
@@ -147,12 +225,119 @@ mod tests {
         }
     }
 
-    /// The column's `not null`, default and comment are not repeated.
+    fn retyped(data_type: &str, attributes: ColumnAttributes) -> String {
+        retype_column("shop", "t", "n", data_type, &attributes)
+            .strip_prefix("alter table `shop`.`t` modify column `n` ")
+            .expect("modifies the column")
+            .to_owned()
+    }
+
+    fn valued(value: ColumnValue) -> ColumnAttributes {
+        ColumnAttributes {
+            value,
+            ..ColumnAttributes::default()
+        }
+    }
+
     #[test]
-    fn retypes_a_column_by_its_new_type_alone() {
+    fn retypes_a_plain_column_by_its_new_type_alone() {
+        assert_eq!(retyped("bigint", ColumnAttributes::default()), "bigint");
+    }
+
+    #[test]
+    fn repeats_each_attribute() {
+        let collation = ColumnAttributes {
+            collation: Some("utf8mb4_bin".to_owned()),
+            ..ColumnAttributes::default()
+        };
+        let not_null = ColumnAttributes {
+            not_null: true,
+            ..ColumnAttributes::default()
+        };
+        let comment = ColumnAttributes {
+            comment: Some(r"it's a \ path".to_owned()),
+            ..ColumnAttributes::default()
+        };
+        let generated = |stored| {
+            valued(ColumnValue::Generated {
+                expression: "`a` + 1".to_owned(),
+                stored,
+            })
+        };
+        let cases = [
+            (retyped("text", collation), "text collate utf8mb4_bin"),
+            (retyped("bigint", not_null), "bigint not null"),
+            (
+                retyped("bigint", valued(ColumnValue::Default("'7'".to_owned()))),
+                "bigint default '7'",
+            ),
+            (
+                retyped("bigint", valued(ColumnValue::AutoIncrement)),
+                "bigint auto_increment",
+            ),
+            (
+                retyped("bigint", comment),
+                r"bigint comment 'it''s a \\ path'",
+            ),
+            (
+                retyped("bigint", generated(false)),
+                "bigint generated always as (`a` + 1) virtual",
+            ),
+            (
+                retyped("bigint", generated(true)),
+                "bigint generated always as (`a` + 1) stored",
+            ),
+        ];
+        for (statement, expected) in cases {
+            assert_eq!(statement, expected);
+        }
+    }
+
+    #[test]
+    fn repeats_every_attribute_together_on_an_odd_name() {
+        let mut attributes = ColumnAttributes {
+            collation: Some("latin1_bin".to_owned()),
+            not_null: true,
+            value: ColumnValue::Default("'x'".to_owned()),
+            comment: Some("c".to_owned()),
+        };
         assert_eq!(
-            retype_column("shop", "t", "n", "bigint"),
-            "alter table `shop`.`t` modify column `n` bigint"
+            retype_column("shop", "order", "a`; b", "varchar(30)", &attributes),
+            "alter table `shop`.`order` modify column `a``; b` varchar(30) \
+             collate latin1_bin not null default 'x' comment 'c'"
         );
+
+        attributes.value = ColumnValue::Generated {
+            expression: "upper(`b`)".to_owned(),
+            stored: true,
+        };
+        assert_eq!(
+            retyped("varchar(30)", attributes),
+            "varchar(30) collate latin1_bin generated always as (upper(`b`)) stored \
+             not null comment 'c'"
+        );
+    }
+
+    #[test]
+    fn leaves_the_collation_out_where_the_new_type_cannot_take_it() {
+        let collated = ColumnAttributes {
+            collation: Some("utf8mb4_bin".to_owned()),
+            ..ColumnAttributes::default()
+        };
+        for data_type in [
+            "int",
+            "varbinary(8)",
+            "json",
+            "varchar(9) collate latin1_bin",
+            "text CHARACTER SET latin1",
+        ] {
+            assert_eq!(retyped(data_type, collated.clone()), data_type);
+        }
+        for data_type in ["CHAR(3)", "enum('a')", "longtext"] {
+            assert_eq!(
+                retyped(data_type, collated.clone()),
+                format!("{data_type} collate utf8mb4_bin")
+            );
+        }
     }
 }
