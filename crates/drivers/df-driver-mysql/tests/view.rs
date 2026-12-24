@@ -132,3 +132,30 @@ async fn refuses_a_view_of_a_table_that_is_gone() {
     assert_eq!(kind, Some(ErrorKind::Unsupported), "{refused:?}");
     assert_eq!(current_database(&mut s).await, Some(database));
 }
+
+/// Under `lock tables` the server reads no view but the locked ones, so `show create view`
+/// fails after the session has moved.
+#[tokio::test]
+async fn a_failed_read_leaves_the_session_in_its_database() {
+    let Some(mut s) = session().await else { return };
+    let database = var("DF_TEST_MYSQL_DB", "shop");
+    let ([table, view, _], _cleanup) = names("view_locked");
+    run(&mut s, &format!("create table {table} (id int)")).await;
+    let view_sql = format!("create view {} as select id from {table}", quoted(&view));
+    run(&mut s, &view_sql).await;
+    run(&mut s, &format!("lock tables {table} read")).await;
+    s.take_sent();
+
+    let failed = s.describe_view(&database, &view).await;
+    let sent = s.take_sent();
+    run(&mut s, "unlock tables").await;
+
+    let code = failed
+        .as_ref()
+        .err()
+        .and_then(|error| error.code.as_deref());
+    assert_eq!(code, Some("1100"), "{failed:?}");
+    let back = format!("use `{database}`");
+    assert_eq!(sent.last(), Some(&back), "{sent:?}");
+    assert_eq!(current_database(&mut s).await, Some(database));
+}
