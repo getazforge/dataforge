@@ -7,7 +7,7 @@ pub(crate) mod bytes;
 mod dml;
 mod edit;
 pub mod find;
-mod quoting;
+pub(crate) mod quoting;
 mod related;
 mod sql;
 mod submit;

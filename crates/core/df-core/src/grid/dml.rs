@@ -6,6 +6,7 @@ use df_driver_api::{ColumnInfo, Engine, Param};
 use super::bytes;
 use super::edit::{Change, RowId, Value};
 use super::quoting::{Quote, quote_for};
+use crate::CoreError;
 
 /// A statement ready to send: what the DML preview lists is exactly what is sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,14 +18,27 @@ pub struct Dml {
 }
 
 impl Dml {
-    /// `select {list}` from the one row of `table` (already quoted) that `row` names.
-    pub(crate) fn select_row(engine: Engine, list: &str, table: &str, row: &RowId) -> Self {
-        let mut binder = Binder::new(engine, &[]);
+    /// `select {list}` from the one row of `table` (already quoted, made of `columns`) that
+    /// `row` names. Refuses a key of a byte column that does not spell bytes.
+    pub(crate) fn select_row(
+        engine: Engine,
+        list: &str,
+        table: &str,
+        columns: &[ColumnInfo],
+        row: &RowId,
+    ) -> Result<Self, CoreError> {
+        for (column, value) in &row.0 {
+            let holds_bytes = bytes::byte_type(engine, columns, column).is_some();
+            if holds_bytes && bytes::from_shown(value).is_none() {
+                return Err(CoreError::InvalidHex(column.clone()));
+            }
+        }
+        let mut binder = Binder::new(engine, columns);
         let filter = binder.row_filter(row);
-        Self {
+        Ok(Self {
             sql: format!("select {list} from {table} where {filter}"),
             params: binder.params,
-        }
+        })
     }
 }
 
@@ -97,8 +111,9 @@ impl<'c> Binder<'c> {
         }
     }
 
-    // A byte column's text is checked before its change is kept (`check_bytes`), so the
-    // `expect` cannot fail; binding it as text instead would store the characters.
+    // A byte column's text is checked before it gets here (`check_bytes` for a change,
+    // `select_row` for a key), so the `expect` cannot fail; binding it as text instead
+    // would store the characters.
     #[allow(clippy::expect_used)]
     fn bind(&mut self, column: &str, value: &Value) -> String {
         let holds_bytes = bytes::byte_type(self.engine, self.columns, column).is_some();

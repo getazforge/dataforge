@@ -16,7 +16,7 @@ const MYSQL_BYTE_TYPES: [&str; 7] = [
 
 /// The type of the column `name` when its values are sent as bytes, without its length.
 /// PostgreSQL and SQLite read the text of theirs themselves.
-pub(super) fn byte_type(
+pub(crate) fn byte_type(
     engine: Engine,
     columns: &[ColumnInfo],
     name: &str,
@@ -31,7 +31,7 @@ pub(super) fn byte_type(
 }
 
 /// The bytes of a cell as shown, `0x` and pairs of hex digits.
-pub(super) fn from_shown(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn from_shown(text: &str) -> Option<Vec<u8>> {
     decode_hex(text.strip_prefix("0x")?)
 }
 

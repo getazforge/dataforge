@@ -5,27 +5,16 @@
 // Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
 #![allow(clippy::unwrap_used)]
 
-#[path = "../../../drivers/df-driver-mysql/tests/support/mod.rs"]
-mod support;
+mod mysql_table;
 
 use df_core::TableGrid;
 use df_driver_api::{Engine, ExecOutcome, Row};
 use df_driver_mysql::MySqlSession;
-use support::{DropOnExit, run, session, var};
+use mysql_table::{DropOnExit, run, session, table, var};
 
 /// Keys that are not UTF-8, so that nothing can pass them on as text.
 const FIRST: &str = "0x00FF0000000000000000000000000001";
 const SECOND: &str = "0x00FF0000000000000000000000000002";
-
-/// A table of one test run, the guard that drops it and a session beside the grid's.
-/// `None` without a server.
-async fn table(id: &str, definition: &str) -> Option<(String, DropOnExit, MySqlSession)> {
-    let mut other = session().await?;
-    let table = format!("df_it_{id}_{}", std::process::id());
-    let cleanup = DropOnExit::new([format!("table {table}")]);
-    run(&mut other, &format!("create table {table} {definition}")).await;
-    Some((table, cleanup, other))
-}
 
 async fn open(table: &str) -> TableGrid {
     let session = Box::new(session().await.unwrap());

@@ -4,10 +4,10 @@
 
 use std::fmt::Write as _;
 
-use df_driver_api::{Engine, ExecOutcome, Row, Session};
-use df_sql::quote;
+use df_driver_api::{ColumnInfo, Engine, ExecOutcome, Row, Session};
 
 use crate::CoreError;
+use crate::grid::quoting::quote_for;
 use crate::grid::{Dml, RowId, bytes};
 
 /// Read per request: bytes of a binary value, characters of any other.
@@ -20,7 +20,7 @@ const HEX_BYTES_PER_LINE: usize = 16;
 pub enum Content {
     Null,
     Binary(Vec<u8>),
-    /// Any other type, as the text the server casts it to.
+    /// Any other type, as the server writes it as text.
     Text(String),
 }
 
@@ -38,59 +38,78 @@ pub struct ValuePanel {
 /// Where the value is.
 #[derive(Debug)]
 struct Cell {
+    /// PostgreSQL or MySQL, checked on opening.
+    engine: Engine,
     /// Already quoted.
     table: String,
+    /// Of the whole table: the types of the key say how to bind it.
+    columns: Vec<ColumnInfo>,
     column: String,
     binary: bool,
     row: RowId,
 }
 
-// The chunk and size SQL is PostgreSQL's, and so are the placeholders.
 impl Cell {
+    fn quoted_column(&self) -> String {
+        quote_for(self.engine)(&self.column).into_owned()
+    }
+
     /// The chunk starting `offset` units into the value.
     fn chunk(&self, offset: u64) -> String {
-        let column = quote::ident(&self.column);
+        let column = self.quoted_column();
         // Positions in SQL start at 1.
         let from = offset + 1;
-        if self.binary {
-            format!("substring({column} from {from} for {CHUNK_SIZE})")
-        } else {
-            format!("substr({column}::text, {from}, {CHUNK_SIZE})")
+        match self.engine {
+            Engine::MySql => format!("substring({column}, {from}, {CHUNK_SIZE})"),
+            _ if self.binary => format!("substring({column} from {from} for {CHUNK_SIZE})"),
+            _ => format!("substr({column}::text, {from}, {CHUNK_SIZE})"),
         }
     }
 
     /// The size of the whole value and its first chunk, in one statement.
-    fn open_statement(&self) -> Dml {
-        let column = quote::ident(&self.column);
-        let size = if self.binary {
-            format!("octet_length({column})")
-        } else {
-            format!("length({column}::text)")
+    fn open_statement(&self) -> Result<Dml, CoreError> {
+        let column = self.quoted_column();
+        let size = match self.engine {
+            _ if self.binary => format!("octet_length({column})"),
+            Engine::MySql => format!("char_length({column})"),
+            _ => format!("length({column}::text)"),
         };
-        let list = format!("{size}, {}", self.chunk(0));
-        Dml::select_row(Engine::Postgres, &list, &self.table, &self.row)
+        self.select(&format!("{size}, {}", self.chunk(0)))
     }
 
-    fn chunk_statement(&self, offset: u64) -> Dml {
-        Dml::select_row(
-            Engine::Postgres,
-            &self.chunk(offset),
-            &self.table,
-            &self.row,
-        )
+    fn chunk_statement(&self, offset: u64) -> Result<Dml, CoreError> {
+        self.select(&self.chunk(offset))
+    }
+
+    fn select(&self, list: &str) -> Result<Dml, CoreError> {
+        Dml::select_row(self.engine, list, &self.table, &self.columns, &self.row)
+    }
+
+    /// The bytes of a binary chunk as the driver gives it: `0x` hex from MySQL,
+    /// PostgreSQL's `\x` hex from a `bytea`.
+    fn bytes_of(&self, text: &str) -> Result<Vec<u8>, CoreError> {
+        match self.engine {
+            Engine::MySql => bytes::from_shown(text),
+            _ => text.strip_prefix("\\x").and_then(bytes::decode_hex),
+        }
+        .ok_or_else(|| CoreError::UnexpectedResult("a binary value is not in hex form".to_owned()))
     }
 }
 
 impl ValuePanel {
     /// Opens the cell `column` of the row of `schema.table` that `row` names, on its own
-    /// session, holding the first chunk of the value.
+    /// session, connected to an `engine` server, holding the first chunk of the value.
     pub async fn open(
         mut session: Box<dyn Session>,
+        engine: Engine,
         schema: &str,
         table: &str,
         row: RowId,
         column: &str,
     ) -> Result<Self, CoreError> {
+        if !matches!(engine, Engine::Postgres | Engine::MySql) {
+            return Err(CoreError::UnsupportedEngine(engine));
+        }
         let details = session.describe_table(schema, table).await?;
         if details.columns.is_empty() {
             return Err(CoreError::TableNotFound(format!("{schema}.{table}")));
@@ -100,13 +119,20 @@ impl ValuePanel {
             .iter()
             .find(|c| c.name == column)
             .ok_or_else(|| CoreError::UnknownColumn(column.to_owned()))?;
+        let binary = match engine {
+            Engine::MySql => bytes::byte_type(engine, &details.columns, column).is_some(),
+            _ => info.type_name == "bytea",
+        };
+        let quote = quote_for(engine);
         let cell = Cell {
-            table: quote::qualified(schema, table),
+            engine,
+            table: format!("{}.{}", quote(schema), quote(table)),
             column: column.to_owned(),
-            binary: info.type_name == "bytea",
+            binary,
+            columns: details.columns,
             row,
         };
-        let mut values = read_row(session.as_mut(), &cell.open_statement())
+        let mut values = read_row(session.as_mut(), &cell.open_statement()?)
             .await?
             .into_iter();
         let (size, chunk) = (values.next().flatten(), values.next().flatten());
@@ -116,7 +142,7 @@ impl ValuePanel {
                     CoreError::UnexpectedResult(format!("the size of the value is `{size}`"))
                 })?;
                 let content = if cell.binary {
-                    Content::Binary(bytes_of(&chunk)?)
+                    Content::Binary(cell.bytes_of(&chunk)?)
                 } else {
                     Content::Text(chunk)
                 };
@@ -157,7 +183,7 @@ impl ValuePanel {
         if !self.has_more() {
             return Ok(());
         }
-        let statement = self.cell.chunk_statement(self.loaded);
+        let statement = self.cell.chunk_statement(self.loaded)?;
         let chunk = read_row(self.session.as_mut(), &statement)
             .await?
             .into_iter()
@@ -167,7 +193,7 @@ impl ValuePanel {
         let expected = (self.size - self.loaded).min(CHUNK_SIZE);
         match &mut self.content {
             Content::Binary(held) => {
-                let bytes = bytes_of(&chunk)?;
+                let bytes = self.cell.bytes_of(&chunk)?;
                 if bytes.len() as u64 != expected {
                     return Err(changed());
                 }
@@ -229,13 +255,6 @@ fn changed() -> CoreError {
     CoreError::UnexpectedResult(
         "the row or its value changed or was deleted since it was read".to_owned(),
     )
-}
-
-/// The bytes of a `bytea` as the driver gives it, in PostgreSQL's `\x` hex form.
-fn bytes_of(text: &str) -> Result<Vec<u8>, CoreError> {
-    text.strip_prefix("\\x")
-        .and_then(bytes::decode_hex)
-        .ok_or_else(|| CoreError::UnexpectedResult("a bytea value is not in hex form".to_owned()))
 }
 
 fn hex_view(bytes: &[u8], offset: usize) -> String {
