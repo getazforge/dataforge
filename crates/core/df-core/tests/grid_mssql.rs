@@ -1,0 +1,159 @@
+//! A table tab against a real SQL Server. They run when `DF_TEST_MSSQL_PORT` is set, with
+//! the variables of the driver's tests. Each test works in its own table.
+
+// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+#[path = "../../../drivers/df-driver-mssql/tests/support/mod.rs"]
+mod support;
+
+use df_core::{TableGrid, TxMode, TxState};
+use df_driver_api::{Engine, Row};
+use df_driver_mssql::MssqlSession;
+use support::{DropOnExit, rows, run, session};
+
+/// Creates `dbo.{name}` of this process and returns it with a second session.
+async fn table(id: &str, definition: &str) -> Option<(String, DropOnExit, MssqlSession)> {
+    let mut other = session().await?;
+    let name = format!("df_grid_{}_{id}", std::process::id());
+    let cleanup = DropOnExit::new([format!("table dbo.{name}")]);
+    run(&mut other, &format!("create table dbo.{name} {definition}")).await;
+    Some((name, cleanup, other))
+}
+
+async fn open(table: &str, page_size: usize) -> TableGrid {
+    let session = Box::new(session().await.unwrap());
+    TableGrid::open(session, Engine::SqlServer, "dbo", table, page_size)
+        .await
+        .unwrap()
+}
+
+fn row(cells: &[&str]) -> Row {
+    cells.iter().map(|&c| Some(c.to_owned())).collect()
+}
+
+async fn stored(session: &mut MssqlSession, sql: &str) -> Vec<Row> {
+    rows(session, sql).await.rows
+}
+
+#[tokio::test]
+async fn edits_and_deletes_one_of_two_identical_keyless_rows() {
+    let Some((table, _cleanup, mut other)) = table("keyless", "(label varchar(20), qty int)").await
+    else {
+        return;
+    };
+    let insert = format!("insert into dbo.{table} values ('dup', 1), ('dup', 1), ('dup', 1)");
+    run(&mut other, &insert).await;
+    let mut grid = open(&table, 10).await;
+    grid.edit_cell(0, "qty", Some("99".into())).unwrap();
+    grid.delete_row(1).unwrap();
+    grid.submit().await.unwrap();
+
+    let sql = format!("select qty from dbo.{table} order by qty");
+    assert_eq!(stored(&mut other, &sql).await, [row(&["1"]), row(&["99"])]);
+}
+
+#[tokio::test]
+async fn pages_a_table_by_its_key_from_both_ends() {
+    let Some((table, _cleanup, mut other)) = table("pages", "([Order Id] int primary key)").await
+    else {
+        return;
+    };
+    let insert = format!("insert into dbo.{table} values (1), (2), (3), (4), (5)");
+    run(&mut other, &insert).await;
+    let mut grid = open(&table, 2).await;
+    assert_eq!(grid.row_counter(), "1-2 of 3+");
+    grid.goto_row(3).await.unwrap();
+    assert_eq!(grid.window().rows, [row(&["3"]), row(&["4"])]);
+    grid.goto_row(5).await.unwrap();
+    assert_eq!(grid.window().rows, [row(&["4"]), row(&["5"])]);
+    grid.apply("[Order Id] > 1", "[Order Id] desc")
+        .await
+        .unwrap();
+    assert_eq!(grid.window().rows, [row(&["5"]), row(&["4"])]);
+    assert_eq!(grid.count().await.unwrap(), 4);
+}
+
+#[tokio::test]
+async fn stores_bytes_of_a_binary_key_and_column() {
+    let definition = "(id varbinary(4) primary key, data varbinary(8), label nvarchar(10))";
+    let Some((table, _cleanup, mut other)) = table("bytes", definition).await else {
+        return;
+    };
+    run(
+        &mut other,
+        &format!("insert into dbo.{table} (id) values (0x00FF)"),
+    )
+    .await;
+    let mut grid = open(&table, 10).await;
+    grid.edit_cell(0, "data", Some("0x41".into())).unwrap();
+    grid.edit_cell(0, "label", Some("Ñandú ✓".into())).unwrap();
+    grid.insert_row(vec![
+        ("id".into(), Some("0x01".into())),
+        ("data".into(), None),
+    ])
+    .unwrap();
+    grid.submit().await.unwrap();
+
+    assert_eq!(
+        grid.window().rows,
+        [
+            vec![
+                Some("0x00FF".into()),
+                Some("0x41".into()),
+                Some("Ñandú ✓".into())
+            ],
+            vec![Some("0x01".into()), None, None],
+        ]
+        .map(Vec::from)
+    );
+}
+
+#[tokio::test]
+async fn a_failed_submit_in_an_open_transaction_keeps_the_earlier_one() {
+    let definition = "(id int primary key, qty int check (qty > 0))";
+    let Some((table, _cleanup, mut other)) = table("savepoint", definition).await else {
+        return;
+    };
+    run(
+        &mut other,
+        &format!("insert into dbo.{table} values (1, 1), (2, 2)"),
+    )
+    .await;
+    let mut grid = open(&table, 10).await;
+    grid.set_tx_mode(TxMode::Manual);
+    grid.edit_cell(0, "qty", Some("10".into())).unwrap();
+    grid.submit().await.unwrap();
+
+    grid.edit_cell(1, "qty", Some("20".into())).unwrap();
+    grid.insert_row(vec![
+        ("id".into(), Some("3".into())),
+        ("qty".into(), Some("-1".into())),
+    ])
+    .unwrap();
+    assert!(grid.submit().await.is_err());
+    assert_eq!(grid.tx_state(), TxState::InTransaction);
+    grid.commit().await.unwrap();
+
+    let sql = format!("select id, qty from dbo.{table} order by id");
+    assert_eq!(
+        stored(&mut other, &sql).await,
+        [row(&["1", "10"]), row(&["2", "2"])]
+    );
+}
+
+#[tokio::test]
+async fn a_rollback_discards_what_was_submitted() {
+    let Some((table, _cleanup, mut other)) = table("rollback", "(qty int)").await else {
+        return;
+    };
+    run(&mut other, &format!("insert into dbo.{table} values (1)")).await;
+    let mut grid = open(&table, 10).await;
+    grid.set_tx_mode(TxMode::Manual);
+    grid.edit_cell(0, "qty", Some("5".into())).unwrap();
+    grid.submit().await.unwrap();
+    assert_eq!(grid.window().rows, [row(&["5"])]);
+    grid.rollback().await.unwrap();
+
+    assert_eq!(grid.window().rows, [row(&["1"])]);
+}

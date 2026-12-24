@@ -1,14 +1,18 @@
 //! The SELECT statements a table tab sends. The user's WHERE and ORDER BY text is sent
 //! as typed, so what the tab shows is exactly what the server ran (GRD-003).
 
-use super::quoting::Quote;
+use std::borrow::Cow;
+
+use df_driver_api::Engine;
+
+use super::quoting::quote_for;
 
 #[derive(Debug)]
 pub(super) struct TableQuery<'a> {
     /// Already quoted.
     pub table: &'a str,
-    /// How the engine writes the names the tab adds.
-    pub quote: Quote,
+    /// Decides how names are written and pages are cut.
+    pub engine: Engine,
     pub filter: &'a str,
     pub order: &'a str,
     /// Primary-key column names; the default order.
@@ -20,7 +24,16 @@ pub(super) struct TableQuery<'a> {
 impl TableQuery<'_> {
     /// `limit` rows starting at `offset` in the tab's order.
     pub fn page(&self, offset: u64, limit: usize) -> String {
-        let mut sql = self.select_page();
+        let mut sql = self.select_page("");
+        if self.engine == Engine::SqlServer {
+            // T-SQL skips rows only after an order, even one that orders nothing.
+            let order = self.order_by();
+            let order = order.as_deref().unwrap_or("(select null)");
+            sql.push_str(&format!(
+                " order by {order} offset {offset} rows fetch next {limit} rows only"
+            ));
+            return sql;
+        }
         if let Some(order) = self.order_by() {
             sql.push_str(&format!(" order by {order}"));
         }
@@ -41,13 +54,16 @@ impl TableQuery<'_> {
         let order: Vec<String> = self
             .key
             .iter()
-            .map(|k| format!("{} desc", (self.quote)(k)))
+            .map(|k| format!("{} desc", self.quote(k)))
             .collect();
-        Some(format!(
-            "{} order by {} limit {limit}",
-            self.select_page(),
-            order.join(", ")
-        ))
+        let order = order.join(", ");
+        Some(match self.engine {
+            Engine::SqlServer => format!(
+                "{} order by {order}",
+                self.select_page(&format!("top ({limit}) "))
+            ),
+            _ => format!("{} order by {order} limit {limit}", self.select_page("")),
+        })
     }
 
     /// Every row the tab's filter selects, in the tab's order: what an export writes.
@@ -59,24 +75,38 @@ impl TableQuery<'_> {
     }
 
     pub fn count(&self) -> String {
-        format!("select count(*) from {}{}", self.table, self.where_clause())
+        // T-SQL's `count` is an `int`, which a large table overflows.
+        let count = match self.engine {
+            Engine::SqlServer => "count_big(*)",
+            _ => "count(*)",
+        };
+        format!("select {count} from {}{}", self.table, self.where_clause())
     }
 
     fn select(&self) -> String {
         format!("select * from {}{}", self.table, self.where_clause())
     }
 
-    /// The rows a page shows, led by the row locator when there is one.
-    fn select_page(&self) -> String {
-        match self.locator {
-            Some(locator) => format!(
-                "select {}, * from {}{}",
-                (self.quote)(locator),
-                self.table,
-                self.where_clause()
-            ),
-            None => self.select(),
-        }
+    /// The rows a page shows, led by the row locator when there is one. `top` is empty
+    /// or T-SQL's row limit.
+    fn select_page(&self, top: &str) -> String {
+        let locator = match self.locator {
+            // Bytes, read as the `0x` text a submit converts back.
+            Some(locator) if self.engine == Engine::SqlServer => {
+                format!("convert(varchar(18), {locator}, 1), ")
+            }
+            Some(locator) => format!("{}, ", self.quote(locator)),
+            None => String::new(),
+        };
+        format!(
+            "select {top}{locator}* from {}{}",
+            self.table,
+            self.where_clause()
+        )
+    }
+
+    fn quote<'n>(&self, name: &'n str) -> Cow<'n, str> {
+        quote_for(self.engine)(name)
     }
 
     fn where_clause(&self) -> String {
@@ -92,7 +122,7 @@ impl TableQuery<'_> {
             "" => Some(
                 self.key
                     .iter()
-                    .map(|k| (self.quote)(k))
+                    .map(|k| self.quote(k))
                     .collect::<Vec<_>>()
                     .join(", "),
             ),
@@ -103,15 +133,12 @@ impl TableQuery<'_> {
 
 #[cfg(test)]
 mod tests {
-    use df_driver_api::Engine;
-
     use super::*;
-    use crate::grid::quoting::quote_for;
 
     fn query<'a>(filter: &'a str, order: &'a str, key: &'a [String]) -> TableQuery<'a> {
         TableQuery {
             table: "sales.orders",
-            quote: quote_for(Engine::Postgres),
+            engine: Engine::Postgres,
             filter,
             order,
             key,
@@ -175,7 +202,7 @@ mod tests {
         let key = ["Order Id".to_owned(), "line".to_owned()];
         let mysql = TableQuery {
             table: "`shop`.`orders`",
-            quote: quote_for(Engine::MySql),
+            engine: Engine::MySql,
             ..query("", "", &key)
         };
         assert_eq!(
@@ -185,6 +212,60 @@ mod tests {
         assert_eq!(
             mysql.last_rows(5).as_deref(),
             Some("select * from `shop`.`orders` order by `Order Id` desc, `line` desc limit 5")
+        );
+    }
+
+    fn mssql<'a>(filter: &'a str, order: &'a str, key: &'a [String]) -> TableQuery<'a> {
+        TableQuery {
+            table: "[dbo].[orders]",
+            engine: Engine::SqlServer,
+            ..query(filter, order, key)
+        }
+    }
+
+    #[test]
+    fn sql_server_pages_skip_and_fetch_after_the_key_or_the_users_order() {
+        let key = ["Order Id".to_owned()];
+        assert_eq!(
+            mssql("", "", &key).page(0, 501),
+            "select * from [dbo].[orders] order by [Order Id] \
+             offset 0 rows fetch next 501 rows only"
+        );
+        assert_eq!(
+            mssql("qty > 1", "total desc", &key).page(1000, 11),
+            "select * from [dbo].[orders] where qty > 1 order by total desc \
+             offset 1000 rows fetch next 11 rows only"
+        );
+    }
+
+    #[test]
+    fn sql_server_orders_a_keyless_page_by_nothing_and_reads_the_locator_as_text() {
+        let located = TableQuery {
+            locator: Some("%%physloc%%"),
+            ..mssql("", "", &[])
+        };
+        assert_eq!(
+            located.page(0, 11),
+            "select convert(varchar(18), %%physloc%%, 1), * from [dbo].[orders] \
+             order by (select null) offset 0 rows fetch next 11 rows only"
+        );
+        assert_eq!(located.all(), "select * from [dbo].[orders]");
+    }
+
+    #[test]
+    fn sql_server_reads_the_last_rows_with_top() {
+        let key = ["a".to_owned(), "b".to_owned()];
+        assert_eq!(
+            mssql("x = 1", "", &key).last_rows(5).as_deref(),
+            Some("select top (5) * from [dbo].[orders] where x = 1 order by [a] desc, [b] desc")
+        );
+    }
+
+    #[test]
+    fn sql_server_counts_past_an_int() {
+        assert_eq!(
+            mssql("", "", &[]).count(),
+            "select count_big(*) from [dbo].[orders]"
         );
     }
 

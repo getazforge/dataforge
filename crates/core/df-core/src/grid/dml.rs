@@ -5,7 +5,7 @@ use df_driver_api::{ColumnInfo, Engine, Param};
 
 use super::bytes;
 use super::edit::{Change, RowId, Value};
-use super::quoting::{Quote, quote_for};
+use super::quoting::{PHYSLOC, Quote, quote_for};
 use crate::CoreError;
 
 /// A statement ready to send: what the DML preview lists is exactly what is sent.
@@ -13,7 +13,7 @@ use crate::CoreError;
 pub struct Dml {
     pub sql: String,
     /// Bound in order to `$1`, `$2`, ..., to `?1`, `?2`, ... on SQLite, or to each `?`
-    /// on MySQL.
+    /// on MySQL and SQL Server.
     pub params: Vec<Option<Param>>,
 }
 
@@ -89,7 +89,7 @@ struct Binder<'c> {
     quote: Quote,
     /// What the engine writes before a placeholder's number.
     sigil: char,
-    /// MySQL's placeholders take no number.
+    /// MySQL's placeholders take no number, and SQL Server's driver numbers them.
     numbered: bool,
     params: Vec<Option<Param>>,
 }
@@ -98,7 +98,7 @@ impl<'c> Binder<'c> {
     fn new(engine: Engine, columns: &'c [ColumnInfo]) -> Self {
         let (sigil, numbered) = match engine {
             Engine::Sqlite => ('?', true),
-            Engine::MySql => ('?', false),
+            Engine::MySql | Engine::SqlServer => ('?', false),
             _ => ('$', true),
         };
         Self {
@@ -142,6 +142,9 @@ impl<'c> Binder<'c> {
                 // be read as the number they spell, all 64 bits of it.
                 if bytes::byte_type(self.engine, self.columns, column) == Some("bit") {
                     placeholder = format!("cast(conv(hex({placeholder}), 16, 10) as unsigned)");
+                }
+                if self.engine == Engine::SqlServer && column == PHYSLOC {
+                    return format!("{PHYSLOC} = convert(binary(8), {placeholder}, 1)");
                 }
                 format!("{} = {placeholder}", (self.quote)(column))
             })
@@ -274,6 +277,37 @@ mod tests {
         let empty = Change::Insert { values: Vec::new() };
         let dml = statement(Engine::MySql, "`t`", &[], &empty);
         assert_eq!(dml.sql, "insert into `t` () values ()");
+    }
+
+    #[test]
+    fn sql_server_quotes_in_brackets_and_leaves_numbering_to_the_driver() {
+        let update = Change::Update {
+            row: row(&[("id", "7"), ("a]b", "x")]),
+            set: vec![("order".into(), text("a")), ("qty".into(), None)],
+        };
+        let dml = statement(Engine::SqlServer, "[dbo].[t]", &[], &update);
+        assert_eq!(
+            dml.sql,
+            "update [dbo].[t] set [order] = ?, [qty] = ? where [id] = ? and [a]]b] = ?"
+        );
+        assert_eq!(dml.params, [param("a"), None, param("7"), param("x")]);
+
+        let empty = Change::Insert { values: Vec::new() };
+        let dml = statement(Engine::SqlServer, "[t]", &[], &empty);
+        assert_eq!(dml.sql, "insert into [t] default values");
+    }
+
+    #[test]
+    fn sql_server_finds_a_keyless_row_by_its_location_as_bytes() {
+        let delete = Change::Delete {
+            row: row(&[(PHYSLOC, "0x2001000001000000")]),
+        };
+        let dml = statement(Engine::SqlServer, "[t]", &[], &delete);
+        assert_eq!(
+            dml.sql,
+            "delete from [t] where %%physloc%% = convert(binary(8), ?, 1)"
+        );
+        assert_eq!(dml.params, [param("0x2001000001000000")]);
     }
 
     #[test]

@@ -6,7 +6,10 @@ use df_driver_api::ExecOutcome;
 
 use super::TableGrid;
 use super::dml::Dml;
-use crate::query::after_failed_commit;
+use crate::query::{
+    after_failed_commit, begin_statement, release_statement, rollback_statement,
+    rollback_to_statement, savepoint_statement,
+};
 use crate::{CoreError, TxMode, TxState};
 
 /// Undoes a failed submit inside a transaction the user already had open.
@@ -52,7 +55,7 @@ impl TableGrid {
 
     /// Discards what was submitted in the open transaction, and shows the rows again.
     pub async fn rollback(&mut self) -> Result<(), CoreError> {
-        self.end_transaction("rollback").await
+        self.end_transaction(rollback_statement(self.engine)).await
     }
 
     async fn send_all(&mut self, statements: &[Dml]) -> Result<(), CoreError> {
@@ -83,10 +86,11 @@ impl TableGrid {
 
     async fn open_scope(&mut self) -> Result<Scope, CoreError> {
         if self.state.is_open() {
-            self.run(&format!("savepoint {SAVEPOINT}")).await?;
+            self.run(&savepoint_statement(self.engine, SAVEPOINT))
+                .await?;
             return Ok(Scope::Savepoint);
         }
-        self.run("begin").await?;
+        self.run(begin_statement(self.engine)).await?;
         if self.mode == TxMode::Manual {
             self.state = TxState::InTransaction;
         }
@@ -99,10 +103,13 @@ impl TableGrid {
             (Scope::Transaction, true) => return self.commit_submit().await,
             (Scope::Transaction, false) => {
                 self.state = TxState::Idle;
-                "rollback".to_owned()
+                rollback_statement(self.engine).to_owned()
             }
-            (Scope::Savepoint, true) => format!("release savepoint {SAVEPOINT}"),
-            (Scope::Savepoint, false) => format!("rollback to savepoint {SAVEPOINT}"),
+            (Scope::Savepoint, true) => match release_statement(self.engine, SAVEPOINT) {
+                Some(release) => release,
+                None => return Ok(()),
+            },
+            (Scope::Savepoint, false) => rollback_to_statement(self.engine, SAVEPOINT),
         };
         self.run(&sql).await
     }
@@ -114,7 +121,7 @@ impl TableGrid {
         if committed.is_err() && after_failed_commit(self.engine, TxState::InTransaction).is_open()
         {
             // The commit's error is the one to report.
-            let _ = self.run("rollback").await;
+            let _ = self.run(rollback_statement(self.engine)).await;
         }
         committed
     }

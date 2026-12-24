@@ -25,7 +25,7 @@ impl TxState {
 }
 
 /// What opens a transaction. T-SQL reads a bare `begin` as the start of a block.
-pub(super) fn begin_statement(engine: Engine) -> &'static str {
+pub(crate) fn begin_statement(engine: Engine) -> &'static str {
     match engine {
         Engine::SqlServer => "begin transaction",
         _ => "begin",
@@ -34,11 +34,32 @@ pub(super) fn begin_statement(engine: Engine) -> &'static str {
 
 /// What ends a transaction without storing it. SQL Server rolls some failures back by
 /// itself, and then refuses a bare `rollback`: the tab could never leave the transaction.
-pub(super) fn rollback_statement(engine: Engine) -> &'static str {
+pub(crate) fn rollback_statement(engine: Engine) -> &'static str {
     match engine {
         Engine::SqlServer => "if @@trancount > 0 rollback",
         _ => "rollback",
     }
+}
+
+/// What marks a point inside a transaction to go back to.
+pub(crate) fn savepoint_statement(engine: Engine, name: &str) -> String {
+    match engine {
+        Engine::SqlServer => format!("save transaction {name}"),
+        _ => format!("savepoint {name}"),
+    }
+}
+
+/// What undoes the work since the savepoint `name`; the transaction stays open.
+pub(crate) fn rollback_to_statement(engine: Engine, name: &str) -> String {
+    match engine {
+        Engine::SqlServer => format!("rollback transaction {name}"),
+        _ => format!("rollback to savepoint {name}"),
+    }
+}
+
+/// What forgets the savepoint `name`; SQL Server has nothing for that.
+pub(crate) fn release_statement(engine: Engine, name: &str) -> Option<String> {
+    (engine != Engine::SqlServer).then(|| format!("release savepoint {name}"))
 }
 
 /// The transaction after a commit that failed. SQLite keeps it open, for the data to be
@@ -159,6 +180,32 @@ mod tests {
         assert_eq!(
             after_failed_commit(Engine::Sqlite, TxState::Idle),
             TxState::Idle
+        );
+    }
+
+    #[test]
+    fn writes_savepoints_as_each_engine_does() {
+        let written = |engine| {
+            (
+                savepoint_statement(engine, "a"),
+                release_statement(engine, "a"),
+                rollback_to_statement(engine, "a"),
+            )
+        };
+        let standard = (
+            "savepoint a".to_owned(),
+            Some("release savepoint a".to_owned()),
+            "rollback to savepoint a".to_owned(),
+        );
+        assert_eq!(written(Engine::Postgres), standard);
+        assert_eq!(written(Engine::MySql), standard);
+        assert_eq!(
+            written(Engine::SqlServer),
+            (
+                "save transaction a".to_owned(),
+                None,
+                "rollback transaction a".to_owned()
+            )
         );
     }
 

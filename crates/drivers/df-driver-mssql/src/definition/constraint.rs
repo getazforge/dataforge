@@ -7,7 +7,7 @@ use crate::MssqlSession;
 use crate::catalog::{flag, query, text};
 
 /// One row per column of each primary and unique key, the primary key first.
-const KEYS: &str = "select k.name, \
+pub(super) const KEYS: &str = "select k.name, \
        case k.type when 'PK' then 'PRIMARY KEY' else 'UNIQUE' end, \
        i.type_desc, c.name, ic.is_descending_key \
      from sys.key_constraints k \
@@ -22,7 +22,7 @@ const CHECKS: &str = "select name, definition, is_not_for_replication \
      from sys.check_constraints where parent_object_id = ? order by name";
 
 /// One row per column of each foreign key.
-const FOREIGN_KEYS: &str = "select f.name, c.name, schema_name(r.schema_id), r.name, rc.name, \
+pub(super) const FOREIGN_KEYS: &str = "select f.name, c.name, schema_name(r.schema_id), r.name, rc.name, \
        f.delete_referential_action_desc, f.update_referential_action_desc, \
        f.is_not_for_replication \
      from sys.foreign_keys f \
@@ -62,7 +62,7 @@ pub(super) async fn read(
 }
 
 /// The rows of each constraint, which is named in the first cell.
-fn by_name(rows: &[Row]) -> impl Iterator<Item = &[Row]> {
+pub(super) fn by_name(rows: &[Row]) -> impl Iterator<Item = &[Row]> {
     rows.chunk_by(|a, b| text(a, 0) == text(b, 0))
 }
 

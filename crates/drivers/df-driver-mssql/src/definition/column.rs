@@ -1,6 +1,8 @@
 //! The columns of a definition.
 
-use df_driver_api::{ColumnDefault, ColumnDefinition, DriverError, ErrorKind, Param, Row};
+use df_driver_api::{
+    ColumnDefault, ColumnDefinition, ColumnInfo, DriverError, ErrorKind, Param, Row,
+};
 use df_sql::quote::mssql_ident;
 
 use crate::MssqlSession;
@@ -41,6 +43,23 @@ pub(super) async fn read(
         .collect()
 }
 
+/// The columns as a table's details list them, whatever else a column has.
+pub(super) async fn details(
+    session: &mut MssqlSession,
+    object: &[Option<Param>],
+) -> Result<Vec<ColumnInfo>, DriverError> {
+    let rows = query(session, COLUMNS, object).await?;
+    Ok(rows
+        .iter()
+        .map(|row| ColumnInfo {
+            name: text(row, 0),
+            type_name: type_name(row),
+            nullable: flag(row, 7),
+            enum_labels: Vec::new(),
+        })
+        .collect())
+}
+
 fn column(row: &Row) -> Result<ColumnDefinition, DriverError> {
     let name = text(row, 0);
     if let Some(attribute) = cell(row, 12) {
@@ -49,20 +68,23 @@ fn column(row: &Row) -> Result<ColumnDefinition, DriverError> {
             format!("column {name} {attribute}, which DataForge cannot keep yet"),
         ));
     }
-    let type_name = match (cell(row, 2), cell(row, 14)) {
-        // An alias or a CLR type of the database goes by its own name.
-        (Some(schema), _) => qualified(&schema, &text(row, 1)),
-        (None, Some(collection)) => format!("xml({})", qualified(&text(row, 13), &collection)),
-        (None, None) => system_type(&text(row, 1), &text(row, 3), &text(row, 4), &text(row, 5)),
-    };
     Ok(ColumnDefinition {
         name,
-        type_name,
+        type_name: type_name(row),
         collation: cell(row, 6),
         not_null: !flag(row, 7),
         default: default(row),
         comment: None,
     })
+}
+
+fn type_name(row: &Row) -> String {
+    match (cell(row, 2), cell(row, 14)) {
+        // An alias or a CLR type of the database goes by its own name.
+        (Some(schema), _) => qualified(&schema, &text(row, 1)),
+        (None, Some(collection)) => format!("xml({})", qualified(&text(row, 13), &collection)),
+        (None, None) => system_type(&text(row, 1), &text(row, 3), &text(row, 4), &text(row, 5)),
+    }
 }
 
 fn default(row: &Row) -> ColumnDefault {

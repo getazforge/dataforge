@@ -7,12 +7,15 @@
 
 mod column;
 mod constraint;
+mod details;
 mod index;
 
 use df_driver_api::{DriverError, Param, TableDefinition};
 
 use crate::MssqlSession;
 use crate::catalog::{flag, query, text};
+
+pub(crate) use details::describe;
 
 /// The object's id and whether it is an ordinary table: not a view, and not partitioned,
 /// temporal, memory-optimized or external.
@@ -32,17 +35,27 @@ pub(crate) async fn table(
     schema: &str,
     table: &str,
 ) -> Result<Option<TableDefinition>, DriverError> {
-    let params = [schema, table].map(|name| Some(Param::Text(name.to_owned())));
-    let Some(row) = query(session, TABLE, &params).await?.pop() else {
+    let Some((object, ordinary)) = find(session, schema, table).await? else {
         return Ok(None);
     };
-    let object = [Some(Param::Text(text(&row, 0)))];
     let mut definition = TableDefinition {
-        ordinary: flag(&row, 1),
+        ordinary,
         columns: column::read(session, &object).await?,
         ..TableDefinition::default()
     };
     definition.constraints = constraint::read(session, &object).await?;
     definition.indexes = index::read(session, &object, schema, table).await?;
     Ok(Some(definition))
+}
+
+/// The parameter the catalog queries take for the table or view, and whether it is an
+/// ordinary table.
+async fn find(
+    session: &mut MssqlSession,
+    schema: &str,
+    table: &str,
+) -> Result<Option<([Option<Param>; 1], bool)>, DriverError> {
+    let params = [schema, table].map(|name| Some(Param::Text(name.to_owned())));
+    let found = query(session, TABLE, &params).await?.pop();
+    Ok(found.map(|row| ([Some(Param::Text(text(&row, 0)))], flag(&row, 1))))
 }
