@@ -1772,6 +1772,7 @@ dependencies = [
  "forge-secrets",
  "forge-ssh",
  "percent-encoding",
+ "roxmltree",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

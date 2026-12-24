@@ -1,5 +1,6 @@
-//! The plan as a tree of nodes, read from the server's JSON output.
+//! The plan as a tree of nodes, read from the server's JSON or XML output.
 
+mod mssql;
 mod mysql;
 mod postgres;
 
@@ -31,11 +32,12 @@ pub struct PlanNode {
 }
 
 /// The estimated plan of `statement`, which is not executed. `engine` is the one `tab`
-/// is connected to; only PostgreSQL's and MySQL's plans can be read so far, and any other
-/// engine is refused before anything is sent.
+/// is connected to; only PostgreSQL's, MySQL's and SQL Server's plans can be read so far,
+/// and any other engine is refused before anything is sent.
 ///
-/// MySQL writes the tree only with a variable of the session set, so it is set for the
-/// explain and then put back.
+/// MySQL writes the tree only with a variable of the session set, and SQL Server gives a
+/// plan only while the session is told not to run statements. Either setting is made for
+/// the explain and then put back.
 pub async fn plan_tree(
     engine: Engine,
     tab: &mut QueryTab,
@@ -44,7 +46,8 @@ pub async fn plan_tree(
     match engine {
         Engine::Postgres => parse(&json_plan(engine, tab, statement).await?),
         Engine::MySql => mysql::plan(tab, statement).await,
-        Engine::MariaDb | Engine::Sqlite | Engine::SqlServer | Engine::MongoDb | Engine::Redis => {
+        Engine::SqlServer => mssql::plan(tab, statement).await,
+        Engine::MariaDb | Engine::Sqlite | Engine::MongoDb | Engine::Redis => {
             Err(CoreError::UnsupportedPlanTree(engine))
         }
     }

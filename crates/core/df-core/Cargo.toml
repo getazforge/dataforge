@@ -20,6 +20,7 @@ serde_json.workspace = true
 forge-secrets.workspace = true
 forge-ssh.workspace = true
 percent-encoding.workspace = true
+roxmltree.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
