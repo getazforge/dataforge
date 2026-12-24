@@ -2,6 +2,7 @@
 
 use df_core::TxMode;
 use df_core::plan::raw_plan;
+use df_driver_api::Engine;
 use df_sql::explain::ExplainOptions;
 
 use super::{Check, OpError, OpOutcome, OpResult, Params, open_query_tab, report_checks};
@@ -24,7 +25,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     }
 
     let mut tab = open_query_tab(env, TxMode::Auto, false).await?;
-    let plan = raw_plan(&mut tab, statement, options).await;
+    let plan = raw_plan(Engine::Postgres, &mut tab, statement, options).await;
     let mut outcome = OpOutcome {
         sent: tab.take_sent(),
         error: plan.as_ref().err().map(ToString::to_string),

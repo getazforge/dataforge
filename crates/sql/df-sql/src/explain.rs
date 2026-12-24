@@ -1,9 +1,11 @@
-//! PostgreSQL's `explain` of a statement.
+//! `explain` of a statement, as each server writes it.
+
+use crate::Dialect;
 
 /// The `explain` options a caller chooses; the default is the server's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExplainOptions {
-    /// Estimated costs, rows and width on each plan line.
+    /// Estimated costs, rows and width on each plan line. MySQL always writes them.
     pub costs: bool,
     pub format: ExplainFormat,
 }
@@ -27,22 +29,52 @@ impl Default for ExplainOptions {
     }
 }
 
-/// `statement` is the user's SQL and is appended unchanged.
+/// `statement` is the user's SQL and is appended unchanged. `None` when `dialect` cannot
+/// ask for that plan: SQLite, and MySQL without costs.
 ///
-/// The option list is always written, even for the defaults: without it a statement
-/// starting with `analyze` would be read as an option of `explain`, and be executed.
-pub fn explain(statement: &str, options: ExplainOptions) -> String {
+/// What comes before `statement` is always a complete option list, even for the defaults:
+/// without it a statement starting with `analyze` would be read as an option of `explain`,
+/// and be executed.
+pub fn explain(dialect: Dialect, statement: &str, options: ExplainOptions) -> Option<String> {
+    let clause = match dialect {
+        Dialect::Postgres => postgres(options),
+        Dialect::MySql => mysql(options)?,
+        Dialect::Sqlite => return None,
+    };
+    Some(format!("explain {clause} {statement}"))
+}
+
+fn postgres(options: ExplainOptions) -> String {
     let costs = if options.costs { "on" } else { "off" };
     let format = match options.format {
         ExplainFormat::Text => "",
         ExplainFormat::Json => ", format json",
     };
-    format!("explain (costs {costs}{format}) {statement}")
+    format!("(costs {costs}{format})")
+}
+
+/// The format is named even for text, which is MySQL's `tree`: the server's own default
+/// is a setting of the session.
+fn mysql(options: ExplainOptions) -> Option<String> {
+    let format = match options.format {
+        ExplainFormat::Text => "tree",
+        ExplainFormat::Json => "json",
+    };
+    options.costs.then(|| format!("format={format}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The PostgreSQL text.
+    fn explain(statement: &str, options: ExplainOptions) -> String {
+        super::explain(Dialect::Postgres, statement, options).expect("PostgreSQL takes it")
+    }
+
+    fn mysql_text(statement: &str, options: ExplainOptions) -> Option<String> {
+        super::explain(Dialect::MySql, statement, options)
+    }
 
     const NO_COSTS: ExplainOptions = ExplainOptions {
         costs: false,
@@ -78,6 +110,39 @@ mod tests {
         assert_eq!(
             explain("select ';';  ", NO_COSTS),
             "explain (costs off) select ';';  "
+        );
+    }
+
+    #[test]
+    fn mysql_is_asked_for_a_named_format() {
+        let json = ExplainOptions {
+            format: ExplainFormat::Json,
+            ..ExplainOptions::default()
+        };
+        assert_eq!(
+            mysql_text("select 1;", ExplainOptions::default()).as_deref(),
+            Some("explain format=tree select 1;")
+        );
+        assert_eq!(
+            mysql_text("select 1", json).as_deref(),
+            Some("explain format=json select 1")
+        );
+    }
+
+    #[test]
+    fn a_statement_starting_with_analyze_stays_behind_the_mysql_format() {
+        assert_eq!(
+            mysql_text("analyze delete from t", ExplainOptions::default()).as_deref(),
+            Some("explain format=tree analyze delete from t")
+        );
+    }
+
+    #[test]
+    fn a_plan_the_server_cannot_give_has_no_text() {
+        assert_eq!(mysql_text("select 1", NO_COSTS), None);
+        assert_eq!(
+            super::explain(Dialect::Sqlite, "select 1", ExplainOptions::default()),
+            None
         );
     }
 }
