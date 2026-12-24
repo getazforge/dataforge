@@ -14,8 +14,10 @@ pub use column::{ColumnAttributes, ColumnValue, column, literal, retype_column};
 pub use table::{TableIndex, create_design_index, create_table, create_table_with_indexes};
 pub use view::{ViewClauses, create_view};
 
-use super::alter::{add_check_with, add_column_with, drop_column_with, rename_column_with};
-use super::create::Column;
+use super::alter::{
+    add_check_with, add_column_with, add_constraint_with, drop_column_with, rename_column_with,
+};
+use super::create::{Column, Constraint};
 use super::object::drop_statement;
 use crate::quote::{mysql_ident, qualified_with};
 
@@ -33,6 +35,19 @@ pub fn drop_column(schema: &str, table: &str, name: &str) -> String {
 
 pub fn add_check(schema: &str, table: &str, expression: &str) -> String {
     add_check_with(quote, schema, table, expression)
+}
+
+pub fn add_constraint(schema: &str, table: &str, constraint: &Constraint) -> String {
+    add_constraint_with(quote, schema, table, constraint)
+}
+
+/// `character_set` and `collation` are what the database's tables get when they name
+/// none, as the catalog names them.
+pub fn create_database(name: &str, character_set: &str, collation: &str) -> String {
+    format!(
+        "create database {} character set {character_set} collate {collation}",
+        quote(name)
+    )
 }
 
 pub fn drop_table(schema: &str, name: &str, if_exists: bool) -> String {
@@ -103,6 +118,22 @@ mod tests {
             (
                 add_check("shop", "t", "n >= 0"),
                 "alter table `shop`.`t` add check (n >= 0)",
+            ),
+            (
+                add_constraint(
+                    "shop",
+                    "t",
+                    &Constraint {
+                        name: "to`u".to_owned(),
+                        definition: "FOREIGN KEY (`u`) REFERENCES `shop`.`u` (`id`)".to_owned(),
+                    },
+                ),
+                "alter table `shop`.`t` add constraint `to``u` \
+                 FOREIGN KEY (`u`) REFERENCES `shop`.`u` (`id`)",
+            ),
+            (
+                create_database("my shop", "latin1", "latin1_general_ci"),
+                "create database `my shop` character set latin1 collate latin1_general_ci",
             ),
         ];
         for (statement, expected) in cases {
