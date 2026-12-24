@@ -25,10 +25,14 @@ async fn table(id: &str) -> Option<(String, DropOnExit, MssqlSession)> {
     Some((name, cleanup, other))
 }
 
-async fn manual_tab() -> QueryTab {
+async fn tab(mode: TxMode) -> QueryTab {
     let (config, _) = test_server().unwrap();
     let session = Box::new(session().await.unwrap());
-    QueryTab::new(session, &config, TxMode::Manual)
+    QueryTab::new(session, &config, mode)
+}
+
+async fn manual_tab() -> QueryTab {
+    tab(TxMode::Manual).await
 }
 
 async fn manual_grid(table: &str) -> TableGrid {
@@ -123,6 +127,48 @@ async fn a_transaction_doomed_in_a_try_block_is_gone_when_the_batch_ends() {
         Some("3998")
     );
     assert!(matches!(failed, CoreError::RolledBackByServer(_)));
+    assert_eq!(tab.tx_state(), TxState::Idle);
+    assert!(stored(&mut other, &table).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_transaction_a_failed_batch_opened_is_shown_and_can_be_rolled_back() {
+    let Some((table, _cleanup, mut other)) = table("batch").await else {
+        return;
+    };
+    let insert = format!("insert into dbo.{table} values (1, 1)");
+    let begins_first = format!("begin transaction\n{insert}\n{insert}");
+    // Here the `begin` follows the error, past where the driver stops reading.
+    let begins_after = format!("raiserror('no', 16, 1)\nbegin transaction\n{insert}");
+    // Manual mode would begin before `raiserror`, not inside the batch.
+    let cases = [
+        (TxMode::Auto, &begins_first),
+        (TxMode::Auto, &begins_after),
+        (TxMode::Manual, &begins_first),
+    ];
+    for (mode, batch) in cases {
+        let mut tab = tab(mode).await;
+        let failed = send(&mut tab, batch).await;
+        assert!(matches!(failed, Err(CoreError::Driver(_))), "{failed:?}");
+        assert_eq!(tab.tx_state(), TxState::InTransaction, "{batch}");
+
+        tab.rollback().await.unwrap();
+        assert_eq!(tab.tx_state(), TxState::Idle);
+        assert!(stored(&mut other, &table).await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_failed_batch_the_server_rolled_back_leaves_no_transaction() {
+    let Some((table, _cleanup, mut other)) = table("batch_abort").await else {
+        return;
+    };
+    let insert = format!("insert into dbo.{table} values (1, 1)");
+    let mut tab = tab(TxMode::Auto).await;
+    ok(&mut tab, "set xact_abort on").await;
+
+    let failed = send(&mut tab, &format!("begin transaction\n{insert}\n{insert}")).await;
+    assert!(matches!(failed, Err(CoreError::Driver(_))), "{failed:?}");
     assert_eq!(tab.tx_state(), TxState::Idle);
     assert!(stored(&mut other, &table).await.is_empty());
 }

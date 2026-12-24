@@ -119,7 +119,7 @@ async fn takes_the_servers_word_for_a_transaction_after_a_failure() {
         ("-1", TxState::Failed),
     ];
     for (reported, expected) in cases {
-        let mut tab = tab_reporting(reported, &["nope"]);
+        let mut tab = tab_reporting(TxMode::Manual, reported, &["nope"]);
         let result = tab.run_statement("nope", &ParamValues::new()).await;
 
         let rolled_back = matches!(result.outcome, Err(CoreError::RolledBackByServer(_)));
@@ -135,5 +135,33 @@ async fn takes_the_servers_word_for_a_transaction_after_a_failure() {
             expected == TxState::Failed,
             "{reported}"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_failure_with_no_transaction_known_shows_the_one_the_server_holds() {
+    let cases = [
+        ("0", TxState::Idle),
+        ("1", TxState::InTransaction),
+        ("-1", TxState::Failed),
+    ];
+    for (reported, expected) in cases {
+        let mut tab = tab_reporting(TxMode::Auto, reported, &["nope"]);
+        let result = tab.run_statement("nope", &ParamValues::new()).await;
+
+        // Nothing the tab knew of was rolled back: the server's error stands.
+        assert!(matches!(result.outcome, Err(CoreError::Driver(_))));
+        assert_eq!(tab.tx_state(), expected, "{reported}");
+        assert_eq!(tab.take_sent(), ["nope", "select xact_state()"]);
+    }
+}
+
+#[tokio::test]
+async fn other_engines_are_not_asked_about_their_transaction() {
+    for engine in [Engine::Postgres, Engine::MySql, Engine::Sqlite] {
+        let mut tab = scripted_tab(engine, TxMode::Auto, &["nope"]);
+        run(&mut tab, "nope").await;
+        run(&mut tab, "rollback").await;
+        assert_eq!(tab.take_sent(), ["nope", "rollback"], "{engine}");
     }
 }

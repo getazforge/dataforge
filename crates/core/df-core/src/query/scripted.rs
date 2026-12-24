@@ -116,9 +116,13 @@ pub(super) fn scripted_tab(
     tab(engine, mode, failing, None)
 }
 
-/// A SQL Server tab in manual mode whose server reports `state` after a failure.
-pub(super) fn tab_reporting(state: &'static str, failing: &'static [&'static str]) -> QueryTab {
-    tab(Engine::SqlServer, TxMode::Manual, failing, Some(state))
+/// A SQL Server tab whose server reports `state` when asked for its transaction.
+pub(super) fn tab_reporting(
+    mode: TxMode,
+    state: &'static str,
+    failing: &'static [&'static str],
+) -> QueryTab {
+    tab(Engine::SqlServer, mode, failing, Some(state))
 }
 
 fn tab(

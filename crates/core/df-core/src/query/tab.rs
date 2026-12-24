@@ -139,8 +139,8 @@ impl QueryTab {
         Ok(())
     }
 
-    /// Takes the server's word for the transaction after a statement failed in it; true
-    /// if the server has rolled it back.
+    /// Takes the server's word for the transaction, where it gives one; true if it says
+    /// there is none.
     pub(crate) async fn ask_after_failure(&mut self) -> bool {
         let Some(state) = state_after_failure(&mut *self.session, self.engine).await else {
             return false;
@@ -267,7 +267,9 @@ impl QueryTab {
             Err(_) if is_commit(statement) => after_failed_commit(self.engine, self.state),
             _ => next_state(self.state, effect, outcome.is_ok()),
         };
-        let rolled_back = outcome.is_err() && was_open && self.ask_after_failure().await;
+        // A failed batch may have rolled the transaction back, or left one it opened.
+        let none_left = outcome.is_err() && self.ask_after_failure().await;
+        let rolled_back = none_left && was_open;
         if outcome.is_ok()
             && self.engine == Engine::MySql
             && statement.first_keyword().as_deref() == Some("use")

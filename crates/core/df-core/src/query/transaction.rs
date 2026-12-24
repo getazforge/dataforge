@@ -42,9 +42,9 @@ pub(crate) fn rollback_statement(engine: Engine) -> &'static str {
 }
 
 /// The transaction a failed statement left behind, asked of the server on the same
-/// session before anything else is sent: SQL Server rolls it back on some errors and
-/// keeps it usable on others. `None` where the engine needs no asking, or when the
-/// server does not answer.
+/// session before anything else is sent: SQL Server rolls it back on some errors, keeps
+/// it usable on others, and keeps one that the failed batch had opened. `None` where the
+/// engine needs no asking, or when the server does not answer.
 pub(crate) async fn state_after_failure(
     session: &mut dyn Session,
     engine: Engine,
