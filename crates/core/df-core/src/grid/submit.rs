@@ -62,10 +62,7 @@ impl TableGrid {
         sent?;
         closed?;
         self.pending.clear();
-        match self.reload().await {
-            Err(err) if self.state.is_open() => Err(self.after_failure(err).await),
-            reloaded => reloaded,
-        }
+        self.reload().await
     }
 
     /// Keeps what was submitted in the open transaction, and shows it.
@@ -174,7 +171,7 @@ impl TableGrid {
 
     /// Takes the server's word for the transaction that was open when `err` happened,
     /// and says so if the server rolled it back.
-    async fn after_failure(&mut self, err: CoreError) -> CoreError {
+    pub(super) async fn after_failure(&mut self, err: CoreError) -> CoreError {
         let Some(state) = state_after_failure(&mut *self.session, self.engine).await else {
             return err;
         };

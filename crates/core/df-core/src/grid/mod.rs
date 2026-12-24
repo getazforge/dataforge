@@ -176,7 +176,8 @@ impl TableGrid {
         };
         let sql = query.page(0, self.page_size + 1);
         // The clauses are stored only once the server has accepted them.
-        let page = self.read_page(sql, 0).await?;
+        let page = self.read_page(sql, 0).await;
+        let page = self.reload_if_rolled_back(page).await?;
         self.filter = filter.to_owned();
         self.order = order.to_owned();
         self.show(page);
@@ -186,25 +187,31 @@ impl TableGrid {
     /// Moves the window so that it shows `row` (1-based). Near the end it shows a full
     /// last page. Nothing between the old and the new position is read.
     pub async fn goto_row(&mut self, row: u64) -> Result<(), CoreError> {
+        let page = self.page_showing(row).await;
+        let page = self.reload_if_rolled_back(page).await?;
+        self.show(page);
+        Ok(())
+    }
+
+    async fn page_showing(&mut self, row: u64) -> Result<Page, CoreError> {
         let offset = row.saturating_sub(1);
         let page = self.fetch_page(offset).await?;
         let read = page.window.rows.len();
         if read == 0 && offset > 0 {
             return Err(CoreError::RowOutOfRange(row));
         }
-        let page = if read == self.page_size || offset == 0 {
-            page
+        if read == self.page_size || offset == 0 {
+            Ok(page)
         } else {
-            self.fetch_last_page(offset + read as u64).await?
-        };
-        self.show(page);
-        Ok(())
+            self.fetch_last_page(offset + read as u64).await
+        }
     }
 
     /// The exact number of rows matching the filter; cancel it with [`Self::canceller`].
     pub async fn count(&mut self) -> Result<u64, CoreError> {
         let sql = self.query().count();
-        let rows = self.select(&sql, 1).await?;
+        let rows = self.select(&sql, 1).await;
+        let rows = self.reload_if_rolled_back(rows).await?;
         let count = rows
             .rows
             .first()
@@ -225,7 +232,13 @@ impl TableGrid {
         progress: &mut (dyn FnMut(u64) + Send),
     ) -> Result<u64, CoreError> {
         let sql = self.query().all();
-        export::to_file(self.session.as_mut(), &sql, path, options, cancel, progress).await
+        let session = self.session.as_mut();
+        let written = export::to_file(session, &sql, path, options, cancel, progress).await;
+        let written = match written {
+            Err(err) => Err(self.read_failed(err).await),
+            written => written,
+        };
+        self.reload_if_rolled_back(written).await
     }
 
     pub fn canceller(&self) -> Arc<dyn Canceller> {
@@ -331,9 +344,32 @@ impl TableGrid {
     }
 
     async fn select(&mut self, sql: &str, max_rows: usize) -> Result<RowSet, CoreError> {
-        match self.session.execute(sql, max_rows).await? {
-            ExecOutcome::Rows(rows) => Ok(rows),
-            ExecOutcome::Command { .. } => Ok(RowSet::default()),
+        match self.session.execute(sql, max_rows).await {
+            Ok(ExecOutcome::Rows(rows)) => Ok(rows),
+            Ok(ExecOutcome::Command { .. }) => Ok(RowSet::default()),
+            Err(err) => Err(self.read_failed(err.into()).await),
         }
+    }
+
+    /// What a failed read reports: inside a transaction, SQL Server may have rolled it
+    /// back.
+    async fn read_failed(&mut self, err: CoreError) -> CoreError {
+        match self.state.is_open() {
+            true => self.after_failure(err).await,
+            false => err,
+        }
+    }
+
+    /// Reads the window again if the failed read lost the transaction: it may show rows
+    /// that are gone.
+    async fn reload_if_rolled_back<T>(
+        &mut self,
+        read: Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        if matches!(read, Err(CoreError::RolledBackByServer(_))) {
+            // The failed read's error is the one to report.
+            let _ = self.reload().await;
+        }
+        read
     }
 }
