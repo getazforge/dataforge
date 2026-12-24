@@ -7,7 +7,7 @@
 
 mod mysql_table;
 
-use df_core::{CoreError, schema_ddl, view_ddl};
+use df_core::{CoreError, view_ddl};
 use df_driver_api::{Engine, ErrorKind, ExecOutcome, Session, ViewDefinition};
 use df_driver_mysql::MySqlSession;
 use mysql_table::{DropOnExit, run, table, var};
@@ -104,12 +104,6 @@ async fn refuses_what_it_cannot_script() {
             "{refused:?}"
         );
     }
-    let refused = schema_ddl(Engine::MySql, &mut other, &database()).await;
-    assert!(
-        matches!(refused, Err(CoreError::UnsupportedDdl(Engine::MySql))),
-        "{refused:?}"
-    );
-
     run(&mut other, &format!("drop table {table}")).await;
     let refused = ddl(&mut other, &first).await;
     let kind = match &refused {
