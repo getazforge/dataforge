@@ -220,7 +220,7 @@ mod tests {
         };
         assert!(needs("mssql", "run_script"));
         assert!(needs("none", "list_drivers"));
-        assert!(!needs("mssql", "modify_table"), "pending, so never run");
+        assert!(!needs("mssql", "explain"), "pending, so never run");
         assert!(!needs("mysql", "run_script"));
     }
 }

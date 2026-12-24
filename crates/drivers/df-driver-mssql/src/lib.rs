@@ -5,6 +5,7 @@ mod catalog;
 mod close;
 mod connect;
 mod decode;
+mod definition;
 mod error;
 mod execute;
 mod link;
@@ -17,7 +18,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use df_driver_api::{
     Canceller, Closer, DriverError, ErrorKind, ExecOutcome, Param, RowStream, SchemaObjects,
-    ServerInfo, Session, TableDetails,
+    ServerInfo, Session, TableDefinition, TableDetails,
 };
 
 use link::{Client, Link};
@@ -101,6 +102,14 @@ impl Session for MssqlSession {
             ErrorKind::Unsupported,
             "table details are not supported by this driver",
         ))
+    }
+
+    async fn table_definition(
+        &mut self,
+        schema: &str,
+        table: &str,
+    ) -> Result<Option<TableDefinition>, DriverError> {
+        definition::table(self, schema, table).await
     }
 
     fn canceller(&self) -> Arc<dyn Canceller> {

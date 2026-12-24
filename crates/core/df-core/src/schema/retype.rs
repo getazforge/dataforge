@@ -9,7 +9,7 @@ use crate::generate::mysql_attributes;
 
 /// The attributes for each change, one for one: empty for a change that is no retype.
 /// Columns are followed through the changes before, so a renamed one is found by its new
-/// name. MySQL's column names ignore case.
+/// name. Names are compared as [`position`] says.
 pub(super) fn attributes_by_change(
     definition: &TableDefinition,
     changes: &[TableChange],
@@ -17,7 +17,7 @@ pub(super) fn attributes_by_change(
     let mut columns: Vec<(String, ColumnAttributes)> = definition
         .columns
         .iter()
-        .map(|column| (column.name.to_lowercase(), mysql_attributes(column)))
+        .map(|column| (column.name.clone(), mysql_attributes(column)))
         .collect();
     let mut by_change = Vec::with_capacity(changes.len());
     for change in changes {
@@ -28,14 +28,14 @@ pub(super) fn attributes_by_change(
             }
             TableChange::RenameColumn { name, new_name } => {
                 let index = position(&columns, name)?;
-                columns[index].0 = new_name.to_lowercase();
+                columns[index].0.clone_from(new_name);
             }
             TableChange::AddColumn(column) => {
                 let added = ColumnAttributes {
                     not_null: column.not_null,
                     ..ColumnAttributes::default()
                 };
-                columns.push((column.name.to_lowercase(), added));
+                columns.push((column.name.clone(), added));
             }
             TableChange::DropColumn { name } => {
                 columns.remove(position(&columns, name)?);
@@ -47,11 +47,19 @@ pub(super) fn attributes_by_change(
     Ok(by_change)
 }
 
+/// MySQL's column names ignore case, as SQL Server's do under its usual collations. A
+/// database whose collation does not may hold two that differ in case alone, so the name
+/// written as asked goes first.
 fn position(columns: &[(String, ColumnAttributes)], name: &str) -> Result<usize, CoreError> {
     let wanted = name.to_lowercase();
     columns
         .iter()
-        .position(|(column, _)| *column == wanted)
+        .position(|(column, _)| column == name)
+        .or_else(|| {
+            columns
+                .iter()
+                .position(|(column, _)| column.to_lowercase() == wanted)
+        })
         .ok_or_else(|| CoreError::UnknownColumn(name.to_owned()))
 }
 
@@ -143,8 +151,54 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_mysql_retype_without_the_definition() {
-        let refused = ScriptConfirmation::modify_table(Engine::MySql, "s", "t", &[retype("n")]);
-        assert!(matches!(refused, Err(CoreError::DefinitionNeeded(_))));
+    fn refuses_a_retype_without_the_definition() {
+        for engine in [Engine::MySql, Engine::SqlServer] {
+            let refused = ScriptConfirmation::modify_table(engine, "s", "t", &[retype("n")]);
+            assert!(matches!(refused, Err(CoreError::DefinitionNeeded(_))));
+        }
+    }
+
+    #[tokio::test]
+    async fn repeats_on_sql_server_the_nullability_and_collation_of_each_retyped_column() {
+        let column = |name: &str, collation: Option<&str>, not_null| ColumnDefinition {
+            name: name.to_owned(),
+            type_name: "varchar(9)".to_owned(),
+            collation: collation.map(str::to_owned),
+            not_null,
+            ..ColumnDefinition::default()
+        };
+        let table = TableDefinition {
+            columns: vec![
+                column("a", Some("Latin1_General_BIN2"), false),
+                // Only a case-sensitive database holds both.
+                column("A", None, true),
+            ],
+            ..TableDefinition::default()
+        };
+        let mut session = Scripted {
+            tables: vec![("t".to_owned(), table)],
+            ..Scripted::default()
+        };
+        let retype = |name: &str| TableChange::RetypeColumn {
+            name: name.to_owned(),
+            data_type: "varchar(20)".to_owned(),
+        };
+        let changes = [retype("A"), retype("a")];
+
+        let confirmation = ScriptConfirmation::modify_table_on(
+            Engine::SqlServer,
+            &mut session,
+            "dbo",
+            "t",
+            &changes,
+        )
+        .await
+        .expect("retypes");
+
+        assert_eq!(
+            confirmation.script(),
+            "alter table [dbo].[t] alter column [A] varchar(20) not null;\n\
+             alter table [dbo].[t] alter column [a] varchar(20) collate Latin1_General_BIN2 null;"
+        );
     }
 }
