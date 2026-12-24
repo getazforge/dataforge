@@ -77,18 +77,18 @@ pub fn create_table(design: &TableDesign) -> String {
 
 /// [`create_table`] for a partitioned table, a partition or both at once.
 pub fn create_partitioned_table(design: &TableDesign, partitioning: &Partitioning) -> String {
-    table_statement(design, partitioning, ident, |key| {
-        qualified(&key.ref_schema, &key.ref_table)
-    })
+    let referenced = |key: &ForeignKey| qualified(&key.ref_schema, &key.ref_table);
+    table_statement(design, partitioning, ident, referenced, [])
 }
 
 /// `create table`, with its names written by `quote` and the referenced table of each
-/// foreign key by `referenced`.
+/// foreign key by `referenced`. `more` are elements that follow the design's.
 pub(super) fn table_statement(
     design: &TableDesign,
     partitioning: &Partitioning,
     quote: Quote,
     referenced: impl Fn(&ForeignKey) -> String,
+    more: impl IntoIterator<Item = String>,
 ) -> String {
     let columns = design
         .columns
@@ -117,6 +117,7 @@ pub(super) fn table_statement(
         .chain(foreign_keys)
         .chain(checks)
         .chain(constraints)
+        .chain(more)
         .collect();
 
     let name = qualified_with(quote, &design.schema, &design.table);
