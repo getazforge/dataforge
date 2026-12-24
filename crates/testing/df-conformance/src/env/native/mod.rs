@@ -1,6 +1,8 @@
-//! A plain `tokio-postgres`, `mysql_async` or `rusqlite` client, independent of
-//! DataForge's drivers, so that setup, teardown and state checks do not depend on the
+//! A plain `tokio-postgres`, `mysql_async`, `rusqlite` or `tiberius` client, independent
+//! of DataForge's drivers, so that setup, teardown and state checks do not depend on the
 //! code under test.
+
+mod mssql;
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -29,6 +31,7 @@ pub enum Native {
     Postgres(Client),
     Mysql(tokio::sync::Mutex<Conn>),
     Sqlite(Mutex<Connection>),
+    Mssql(Box<tokio::sync::Mutex<mssql::Client>>),
 }
 
 impl Native {
@@ -44,6 +47,9 @@ impl Native {
         loop {
             let attempt = match profile.config.engine {
                 Engine::MySql => Self::try_mysql(profile, password).await,
+                Engine::SqlServer => mssql::connect(profile, password)
+                    .await
+                    .map(|client| Self::Mssql(Box::new(tokio::sync::Mutex::new(client)))),
                 _ => Self::try_postgres(profile, password).await,
             };
             match attempt {
@@ -106,6 +112,7 @@ impl Native {
             Self::Sqlite(connection) => lock(connection)
                 .execute_batch(sql)
                 .map_err(anyhow::Error::from),
+            Self::Mssql(client) => mssql::rows(&mut *client.lock().await, sql).await.map(drop),
         }
         .with_context(|| format!("running `{sql}`"))
     }
@@ -116,6 +123,7 @@ impl Native {
             Self::Postgres(client) => postgres_rows(client, sql).await,
             Self::Mysql(connection) => mysql_rows(&mut *connection.lock().await, sql).await,
             Self::Sqlite(connection) => sqlite_rows(&lock(connection), sql),
+            Self::Mssql(client) => mssql::rows(&mut *client.lock().await, sql).await,
         }
         .with_context(|| format!("running `{sql}`"))
     }

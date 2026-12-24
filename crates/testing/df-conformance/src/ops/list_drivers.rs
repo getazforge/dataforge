@@ -6,7 +6,7 @@ use df_driver_api::{Engine, ExecOutcome};
 
 use super::{Check, OpError, OpOutcome, OpResult, Params, report_checks};
 use crate::case::Case;
-use crate::env::Env;
+use crate::env::{Env, mssql_skipped};
 
 pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     params.only(&["network"])?;
@@ -20,7 +20,12 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     }
 
     let mut drivers = Vec::new();
+    let mut skipped = false;
     for driver in df_core::bundled_drivers() {
+        if driver.engine == Engine::SqlServer && mssql_skipped() {
+            skipped = true;
+            continue;
+        }
         drivers.push((driver, try_driver(env, case, driver).await));
     }
     let usable = !drivers.is_empty() && drivers.iter().all(|(_, tried)| tried.is_ok());
@@ -41,8 +46,10 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
 
     Ok(OpOutcome {
         report: report_checks(case, |line| match line {
-            "each bundled engine reports a driver name and version and is usable with the network disabled" => {
-                Some(Check::new(usable, format!("app reports: {detail}")))
+            "each bundled engine reports a driver name and version and is usable with the network disabled" =>
+            {
+                // A driver left untried keeps the line unchecked, not passed.
+                (!(skipped && usable)).then(|| Check::new(usable, format!("app reports: {detail}")))
             }
             _ => None,
         }),
@@ -59,6 +66,7 @@ async fn try_driver(env: &Env, case: &Case, driver: BundledDriver) -> Result<()>
     match driver.engine {
         Engine::Postgres => query(env, &env.default_profile()).await,
         Engine::MySql => query(env, &env.profile("mysql")?).await,
+        Engine::SqlServer => query(env, &env.profile("mssql")?).await,
         Engine::Sqlite => {
             // A new file in the work directory, removed when `file` is dropped.
             let file = env.sqlite_case(&case.id)?;

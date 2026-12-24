@@ -58,6 +58,7 @@ pub async fn open_session(
         ),
         Driver::MySql => Box::new(df_driver_mysql::connect(&profile.config, password).await?),
         Driver::Sqlite => Box::new(df_driver_sqlite::connect(&profile.config).await?),
+        Driver::SqlServer => Box::new(df_driver_mssql::connect(&profile.config, password).await?),
     };
     tracing::info!(
         data_source = profile.config.name,

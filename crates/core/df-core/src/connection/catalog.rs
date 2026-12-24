@@ -35,7 +35,12 @@ mod tests {
     fn an_empty_query_lists_the_bundled_engines_only() {
         assert_eq!(
             engines(""),
-            [Engine::Postgres, Engine::MySql, Engine::Sqlite]
+            [
+                Engine::Postgres,
+                Engine::MySql,
+                Engine::Sqlite,
+                Engine::SqlServer
+            ]
         );
         assert_eq!(search_engines(""), bundled_drivers().collect::<Vec<_>>());
     }
@@ -53,7 +58,12 @@ mod tests {
         assert_eq!(engines("LITE"), [Engine::Sqlite]);
         assert_eq!(
             engines("sql"),
-            [Engine::Postgres, Engine::MySql, Engine::Sqlite]
+            [
+                Engine::Postgres,
+                Engine::MySql,
+                Engine::Sqlite,
+                Engine::SqlServer
+            ]
         );
         assert_eq!(engines("postgresql"), [Engine::Postgres]);
     }
