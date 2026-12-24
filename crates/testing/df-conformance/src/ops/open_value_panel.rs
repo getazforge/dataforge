@@ -28,7 +28,15 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
         .collect::<Result<Vec<_>, _>>()?;
 
     let session = open_session(env, None).await?;
-    let mut panel = ValuePanel::open(session, schema, table, RowId(key.clone()), column).await?;
+    let mut panel = ValuePanel::open(
+        session,
+        env.default_profile().config.engine,
+        schema,
+        table,
+        RowId(key.clone()),
+        column,
+    )
+    .await?;
     let size = panel.size_label();
     let opened = binary(&panel)?.to_vec();
     let more = panel.has_more();
