@@ -188,3 +188,17 @@ async fn refuses_a_column_it_could_only_describe_in_part() {
         assert_eq!(refused.message, message);
     }
 }
+
+#[tokio::test]
+async fn reads_what_a_database_gives_its_tables() {
+    let Some(mut s) = session().await else { return };
+    let database = var("DF_TEST_MYSQL_DB", "shop");
+    let defaults = s.schema_defaults(&database).await.unwrap().unwrap();
+    assert!(
+        defaults
+            .collation
+            .starts_with(&format!("{}_", defaults.character_set)),
+        "{defaults:?}"
+    );
+    assert_eq!(s.schema_defaults("df_it_nothing").await.unwrap(), None);
+}

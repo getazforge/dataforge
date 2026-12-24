@@ -17,8 +17,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, DriverError, ExecOutcome, Param, RowStream, SchemaObjects, ServerInfo,
-    Session, TableDefinition, TableDetails, ViewDefinition,
+    Canceller, Closer, DriverError, ExecOutcome, Param, RowStream, SchemaDefaults, SchemaObjects,
+    ServerInfo, Session, TableDefinition, TableDetails, ViewDefinition,
 };
 use mysql_async::Conn;
 
@@ -87,6 +87,13 @@ impl Session for MySqlSession {
 
     async fn list_schema(&mut self, schema: &str) -> Result<SchemaObjects, DriverError> {
         catalog::list_schema(self, schema).await
+    }
+
+    async fn schema_defaults(
+        &mut self,
+        schema: &str,
+    ) -> Result<Option<SchemaDefaults>, DriverError> {
+        catalog::schema_defaults(self, schema).await
     }
 
     async fn describe_table(

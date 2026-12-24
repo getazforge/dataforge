@@ -2,7 +2,9 @@
 //! Listing a database reads names only; columns, keys and indexes load when a table is
 //! described.
 
-use df_driver_api::{DriverError, ExecOutcome, Param, Row, SchemaObjects, Session, TableEntry};
+use df_driver_api::{
+    DriverError, ExecOutcome, Param, Row, SchemaDefaults, SchemaObjects, Session, TableEntry,
+};
 
 use crate::MySqlSession;
 
@@ -10,6 +12,9 @@ use crate::MySqlSession;
 const SCHEMAS: &str = "select schema_name from information_schema.schemata \
      where schema_name not in ('information_schema', 'mysql', 'performance_schema', 'sys') \
      order by schema_name";
+
+const DEFAULTS: &str = "select default_character_set_name, default_collation_name \
+     from information_schema.schemata where schema_name = ?";
 
 /// Base tables and views. `create_options` says `partitioned` for a partitioned table.
 const RELATIONS: &str = "select table_name, table_type = 'VIEW', \
@@ -27,6 +32,18 @@ const ROUTINES: &str = "select routine_name from information_schema.routines \
 pub(crate) async fn list_schemas(session: &mut MySqlSession) -> Result<Vec<String>, DriverError> {
     let rows = query(session, SCHEMAS, &[]).await?;
     Ok(rows.iter().map(|row| text(row, 0)).collect())
+}
+
+pub(crate) async fn schema_defaults(
+    session: &mut MySqlSession,
+    schema: &str,
+) -> Result<Option<SchemaDefaults>, DriverError> {
+    let params = [Some(Param::Text(schema.to_owned()))];
+    let row = query(session, DEFAULTS, &params).await?.pop();
+    Ok(row.map(|row| SchemaDefaults {
+        character_set: text(&row, 0),
+        collation: text(&row, 1),
+    }))
 }
 
 /// A database that does not exist holds nothing, as with PostgreSQL.

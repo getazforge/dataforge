@@ -4,8 +4,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::{
-    Column, DriverError, ErrorKind, ExecOutcome, IndexDefinition, Param, Row, SchemaObjects,
-    SequenceDefinition, TableDefinition, TableDetails, TypeDefinition, ViewDefinition,
+    Column, DriverError, ErrorKind, ExecOutcome, IndexDefinition, Param, Row, SchemaDefaults,
+    SchemaObjects, SequenceDefinition, TableDefinition, TableDetails, TypeDefinition,
+    ViewDefinition,
 };
 
 /// One open connection. Statements on a session run one at a time; the core owns the
@@ -45,6 +46,15 @@ pub trait Session: Send + fmt::Debug {
 
     /// Names of the objects in `schema`, without column or source details.
     async fn list_schema(&mut self, schema: &str) -> Result<SchemaObjects, DriverError>;
+
+    /// `None` when there is no such schema, or when the engine's schemas have no
+    /// character set of their own.
+    async fn schema_defaults(
+        &mut self,
+        _schema: &str,
+    ) -> Result<Option<SchemaDefaults>, DriverError> {
+        Err(unsupported("schema defaults"))
+    }
 
     async fn describe_table(
         &mut self,

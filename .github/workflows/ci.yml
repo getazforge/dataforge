@@ -119,6 +119,7 @@ jobs:
       - run: cargo test -p df-core --test actions_mysql
       - run: cargo test -p df-core --test table_ddl_mysql
       - run: cargo test -p df-core --test view_ddl_mysql
+      - run: cargo test -p df-core --test schema_ddl_mysql
 
   conformance:
     name: Conformance suite (PostgreSQL)
