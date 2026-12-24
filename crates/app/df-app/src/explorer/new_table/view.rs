@@ -21,6 +21,8 @@ pub(super) struct NewTableView {
     engine: Engine,
     name: Entity<InputState>,
     columns: Vec<ColumnRow>,
+    /// Of the column list, so that an added row is in view.
+    scroll: ScrollHandle,
     /// Tells a row apart from the others after one is removed.
     next_row: usize,
     running: bool,
@@ -52,6 +54,7 @@ impl NewTableView {
             engine,
             name,
             columns: Vec::new(),
+            scroll: ScrollHandle::new(),
             next_row: 0,
             running: false,
             error: None,
@@ -88,6 +91,7 @@ impl NewTableView {
             _events: events,
         });
         self.next_row += 1;
+        self.scroll.scroll_to_bottom();
         self.changed(cx);
     }
 
@@ -292,6 +296,7 @@ impl Render for NewTableView {
                             .id("new-table-columns")
                             .max_h(px(240.))
                             .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
                             .gap_2()
                             .children(rows),
                     ),
