@@ -116,6 +116,7 @@ jobs:
           docker exec ${{ job.services.mysql.id }} mysql -uroot -pmysql
           -e 'grant all on `df\_it\_%`.* to audit'
       - run: cargo test -p df-core --test actions_mysql
+      - run: cargo test -p df-core --test table_ddl_mysql
 
   conformance:
     name: Conformance suite (PostgreSQL)
