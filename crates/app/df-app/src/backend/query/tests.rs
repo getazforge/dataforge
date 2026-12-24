@@ -60,6 +60,12 @@ impl Console {
         answer
     }
 
+    fn explain(&self, sql: &str) -> oneshot::Receiver<Result<PlanReport, CoreError>> {
+        let (reply, answer) = oneshot::channel();
+        assert!(self.0.send(Request::Explain(sql.into(), reply)).is_ok());
+        answer
+    }
+
     fn transaction(&self, request: TxRequest) -> oneshot::Receiver<Result<TxReport, CoreError>> {
         let (reply, answer) = oneshot::channel();
         assert!(self.0.send(Request::Transaction(request, reply)).is_ok());
@@ -175,6 +181,23 @@ async fn a_failed_commit_leaves_the_console_in_its_transaction() {
     assert_eq!(ran(typed).await, TxState::InTransaction);
     assert_eq!(ran(next).await, TxState::InTransaction);
     assert_eq!(count(&mut other).await, "0");
+}
+
+#[tokio::test]
+async fn an_explain_runs_in_the_console_transaction() {
+    let file = database("explain");
+    let console = Console::start(Some(tab_on(&file).await));
+    drop(console.transaction(TxRequest::SetMode(TxMode::Manual)));
+
+    // `explain (...)` is PostgreSQL's: SQLite refuses it, which fails the transaction
+    // the explain opened on the console's session.
+    let explained = console.explain("select 1");
+    let commit = console.transaction(TxRequest::Commit);
+
+    let report = explained.await.expect("answered").expect("there is a tab");
+    assert!(report.plan.is_err());
+    assert_eq!(report.tx_state, TxState::Failed);
+    assert_eq!(done(commit).await, (TxState::Failed, false));
 }
 
 #[tokio::test]

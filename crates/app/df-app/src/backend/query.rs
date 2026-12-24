@@ -5,8 +5,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
+use df_core::plan::raw_plan;
 use df_core::{CloseAnswer, CoreError, OnError, QueryTab, ScriptMode, ScriptRun, TxMode, TxState};
 use df_driver_api::Canceller;
+use df_sql::explain::ExplainOptions;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -17,6 +19,12 @@ pub enum QueryCommand {
         console: u64,
         sql: String,
         reply: Reply<RunReport>,
+    },
+    /// Asks the server for the plan of `sql`, without executing it.
+    Explain {
+        console: u64,
+        sql: String,
+        reply: Reply<PlanReport>,
     },
     Transaction {
         console: u64,
@@ -34,6 +42,14 @@ pub struct RunReport {
     pub started: SystemTime,
     pub run: ScriptRun,
     /// The console's transaction after the run.
+    pub tx_state: TxState,
+}
+
+/// The plan of a statement, as the server wrote it, or why there is none.
+#[derive(Debug)]
+pub struct PlanReport {
+    pub plan: Result<String, CoreError>,
+    /// The console's transaction after it: in manual mode an explain opens one.
     pub tx_state: TxState,
 }
 
@@ -56,6 +72,7 @@ pub struct TxReport {
 
 enum Request {
     Run(String, Reply<RunReport>),
+    Explain(String, Reply<PlanReport>),
     Transaction(TxRequest, Reply<TxReport>),
 }
 
@@ -88,6 +105,11 @@ impl QuerySessions {
                 sql,
                 reply,
             } => self.send(console, Request::Run(sql, reply)),
+            QueryCommand::Explain {
+                console,
+                sql,
+                reply,
+            } => self.send(console, Request::Explain(sql, reply)),
             QueryCommand::Transaction {
                 console,
                 request,
@@ -160,6 +182,12 @@ async fn work(
             Request::Run(sql, reply) => {
                 answer(reply, run(&core, &mut tab, mode, &canceller, &sql).await);
             }
+            Request::Explain(sql, reply) => {
+                answer(
+                    reply,
+                    explain(&core, &mut tab, mode, &canceller, &sql).await,
+                );
+            }
             Request::Transaction(request, reply) => {
                 let report = transact(tab.as_mut(), &mut mode, request).await;
                 answer(reply, Ok(report));
@@ -175,14 +203,7 @@ async fn run(
     canceller: &CancellerSlot,
     sql: &str,
 ) -> Result<RunReport, CoreError> {
-    let tab = match slot {
-        Some(tab) => tab,
-        None => {
-            let tab = QueryTab::new(core.session().await?, &core.profile.config, mode);
-            *lock(canceller) = Some(tab.canceller());
-            slot.insert(tab)
-        }
-    };
+    let tab = console_tab(core, slot, mode, canceller).await?;
     let started = SystemTime::now();
     let run = tab
         .run_script(sql, ScriptMode::PerStatement(OnError::Stop))
@@ -192,6 +213,38 @@ async fn run(
         run,
         tx_state: tab.tx_state(),
     })
+}
+
+async fn explain(
+    core: &Core,
+    slot: &mut Option<QueryTab>,
+    mode: TxMode,
+    canceller: &CancellerSlot,
+    sql: &str,
+) -> Result<PlanReport, CoreError> {
+    let tab = console_tab(core, slot, mode, canceller).await?;
+    let plan = raw_plan(tab, sql, ExplainOptions::default()).await;
+    Ok(PlanReport {
+        plan,
+        tx_state: tab.tx_state(),
+    })
+}
+
+/// The console's tab, on a session opened the first time.
+async fn console_tab<'a>(
+    core: &Core,
+    slot: &'a mut Option<QueryTab>,
+    mode: TxMode,
+    canceller: &CancellerSlot,
+) -> Result<&'a mut QueryTab, CoreError> {
+    match slot {
+        Some(tab) => Ok(tab),
+        None => {
+            let tab = QueryTab::new(core.session().await?, &core.profile.config, mode);
+            *lock(canceller) = Some(tab.canceller());
+            Ok(slot.insert(tab))
+        }
+    }
 }
 
 /// Without a tab there is no transaction, and only the mode can change.

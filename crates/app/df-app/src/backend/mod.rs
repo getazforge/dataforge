@@ -25,7 +25,7 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 use crate::dev_source;
 pub use ddl::DdlRequest;
 pub use grid::{CellEdit, Edited, Page, Submitted};
-pub use query::{QueryCommand, RunReport, TxReport, TxRequest};
+pub use query::{PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
 
 /// Rows the table grid reads per page.
 pub const PAGE_SIZE: usize = 200;
@@ -141,6 +141,22 @@ impl Backend {
         let sql = sql.to_owned();
         self.ask(move |reply| {
             Command::Query(QueryCommand::Run {
+                console,
+                sql,
+                reply,
+            })
+        })
+    }
+
+    /// The plan of `sql` from the console's own session, after the runs sent before.
+    pub fn explain(
+        &self,
+        console: u64,
+        sql: &str,
+    ) -> impl Future<Output = Result<PlanReport, String>> + use<> {
+        let sql = sql.to_owned();
+        self.ask(move |reply| {
+            Command::Query(QueryCommand::Explain {
                 console,
                 sql,
                 reply,
