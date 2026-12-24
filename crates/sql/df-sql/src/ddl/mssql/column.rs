@@ -1,14 +1,15 @@
 //! A SQL Server column as `create table` and `alter table` write it, and the changes to
 //! an existing table.
 
-use super::quote;
+use super::default::without_default;
+use super::{alter_table, qualified, quote};
 use crate::ddl::Column;
-use crate::quote::{literal, qualified_with};
+use crate::quote::literal;
 
 /// `sp_rename` takes both names as strings: the column's full name, in brackets, and the
 /// new one bare.
 pub fn rename_column(schema: &str, table: &str, name: &str, new_name: &str) -> String {
-    let path = format!("{}.{}", qualified_with(quote, schema, table), quote(name));
+    let path = format!("{}.{}", qualified(schema, table), quote(name));
     format!(
         "exec sp_rename N{}, N{}, 'COLUMN'",
         literal(&path),
@@ -49,16 +50,26 @@ pub fn retype_column(
     )
 }
 
+/// [`retype_column`] for a column whose default is `expression`: `alter`, what that
+/// wrote, with the default constraint taken off and added back around it.
+pub fn retype_column_keeping_default(
+    schema: &str,
+    table: &str,
+    name: &str,
+    expression: &str,
+    alter: &str,
+) -> String {
+    without_default(schema, table, name, alter, Some(expression))
+}
+
+/// The column goes with its default constraint, which would otherwise hold it.
 pub fn drop_column(schema: &str, table: &str, name: &str) -> String {
-    format!("{} drop column {}", alter_table(schema, table), quote(name))
+    let drop = format!("{} drop column {}", alter_table(schema, table), quote(name));
+    without_default(schema, table, name, &drop, None)
 }
 
 pub fn add_check(schema: &str, table: &str, expression: &str) -> String {
     format!("{} add check ({expression})", alter_table(schema, table))
-}
-
-fn alter_table(schema: &str, table: &str) -> String {
-    format!("alter table {}", qualified_with(quote, schema, table))
 }
 
 /// `data_type` followed by what it says about nulls. Left unsaid, the session's
@@ -140,10 +151,12 @@ mod tests {
             add_column("dbo", "order", &column(true)),
             "alter table [dbo].[order] add [a]]b.c'd] date not null"
         );
-        assert_eq!(
-            drop_column("dbo", "order", ODD),
-            "alter table [dbo].[order] drop column [a]]b.c'd]"
-        );
+        let dropped = drop_column("dbo", "order", ODD);
+        assert!(dropped.contains("columnproperty(parent_object_id, N'a]b.c''d', 'ColumnId')"));
+        assert!(dropped.ends_with(
+            "if @default is not null exec (@sql)\n\
+             alter table [dbo].[order] drop column [a]]b.c'd]"
+        ));
         assert_eq!(
             add_check("dbo", "order", "n > 0"),
             "alter table [dbo].[order] add check (n > 0)"

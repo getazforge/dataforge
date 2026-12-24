@@ -65,7 +65,7 @@ fn position(columns: &[(String, ColumnAttributes)], name: &str) -> Result<usize,
 
 #[cfg(test)]
 mod tests {
-    use df_driver_api::{ColumnDefinition, Engine};
+    use df_driver_api::{ColumnDefault, ColumnDefinition, Engine};
 
     use crate::ScriptConfirmation;
     use crate::test_session::Scripted;
@@ -148,6 +148,38 @@ mod tests {
             script("other", &[retype("n")]).await,
             Err(no_table.to_owned())
         );
+    }
+
+    #[tokio::test]
+    async fn keeps_on_sql_server_the_default_of_a_retyped_column() {
+        let column = ColumnDefinition {
+            name: "n".to_owned(),
+            type_name: "int".to_owned(),
+            default: ColumnDefault::Expression("((7))".to_owned()),
+            ..ColumnDefinition::default()
+        };
+        let table = TableDefinition {
+            columns: vec![column],
+            ..TableDefinition::default()
+        };
+        let mut session = Scripted {
+            tables: vec![("t".to_owned(), table)],
+            ..Scripted::default()
+        };
+
+        let confirmation = ScriptConfirmation::modify_table_on(
+            Engine::SqlServer,
+            &mut session,
+            "dbo",
+            "t",
+            &[retype("n")],
+        )
+        .await
+        .expect("retypes");
+
+        let script = confirmation.script();
+        assert!(script.contains("alter table [dbo].[t] alter column [n] bigint null\n"));
+        assert!(script.contains("N' default ((7)) for [n]'"));
     }
 
     #[test]

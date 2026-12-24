@@ -4,7 +4,7 @@ use std::fmt;
 
 use df_driver_api::{Engine, Session};
 use df_sql::Dialect;
-use df_sql::ddl::mysql::ColumnAttributes;
+use df_sql::ddl::mysql::{ColumnAttributes, ColumnValue};
 use df_sql::ddl::{self, Column};
 
 use super::ScriptConfirmation;
@@ -150,14 +150,22 @@ fn statement(
         },
         TableChange::RetypeColumn { name, data_type } => match dialect {
             Dialect::MySql => ddl::mysql::retype_column(schema, table, name, data_type, column_now),
-            Dialect::SqlServer => ddl::mssql::retype_column(
-                schema,
-                table,
-                name,
-                data_type,
-                column_now.collation.as_deref(),
-                column_now.not_null,
-            ),
+            Dialect::SqlServer => {
+                let alter = ddl::mssql::retype_column(
+                    schema,
+                    table,
+                    name,
+                    data_type,
+                    column_now.collation.as_deref(),
+                    column_now.not_null,
+                );
+                match &column_now.value {
+                    ColumnValue::Default(expression) => ddl::mssql::retype_column_keeping_default(
+                        schema, table, name, expression, &alter,
+                    ),
+                    _ => alter,
+                }
+            }
             // SQLite never gets here: `is_native_to` refused the change.
             Dialect::Postgres | Dialect::Sqlite => {
                 ddl::retype_column(schema, table, name, data_type)
