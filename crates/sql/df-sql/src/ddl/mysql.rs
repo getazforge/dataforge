@@ -1,5 +1,6 @@
-//! The statements MySQL writes differently. Renaming, adding and dropping a column and
-//! adding a check have PostgreSQL's syntax (8.0.16 and later).
+//! The statements MySQL writes differently. Renaming, adding and dropping a column,
+//! adding a check and dropping a table or a view have PostgreSQL's syntax (8.0.16 and
+//! later).
 //!
 //! Every name is in backticks: MySQL's keywords are not PostgreSQL's.
 
@@ -7,6 +8,7 @@ use std::borrow::Cow;
 
 use super::alter::{add_check_with, add_column_with, drop_column_with, rename_column_with};
 use super::create::{Column, Index, Partitioning, TableDesign, names, table_statement};
+use super::object::drop_statement;
 use crate::quote::{mysql_ident, qualified_with};
 
 pub fn create_table(design: &TableDesign) -> String {
@@ -132,6 +134,36 @@ pub fn drop_column(schema: &str, table: &str, name: &str) -> String {
 
 pub fn add_check(schema: &str, table: &str, expression: &str) -> String {
     add_check_with(quote, schema, table, expression)
+}
+
+pub fn drop_table(schema: &str, name: &str, if_exists: bool) -> String {
+    let name = qualified_with(quote, schema, name);
+    drop_statement("table", &name, if_exists, false)
+}
+
+pub fn drop_view(schema: &str, name: &str, if_exists: bool) -> String {
+    let name = qualified_with(quote, schema, name);
+    drop_statement("view", &name, if_exists, false)
+}
+
+/// MySQL's schema is its database. It goes with everything in it: there is no `cascade`
+/// to ask for that, nor to withhold.
+pub fn drop_database(name: &str, if_exists: bool) -> String {
+    drop_statement("database", &quote(name), if_exists, false)
+}
+
+/// Always resets the table's `auto_increment`.
+pub fn truncate_table(schema: &str, name: &str) -> String {
+    format!("truncate table {}", qualified_with(quote, schema, name))
+}
+
+/// Renames a table or a view, which stays in its database: `new_name` is a bare name.
+pub fn rename_table(schema: &str, name: &str, new_name: &str) -> String {
+    format!(
+        "rename table {} to {}",
+        qualified_with(quote, schema, name),
+        qualified_with(quote, schema, new_name)
+    )
 }
 
 fn quote(name: &str) -> Cow<'_, str> {

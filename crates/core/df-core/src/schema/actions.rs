@@ -47,7 +47,7 @@ impl ObjectAction {
         let statement = match dialect::of(engine)? {
             Dialect::Postgres => Ok(self.postgres_statement()),
             Dialect::Sqlite => self.sqlite_statement(),
-            Dialect::MySql => return Err(CoreError::UnsupportedDdl(engine)),
+            Dialect::MySql => self.mysql_statement(),
         }
         .map_err(|option| CoreError::UnsupportedOption { engine, option })?;
         Ok(Confirmation { statement })
@@ -88,6 +88,39 @@ impl ObjectAction {
                 }
             },
         }
+    }
+
+    /// `Err` is what MySQL lacks.
+    fn mysql_statement(&self) -> Result<String, &'static str> {
+        Ok(match self {
+            Self::Drop {
+                object,
+                if_exists,
+                cascade,
+            } => match object {
+                DbObject::MaterializedView { .. } => return Err("drop materialized view"),
+                // MySQL takes the word and ignores it.
+                _ if *cascade => return Err("cascade"),
+                DbObject::Schema { name } => ddl::mysql::drop_database(name, *if_exists),
+                DbObject::Table { schema, name } => {
+                    ddl::mysql::drop_table(schema, name, *if_exists)
+                }
+                DbObject::View { schema, name } => ddl::mysql::drop_view(schema, name, *if_exists),
+            },
+            // `truncate` always restarts `auto_increment`, so keeping it cannot be done.
+            Self::Truncate {
+                restart_identity: false,
+                ..
+            } => return Err("keep identity"),
+            Self::Truncate { schema, table, .. } => ddl::mysql::truncate_table(schema, table),
+            Self::Rename { object, new_name } => match object {
+                DbObject::Schema { .. } => return Err("rename database"),
+                DbObject::MaterializedView { .. } => return Err("rename materialized view"),
+                DbObject::Table { schema, name } | DbObject::View { schema, name } => {
+                    ddl::mysql::rename_table(schema, name, new_name)
+                }
+            },
+        })
     }
 
     /// `Err` is what SQLite lacks.
