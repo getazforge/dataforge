@@ -1,4 +1,4 @@
-use df_driver_api::Engine;
+use df_driver_api::{Engine, ExecOutcome, Session};
 use df_sql::lexer::{TokenKind, tokenize};
 
 /// Who ends transactions: the server after each statement, or the user.
@@ -13,8 +13,8 @@ pub enum TxMode {
 pub enum TxState {
     Idle,
     InTransaction,
-    /// A statement failed inside the transaction; PostgreSQL rejects everything but
-    /// a rollback until it ends.
+    /// A statement failed inside the transaction, and only a rollback is allowed until
+    /// it ends.
     Failed,
 }
 
@@ -38,6 +38,35 @@ pub(crate) fn rollback_statement(engine: Engine) -> &'static str {
     match engine {
         Engine::SqlServer => "if @@trancount > 0 rollback",
         _ => "rollback",
+    }
+}
+
+/// The transaction a failed statement left behind, asked of the server on the same
+/// session before anything else is sent: SQL Server rolls it back on some errors and
+/// keeps it usable on others. `None` where the engine needs no asking, or when the
+/// server does not answer.
+pub(crate) async fn state_after_failure(
+    session: &mut dyn Session,
+    engine: Engine,
+) -> Option<TxState> {
+    let sql = state_statement(engine)?;
+    reported_state(&session.execute(sql, 1).await.ok()?)
+}
+
+fn state_statement(engine: Engine) -> Option<&'static str> {
+    (engine == Engine::SqlServer).then_some("select xact_state()")
+}
+
+fn reported_state(answer: &ExecOutcome) -> Option<TxState> {
+    let ExecOutcome::Rows(set) = answer else {
+        return None;
+    };
+    match set.rows.first()?.first()?.as_deref()? {
+        "0" => Some(TxState::Idle),
+        "1" => Some(TxState::InTransaction),
+        // Uncommittable: it can only be rolled back.
+        "-1" => Some(TxState::Failed),
+        _ => None,
     }
 }
 
@@ -182,6 +211,32 @@ mod tests {
         }
         assert_eq!(effect("end"), TxEffect::Ends);
         assert_eq!(effect_on(Engine::MySql, "begin"), TxEffect::Begins);
+    }
+
+    #[test]
+    fn reads_what_sql_server_says_is_left_of_a_transaction() {
+        let answer = |value: &str| {
+            reported_state(&ExecOutcome::Rows(df_driver_api::RowSet {
+                rows: vec![vec![Some(value.to_owned())]],
+                ..df_driver_api::RowSet::default()
+            }))
+        };
+        assert_eq!(answer("0"), Some(TxState::Idle));
+        assert_eq!(answer("1"), Some(TxState::InTransaction));
+        assert_eq!(answer("-1"), Some(TxState::Failed));
+        assert_eq!(answer("<ShowPlanXML/>"), None);
+        assert_eq!(
+            reported_state(&ExecOutcome::Command { rows_affected: 0 }),
+            None
+        );
+    }
+
+    #[test]
+    fn only_sql_server_is_asked() {
+        assert!(state_statement(Engine::SqlServer).is_some());
+        for engine in [Engine::Postgres, Engine::MySql, Engine::Sqlite] {
+            assert_eq!(state_statement(engine), None);
+        }
     }
 
     #[test]

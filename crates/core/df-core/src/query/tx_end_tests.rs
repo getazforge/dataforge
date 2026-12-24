@@ -2,7 +2,7 @@
 
 use df_driver_api::Engine;
 
-use super::scripted::scripted_tab;
+use super::scripted::{scripted_tab, tab_reporting};
 use super::{CloseAnswer, ParamValues, QueryTab, ScriptMode, TxEnd, TxMode, TxState};
 use crate::CoreError;
 
@@ -106,5 +106,34 @@ async fn opens_and_rolls_back_in_the_engine_syntax() {
         run(&mut tab, "delete from t").await;
         tab.rollback().await.expect("rolls back");
         assert_eq!(tab.take_sent(), [begin, "delete from t", rollback]);
+    }
+}
+
+/// SQL Server ends an uncommittable transaction with the batch, so no live test can
+/// leave one open.
+#[tokio::test]
+async fn takes_the_servers_word_for_a_transaction_after_a_failure() {
+    let cases = [
+        ("0", TxState::Idle),
+        ("1", TxState::InTransaction),
+        ("-1", TxState::Failed),
+    ];
+    for (reported, expected) in cases {
+        let mut tab = tab_reporting(reported, &["nope"]);
+        let result = tab.run_statement("nope", &ParamValues::new()).await;
+
+        let rolled_back = matches!(result.outcome, Err(CoreError::RolledBackByServer(_)));
+        assert_eq!(rolled_back, expected == TxState::Idle, "{reported}");
+        assert_eq!(tab.tx_state(), expected, "{reported}");
+        assert_eq!(
+            tab.take_sent(),
+            ["begin transaction", "nope", "select xact_state()"]
+        );
+        let committed = tab.commit().await;
+        assert_eq!(
+            committed.is_err(),
+            expected == TxState::Failed,
+            "{reported}"
+        );
     }
 }

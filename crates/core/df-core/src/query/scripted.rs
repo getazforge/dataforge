@@ -15,6 +15,8 @@ use super::{QueryTab, TxMode};
 struct Scripted {
     sent: Vec<String>,
     failing: &'static [&'static str],
+    /// What `select xact_state()` answers.
+    xact_state: Option<&'static str>,
 }
 
 #[async_trait]
@@ -28,6 +30,14 @@ impl Session for Scripted {
         self.sent.push(sql.to_owned());
         if self.failing.contains(&sql) {
             return Err(DriverError::new(ErrorKind::Server, "refused"));
+        }
+        if let Some(state) = self.xact_state
+            && sql == "select xact_state()"
+        {
+            return Ok(ExecOutcome::Rows(RowSet {
+                rows: vec![vec![Some(state.to_owned())]],
+                ..RowSet::default()
+            }));
         }
         if sql == "select database()" {
             return Ok(ExecOutcome::Rows(RowSet {
@@ -103,6 +113,20 @@ pub(super) fn scripted_tab(
     mode: TxMode,
     failing: &'static [&'static str],
 ) -> QueryTab {
+    tab(engine, mode, failing, None)
+}
+
+/// A SQL Server tab in manual mode whose server reports `state` after a failure.
+pub(super) fn tab_reporting(state: &'static str, failing: &'static [&'static str]) -> QueryTab {
+    tab(Engine::SqlServer, TxMode::Manual, failing, Some(state))
+}
+
+fn tab(
+    engine: Engine,
+    mode: TxMode,
+    failing: &'static [&'static str],
+    xact_state: Option<&'static str>,
+) -> QueryTab {
     let config = ConnectionConfig {
         name: "scripted".to_owned(),
         engine,
@@ -117,6 +141,7 @@ pub(super) fn scripted_tab(
     let session = Scripted {
         sent: Vec::new(),
         failing,
+        xact_state,
     };
     QueryTab::new(Box::new(session), &config, mode)
 }

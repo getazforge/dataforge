@@ -8,7 +8,7 @@ use df_driver_api::{Canceller, ConnectionConfig, DriverError, Engine, ExecOutcom
 use super::close::{CloseAnswer, CloseOutcome, ClosePrompt};
 use super::transaction::{
     TxEffect, TxMode, TxState, after_failed_commit, begin_statement, effect_of, is_commit,
-    rollback_statement,
+    rollback_statement, state_after_failure,
 };
 use crate::CoreError;
 
@@ -120,7 +120,10 @@ impl QueryTab {
         }
         if let Err(err) = self.session.execute("commit", 0).await {
             self.state = after_failed_commit(self.engine, self.state);
-            return Err(err.into());
+            return Err(match self.ask_after_failure().await {
+                true => CoreError::RolledBackByServer(err.into()),
+                false => err.into(),
+            });
         }
         self.state = TxState::Idle;
         Ok(())
@@ -134,6 +137,16 @@ impl QueryTab {
             self.state = TxState::Idle;
         }
         Ok(())
+    }
+
+    /// Takes the server's word for the transaction after a statement failed in it; true
+    /// if the server has rolled it back.
+    pub(crate) async fn ask_after_failure(&mut self) -> bool {
+        let Some(state) = state_after_failure(&mut *self.session, self.engine).await else {
+            return false;
+        };
+        self.state = state;
+        state == TxState::Idle
     }
 
     /// Stops the running statement; the session stays usable.
@@ -249,10 +262,12 @@ impl QueryTab {
             }
             Err(err) => Err(err),
         };
+        let was_open = self.state.is_open();
         self.state = match &outcome {
             Err(_) if is_commit(statement) => after_failed_commit(self.engine, self.state),
             _ => next_state(self.state, effect, outcome.is_ok()),
         };
+        let rolled_back = outcome.is_err() && was_open && self.ask_after_failure().await;
         if outcome.is_ok()
             && self.engine == Engine::MySql
             && statement.first_keyword().as_deref() == Some("use")
@@ -273,7 +288,10 @@ impl QueryTab {
             bound.values = ?params,
             "statement run"
         );
-        Ok(outcome?)
+        outcome.map_err(|err| match rolled_back {
+            true => CoreError::RolledBackByServer(err.into()),
+            false => err.into(),
+        })
     }
 
     /// Opens a transaction the tab ends itself.

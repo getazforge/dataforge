@@ -17,6 +17,6 @@ pub use script::{OnError, ScriptMode, ScriptRun, TxEnd};
 pub use tab::{ParamValues, QueryTab, StatementResult};
 pub(crate) use transaction::{
     TxEffect, after_failed_commit, begin_statement, effect_of, release_statement,
-    rollback_statement, rollback_to_statement, savepoint_statement,
+    rollback_statement, rollback_to_statement, savepoint_statement, state_after_failure,
 };
 pub use transaction::{TxMode, TxState};

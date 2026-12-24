@@ -17,6 +17,15 @@ pub(super) async fn plan(tab: &mut QueryTab, statement: &str) -> Result<PlanNode
     };
     // Off again whether or not there is a plan: the session would run nothing otherwise.
     let restored = run(tab, SET_MSSQL_SHOWPLAN_OFF).await;
+    // Asked about a failure while showplan was on, the server only answered with a plan.
+    let xml = match xml {
+        Err(CoreError::Driver(err))
+            if tab.tx_state().is_open() && tab.ask_after_failure().await =>
+        {
+            Err(CoreError::RolledBackByServer(err.into()))
+        }
+        xml => xml,
+    };
     let xml = xml?;
     restored?;
     parse(&text(xml)?)
