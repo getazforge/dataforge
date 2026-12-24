@@ -75,17 +75,7 @@ pub(crate) fn after_failed_commit(engine: Engine, state: TxState) -> TxState {
 /// Whether the statement is a commit the server can run. One it cannot parse, such as
 /// `commit garbage`, ends nothing: it fails like any other statement.
 pub(super) fn is_commit(statement: &df_sql::Statement<'_>) -> bool {
-    let words: Vec<String> = tokenize(statement.text)
-        .iter()
-        .filter(|t| !t.kind.is_trivia())
-        .map(|t| (t.kind, t.text(statement.text)))
-        .filter(|&(_, text)| text != ";")
-        // Anything but a word cannot be part of a commit.
-        .map(|(kind, text)| match kind {
-            TokenKind::Word => text.to_ascii_lowercase(),
-            _ => String::new(),
-        })
-        .collect();
+    let words = words(statement.text);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let ["commit" | "end", rest @ ..] = words.as_slice() else {
         return false;
@@ -97,16 +87,36 @@ pub(super) fn is_commit(statement: &df_sql::Statement<'_>) -> bool {
     matches!(rest, [] | ["and", "chain"] | ["and", "no", "chain"])
 }
 
+/// The statement's tokens in lower case. One that is not a word is left empty: it cannot
+/// be part of transaction control.
+fn words(text: &str) -> Vec<String> {
+    tokenize(text)
+        .iter()
+        .filter(|t| !t.kind.is_trivia())
+        .map(|t| (t.kind, t.text(text)))
+        .filter(|&(_, text)| text != ";")
+        .map(|(kind, text)| match kind {
+            TokenKind::Word => text.to_ascii_lowercase(),
+            _ => String::new(),
+        })
+        .collect()
+}
+
 /// What a statement does to the transaction, judged from its first keywords.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum TxEffect {
+pub(crate) enum TxEffect {
     Begins,
     Ends,
     None,
 }
 
-pub(super) fn effect_of(statement: &df_sql::Statement<'_>) -> TxEffect {
+pub(crate) fn effect_of(engine: Engine, statement: &df_sql::Statement<'_>) -> TxEffect {
+    let tsql = engine == Engine::SqlServer;
     match statement.first_keyword().as_deref() {
+        // In T-SQL `begin` and `end` also delimit blocks, and `start` and `abort` are
+        // not transaction control.
+        Some("begin") if tsql && !begins_tsql_transaction(statement.text) => TxEffect::None,
+        Some("start" | "end" | "abort") if tsql => TxEffect::None,
         Some("begin" | "start") => TxEffect::Begins,
         // `rollback to savepoint` and `commit ... and chain` keep the transaction open.
         Some("commit" | "end" | "rollback" | "abort") if !keeps_transaction(statement.text) => {
@@ -114,6 +124,13 @@ pub(super) fn effect_of(statement: &df_sql::Statement<'_>) -> TxEffect {
         }
         _ => TxEffect::None,
     }
+}
+
+fn begins_tsql_transaction(text: &str) -> bool {
+    matches!(
+        words(text).get(1).map(String::as_str),
+        Some("tran" | "transaction" | "distributed")
+    )
 }
 
 fn keeps_transaction(text: &str) -> bool {
@@ -128,8 +145,43 @@ fn keeps_transaction(text: &str) -> bool {
 mod tests {
     use super::*;
 
+    fn effect_on(engine: Engine, sql: &str) -> TxEffect {
+        effect_of(engine, &df_sql::split(sql)[0])
+    }
+
     fn effect(sql: &str) -> TxEffect {
-        effect_of(&df_sql::split(sql)[0])
+        effect_on(Engine::Postgres, sql)
+    }
+
+    #[test]
+    fn a_tsql_block_is_not_a_transaction() {
+        let tsql = |sql: &str| effect_on(Engine::SqlServer, sql);
+        for sql in [
+            "begin transaction",
+            "BEGIN TRAN t1",
+            "begin /* a */ tran",
+            "begin distributed transaction",
+            "begin distributed tran",
+        ] {
+            assert_eq!(tsql(sql), TxEffect::Begins, "{sql}");
+        }
+        for sql in [
+            "begin select 1 end",
+            "begin\n  delete from t",
+            "begin try select 1",
+            "begin catch end catch",
+            "begin atomic select 1",
+            "begin",
+            "end",
+            "end try",
+        ] {
+            assert_eq!(tsql(sql), TxEffect::None, "{sql}");
+        }
+        for sql in ["commit", "commit tran", "rollback transaction"] {
+            assert_eq!(tsql(sql), TxEffect::Ends, "{sql}");
+        }
+        assert_eq!(effect("end"), TxEffect::Ends);
+        assert_eq!(effect_on(Engine::MySql, "begin"), TxEffect::Begins);
     }
 
     #[test]

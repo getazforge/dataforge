@@ -239,7 +239,7 @@ impl QueryTab {
         params: &[Option<df_driver_api::Param>],
         max_rows: usize,
     ) -> Result<ExecOutcome, CoreError> {
-        let effect = effect_of(statement);
+        let effect = effect_of(self.engine, statement);
         let started = Instant::now();
         let outcome = match self.begin_if_manual(effect).await {
             Ok(()) => {

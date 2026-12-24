@@ -115,5 +115,7 @@ fn transactions_and_second_statements_are_refused() {
     ] {
         assert!(check(statement).is_err(), "{statement}");
     }
-    assert!(check("delete from sales.orders;").is_ok());
+    for statement in ["delete from sales.orders;", "begin select 1 end"] {
+        assert!(check(statement).is_ok(), "{statement}");
+    }
 }
