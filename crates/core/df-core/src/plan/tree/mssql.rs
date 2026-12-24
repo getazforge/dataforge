@@ -1,16 +1,13 @@
 //! SQL Server's estimated plan, read from its showplan XML: a statement over a tree of
 //! `RelOp` operators.
 
-use df_driver_api::{DriverError, ErrorKind, ExecOutcome};
+use df_driver_api::{DriverError, Engine, ErrorKind, ExecOutcome};
 use df_sql::explain::{SET_MSSQL_SHOWPLAN_OFF, SET_MSSQL_SHOWPLAN_ON};
 use roxmltree::{Document, Node};
 
 use super::{PlanNode, unreadable};
+use crate::query::{TxEffect, effect_of};
 use crate::{CoreError, QueryTab};
-
-/// First words a query tab takes to open or end a transaction. Sent to be explained,
-/// such a statement does neither, but the tab would believe it did.
-const TRANSACTION_WORDS: [&str; 6] = ["begin", "start", "commit", "end", "rollback", "abort"];
 
 pub(super) async fn plan(tab: &mut QueryTab, statement: &str) -> Result<PlanNode, CoreError> {
     check(statement)?;
@@ -20,6 +17,15 @@ pub(super) async fn plan(tab: &mut QueryTab, statement: &str) -> Result<PlanNode
     };
     // Off again whether or not there is a plan: the session would run nothing otherwise.
     let restored = run(tab, SET_MSSQL_SHOWPLAN_OFF).await;
+    // Asked about a failure while showplan was on, the server only answered with a plan.
+    let xml = match xml {
+        Err(CoreError::Driver(err))
+            if tab.tx_state().is_open() && tab.ask_after_failure().await =>
+        {
+            Err(CoreError::RolledBackByServer(err.into()))
+        }
+        xml => xml,
+    };
     let xml = xml?;
     restored?;
     parse(&text(xml)?)
@@ -34,13 +40,12 @@ fn check(statement: &str) -> Result<(), CoreError> {
         )))
     };
     match df_sql::split(statement).as_slice() {
-        [one] => match one.first_keyword() {
-            Some(word) if TRANSACTION_WORDS.contains(&word.as_str()) => {
-                refused("explain does not take a transaction or a `begin` block")
-            }
-            _ => Ok(()),
-        },
-        [] => Ok(()),
+        // Sent to be explained it neither opens nor ends one, but the tab would believe
+        // it did.
+        [one] if effect_of(Engine::SqlServer, one) != TxEffect::None => {
+            refused("explain does not take a statement that begins or ends a transaction")
+        }
+        [] | [_] => Ok(()),
         _ => refused("explain takes one statement: select only one"),
     }
 }
