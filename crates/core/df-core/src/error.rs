@@ -26,6 +26,10 @@ pub enum CoreError {
     SchemaNotFound(String),
     #[error("DDL for {0} cannot be generated: only ordinary and partitioned tables are supported")]
     NoDdl(String),
+    #[error(
+        "DDL for {0} cannot be generated: on MySQL views and partitioned tables are not supported"
+    )]
+    NotAPlainTable(String),
     #[error("{0} was not found")]
     ObjectNotFound(String),
     #[error("{0} is a materialized view: its query cannot be replaced")]

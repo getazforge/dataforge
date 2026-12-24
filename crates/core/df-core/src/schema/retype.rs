@@ -1,10 +1,11 @@
 //! What each column a script retypes has at that point of the script.
 
-use df_driver_api::{ColumnDefault, ColumnDefinition, TableDefinition};
-use df_sql::ddl::mysql::{ColumnAttributes, ColumnValue};
+use df_driver_api::TableDefinition;
+use df_sql::ddl::mysql::ColumnAttributes;
 
 use super::TableChange;
 use crate::CoreError;
+use crate::generate::mysql_attributes;
 
 /// The attributes for each change, one for one: empty for a change that is no retype.
 /// Columns are followed through the changes before, so a renamed one is found by its new
@@ -16,7 +17,7 @@ pub(super) fn attributes_by_change(
     let mut columns: Vec<(String, ColumnAttributes)> = definition
         .columns
         .iter()
-        .map(|column| (column.name.to_lowercase(), attributes(column)))
+        .map(|column| (column.name.to_lowercase(), mysql_attributes(column)))
         .collect();
     let mut by_change = Vec::with_capacity(changes.len());
     for change in changes {
@@ -54,26 +55,9 @@ fn position(columns: &[(String, ColumnAttributes)], name: &str) -> Result<usize,
         .ok_or_else(|| CoreError::UnknownColumn(name.to_owned()))
 }
 
-fn attributes(column: &ColumnDefinition) -> ColumnAttributes {
-    ColumnAttributes {
-        collation: column.collation.clone(),
-        not_null: column.not_null,
-        value: match &column.default {
-            ColumnDefault::None => ColumnValue::Unset,
-            ColumnDefault::Expression(value) => ColumnValue::Default(value.clone()),
-            ColumnDefault::Generated { expression, stored } => ColumnValue::Generated {
-                expression: expression.clone(),
-                stored: *stored,
-            },
-            ColumnDefault::Identity { .. } => ColumnValue::AutoIncrement,
-        },
-        comment: column.comment.clone(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use df_driver_api::Engine;
+    use df_driver_api::{ColumnDefinition, Engine};
 
     use crate::ScriptConfirmation;
     use crate::test_session::Scripted;

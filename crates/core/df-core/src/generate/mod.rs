@@ -12,6 +12,9 @@
 //! tables, and the views that need them, in a note. Routines, triggers, the current values of sequences, the comments of types,
 //! constraints and view columns, owners and grants are not part of it.
 
+mod mysql;
+#[cfg(test)]
+mod mysql_tests;
 pub(crate) mod order;
 #[cfg(test)]
 mod partition_tests;
@@ -23,6 +26,7 @@ mod tests;
 mod types;
 mod view;
 
+pub(crate) use mysql::attributes as mysql_attributes;
 pub(crate) use read::read_tables;
 pub use view::view_ddl;
 
@@ -35,6 +39,8 @@ use crate::schema::postgres_only;
 /// own schema, or another one to copy it there. References to itself and its partitions
 /// follow it; its types, the tables it points to and the table it is a partition of stay
 /// where they are.
+///
+/// On MySQL the schema is the database, and a partitioned table is refused.
 pub async fn table_ddl(
     engine: Engine,
     session: &mut dyn Session,
@@ -42,11 +48,17 @@ pub async fn table_ddl(
     table: &str,
     target_schema: &str,
 ) -> Result<String, CoreError> {
-    postgres_only(engine)?;
+    if engine != Engine::MySql {
+        postgres_only(engine)?;
+    }
     let definition = session
         .table_definition(schema, table)
         .await?
         .ok_or_else(|| CoreError::TableNotFound(format!("{schema}.{table}")))?;
+    if engine == Engine::MySql {
+        let statement = mysql::statement(schema, table, &definition, target_schema)?;
+        return Ok(script(&[statement]));
+    }
     if !read::scriptable(&definition) {
         return Err(CoreError::NoDdl(format!("{schema}.{table}")));
     }

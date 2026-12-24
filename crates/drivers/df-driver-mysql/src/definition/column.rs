@@ -13,7 +13,7 @@ pub(super) async fn read(
     session: &mut MySqlSession,
     schema: &str,
     table: &str,
-    table_collation: &str,
+    inherited_collation: Option<&str>,
 ) -> Result<Vec<ColumnDefinition>, DriverError> {
     let mut columns = Vec::new();
     for row in describe::columns(session, &describe::params(schema, table)).await? {
@@ -29,7 +29,8 @@ pub(super) async fn read(
             literal_default = Some(binary_default(session, schema, table, &name).await?);
         }
         let not_null = !flag(&row, 2);
-        let collation = cell(&row, 4).filter(|collation| collation != table_collation);
+        let collation =
+            cell(&row, 4).filter(|collation| inherited_collation != Some(collation.as_str()));
         let comment = Some(text(&row, 8)).filter(|comment| !comment.is_empty());
         let default = default(&row, &extra, literal_default, not_null)
             .map_err(|attribute| unsupported(&name, attribute))?;

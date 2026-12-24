@@ -221,7 +221,6 @@ mod tests {
                 ScriptConfirmation::modify_view(engine, &view, &change).err(),
                 ScriptConfirmation::modify_index(engine, &index, true).err(),
                 ScriptConfirmation::edit_routine(engine, "select 1").err(),
-                table_ddl(engine, &mut session, "a", "t", "b").await.err(),
                 schema_ddl(engine, &mut session, "a").await.err(),
                 view_ddl(engine, &mut session, "a", "v").await.err(),
                 compare_schemas(engine, &mut session, TxState::Idle, "a", "b")
@@ -229,7 +228,12 @@ mod tests {
                     .err(),
             ];
             let message = format!("DataForge cannot change the structure of {name} databases yet");
-            for refusal in refusals {
+            // MySQL's tables have a script of their own.
+            let table = match engine {
+                Engine::MySql => None,
+                _ => Some(table_ddl(engine, &mut session, "a", "t", "b").await.err()),
+            };
+            for refusal in refusals.into_iter().chain(table) {
                 assert_eq!(refusal.expect("refused").to_string(), message);
             }
             assert!(session.sent.is_empty(), "{name}: {:?}", session.sent);
