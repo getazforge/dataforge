@@ -9,8 +9,9 @@ pub mod session;
 
 pub use catalog::{
     ColumnDefault, ColumnDefinition, ColumnInfo, ConstraintDefinition, ForeignKey, IndexDefinition,
-    IndexInfo, KeyInfo, PartitionOf, SchemaObjects, SequenceDefinition, TableDefinition,
-    TableDetails, TableEntry, TypeAttribute, TypeDefinition, TypeKind, ViewDefinition,
+    IndexInfo, KeyInfo, PartitionOf, SchemaDefaults, SchemaObjects, SequenceDefinition,
+    TableDefinition, TableDetails, TableEntry, TypeAttribute, TypeDefinition, TypeKind,
+    ViewDefinition,
 };
 pub use config::{ConnectionConfig, Engine, SslMode};
 pub use error::{DriverError, ErrorKind};

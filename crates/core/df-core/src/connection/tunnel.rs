@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, DriverError, ExecOutcome, IndexDefinition, RowStream, SchemaObjects,
-    SequenceDefinition, ServerInfo, Session, TableDefinition, TableDetails, TypeDefinition,
-    ViewDefinition,
+    Canceller, Closer, DriverError, ExecOutcome, IndexDefinition, RowStream, SchemaDefaults,
+    SchemaObjects, SequenceDefinition, ServerInfo, Session, TableDefinition, TableDetails,
+    TypeDefinition, ViewDefinition,
 };
 use forge_secrets::SecretStore;
 use forge_ssh::{SshConfig, SshError, Tunnel};
@@ -95,6 +95,13 @@ impl<T: fmt::Debug + Send> Session for TunneledSession<T> {
 
     async fn list_schema(&mut self, schema: &str) -> Result<SchemaObjects, DriverError> {
         self.inner.list_schema(schema).await
+    }
+
+    async fn schema_defaults(
+        &mut self,
+        schema: &str,
+    ) -> Result<Option<SchemaDefaults>, DriverError> {
+        self.inner.schema_defaults(schema).await
     }
 
     async fn describe_table(
@@ -230,6 +237,13 @@ mod forwarding {
             echo(format!("list_schema {schema}"))
         }
 
+        async fn schema_defaults(
+            &mut self,
+            s: &str,
+        ) -> Result<Option<SchemaDefaults>, DriverError> {
+            echo(format!("schema_defaults {s}"))
+        }
+
         async fn describe_table(&mut self, s: &str, t: &str) -> Result<TableDetails, DriverError> {
             echo(format!("describe_table {s} {t}"))
         }
@@ -317,6 +331,7 @@ mod forwarding {
         reached(s.list_system_schemas().await, "list_system_schemas");
         reached(s.list_schema("a").await, "list_schema a");
         reached(s.describe_table("a", "t").await, "describe_table a t");
+        reached(s.schema_defaults("a").await, "schema_defaults a");
         reached(s.table_definition("a", "t").await, "table_definition a t");
         reached(s.type_definitions("a").await, "type_definitions a");
         reached(s.sequence_definitions("a").await, "sequence_definitions a");
