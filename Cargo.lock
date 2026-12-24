@@ -1762,6 +1762,7 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "df-driver-api",
+ "df-driver-mssql",
  "df-driver-mysql",
  "df-driver-postgres",
  "df-driver-sqlite",
