@@ -5,13 +5,12 @@ use std::time::SystemTime;
 
 use df_core::query::ResultTabs;
 use df_driver_api::ExecOutcome;
-use gpui_kit::component::input::EditorState;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::log::{self, LogEntry, MessagesLog, Outcome};
-use super::plan;
-use crate::backend::{Backend, PlanReport, RunReport};
+use super::plan::PlanView;
+use crate::backend::{Backend, Plan, PlanReport, RunReport};
 use crate::grid::GridPanel;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,8 +25,8 @@ pub struct ConsoleOutput {
     log: MessagesLog,
     results: ResultTabs,
     view: View,
-    /// The text of the last plan; `None` until one arrives.
-    plan: Option<Entity<EditorState>>,
+    /// The last plan; `None` until one arrives.
+    plan: Option<Entity<PlanView>>,
     /// Runs and explains sent and not yet answered.
     running: usize,
     list: ListState,
@@ -56,7 +55,7 @@ impl ConsoleOutput {
         &self.results
     }
 
-    pub fn plan(&self) -> Option<&Entity<EditorState>> {
+    pub fn plan(&self) -> Option<&Entity<PlanView>> {
         self.plan.as_ref()
     }
 
@@ -117,23 +116,35 @@ impl ConsoleOutput {
     fn finish_plan(
         &mut self,
         sql: &str,
-        plan: Result<String, String>,
+        plan: Result<Plan, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.running -= 1;
         match plan {
-            Ok(text) => {
-                self.plan = Some(plan::text_state(text, window, cx));
+            Ok(Plan { text, tree }) => {
+                // Without its tree the plan is still worth reading as text.
+                let tree = match tree {
+                    Ok(root) => Some(root),
+                    Err(error) => {
+                        self.log_failure(sql, error.to_string());
+                        None
+                    }
+                };
+                self.plan = Some(cx.new(|cx| PlanView::new(text, tree, window, cx)));
                 self.select(View::Plan, cx);
             }
             Err(error) => {
-                let logged = self.log.entries().len();
-                self.log.record_failure(SystemTime::now(), sql, error);
-                self.list_entries_from(logged);
+                self.log_failure(sql, error);
                 self.select(View::Messages, cx);
             }
         }
+    }
+
+    fn log_failure(&mut self, sql: &str, error: String) {
+        let logged = self.log.entries().len();
+        self.log.record_failure(SystemTime::now(), sql, error);
+        self.list_entries_from(logged);
     }
 
     /// Logs something done outside a run; a failure brings the messages on screen.
@@ -259,7 +270,7 @@ impl Render for ConsoleOutput {
         match self.view {
             View::Plan => div()
                 .size_full()
-                .children(self.plan.as_ref().map(|state| plan::text_view(state, cx)))
+                .children(self.plan.clone())
                 .into_any_element(),
             View::Messages => self.messages(cx).into_any_element(),
             View::Result(_) => self.grid.clone().into_any_element(),

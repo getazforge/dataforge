@@ -25,7 +25,7 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 use crate::dev_source;
 pub use ddl::DdlRequest;
 pub use grid::{CellEdit, Edited, Page, Submitted};
-pub use query::{PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
+pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
 
 /// Rows the table grid reads per page.
 pub const PAGE_SIZE: usize = 200;

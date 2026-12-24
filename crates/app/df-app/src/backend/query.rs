@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
-use df_core::plan::raw_plan;
+use df_core::plan::{PlanNode, plan_tree, raw_plan};
 use df_core::{CloseAnswer, CoreError, OnError, QueryTab, ScriptMode, ScriptRun, TxMode, TxState};
 use df_driver_api::Canceller;
 use df_sql::explain::ExplainOptions;
@@ -45,10 +45,18 @@ pub struct RunReport {
     pub tx_state: TxState,
 }
 
-/// The plan of a statement, as the server wrote it, or why there is none.
+/// A statement's plan: the server's text, and the same plan read as a tree or why it
+/// could not be.
+#[derive(Debug)]
+pub struct Plan {
+    pub text: String,
+    pub tree: Result<PlanNode, CoreError>,
+}
+
+/// The plan of a statement, or why there is none.
 #[derive(Debug)]
 pub struct PlanReport {
-    pub plan: Result<String, CoreError>,
+    pub plan: Result<Plan, CoreError>,
     /// The console's transaction after it: in manual mode an explain opens one.
     pub tx_state: TxState,
 }
@@ -223,7 +231,14 @@ async fn explain(
     sql: &str,
 ) -> Result<PlanReport, CoreError> {
     let tab = console_tab(core, slot, mode, canceller).await?;
-    let plan = raw_plan(tab, sql, ExplainOptions::default()).await;
+    // Two explains: PostgreSQL writes one format at a time. Neither executes `sql`.
+    let plan = match raw_plan(tab, sql, ExplainOptions::default()).await {
+        Ok(text) => Ok(Plan {
+            tree: plan_tree(core.profile.config.engine, tab, sql).await,
+            text,
+        }),
+        Err(error) => Err(error),
+    };
     Ok(PlanReport {
         plan,
         tx_state: tab.tx_state(),
