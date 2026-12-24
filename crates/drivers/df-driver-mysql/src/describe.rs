@@ -1,11 +1,9 @@
 //! What `information_schema` says one table is made of, one query per piece.
 
-use df_driver_api::{
-    ColumnInfo, DriverError, ExecOutcome, ForeignKey, IndexInfo, KeyInfo, Row, Session,
-    TableDetails,
-};
+use df_driver_api::{ColumnInfo, DriverError, ForeignKey, IndexInfo, KeyInfo, Row, TableDetails};
 
 use crate::MySqlSession;
+use crate::catalog::{flag, query, text};
 
 /// `column_type` is the type as declared, such as `varchar(20)` or `enum('a','b')`.
 const COLUMNS: &str = "select column_name, column_type, is_nullable = 'YES' \
@@ -67,17 +65,6 @@ pub(crate) async fn describe_table(
     Ok(details)
 }
 
-async fn query(
-    session: &mut MySqlSession,
-    sql: &str,
-    params: &[Option<String>],
-) -> Result<Vec<Row>, DriverError> {
-    match session.execute_with_params(sql, params, usize::MAX).await? {
-        ExecOutcome::Rows(set) => Ok(set.rows),
-        ExecOutcome::Command { .. } => Ok(Vec::new()),
-    }
-}
-
 /// Appends one column of a key; the rows of a key come together, in key order.
 fn add_key_column(keys: &mut Vec<KeyInfo>, row: &Row) {
     let (name, column) = (text(row, 0), text(row, 2));
@@ -106,16 +93,6 @@ fn add_foreign_key_column(keys: &mut Vec<ForeignKey>, row: &Row) {
             referenced_columns: vec![referenced],
         }),
     }
-}
-
-/// The cell at `index`; none of the columns read here is nullable.
-fn text(row: &Row, index: usize) -> String {
-    row.get(index).cloned().flatten().unwrap_or_default()
-}
-
-/// A comparison, which MySQL answers with 1 or 0.
-fn flag(row: &Row, index: usize) -> bool {
-    text(row, index) == "1"
 }
 
 /// The labels in a column type such as `enum('a','it''s')`; empty for other types.

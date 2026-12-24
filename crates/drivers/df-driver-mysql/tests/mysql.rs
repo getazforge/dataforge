@@ -1,6 +1,6 @@
 //! Driver tests against a real server. They run when `DF_TEST_MYSQL_PORT` is set (locally
-//! the `dfaudit-mysql` container) and are skipped otherwise. They only create temporary
-//! tables, apart from the one a read-only session must be refused.
+//! the `dfaudit-mysql` container) and are skipped otherwise. They create temporary
+//! tables where they can; other objects carry the process id and are dropped.
 //!
 //! Variables: `DF_TEST_MYSQL_HOST` (127.0.0.1), `DF_TEST_MYSQL_PORT`,
 //! `DF_TEST_MYSQL_USER`, `DF_TEST_MYSQL_PASSWORD`, `DF_TEST_MYSQL_DB`.
@@ -10,7 +10,9 @@
 
 use std::time::{Duration, Instant};
 
-use df_driver_api::{ConnectionConfig, Engine, ErrorKind, ExecOutcome, RowSet, Session, SslMode};
+use df_driver_api::{
+    ConnectionConfig, Engine, ErrorKind, ExecOutcome, RowSet, SchemaObjects, Session, SslMode,
+};
 use df_driver_mysql::{MySqlSession, connect};
 
 fn var(name: &str, default: &str) -> String {
@@ -319,10 +321,39 @@ async fn close_stops_a_busy_session_and_refuses_later_statements() {
     assert_eq!(err.kind, ErrorKind::Connection);
 }
 
-/// Two tables of this test run, dropped whether or not they were left by an earlier one.
-async fn drop_described(s: &mut MySqlSession, child: &str, parent: &str) {
-    run(s, &format!("drop table if exists {child}")).await;
-    run(s, &format!("drop table if exists {parent}")).await;
+/// Drops what a test created when it ends, also when an assertion fails. `objects`
+/// reads as in `drop {object}`, such as `view df_it_v`, and is dropped in order.
+struct DropOnExit {
+    objects: Vec<String>,
+}
+
+impl DropOnExit {
+    fn new(objects: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            objects: objects.into_iter().collect(),
+        }
+    }
+}
+
+impl Drop for DropOnExit {
+    /// On its own thread and runtime: `drop` cannot await the test's.
+    fn drop(&mut self) {
+        let objects = std::mem::take(&mut self.objects);
+        let cleanup = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+            runtime.block_on(async {
+                let Some(mut s) = session().await else { return };
+                for object in objects {
+                    let (kind, name) = object.split_once(' ').expect("kind and name");
+                    run(&mut s, &format!("drop {kind} if exists {name}")).await;
+                }
+            });
+        });
+        // A second panic while unwinding would abort the test run.
+        if cleanup.join().is_err() && !std::thread::panicking() {
+            panic!("the test's objects were not dropped");
+        }
+    }
 }
 
 #[tokio::test]
@@ -353,7 +384,7 @@ async fn describes_a_keyed_table() {
     let database = var("DF_TEST_MYSQL_DB", "shop");
     let parent = format!("df_it_parent_{}", std::process::id());
     let child = format!("df_it_child_{}", std::process::id());
-    drop_described(&mut s, &child, &parent).await;
+    let _cleanup = DropOnExit::new([format!("table {child}"), format!("table {parent}")]);
     run(
         &mut s,
         &format!("create table {parent} (a int, b int, primary key (b, a))"),
@@ -372,7 +403,6 @@ async fn describes_a_keyed_table() {
     .await;
 
     let details = s.describe_table(&database, &child).await.unwrap();
-    drop_described(&mut s, &child, &parent).await;
 
     let columns: Vec<(&str, &str, bool)> = details
         .columns
@@ -430,4 +460,75 @@ async fn a_keyless_table_has_no_key_and_no_row_locator() {
     assert_eq!(details.row_locator, None);
     let missing = s.describe_table(&database, &table).await.unwrap();
     assert_eq!(missing.columns, []);
+}
+
+#[tokio::test]
+async fn lists_a_databases_tables_views_and_routines() {
+    let Some(mut s) = session().await else { return };
+    let database = var("DF_TEST_MYSQL_DB", "shop");
+    // The database may hold anything else, or nothing: only these names are asserted.
+    let prefix = format!("df_it_{}_", std::process::id());
+    let name = |suffix: &str| format!("{prefix}{suffix}");
+    let [first, second, partitioned] = ["a_table", "b_table", "c_partitioned"].map(name);
+    let view = name("view");
+    let procedures = ["a_procedure", "b_procedure"].map(name);
+    let _cleanup = DropOnExit::new([
+        format!("view {view}"),
+        format!("procedure {}", procedures[0]),
+        format!("procedure {}", procedures[1]),
+        format!("table {first}"),
+        format!("table {second}"),
+        format!("table {partitioned}"),
+    ]);
+    // Created against name order, so the order listed is the query's.
+    run(
+        &mut s,
+        &format!("create table {partitioned} (id int) partition by hash (id) partitions 2"),
+    )
+    .await;
+    run(&mut s, &format!("create table {second} (id int)")).await;
+    run(&mut s, &format!("create table {first} (id int)")).await;
+    run(&mut s, &format!("create view {view} as select 1 as one")).await;
+    // Procedures only: a function cannot be created without `SUPER` while the server
+    // writes a binary log.
+    for procedure in procedures.iter().rev() {
+        run(&mut s, &format!("create procedure {procedure}() select 1")).await;
+    }
+    s.take_sent();
+
+    let objects = s.list_schema(&database).await.unwrap();
+
+    let tables: Vec<_> = objects
+        .tables
+        .iter()
+        .filter(|t| t.name.starts_with(&prefix))
+        .map(|t| (t.name.as_str(), t.partitioned, t.partitions.len()))
+        .collect();
+    assert_eq!(
+        tables,
+        [
+            (first.as_str(), false, 0),
+            (second.as_str(), false, 0),
+            (partitioned.as_str(), true, 0),
+        ]
+    );
+    let own = |names: &[String]| -> Vec<String> {
+        names
+            .iter()
+            .filter(|n| n.starts_with(&prefix))
+            .cloned()
+            .collect()
+    };
+    assert_eq!(own(&objects.views), [view]);
+    assert_eq!(own(&objects.routines), procedures);
+    assert!(objects.materialized_views.is_empty());
+    // The database's name is bound, never written into a statement.
+    assert!(s.take_sent().iter().all(|sql| !sql.contains(&database)));
+}
+
+#[tokio::test]
+async fn a_database_that_does_not_exist_lists_nothing() {
+    let Some(mut s) = session().await else { return };
+    let objects = s.list_schema("df_it_no_such_database").await.unwrap();
+    assert_eq!(objects, SchemaObjects::default());
 }
