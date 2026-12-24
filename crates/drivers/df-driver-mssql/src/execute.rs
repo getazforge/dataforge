@@ -11,6 +11,10 @@ use crate::placeholders::Statement;
 /// without rows is asked about afterwards. A batch reports its last statement's count.
 const ROWS_AFFECTED: &str = "select rowcount_big()";
 
+/// The column of the plan that answers [`ROWS_AFFECTED`] under `set showplan_xml on`,
+/// where it is not run either.
+const SHOWPLAN_COLUMN: &str = "Microsoft SQL Server 2005 XML Showplan";
+
 /// Starts `statement`. Without values it is a batch of its own, so that temporary tables
 /// and `set` options outlive it; with values it runs under `sp_executesql`.
 pub(crate) async fn start(
@@ -70,6 +74,11 @@ async fn rows_affected(client: &mut Client) -> Result<u64, DriverError> {
         .into_row()
         .await
         .map_err(error::from_tiberius)?;
+    let plan = row.as_ref().and_then(|row| row.columns().first());
+    // Then the statement only set something in the session, and affected no row.
+    if plan.is_some_and(|column| column.name() == SHOWPLAN_COLUMN) {
+        return Ok(0);
+    }
     row.and_then(|row| row.try_get::<i64, _>(0).ok().flatten())
         .and_then(|count| u64::try_from(count).ok())
         .ok_or_else(|| DriverError::new(ErrorKind::Server, "the server did not report a row count"))
