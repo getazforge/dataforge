@@ -93,6 +93,9 @@ impl ScriptConfirmation {
 /// The dialect to write `changes` in, when `engine` can make every one of them.
 fn accepted(engine: Engine, changes: &[TableChange]) -> Result<Dialect, CoreError> {
     let dialect = dialect::of(engine)?;
+    if dialect == Dialect::SqlServer {
+        return Err(CoreError::UnsupportedDdl(engine));
+    }
     match changes.iter().find(|change| !change.is_native_to(dialect)) {
         Some(change) => Err(CoreError::UnsupportedChange {
             engine,
@@ -108,6 +111,9 @@ fn needs_definition(dialect: Dialect, changes: &[TableChange]) -> bool {
             .iter()
             .any(|change| matches!(change, TableChange::RetypeColumn { .. }))
 }
+
+/// Why [`statement`] has no SQL Server text: [`accepted`] lets no change through.
+const NO_SQL_SERVER: &str = "SQL Server changes are refused before they are written";
 
 /// `attributes` goes with `changes`, one for one; only a MySQL retype reads its own.
 fn script(
@@ -139,14 +145,17 @@ fn statement(
             Dialect::Sqlite => ddl::sqlite::rename_column(schema, table, name, new_name),
             Dialect::Postgres => ddl::rename_column(schema, table, name, new_name),
             Dialect::MySql => ddl::mysql::rename_column(schema, table, name, new_name),
+            Dialect::SqlServer => unreachable!("{NO_SQL_SERVER}"),
         },
         TableChange::AddColumn(column) => match dialect {
             Dialect::Sqlite => ddl::sqlite::add_column(schema, table, column),
             Dialect::Postgres => ddl::add_column(schema, table, column),
             Dialect::MySql => ddl::mysql::add_column(schema, table, column),
+            Dialect::SqlServer => unreachable!("{NO_SQL_SERVER}"),
         },
         TableChange::RetypeColumn { name, data_type } => match dialect {
             Dialect::MySql => ddl::mysql::retype_column(schema, table, name, data_type, column_now),
+            Dialect::SqlServer => unreachable!("{NO_SQL_SERVER}"),
             // SQLite never gets here: `is_native_to` refused the change.
             Dialect::Postgres | Dialect::Sqlite => {
                 ddl::retype_column(schema, table, name, data_type)
@@ -156,9 +165,11 @@ fn statement(
             Dialect::Sqlite => ddl::sqlite::drop_column(schema, table, name),
             Dialect::Postgres => ddl::drop_column(schema, table, name),
             Dialect::MySql => ddl::mysql::drop_column(schema, table, name),
+            Dialect::SqlServer => unreachable!("{NO_SQL_SERVER}"),
         },
         TableChange::AddCheck { expression } => match dialect {
             Dialect::MySql => ddl::mysql::add_check(schema, table, expression),
+            Dialect::SqlServer => unreachable!("{NO_SQL_SERVER}"),
             // As above, SQLite never gets here.
             Dialect::Postgres | Dialect::Sqlite => ddl::add_check(schema, table, expression),
         },

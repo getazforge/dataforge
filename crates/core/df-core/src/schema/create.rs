@@ -15,6 +15,7 @@ impl ScriptConfirmation {
             Dialect::Sqlite => (ddl::sqlite::create_table, ddl::sqlite::create_design_index),
             Dialect::Postgres => (ddl::create_table, ddl::create_design_index),
             Dialect::MySql => (ddl::mysql::create_table, ddl::mysql::create_design_index),
+            Dialect::SqlServer => (ddl::mssql::create_table, ddl::mssql::create_design_index),
         };
         let indexes = design
             .indexes

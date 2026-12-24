@@ -12,9 +12,8 @@ pub(super) fn of(engine: Engine) -> Result<Dialect, CoreError> {
         Engine::Postgres => Ok(Dialect::Postgres),
         Engine::Sqlite => Ok(Dialect::Sqlite),
         Engine::MySql => Ok(Dialect::MySql),
-        Engine::MariaDb | Engine::SqlServer | Engine::MongoDb | Engine::Redis => {
-            Err(CoreError::UnsupportedDdl(engine))
-        }
+        Engine::SqlServer => Ok(Dialect::SqlServer),
+        Engine::MariaDb | Engine::MongoDb | Engine::Redis => Err(CoreError::UnsupportedDdl(engine)),
     }
 }
 
@@ -23,7 +22,9 @@ pub(super) fn of(engine: Engine) -> Result<Dialect, CoreError> {
 pub(crate) fn postgres_only(engine: Engine) -> Result<(), CoreError> {
     match of(engine)? {
         Dialect::Postgres => Ok(()),
-        Dialect::Sqlite | Dialect::MySql => Err(CoreError::UnsupportedDdl(engine)),
+        Dialect::Sqlite | Dialect::MySql | Dialect::SqlServer => {
+            Err(CoreError::UnsupportedDdl(engine))
+        }
     }
 }
 
@@ -34,7 +35,7 @@ mod tests {
     use super::*;
     use crate::test_session::Scripted;
     use crate::{
-        DbObject, ObjectAction, ScriptConfirmation, TableDesign, TxState, ViewChange,
+        DbObject, ObjectAction, ScriptConfirmation, TableChange, TableDesign, TxState, ViewChange,
         compare_schemas, schema_ddl, table_ddl, view_ddl,
     };
 
@@ -42,7 +43,6 @@ mod tests {
     fn refuses_every_change_on_an_engine_without_ddl_and_names_it() {
         let cases = [
             (Engine::MariaDb, "MariaDB"),
-            (Engine::SqlServer, "SQL Server"),
             (Engine::MongoDb, "MongoDB"),
             (Engine::Redis, "Redis"),
         ];
@@ -62,6 +62,28 @@ mod tests {
             for refusal in refusals {
                 assert_eq!(refusal.expect("refused").to_string(), message);
             }
+        }
+    }
+
+    #[test]
+    fn sql_server_creates_tables_and_refuses_to_change_them() {
+        let engine = Engine::SqlServer;
+        assert!(ScriptConfirmation::create_table(engine, &TableDesign::default()).is_ok());
+        let add = TableChange::AddCheck {
+            expression: "n > 0".to_owned(),
+        };
+        let refusals = [
+            ScriptConfirmation::modify_table(engine, "s", "t", &[add]).err(),
+            ScriptConfirmation::modify_table(engine, "s", "t", &[]).err(),
+            drop(table("t"), false, false).preview(engine).err(),
+            truncate("t", true).preview(engine).err(),
+            rename(table("t"), "u").preview(engine).err(),
+        ];
+        for refusal in refusals {
+            assert_eq!(
+                refusal.expect("refused").to_string(),
+                "DataForge cannot change the structure of SQL Server databases yet"
+            );
         }
     }
 
