@@ -52,8 +52,8 @@ fn parse(json: &str) -> Result<PlanNode, CoreError> {
     Ok(root)
 }
 
-/// MySQL leaves the figures out of some nodes, such as the one of an `insert`; they
-/// read as zero. It gives the cost of the first row on few nodes.
+/// MySQL leaves the figures out of some nodes, such as a sort without a limit or an
+/// `insert`; they read as zero. It gives the cost of the first row on few nodes.
 fn node(value: Value) -> Result<PlanNode, CoreError> {
     let Value::Object(properties) = value else {
         return Err(unreadable("a node is not an object"));

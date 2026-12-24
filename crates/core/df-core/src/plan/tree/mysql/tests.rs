@@ -6,6 +6,7 @@ use super::*;
 /// Each sample is what MySQL 8.4 answered on the `shop` database.
 const JOIN: &str = include_str!("samples/join.json");
 const SORT: &str = include_str!("samples/sort.json");
+const UNMEASURED_SORT: &str = include_str!("samples/unmeasured_sort.json");
 const SCAN: &str = include_str!("samples/scan.json");
 const SUBQUERY: &str = include_str!("samples/subquery.json");
 const UNION: &str = include_str!("samples/union.json");
@@ -124,6 +125,12 @@ fn a_union_has_its_selects_under_the_materialization() {
 
 #[test]
 fn a_node_without_figures_reads_as_zero() {
+    let sort = parse(UNMEASURED_SORT).unwrap();
+
+    assert_eq!(sort.node_type, "Sort: o.total");
+    assert_eq!((sort.estimated_rows, sort.total_cost), (0.0, 0.0));
+    assert!(sort.children[0].total_cost > 0.0);
+
     let insert = parse(INSERT).unwrap();
 
     assert_eq!(insert.node_type, "Insert into categories");
