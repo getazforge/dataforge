@@ -3,7 +3,7 @@
 use df_driver_api::Engine;
 
 use super::scripted::{scripted_tab, tab_reporting};
-use super::{CloseAnswer, ParamValues, QueryTab, ScriptMode, TxEnd, TxMode, TxState};
+use super::{CloseAnswer, CloseOutcome, ParamValues, QueryTab, ScriptMode, TxEnd, TxMode, TxState};
 use crate::CoreError;
 
 /// Each engine, and the transaction its tab holds after a failed commit.
@@ -178,11 +178,66 @@ async fn a_tsql_rollback_ends_what_the_server_says_it_ended() {
 }
 
 #[tokio::test]
+async fn a_tsql_commit_ends_what_the_server_says_it_ended() {
+    let cases = [("0", TxState::Idle), ("1", TxState::InTransaction)];
+    for (reported, expected) in cases {
+        for sql in ["commit", "commit tran", "commit transaction a"] {
+            let mut tab = tab_reporting(TxMode::Manual, reported, &[]);
+            assert!(run(&mut tab, "insert").await);
+            tab.take_sent();
+
+            assert!(run(&mut tab, sql).await);
+            assert_eq!(tab.tx_state(), expected, "{reported}: {sql}");
+            assert_eq!(tab.take_sent(), [sql, "select xact_state()"]);
+        }
+
+        let mut tab = tab_reporting(TxMode::Manual, reported, &[]);
+        assert!(run(&mut tab, "insert").await);
+        tab.take_sent();
+
+        tab.commit().await.expect("commits");
+        assert_eq!(tab.tx_state(), expected, "{reported}: button");
+        assert_eq!(tab.take_sent(), ["commit", "select xact_state()"]);
+    }
+}
+
+#[tokio::test]
+async fn closing_with_commit_stays_open_while_the_server_holds_a_transaction() {
+    let cases = [("0", true), ("1", false)];
+    for (reported, closes) in cases {
+        let mut tab = tab_reporting(TxMode::Manual, reported, &[]);
+        assert!(run(&mut tab, "insert").await);
+
+        let outcome = tab.close(Some(CloseAnswer::Commit)).await.expect("commits");
+        assert_eq!(outcome == CloseOutcome::Closed, closes, "{reported}");
+    }
+}
+
+#[tokio::test]
+async fn a_script_that_leaves_a_nested_transaction_stores_nothing() {
+    let mut tab = tab_reporting(TxMode::Auto, "1", &[]);
+    let run = tab
+        .run_script("begin transaction", ScriptMode::SingleTransaction)
+        .await;
+    assert!(matches!(run.transaction, Some(TxEnd::Failed(_))));
+    assert_eq!(tab.tx_state(), TxState::Idle);
+    assert_eq!(
+        tab.take_sent().last().map(String::as_str),
+        Some("if @@trancount > 0 rollback")
+    );
+}
+
+#[tokio::test]
 async fn other_engines_are_not_asked_about_their_transaction() {
     for engine in [Engine::Postgres, Engine::MySql, Engine::Sqlite] {
         let mut tab = scripted_tab(engine, TxMode::Auto, &["nope"]);
         run(&mut tab, "nope").await;
         run(&mut tab, "rollback").await;
-        assert_eq!(tab.take_sent(), ["nope", "rollback"], "{engine}");
+        run(&mut tab, "commit").await;
+        assert_eq!(tab.take_sent(), ["nope", "rollback", "commit"], "{engine}");
+
+        run(&mut tab, "begin").await;
+        tab.commit().await.expect("commits");
+        assert_eq!(tab.take_sent(), ["begin", "commit"], "{engine}");
     }
 }

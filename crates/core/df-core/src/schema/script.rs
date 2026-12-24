@@ -167,7 +167,11 @@ mod tests {
             .expect("confirmed");
 
         let create = "create table [shop].[a;b] (\n    [it's] int null\n)";
-        assert_eq!(tab.take_sent(), ["begin transaction", create, "commit"]);
+        // A T-SQL commit is followed by the question whether it ended the transaction.
+        assert_eq!(
+            tab.take_sent(),
+            ["begin transaction", create, "commit", "select xact_state()"]
+        );
         assert!(matches!(run.transaction, Some(TxEnd::Committed)));
     }
 }

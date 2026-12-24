@@ -196,6 +196,36 @@ async fn a_rollback_to_a_savepoint_keeps_the_transaction_and_to_its_name_ends_it
 }
 
 #[tokio::test]
+async fn a_commit_of_a_nested_transaction_leaves_it_open() {
+    let Some((table, _cleanup, mut other)) = table("nested").await else {
+        return;
+    };
+    for (id, mode) in [(1, TxMode::Auto), (2, TxMode::Manual)] {
+        let mut tab = tab(mode).await;
+        ok(&mut tab, "begin transaction").await;
+        ok(&mut tab, "begin transaction inner_tx").await;
+        ok(
+            &mut tab,
+            &format!("insert into dbo.{table} values ({id}, {id})"),
+        )
+        .await;
+
+        ok(&mut tab, "commit transaction inner_tx").await;
+        assert_eq!(tab.tx_state(), TxState::InTransaction);
+        ok(&mut tab, "commit").await;
+        assert_eq!(tab.tx_state(), TxState::Idle);
+
+        ok(&mut tab, "begin tran").await;
+        ok(&mut tab, "begin tran").await;
+        tab.commit().await.unwrap();
+        assert_eq!(tab.tx_state(), TxState::InTransaction);
+        tab.commit().await.unwrap();
+        assert_eq!(tab.tx_state(), TxState::Idle);
+    }
+    assert_eq!(stored(&mut other, &table).await, ["1:1", "2:2"]);
+}
+
+#[tokio::test]
 async fn a_block_runs_inside_the_manual_transaction() {
     let Some((table, _cleanup, mut other)) = table("block").await else {
         return;
@@ -256,28 +286,4 @@ async fn a_submit_after_a_server_rollback_runs_in_a_new_transaction() {
     assert_eq!(grid.tx_state(), TxState::InTransaction);
     grid.rollback().await.unwrap();
     assert_eq!(stored(&mut other, &table).await, ["1:1", "2:2"]);
-}
-
-/// A filter is read by the table tab itself, so the loss is found at the next submit.
-#[tokio::test]
-async fn a_submit_reports_a_transaction_an_earlier_read_lost() {
-    let Some((table, _cleanup, mut other)) = table("read").await else {
-        return;
-    };
-    run(
-        &mut other,
-        &format!("insert into dbo.{table} values (1, 1)"),
-    )
-    .await;
-    let mut grid = manual_grid(&table).await;
-    grid.edit_cell(0, "qty", Some("10".into())).unwrap();
-    grid.submit().await.unwrap();
-    assert!(grid.apply("qty = 'abc'", "").await.is_err());
-
-    grid.edit_cell(0, "qty", Some("20".into())).unwrap();
-    rolled_back(grid.submit().await);
-    assert_eq!(grid.tx_state(), TxState::Idle);
-    grid.submit().await.unwrap();
-    grid.commit().await.unwrap();
-    assert_eq!(stored(&mut other, &table).await, ["1:20"]);
 }

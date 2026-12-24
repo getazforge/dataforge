@@ -27,7 +27,7 @@ pub struct QueryTab {
     pub(super) engine: Engine,
     read_only: bool,
     mode: TxMode,
-    state: TxState,
+    pub(super) state: TxState,
     /// The schema last switched to, or a MySQL connection's database; `None` while the
     /// server's default applies.
     pub(super) current_schema: Option<String>,
@@ -126,6 +126,8 @@ impl QueryTab {
             });
         }
         self.state = TxState::Idle;
+        // A T-SQL commit ends one level of nested transactions only.
+        self.ask_after_failure().await;
         Ok(())
     }
 
@@ -161,21 +163,32 @@ impl QueryTab {
             return Ok(CloseOutcome::Closed);
         }
         match answer {
-            None => Ok(CloseOutcome::NeedsAnswer(ClosePrompt {
-                connection: self.connection.clone(),
-                options: [
-                    CloseAnswer::Commit,
-                    CloseAnswer::Rollback,
-                    CloseAnswer::Cancel,
-                ],
-            })),
-            Some(CloseAnswer::Commit) => self.commit().await.map(|()| CloseOutcome::Closed),
+            None => Ok(self.ask_to_close()),
+            Some(CloseAnswer::Commit) => {
+                self.commit().await?;
+                // Closing would roll back what a nested transaction still holds.
+                Ok(match self.tx_state().is_open() {
+                    true => self.ask_to_close(),
+                    false => CloseOutcome::Closed,
+                })
+            }
             Some(CloseAnswer::Rollback) => {
                 self.rollback().await?;
                 Ok(CloseOutcome::Closed)
             }
             Some(CloseAnswer::Cancel) => Ok(CloseOutcome::StayedOpen),
         }
+    }
+
+    fn ask_to_close(&self) -> CloseOutcome {
+        CloseOutcome::NeedsAnswer(ClosePrompt {
+            connection: self.connection.clone(),
+            options: [
+                CloseAnswer::Commit,
+                CloseAnswer::Rollback,
+                CloseAnswer::Cancel,
+            ],
+        })
     }
 
     /// Statements sent since the last call, including implicit `begin`s.
@@ -267,9 +280,10 @@ impl QueryTab {
             Err(_) if is_commit(statement) => after_failed_commit(self.engine, self.state),
             _ => next_state(self.state, effect, outcome.is_ok()),
         };
-        // A failed batch may have rolled the transaction back or left one it opened, and
-        // a rollback may only have gone back to a savepoint.
-        let asks = outcome.is_err() || effect == TxEffect::RollsBack;
+        // A failed batch may have rolled the transaction back or left one it opened, a
+        // rollback may only have gone back to a savepoint, and a T-SQL commit may only
+        // have left a nested level.
+        let asks = outcome.is_err() || matches!(effect, TxEffect::RollsBack | TxEffect::Ends);
         let none_left = asks && self.ask_after_failure().await;
         let rolled_back = none_left && was_open;
         if outcome.is_ok()
