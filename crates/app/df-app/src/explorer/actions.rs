@@ -7,6 +7,7 @@ use df_core::keymap::Action;
 use df_sql::quote;
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::dialog::DialogId;
+use gpui_kit::component::input::InputState;
 use gpui_kit::*;
 
 use super::confirm::{ConfirmEvent, ConfirmView};
@@ -14,7 +15,33 @@ use super::model::Node;
 use super::{ExplorerPanel, NewQueryRequested, ddl};
 
 pub(super) struct OpenConfirmation {
-    _events: Subscription,
+    pub(super) _events: Subscription,
+}
+
+/// The content of a dialog that runs a statement and shows its failure.
+pub(super) trait DialogBody: Render + Sized {
+    /// What has the focus when the dialog opens.
+    fn first_input(&self) -> Option<&Entity<InputState>>;
+    fn is_running(&self) -> bool;
+    fn failed(&mut self, error: String, cx: &mut Context<Self>);
+    /// `None` for the dialog's own width.
+    fn width() -> Option<Pixels> {
+        None
+    }
+}
+
+impl DialogBody for ConfirmView {
+    fn first_input(&self) -> Option<&Entity<InputState>> {
+        self.name_input()
+    }
+
+    fn is_running(&self) -> bool {
+        self.is_running()
+    }
+
+    fn failed(&mut self, error: String, cx: &mut Context<Self>) {
+        self.failed(error, cx);
+    }
 }
 
 /// How a command runs.
@@ -28,6 +55,7 @@ pub(super) enum Run {
     GenerateDdl,
     /// Confirm the command's statement, then run it.
     Confirm,
+    NewTable,
 }
 
 impl Run {
@@ -47,6 +75,7 @@ impl Run {
                 "copy_name" => Some(Self::CopyName),
                 "copy_qualified_name" => Some(Self::CopyQualifiedName),
                 "generate_ddl" => Some(Self::GenerateDdl),
+                "new_table" => Some(Self::NewTable),
                 _ => None,
             }
         }
@@ -83,6 +112,7 @@ impl ExplorerPanel {
             Run::Refresh => self.list_schema(node.schema.clone(), cx),
             Run::GenerateDdl => self.generate_ddl(node, cx),
             Run::Confirm => self.confirm(command, node, window, cx),
+            Run::NewTable => self.new_table(command, node, window, cx),
         }
     }
 
@@ -111,7 +141,8 @@ impl ExplorerPanel {
                     // The button is disabled while there is no statement to run.
                     if let Ok(confirmation) = view.read(cx).statement() {
                         let answer = this.backend.run_action(confirmation);
-                        this.await_action(answer, view.clone(), dialog, window, cx);
+                        let changed = changed_schema(view.read(cx).action()).map(str::to_owned);
+                        this.await_action(answer, view.clone(), dialog, changed, window, cx);
                     }
                 }
             },
@@ -119,13 +150,14 @@ impl ExplorerPanel {
         self.confirmation = Some(OpenConfirmation { _events: events });
     }
 
-    /// Closes the dialog and lists again what the statement changed; a failure stays
-    /// in the dialog.
-    fn await_action(
+    /// Closes the dialog and lists again what the statement changed: the `changed`
+    /// schema's objects, or the schemas. A failure stays in the dialog.
+    pub(super) fn await_action<V: DialogBody>(
         &mut self,
         answer: impl Future<Output = Result<(), String>> + 'static,
-        view: Entity<ConfirmView>,
+        view: Entity<V>,
         dialog: DialogId,
+        changed: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -134,8 +166,8 @@ impl ExplorerPanel {
             this.update_in(cx, |this, window, cx| match answer {
                 Ok(()) => {
                     window.close_dialog_by_id(dialog, cx);
-                    match changed_schema(view.read(cx).action()) {
-                        Some(schema) => this.list_schema(schema.to_owned(), cx),
+                    match changed {
+                        Some(schema) => this.list_schema(schema, cx),
                         None => this.list_schemas(cx),
                     }
                 }
@@ -165,9 +197,9 @@ fn changed_schema(action: &ObjectAction) -> Option<&str> {
 
 /// A modal that only its Cancel button and Escape close, and neither while the
 /// statement runs.
-fn open_dialog(
+pub(super) fn open_dialog<V: DialogBody>(
     title: SharedString,
-    view: &Entity<ConfirmView>,
+    view: &Entity<V>,
     window: &mut Window,
     cx: &mut App,
 ) -> DialogId {
@@ -176,16 +208,20 @@ fn open_dialog(
     window.open_dialog(cx, move |dialog, window, cx| {
         // The builder runs again on rebuilds, which must not take the focus back.
         if unfocused.replace(false)
-            && let Some(input) = view.read(cx).name_input()
+            && let Some(input) = view.read(cx).first_input()
         {
             input.focus_handle(cx).focus(window, cx);
         }
         let running = view.clone();
+        let dialog = match V::width() {
+            Some(width) => dialog.w(width),
+            None => dialog,
+        };
         dialog
             .title(title.clone())
             .close_button(false)
             .overlay_closable(false)
-            // Enter runs nothing: a destructive statement takes a click on Run.
+            // Enter runs nothing: a statement takes a click.
             .on_ok(|_, _, _| false)
             .on_cancel(move |_, _, cx| !running.read(cx).is_running())
             .child(view.clone())

@@ -3,6 +3,7 @@ mod confirm;
 mod ddl;
 mod menu;
 mod model;
+mod new_table;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -35,7 +36,7 @@ pub struct ExplorerPanel {
     index: ObjectIndex,
     /// The engine whose syntax confirmed statements are written in.
     engine: Engine,
-    /// The last dialog opened by a destructive command.
+    /// The last dialog a command opened.
     confirmation: Option<OpenConfirmation>,
     _tree_events: Subscription,
 }
