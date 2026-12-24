@@ -61,7 +61,7 @@ mod tests {
             ),
             (
                 ObjectKind::Schema,
-                "new_query | copy_name | generate_ddl | refresh rename | drop",
+                "new_query new_table | copy_name | generate_ddl | refresh rename | drop",
             ),
         ];
         for (kind, expected) in cases {

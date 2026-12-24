@@ -16,7 +16,8 @@ use std::future::Future;
 use std::sync::Arc;
 
 use df_core::{
-    Confirmation, ConnectionProfile, CoreError, Explorer, QueryTab, TableGrid, open_session,
+    Confirmation, ConnectionProfile, CoreError, Explorer, QueryTab, ScriptConfirmation, TableGrid,
+    open_session,
 };
 use df_driver_api::{Engine, SchemaObjects, Session};
 use forge_secrets::MemoryStore;
@@ -55,7 +56,9 @@ pub enum BrowseCommand {
     StopCount,
     /// Runs the statement the user confirmed.
     RunAction(Confirmation, Reply<()>),
-    /// Cancels it on the server.
+    /// Runs a new table's script on the same session.
+    CreateTable(ScriptConfirmation, Reply<()>),
+    /// Cancels either on the server.
     StopAction,
     /// Reads a DDL script, in the syntax of the engine.
     GenerateDdl(Engine, DdlRequest, Reply<String>),
@@ -116,6 +119,14 @@ impl Backend {
         confirmation: Confirmation,
     ) -> impl Future<Output = Result<(), String>> + use<> {
         self.browse(move |reply| BrowseCommand::RunAction(confirmation, reply))
+    }
+
+    /// Creates a table with the script shown to the user, on the same session.
+    pub fn create_table(
+        &self,
+        confirmation: ScriptConfirmation,
+    ) -> impl Future<Output = Result<(), String>> + use<> {
+        self.browse(move |reply| BrowseCommand::CreateTable(confirmation, reply))
     }
 
     /// Cancels the action that is running; its result reports the cancel.
@@ -283,6 +294,9 @@ impl Core {
             BrowseCommand::StopCount => self.stop_grid(),
             BrowseCommand::RunAction(confirmation, reply) => {
                 answer(reply, self.run_action(confirmation).await)
+            }
+            BrowseCommand::CreateTable(confirmation, reply) => {
+                answer(reply, self.create_table(confirmation).await)
             }
             BrowseCommand::StopAction => query::cancel(&self.action_canceller),
             BrowseCommand::GenerateDdl(engine, request, reply) => {

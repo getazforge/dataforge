@@ -204,6 +204,17 @@ impl ConfirmView {
     }
 }
 
+/// Why the dialog's statement cannot run, or why it failed.
+pub(super) fn message(id: &'static str, text: SharedString, color: Hsla) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Label)
+        .aria_label(text.clone())
+        .text_color(color)
+        .child(text)
+}
+
 impl EventEmitter<ConfirmEvent> for ConfirmView {}
 
 impl Render for ConfirmView {
@@ -229,15 +240,7 @@ impl Render for ConfirmView {
                 .font_family(mono)
                 .child(statement)
         });
-        let message = |id: &'static str, text: SharedString| {
-            div()
-                .id(id)
-                .test_support()
-                .role(Role::Label)
-                .aria_label(text.clone())
-                .text_color(danger)
-                .child(text)
-        };
+        let message = |id: &'static str, text: SharedString| message(id, text, danger);
         v_flex()
             .gap_3()
             .children(self.name.as_ref().map(Input::new))

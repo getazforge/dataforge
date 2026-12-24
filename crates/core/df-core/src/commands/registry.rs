@@ -34,9 +34,10 @@ const fn destructive(
 
 /// In menu order, with the commands of a group next to each other.
 #[rustfmt::skip]
-static COMMANDS: [Command; 18] = [
+static COMMANDS: [Command; 19] = [
     action(Action::OpenData, "Open data", Group::Open, RELATIONS),
     own("new_query", "New query", Group::Open, EVERY_KIND),
+    own("new_table", "New table", Group::Open, Kinds::SCHEMA),
     // A partition's columns are its parent's.
     action(Action::EditTable, "Edit table", Group::Open, Kinds::TABLE),
     own("copy_name", "Copy name", Group::Copy, EVERY_KIND),

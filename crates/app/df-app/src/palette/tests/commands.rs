@@ -29,6 +29,7 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
         enabled_commands(cx),
         [
             "New query",
+            "New table",
             "Copy name",
             "Generate DDL",
             "Refresh",

@@ -116,6 +116,7 @@ mod tests {
                 &[],
                 &[
                     "new_query",
+                    "new_table",
                     "new",
                     "copy_name",
                     "copy_qualified_name",
@@ -134,7 +135,7 @@ mod tests {
                 &["find_action"],
                 &["find_action", "find_object", "find_usages"],
             ),
-            ("new", &["new_query"], &["new", "new_query"]),
+            ("new", &["new_query"], &["new", "new_query", "new_table"]),
             ("  ", &["drop", "export"], &["drop", "export", "open_data"]),
             ("zzz", &["drop"], &[]),
         ];
