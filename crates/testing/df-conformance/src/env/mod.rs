@@ -46,7 +46,7 @@ pub const MYSQL_OPS: &[&str] = &[
 pub const MSSQL_ENGINE: &str = "mssql";
 
 /// The operations that work on SQL Server; its other cases are reported pending.
-pub const MSSQL_OPS: &[&str] = &["run_script"];
+pub const MSSQL_OPS: &[&str] = &["create_table", "run_script"];
 
 /// Engines whose cases this harness can run today; the others are reported pending.
 pub const SUPPORTED_ENGINES: &[&str] = &[

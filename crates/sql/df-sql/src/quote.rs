@@ -18,6 +18,12 @@ pub fn mysql_ident(name: &str) -> String {
     format!("`{}`", name.replace('`', "``"))
 }
 
+/// `name` as a SQL Server identifier, in brackets. Always quoted: T-SQL's keywords are
+/// not PostgreSQL's.
+pub fn mssql_ident(name: &str) -> String {
+    format!("[{}]", name.replace(']', "]]"))
+}
+
 /// `name` in quotes whether or not PostgreSQL needs them, for a server whose keywords
 /// are not PostgreSQL's.
 pub(crate) fn quoted_ident(name: &str) -> String {
@@ -285,6 +291,13 @@ mod tests {
     fn quotes_mysql_names_in_backticks() {
         assert_eq!(mysql_ident("shop"), "`shop`");
         assert_eq!(mysql_ident("we`ird \"db\""), "`we``ird \"db\"`");
+    }
+
+    #[test]
+    fn quotes_sql_server_names_in_brackets() {
+        assert_eq!(mssql_ident("shop"), "[shop]");
+        // Only the closing bracket ends a name.
+        assert_eq!(mssql_ident("we]ird [db]"), "[we]]ird [db]]]");
     }
 
     #[test]

@@ -39,7 +39,7 @@ pub fn set_mysql_json_version(version: u8) -> String {
 }
 
 /// `statement` is the user's SQL and is appended unchanged. `None` when `dialect` cannot
-/// ask for that plan: SQLite, and MySQL without costs.
+/// ask for that plan: SQLite, SQL Server, and MySQL without costs.
 ///
 /// What comes before `statement` is always a complete option list, even for the defaults:
 /// without it a statement starting with `analyze` would be read as an option of `explain`,
@@ -48,7 +48,7 @@ pub fn explain(dialect: Dialect, statement: &str, options: ExplainOptions) -> Op
     let clause = match dialect {
         Dialect::Postgres => postgres(options),
         Dialect::MySql => mysql(options)?,
-        Dialect::Sqlite => return None,
+        Dialect::Sqlite | Dialect::SqlServer => return None,
     };
     Some(format!("explain {clause} {statement}"))
 }

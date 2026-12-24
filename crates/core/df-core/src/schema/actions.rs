@@ -48,6 +48,7 @@ impl ObjectAction {
             Dialect::Postgres => Ok(self.postgres_statement()),
             Dialect::Sqlite => self.sqlite_statement(),
             Dialect::MySql => self.mysql_statement(),
+            Dialect::SqlServer => return Err(CoreError::UnsupportedDdl(engine)),
         }
         .map_err(|option| CoreError::UnsupportedOption { engine, option })?;
         Ok(Confirmation { statement })

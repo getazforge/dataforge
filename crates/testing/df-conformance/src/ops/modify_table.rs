@@ -12,8 +12,9 @@ use crate::env::Env;
 
 pub async fn run(env: &Env, _case: &Case, params: &Params<'_>) -> OpResult {
     params.only(&["table", "changes"])?;
-    let engine = env.default_profile().config.engine;
-    let (schema, table) = table_of(engine, params.str("table")?)?;
+    let config = env.default_profile().config;
+    let engine = config.engine;
+    let (schema, table) = table_of(&config, params.str("table")?)?;
     // Every change is read before anything is sent.
     let changes = params
         .list("changes")?

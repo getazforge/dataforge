@@ -7,13 +7,20 @@ use df_sql::{Dialect, Statement};
 use super::ConfirmAnswer;
 use crate::query::{QueryTab, ScriptMode, ScriptRun, TxEnd};
 
+#[derive(Debug)]
+struct Built {
+    dialect: Dialect,
+    spans: Vec<Range<usize>>,
+}
+
 /// The script the user is asked about.
 #[derive(Debug)]
 pub struct ScriptConfirmation {
     script: String,
-    /// Set for MySQL: where each statement is in `script`, as it was built. Splitting
-    /// the text again would cut inside a name in backticks that holds a `;` or a quote.
-    mysql: Option<Vec<Range<usize>>>,
+    /// Set for MySQL and SQL Server: where each statement is in `script`, as it was
+    /// built. Splitting the text again would cut inside a name in backticks or brackets
+    /// that holds a `;` or a quote.
+    built: Option<Built>,
 }
 
 impl ScriptConfirmation {
@@ -25,7 +32,7 @@ impl ScriptConfirmation {
             .join("\n");
         Self {
             script,
-            mysql: None,
+            built: None,
         }
     }
 
@@ -34,7 +41,7 @@ impl ScriptConfirmation {
         dialect: Dialect,
         statements: impl IntoIterator<Item = String>,
     ) -> Self {
-        if dialect != Dialect::MySql {
+        if matches!(dialect, Dialect::Postgres | Dialect::Sqlite) {
             return Self::new(statements);
         }
         let mut script = String::new();
@@ -50,7 +57,7 @@ impl ScriptConfirmation {
         }
         Self {
             script,
-            mysql: Some(spans),
+            built: Some(Built { dialect, spans }),
         }
     }
 
@@ -69,7 +76,7 @@ impl ScriptConfirmation {
             return None;
         }
         let mode = ScriptMode::SingleTransaction;
-        let Some(spans) = self.mysql else {
+        let Some(Built { dialect, spans }) = self.built else {
             return Some(tab.run_script(&self.script, mode).await);
         };
         let statements: Vec<Statement<'_>> = spans
@@ -80,7 +87,9 @@ impl ScriptConfirmation {
             })
             .collect();
         let mut run = tab.run_statements(&self.script, &statements, mode).await;
-        if matches!(run.transaction, Some(TxEnd::Committed | TxEnd::RolledBack)) {
+        if dialect == Dialect::MySql
+            && matches!(run.transaction, Some(TxEnd::Committed | TxEnd::RolledBack))
+        {
             run.transaction = None;
         }
         Some(run)
@@ -116,11 +125,11 @@ mod tests {
         assert_eq!(confirmation.script(), "a;\nb;");
     }
 
-    #[tokio::test]
-    async fn sends_mysql_statements_as_built() {
+    /// A tab on a session of `engine` that runs nothing.
+    fn tab(engine: Engine) -> QueryTab {
         let config = ConnectionConfig {
-            name: "mysql".to_owned(),
-            engine: Engine::MySql,
+            name: "scripted".to_owned(),
+            engine,
             host: String::new(),
             host_addr: None,
             port: 0,
@@ -129,7 +138,12 @@ mod tests {
             read_only: false,
             ssl_mode: SslMode::Disable,
         };
-        let mut tab = QueryTab::new(Box::new(Scripted::default()), &config, TxMode::Auto);
+        QueryTab::new(Box::new(Scripted::default()), &config, TxMode::Auto)
+    }
+
+    #[tokio::test]
+    async fn sends_mysql_statements_as_built() {
+        let mut tab = tab(Engine::MySql);
 
         let run = ScriptConfirmation::create_table(Engine::MySql, &design())
             .expect("MySQL creates tables")
@@ -140,5 +154,20 @@ mod tests {
         let create = "create table `shop`.`a;b` (\n    `it's` int\n)";
         assert_eq!(tab.take_sent(), ["begin", create, "commit"]);
         assert!(run.transaction.is_none(), "{:?}", run.summary());
+    }
+
+    #[tokio::test]
+    async fn sends_sql_server_statements_as_built_in_one_transaction() {
+        let mut tab = tab(Engine::SqlServer);
+
+        let run = ScriptConfirmation::create_table(Engine::SqlServer, &design())
+            .expect("SQL Server creates tables")
+            .answer(ConfirmAnswer::Run, &mut tab)
+            .await
+            .expect("confirmed");
+
+        let create = "create table [shop].[a;b] (\n    [it's] int\n)";
+        assert_eq!(tab.take_sent(), ["begin transaction", create, "commit"]);
+        assert!(matches!(run.transaction, Some(TxEnd::Committed)));
     }
 }

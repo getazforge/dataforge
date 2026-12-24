@@ -90,3 +90,21 @@ async fn a_script_in_one_transaction_leaves_none_when_its_commit_fails() {
         assert_eq!(tab.tx_state(), TxState::Idle, "{engine}");
     }
 }
+
+#[tokio::test]
+async fn opens_and_rolls_back_in_the_engine_syntax() {
+    let cases = [
+        (Engine::Postgres, "begin", "rollback"),
+        (
+            Engine::SqlServer,
+            "begin transaction",
+            "if @@trancount > 0 rollback",
+        ),
+    ];
+    for (engine, begin, rollback) in cases {
+        let mut tab = scripted_tab(engine, TxMode::Manual, &[]);
+        run(&mut tab, "delete from t").await;
+        tab.rollback().await.expect("rolls back");
+        assert_eq!(tab.take_sent(), [begin, "delete from t", rollback]);
+    }
+}

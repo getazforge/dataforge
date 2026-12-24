@@ -24,6 +24,23 @@ impl TxState {
     }
 }
 
+/// What opens a transaction. T-SQL reads a bare `begin` as the start of a block.
+pub(super) fn begin_statement(engine: Engine) -> &'static str {
+    match engine {
+        Engine::SqlServer => "begin transaction",
+        _ => "begin",
+    }
+}
+
+/// What ends a transaction without storing it. SQL Server rolls some failures back by
+/// itself, and then refuses a bare `rollback`: the tab could never leave the transaction.
+pub(super) fn rollback_statement(engine: Engine) -> &'static str {
+    match engine {
+        Engine::SqlServer => "if @@trancount > 0 rollback",
+        _ => "rollback",
+    }
+}
+
 /// The transaction after a commit that failed. SQLite keeps it open, for the data to be
 /// fixed and committed again. PostgreSQL has already rolled it back, as MySQL does.
 pub(crate) fn after_failed_commit(engine: Engine, state: TxState) -> TxState {

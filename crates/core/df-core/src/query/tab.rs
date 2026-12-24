@@ -6,7 +6,10 @@ use std::time::{Duration, Instant, SystemTime};
 use df_driver_api::{Canceller, ConnectionConfig, DriverError, Engine, ExecOutcome, Session};
 
 use super::close::{CloseAnswer, CloseOutcome, ClosePrompt};
-use super::transaction::{TxEffect, TxMode, TxState, after_failed_commit, effect_of, is_commit};
+use super::transaction::{
+    TxEffect, TxMode, TxState, after_failed_commit, begin_statement, effect_of, is_commit,
+    rollback_statement,
+};
 use crate::CoreError;
 
 /// Rows read for a result before the user asks for more (P-04).
@@ -125,7 +128,9 @@ impl QueryTab {
 
     pub async fn rollback(&mut self) -> Result<(), DriverError> {
         if self.state.is_open() {
-            self.session.execute("rollback", 0).await?;
+            self.session
+                .execute(rollback_statement(self.engine), 0)
+                .await?;
             self.state = TxState::Idle;
         }
         Ok(())
@@ -276,7 +281,9 @@ impl QueryTab {
         if self.state.is_open() {
             return Err(CoreError::TransactionOpen);
         }
-        self.session.execute("begin", 0).await?;
+        self.session
+            .execute(begin_statement(self.engine), 0)
+            .await?;
         self.state = TxState::InTransaction;
         Ok(())
     }
@@ -284,7 +291,9 @@ impl QueryTab {
     /// In manual mode the first statement opens the transaction the user later ends.
     async fn begin_if_manual(&mut self, effect: TxEffect) -> Result<(), DriverError> {
         if self.mode == TxMode::Manual && self.state == TxState::Idle && effect == TxEffect::None {
-            self.session.execute("begin", 0).await?;
+            self.session
+                .execute(begin_statement(self.engine), 0)
+                .await?;
             self.state = TxState::InTransaction;
         }
         Ok(())
