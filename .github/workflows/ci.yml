@@ -107,6 +107,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p df-driver-mysql --test mysql
       - run: cargo test -p df-core --test grid_mysql
+      - run: cargo test -p df-core --test value_panel_mysql
 
   conformance:
     name: Conformance suite (PostgreSQL)
