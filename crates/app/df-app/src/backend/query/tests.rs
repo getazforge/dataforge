@@ -207,7 +207,7 @@ async fn an_explain_runs_in_the_console_transaction() {
 async fn a_live_explain_brings_the_text_and_the_tree() {
     const JOIN: &str = "select * from sales.orders o \
                         join sales.order_items i on i.order_id = o.id where o.id = 1";
-    let mut core = Core::new().expect("the development source loads");
+    let core = Core::new().expect("the development source loads");
     let mut slot = None;
     let canceller = CancellerSlot::default();
 
@@ -217,13 +217,26 @@ async fn a_live_explain_brings_the_text_and_the_tree() {
     println!("{}\n{tree:#?}", plan.text);
     assert!(plan.text.contains("Index"), "{}", plan.text);
     assert!(!tree.children.is_empty());
+}
 
-    // Refused before anything is sent, so the text is still there.
+/// MySQL gives its own text and no tree yet. The container takes the development
+/// source's user and password.
+#[tokio::test]
+#[ignore = "needs the dfaudit-mysql container"]
+async fn a_live_mysql_explain_brings_the_text_without_a_tree() {
+    const JOIN: &str = "select * from customers c \
+                        join orders o on o.customer_id = c.id where c.id = 1";
+    let mut core = Core::new().expect("the development source loads");
     core.profile.config.engine = Engine::MySql;
+    core.profile.config.port = 53306;
+    let mut slot = None;
+    let canceller = CancellerSlot::default();
+
     let report = explain(&core, &mut slot, TxMode::Auto, &canceller, JOIN).await;
-    let plan = report.expect("it has a tab").plan.expect("a plan");
+    let plan = report.expect("it connects").plan.expect("a plan");
+    println!("{}", plan.text);
+    assert!(plan.text.contains("fk_ord_cust"), "{}", plan.text);
     assert!(matches!(plan.tree, Err(CoreError::UnsupportedPlanTree(_))));
-    assert!(plan.text.contains("Index"));
 }
 
 #[tokio::test]

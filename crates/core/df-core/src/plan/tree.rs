@@ -42,7 +42,7 @@ pub async fn plan_tree(
         format: ExplainFormat::Json,
         ..ExplainOptions::default()
     };
-    parse(&raw_plan(tab, statement, options).await?)
+    parse(&raw_plan(engine, tab, statement, options).await?)
 }
 
 /// Reads the output of `explain (format json)`: a list holding one plan.
