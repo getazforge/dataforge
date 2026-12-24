@@ -1,18 +1,18 @@
 //! `create_table`: create a table from its design, through its confirmation.
 
 use df_core::{Column, ConfirmAnswer, ForeignKey, Index, ScriptConfirmation, TableDesign, TxMode};
-use df_driver_api::Engine;
+use df_driver_api::ConnectionConfig;
 
 use super::{OpError, OpOutcome, OpResult, Params, first_error, open_query_tab, table_of};
 use crate::case::Case;
 use crate::env::Env;
 
 pub async fn run(env: &Env, _case: &Case, params: &Params<'_>) -> OpResult {
-    let engine = env.default_profile().config.engine;
-    let design = design(engine, params)?;
+    let config = env.default_profile().config;
+    let design = design(&config, params)?;
     let mut tab = open_query_tab(env, TxMode::Auto, false).await?;
 
-    let run = ScriptConfirmation::create_table(engine, &design)?
+    let run = ScriptConfirmation::create_table(config.engine, &design)?
         .answer(ConfirmAnswer::Run, &mut tab)
         .await;
 
@@ -23,7 +23,7 @@ pub async fn run(env: &Env, _case: &Case, params: &Params<'_>) -> OpResult {
     })
 }
 
-fn design(engine: Engine, params: &Params<'_>) -> Result<TableDesign, OpError> {
+fn design(config: &ConnectionConfig, params: &Params<'_>) -> Result<TableDesign, OpError> {
     params.only(&[
         "table",
         "columns",
@@ -32,13 +32,13 @@ fn design(engine: Engine, params: &Params<'_>) -> Result<TableDesign, OpError> {
         "indexes",
         "checks",
     ])?;
-    let (schema, table) = table_of(engine, params.str("table")?)?;
+    let (schema, table) = table_of(config, params.str("table")?)?;
     Ok(TableDesign {
         schema: schema.to_owned(),
         table: table.to_owned(),
         columns: items(params, "columns", column)?,
         primary_key: names(params, "primary_key")?,
-        foreign_keys: items(params, "foreign_keys", |key| foreign_key(engine, key))?,
+        foreign_keys: items(params, "foreign_keys", |key| foreign_key(config, key))?,
         checks: items(params, "checks", check)?,
         indexes: items(params, "indexes", index)?,
         constraints: Vec::new(),
@@ -74,9 +74,9 @@ pub(super) fn column(params: &Params<'_>) -> Result<Column, OpError> {
     })
 }
 
-fn foreign_key(engine: Engine, params: &Params<'_>) -> Result<ForeignKey, OpError> {
+fn foreign_key(config: &ConnectionConfig, params: &Params<'_>) -> Result<ForeignKey, OpError> {
     params.only(&["columns", "references", "ref_columns"])?;
-    let (schema, table) = table_of(engine, params.str("references")?)?;
+    let (schema, table) = table_of(config, params.str("references")?)?;
     Ok(ForeignKey {
         columns: names(params, "columns")?,
         ref_schema: schema.to_owned(),
