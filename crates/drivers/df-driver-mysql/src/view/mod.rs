@@ -12,15 +12,18 @@ mod statement;
 
 use df_driver_api::{DriverError, ErrorKind, ViewDefinition};
 use df_sql::quote::mysql_ident;
-use mysql_async::Conn;
+use mysql_async::prelude::Queryable;
 
-use crate::MySqlSession;
 use crate::catalog::{flag, query, text};
-use crate::describe;
+use crate::{MySqlSession, describe, error, link};
 
 /// Whether the database has the view, and whether it is the current one.
 const VIEW: &str = "select database() = table_schema from information_schema.views \
      where table_schema = ? and table_name = ?";
+
+/// `ER_VIEW_INVALID`: the view reads something that is gone, or that its definer may not
+/// use. `show create view` still answers with its text, and warns.
+const VIEW_INVALID: u16 = 1356;
 
 const READS: &str = "select table_schema, table_name from information_schema.view_table_usage \
      where view_schema = ? and view_name = ? \
@@ -73,15 +76,17 @@ async fn show_create(
         query(session, "use information_schema", &[]).await?;
     }
     let created = query(session, &sql, &[]).await;
-    // A view that reads something that is gone still has its text, and only a warning
-    // tells. It is lost with the next statement.
-    let warned = session.conn.as_ref().map_or(0, Conn::get_warnings) > 0;
+    // Asked before the switch back, which would clear the warnings.
+    let warnings = match created {
+        Ok(_) => warnings(session).await,
+        Err(_) => Ok(Vec::new()),
+    };
     if current {
         let back = format!("use {}", mysql_ident(schema));
         query(session, &back, &[]).await?;
     }
     let rows = created?;
-    if warned {
+    if is_invalid(&warnings?) {
         return Err(unsupported(format!(
             "the view {schema}.{view} reads a table, column or function that is gone, \
              or that its definer may not use"
@@ -90,6 +95,42 @@ async fn show_create(
     Ok(rows.first().map(|row| text(row, 1)).unwrap_or_default())
 }
 
+/// The codes of what the server warned about the statement just run.
+async fn warnings(session: &mut MySqlSession) -> Result<Vec<u16>, DriverError> {
+    let (conn, link) = link::live(&mut session.conn, &session.link)?;
+    if conn.get_warnings() == 0 {
+        return Ok(Vec::new());
+    }
+    let sql = "show warnings";
+    link.start_statement();
+    session.sent.push(sql.to_owned());
+    // As plain text: preparing a statement, as `query` does, clears the warnings.
+    let rows = link
+        .guard(async {
+            let rows = conn.query::<(String, u16, String), _>(sql).await;
+            rows.map_err(error::from_mysql)
+        })
+        .await?;
+    Ok(rows.into_iter().map(|(_, code, _)| code).collect())
+}
+
+/// Other warnings, such as a deprecation, say nothing against the view and are dropped.
+fn is_invalid(warnings: &[u16]) -> bool {
+    warnings.contains(&VIEW_INVALID)
+}
+
 fn unsupported(message: String) -> DriverError {
     DriverError::new(ErrorKind::Unsupported, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_invalid_view_is_refused() {
+        assert!(is_invalid(&[1287, 1356]));
+        assert!(!is_invalid(&[1287, 3719]));
+        assert!(!is_invalid(&[]));
+    }
 }
