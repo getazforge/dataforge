@@ -1749,6 +1749,7 @@ dependencies = [
  "forge-secrets",
  "mysql_async",
  "regex",
+ "roxmltree",
  "rusqlite",
  "serde",
  "serde_yaml",

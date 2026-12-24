@@ -16,6 +16,7 @@ forge-log.workspace = true
 forge-secrets.workspace = true
 mysql_async.workspace = true
 regex.workspace = true
+roxmltree.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_yaml.workspace = true
