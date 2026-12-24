@@ -1,3 +1,5 @@
+use df_driver_api::Param;
+
 use super::*;
 
 fn cell(binary: bool, key: &[(&str, &str)]) -> Cell {
@@ -48,7 +50,10 @@ fn the_opening_statement_reads_the_size_and_binds_the_key() {
     for (binary, key, sql) in cases {
         let statement = cell(binary, key).open_statement();
         assert_eq!(statement.sql, sql);
-        let values: Vec<_> = key.iter().map(|(_, v)| Some((*v).to_owned())).collect();
+        let values: Vec<_> = key
+            .iter()
+            .map(|(_, v)| Some(Param::Text((*v).to_owned())))
+            .collect();
         assert_eq!(statement.params, values);
     }
 }

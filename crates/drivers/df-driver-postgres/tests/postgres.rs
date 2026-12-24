@@ -10,7 +10,7 @@
 
 use std::time::{Duration, Instant};
 
-use df_driver_api::{ConnectionConfig, Engine, ErrorKind, ExecOutcome, Session, SslMode};
+use df_driver_api::{ConnectionConfig, Engine, ErrorKind, ExecOutcome, Param, Session, SslMode};
 use df_driver_postgres::{PgSession, connect};
 
 async fn session() -> Option<PgSession> {
@@ -145,7 +145,8 @@ async fn cancel_stops_the_statement_and_keeps_the_session() {
 async fn parameters_are_bound_as_values_of_the_placeholder_type() {
     let Some(mut s) = session().await else { return };
     let sql = "select $1::int + 1, $2::text, $3::text is null";
-    let params = [Some("41".to_owned()), Some("x' or '1'='1".to_owned()), None];
+    let text = |v: &str| Some(Param::Text(v.to_owned()));
+    let params = [text("41"), text("x' or '1'='1"), None];
     let outcome = s.execute_with_params(sql, &params, 10).await.unwrap();
     assert_eq!(
         rows(outcome),
@@ -406,11 +407,32 @@ async fn a_row_locator_read_as_text_binds_back_to_exactly_one_row() {
     let located = rows(run(&mut s, &format!("select ctid, * from {table}")).await);
     assert_eq!(located[0][0].as_deref(), Some("(0,1)"));
     let update = format!("update {table} set label = $1 where ctid = $2");
-    let params = [Some("one".to_owned()), located[0][0].clone()];
+    let params = [
+        Some(Param::Text("one".to_owned())),
+        located[0][0].clone().map(Param::Text),
+    ];
     let outcome = s.execute_with_params(&update, &params, 0).await.unwrap();
     assert_eq!(outcome, ExecOutcome::Command { rows_affected: 1 });
 
     let labels = rows(run(&mut s, &format!("select label from {table} order by label")).await);
     assert_eq!(labels, [[Some("dup".to_owned())], [Some("one".to_owned())]]);
     run(&mut s, &format!("drop schema {schema} cascade")).await;
+}
+
+#[tokio::test]
+async fn bytes_are_bound_into_a_bytea_and_nothing_else() {
+    let Some(mut s) = session().await else { return };
+    run(&mut s, "create temporary table df_it_bytes (data bytea)").await;
+    let bytes = [Some(Param::Bytes(vec![0x00, 0x27, 0x5C, 0xFF]))];
+    let insert = "insert into df_it_bytes values ($1)";
+    let outcome = s.execute_with_params(insert, &bytes, 0).await.unwrap();
+    assert_eq!(outcome, ExecOutcome::Command { rows_affected: 1 });
+    let stored = rows(run(&mut s, "select data from df_it_bytes").await);
+    assert_eq!(stored, [[Some("\\x00275cff".to_owned())]]);
+
+    // An integer would read the same four bytes as its own binary form.
+    let sql = "select $1::int";
+    assert!(s.execute_with_params(sql, &bytes, 1).await.is_err());
+    let after = rows(run(&mut s, "select 1").await);
+    assert_eq!(after, [[Some("1".to_owned())]]);
 }

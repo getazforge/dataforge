@@ -4,7 +4,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::{
-    Column, DriverError, ErrorKind, ExecOutcome, IndexDefinition, Row, SchemaObjects,
+    Column, DriverError, ErrorKind, ExecOutcome, IndexDefinition, Param, Row, SchemaObjects,
     SequenceDefinition, TableDefinition, TableDetails, TypeDefinition, ViewDefinition,
 };
 
@@ -19,12 +19,13 @@ pub trait Session: Send + fmt::Debug {
     }
 
     /// Runs one statement with its placeholders bound to `params`, in order. Values go
-    /// to the server as text, separately from the statement, and the server parses
-    /// each one as its placeholder's type: a value is never read as SQL. `None` is NULL.
+    /// to the server separately from the statement, so a value is never read as SQL.
+    /// The server parses text as its placeholder's type and takes bytes as they are.
+    /// `None` is NULL.
     async fn execute_with_params(
         &mut self,
         sql: &str,
-        params: &[Option<String>],
+        params: &[Option<Param>],
         max_rows: usize,
     ) -> Result<ExecOutcome, DriverError>;
 

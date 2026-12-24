@@ -1,6 +1,8 @@
 //! What `information_schema` says one table is made of, one query per piece.
 
-use df_driver_api::{ColumnInfo, DriverError, ForeignKey, IndexInfo, KeyInfo, Row, TableDetails};
+use df_driver_api::{
+    ColumnInfo, DriverError, ForeignKey, IndexInfo, KeyInfo, Param, Row, TableDetails,
+};
 
 use crate::MySqlSession;
 use crate::catalog::{flag, query, text};
@@ -39,7 +41,7 @@ pub(crate) async fn describe_table(
     schema: &str,
     table: &str,
 ) -> Result<TableDetails, DriverError> {
-    let params = [Some(schema.to_owned()), Some(table.to_owned())];
+    let params = [schema, table].map(|name| Some(Param::Text(name.to_owned())));
     let mut details = TableDetails::default();
     for row in query(session, COLUMNS, &params).await? {
         let type_name = text(&row, 1);

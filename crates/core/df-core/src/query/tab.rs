@@ -205,7 +205,7 @@ impl QueryTab {
         &self,
         statement: &df_sql::Statement<'_>,
         values: &ParamValues,
-    ) -> Result<(String, Vec<Option<String>>), CoreError> {
+    ) -> Result<(String, Vec<Option<df_driver_api::Param>>), CoreError> {
         if self.read_only && statement.is_write() {
             let keyword = statement.first_keyword().unwrap_or_default();
             return Err(CoreError::ReadOnly(keyword));
@@ -220,7 +220,7 @@ impl QueryTab {
             .names
             .into_iter()
             .map(|name| match values.get(&name) {
-                Some(value) => Ok(value.clone()),
+                Some(value) => Ok(value.clone().map(df_driver_api::Param::Text)),
                 None => Err(CoreError::MissingParameter(name)),
             })
             .collect::<Result<_, _>>()?;
@@ -231,7 +231,7 @@ impl QueryTab {
         &mut self,
         statement: &df_sql::Statement<'_>,
         sql: &str,
-        params: &[Option<String>],
+        params: &[Option<df_driver_api::Param>],
         max_rows: usize,
     ) -> Result<ExecOutcome, CoreError> {
         let effect = effect_of(statement);

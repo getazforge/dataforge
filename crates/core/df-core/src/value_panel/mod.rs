@@ -8,7 +8,7 @@ use df_driver_api::{Engine, ExecOutcome, Row, Session};
 use df_sql::quote;
 
 use crate::CoreError;
-use crate::grid::{Dml, RowId};
+use crate::grid::{Dml, RowId, bytes};
 
 /// Read per request: bytes of a binary value, characters of any other.
 pub const CHUNK_SIZE: u64 = 64 * 1024;
@@ -233,16 +233,8 @@ fn changed() -> CoreError {
 
 /// The bytes of a `bytea` as the driver gives it, in PostgreSQL's `\x` hex form.
 fn bytes_of(text: &str) -> Result<Vec<u8>, CoreError> {
-    let digit = |b: u8| char::from(b).to_digit(16);
     text.strip_prefix("\\x")
-        .filter(|hex| hex.len() % 2 == 0)
-        .and_then(|hex| {
-            let (pairs, _) = hex.as_bytes().as_chunks::<2>();
-            pairs
-                .iter()
-                .map(|&[high, low]| u8::try_from(digit(high)? << 4 | digit(low)?).ok())
-                .collect()
-        })
+        .and_then(bytes::decode_hex)
         .ok_or_else(|| CoreError::UnexpectedResult("a bytea value is not in hex form".to_owned()))
 }
 

@@ -1,26 +1,31 @@
 use std::error::Error;
 
 use bytes::BytesMut;
+use df_driver_api::Param;
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 
-/// A parameter value sent in text format, as `psql` and libpq send them: the server
-/// parses it with the placeholder type's input function, whatever that type is.
+/// A parameter value on its way to the server. Text is sent in text format, as `psql`
+/// and libpq send it: the server parses it with the placeholder type's input function,
+/// whatever that type is. Bytes are sent in binary format, and only as a `bytea`.
 #[derive(Debug)]
-pub(crate) struct TextParam<'a>(pub(crate) Option<&'a str>);
+pub(crate) struct PgParam<'a>(pub(crate) Option<&'a Param>);
 
-impl ToSql for TextParam<'_> {
+impl ToSql for PgParam<'_> {
     fn to_sql(
         &self,
-        _ty: &Type,
+        ty: &Type,
         out: &mut BytesMut,
     ) -> Result<IsNull, Box<dyn Error + Sync + Send>> {
         match self.0 {
-            Some(text) => {
-                out.extend_from_slice(text.as_bytes());
-                Ok(IsNull::No)
+            Some(Param::Text(text)) => out.extend_from_slice(text.as_bytes()),
+            // Another type would read the bytes as its own binary form.
+            Some(Param::Bytes(_)) if *ty != Type::BYTEA => {
+                return Err(format!("bytes cannot be bound to a {ty} placeholder").into());
             }
-            None => Ok(IsNull::Yes),
+            Some(Param::Bytes(bytes)) => out.extend_from_slice(bytes),
+            None => return Ok(IsNull::Yes),
         }
+        Ok(IsNull::No)
     }
 
     fn accepts(_ty: &Type) -> bool {
@@ -28,7 +33,10 @@ impl ToSql for TextParam<'_> {
     }
 
     fn encode_format(&self, _ty: &Type) -> Format {
-        Format::Text
+        match self.0 {
+            Some(Param::Bytes(_)) => Format::Binary,
+            _ => Format::Text,
+        }
     }
 
     to_sql_checked!();

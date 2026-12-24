@@ -3,6 +3,7 @@
 pub mod catalog;
 pub mod config;
 pub mod error;
+pub mod param;
 pub mod result;
 pub mod session;
 
@@ -13,5 +14,6 @@ pub use catalog::{
 };
 pub use config::{ConnectionConfig, Engine, SslMode};
 pub use error::{DriverError, ErrorKind};
+pub use param::Param;
 pub use result::{Column, ExecOutcome, Row, RowSet};
 pub use session::{Canceller, Closer, RowStream, ServerInfo, Session};
