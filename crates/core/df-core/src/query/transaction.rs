@@ -41,10 +41,11 @@ pub(crate) fn rollback_statement(engine: Engine) -> &'static str {
     }
 }
 
-/// The transaction a failed statement left behind, asked of the server on the same
-/// session before anything else is sent: SQL Server rolls it back on some errors, keeps
-/// it usable on others, and keeps one that the failed batch had opened. `None` where the
-/// engine needs no asking, or when the server does not answer.
+/// The transaction a statement left behind, asked of the server on the same session
+/// before anything else is sent. SQL Server rolls it back on some errors, keeps it
+/// usable on others, keeps one that a failed batch had opened, and keeps it on a
+/// rollback to a savepoint. `None` where the engine needs no asking, or when the server
+/// does not answer.
 pub(crate) async fn state_after_failure(
     session: &mut dyn Session,
     engine: Engine,
@@ -136,6 +137,9 @@ fn words(text: &str) -> Vec<String> {
 pub(crate) enum TxEffect {
     Begins,
     Ends,
+    /// A T-SQL rollback. The name it may carry is a savepoint's, which keeps the
+    /// transaction, or the transaction's own, which ends it: only the server can tell.
+    RollsBack,
     None,
 }
 
@@ -146,6 +150,7 @@ pub(crate) fn effect_of(engine: Engine, statement: &df_sql::Statement<'_>) -> Tx
         // not transaction control.
         Some("begin") if tsql && !begins_tsql_transaction(statement.text) => TxEffect::None,
         Some("start" | "end" | "abort") if tsql => TxEffect::None,
+        Some("rollback") if tsql => TxEffect::RollsBack,
         Some("begin" | "start") => TxEffect::Begins,
         // `rollback to savepoint` and `commit ... and chain` keep the transaction open.
         Some("commit" | "end" | "rollback" | "abort") if !keeps_transaction(statement.text) => {
@@ -206,8 +211,16 @@ mod tests {
         ] {
             assert_eq!(tsql(sql), TxEffect::None, "{sql}");
         }
-        for sql in ["commit", "commit tran", "rollback transaction"] {
+        for sql in ["commit", "commit tran"] {
             assert_eq!(tsql(sql), TxEffect::Ends, "{sql}");
+        }
+        for sql in [
+            "rollback",
+            "ROLLBACK TRAN sp1",
+            "rollback transaction [my point]",
+            "rollback transaction @point",
+        ] {
+            assert_eq!(tsql(sql), TxEffect::RollsBack, "{sql}");
         }
         assert_eq!(effect("end"), TxEffect::Ends);
         assert_eq!(effect_on(Engine::MySql, "begin"), TxEffect::Begins);

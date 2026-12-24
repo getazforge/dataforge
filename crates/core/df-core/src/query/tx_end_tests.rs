@@ -157,6 +157,27 @@ async fn a_failure_with_no_transaction_known_shows_the_one_the_server_holds() {
 }
 
 #[tokio::test]
+async fn a_tsql_rollback_ends_what_the_server_says_it_ended() {
+    let cases = [("0", TxState::Idle), ("1", TxState::InTransaction)];
+    for (reported, expected) in cases {
+        let mut tab = tab_reporting(TxMode::Manual, reported, &[]);
+        assert!(run(&mut tab, "insert").await);
+
+        assert!(run(&mut tab, "rollback tran a").await);
+        assert_eq!(tab.tx_state(), expected, "{reported}");
+        assert_eq!(
+            tab.take_sent(),
+            [
+                "begin transaction",
+                "insert",
+                "rollback tran a",
+                "select xact_state()"
+            ]
+        );
+    }
+}
+
+#[tokio::test]
 async fn other_engines_are_not_asked_about_their_transaction() {
     for engine in [Engine::Postgres, Engine::MySql, Engine::Sqlite] {
         let mut tab = scripted_tab(engine, TxMode::Auto, &["nope"]);

@@ -267,8 +267,10 @@ impl QueryTab {
             Err(_) if is_commit(statement) => after_failed_commit(self.engine, self.state),
             _ => next_state(self.state, effect, outcome.is_ok()),
         };
-        // A failed batch may have rolled the transaction back, or left one it opened.
-        let none_left = outcome.is_err() && self.ask_after_failure().await;
+        // A failed batch may have rolled the transaction back or left one it opened, and
+        // a rollback may only have gone back to a savepoint.
+        let asks = outcome.is_err() || effect == TxEffect::RollsBack;
+        let none_left = asks && self.ask_after_failure().await;
         let rolled_back = none_left && was_open;
         if outcome.is_ok()
             && self.engine == Engine::MySql
