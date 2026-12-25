@@ -4,16 +4,16 @@
 use super::default::without_default;
 use super::{alter_table, qualified, quote};
 use crate::ddl::Column;
-use crate::quote::literal;
+use crate::quote::mssql_literal;
 
 /// `sp_rename` takes both names as strings: the column's full name, in brackets, and the
 /// new one bare.
 pub fn rename_column(schema: &str, table: &str, name: &str, new_name: &str) -> String {
     let path = format!("{}.{}", qualified(schema, table), quote(name));
     format!(
-        "exec sp_rename N{}, N{}, 'COLUMN'",
-        literal(&path),
-        literal(new_name)
+        "exec sp_rename {}, {}, 'COLUMN'",
+        mssql_literal(&path),
+        mssql_literal(new_name)
     )
 }
 
@@ -133,6 +133,14 @@ mod tests {
         assert_eq!(
             rename_column("s'1", "t.2", ODD, ODD),
             "exec sp_rename N'[s''1].[t.2].[a]]b.c''d]', N'a]b.c''d', 'COLUMN'"
+        );
+    }
+
+    #[test]
+    fn renames_keeping_a_backslash_before_a_line_break() {
+        assert_eq!(
+            rename_column("dbo", "t", "a\\\nb'", "c\\\r\nd'"),
+            "exec sp_rename N'[dbo].[t].[a\\\\\n\nb'']', N'c\\\\\r\n\r\nd''', 'COLUMN'"
         );
     }
 
