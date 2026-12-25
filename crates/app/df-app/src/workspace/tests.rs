@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use gpui_kit::component::Root;
 use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::component::input::Position;
@@ -15,10 +17,18 @@ pub(crate) fn open_with(
     backend: Backend,
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, &mut VisualTestContext) {
+    open_in(backend, None, cx)
+}
+
+pub(crate) fn open_in(
+    backend: Backend,
+    config_dir: Option<PathBuf>,
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, &mut VisualTestContext) {
     cx.update(gpui_kit::init);
     let mut workspace = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| Workspace::new(backend, window, cx));
+        let view = cx.new(|cx| Workspace::new(backend, config_dir, window, cx));
         workspace = Some(view.clone());
         Root::new(view, window, cx)
     });

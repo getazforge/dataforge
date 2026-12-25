@@ -3,6 +3,7 @@
 
 mod closing;
 mod restore;
+mod saved;
 #[cfg(test)]
 mod tests;
 
@@ -44,15 +45,9 @@ struct Group {
 }
 
 impl EditorArea {
-    /// Starts with one console.
-    pub fn new(
-        dock_area: Entity<DockArea>,
-        backend: Backend,
-        output: Entity<OutputPanel>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let mut this = Self {
+    /// Starts without consoles: see [`Self::open_saved`].
+    pub fn new(dock_area: Entity<DockArea>, backend: Backend, output: Entity<OutputPanel>) -> Self {
+        Self {
             dock_area,
             backend,
             output,
@@ -60,9 +55,7 @@ impl EditorArea {
             active: None,
             next_number: 1,
             closing: None,
-        };
-        this.open_console(window, cx);
-        this
+        }
     }
 
     pub fn active_console(&self) -> Option<&Entity<ConsolePanel>> {

@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::component::dock::{
@@ -14,6 +15,7 @@ use crate::editor_area::EditorArea;
 use crate::explorer::{DdlAnswered, ExplorerPanel, NewQueryRequested};
 use crate::output::OutputPanel;
 use crate::palette::{self, OpenCommands, OpenObjects, PaletteHost};
+use crate::saved_tabs;
 use crate::status_bar::StatusLine;
 use crate::toolbar::toolbar;
 
@@ -36,10 +38,17 @@ pub struct Workspace {
     _observe_toolbar_state: [Subscription; 2],
     _new_query: Subscription,
     _ddl: Subscription,
+    _save_on_quit: Option<Subscription>,
 }
 
 impl Workspace {
-    pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// Without a `config_dir`, no tabs are restored or saved.
+    pub fn new(
+        backend: Backend,
+        config_dir: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let (dock_area, dock_skin) = DockSkin::dock_area("df-app", Some(1), window, cx);
         // The toolbar is the one way to open and close a dock.
         dock_skin.set_toggle_button_visible(false, cx);
@@ -62,8 +71,8 @@ impl Workspace {
             area.set_locked(true, window, cx);
         });
 
-        let editors =
-            cx.new(|cx| EditorArea::new(dock_area.clone(), backend, output.clone(), window, cx));
+        let editors = cx.new(|_| EditorArea::new(dock_area.clone(), backend, output.clone()));
+        let save_on_quit = saved_tabs::restore(config_dir, &editors, window, cx);
         let status_line = cx.new(|cx| StatusLine::new(data_source.name, editors.clone(), cx));
         let new_query = cx.subscribe_in(
             &explorer,
@@ -99,6 +108,7 @@ impl Workspace {
             _observe_toolbar_state: observe_toolbar_state,
             _new_query: new_query,
             _ddl: ddl,
+            _save_on_quit: save_on_quit,
         }
     }
 
@@ -113,7 +123,7 @@ impl Workspace {
         self.editors.update(cx, |editors, cx| match &answer.script {
             Ok(text) => {
                 let script = Script {
-                    title: format!("{}.sql", answer.name).into(),
+                    title: Some(format!("{}.sql", answer.name).into()),
                     text: text.clone(),
                 };
                 editors.open_script(script, window, cx);
