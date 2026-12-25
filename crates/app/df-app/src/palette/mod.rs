@@ -15,8 +15,9 @@ use gpui_kit::*;
 
 use crate::editor_area::EditorArea;
 use crate::explorer::{ExplorerPanel, Node};
+use crate::layouts::Layouts;
 pub use keys::{CONTEXT, OpenCommands, OpenObjects, bind_keys};
-use results::AppCommand;
+use results::{AppCommand, Available};
 pub(crate) use view::restart_highlight;
 use view::{Palette, PaletteEvent};
 
@@ -28,6 +29,7 @@ pub struct PaletteHost {
     dock_area: Entity<DockArea>,
     explorer: Entity<ExplorerPanel>,
     editors: Entity<EditorArea>,
+    layouts: Entity<Layouts>,
     /// Command ids, the latest used first. Kept only while the window lives: where
     /// the app's local store is, is undecided.
     recent: Vec<&'static str>,
@@ -39,11 +41,13 @@ impl PaletteHost {
         dock_area: Entity<DockArea>,
         explorer: Entity<ExplorerPanel>,
         editors: Entity<EditorArea>,
+        layouts: Entity<Layouts>,
     ) -> Self {
         Self {
             dock_area,
             explorer,
             editors,
+            layouts,
             recent: Vec::new(),
             open: None,
         }
@@ -57,8 +61,11 @@ impl PaletteHost {
         }
         let explorer = self.explorer.clone();
         let recent = self.recent.clone();
-        let has_console = self.editors.read(cx).active_console().is_some();
-        let palette = cx.new(|cx| Palette::new(query, explorer, recent, has_console, window, cx));
+        let available = Available {
+            console: self.editors.read(cx).active_console().is_some(),
+            layouts: self.layouts.read(cx).available(),
+        };
+        let palette = cx.new(|cx| Palette::new(query, explorer, recent, available, window, cx));
         let events = cx.subscribe_in(&palette, window, Self::chosen);
         let view = palette.clone();
         let dialog = window.open_dialog(cx, move |dialog, _, _| {
@@ -106,6 +113,9 @@ impl PaletteHost {
             }
             Some(AppCommand::FindObject) => self.open("@", window, cx),
             Some(AppCommand::FindAction) => self.open("", window, cx),
+            Some(AppCommand::Layout(command)) => self
+                .layouts
+                .update(cx, |layouts, cx| layouts.run(command, window, cx)),
             None => self.explorer.update(cx, |explorer, cx| {
                 if let Some(node) = explorer.selected_node(cx).cloned() {
                     explorer.run_command(command, &node, window, cx);

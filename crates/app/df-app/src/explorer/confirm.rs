@@ -9,6 +9,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Disableable, WindowExt, h_flex, v_flex};
 use gpui_kit::*;
 
+use crate::dialog::message;
+
 pub enum ConfirmEvent {
     /// Run [`ConfirmView::statement`].
     Run,
@@ -202,17 +204,6 @@ impl ConfirmView {
                     .on_click(cx.listener(|this, _, _, cx| this.run(cx))),
             )
     }
-}
-
-/// Why the dialog's statement cannot run, or why it failed.
-pub(super) fn message(id: &'static str, text: SharedString, color: Hsla) -> impl IntoElement {
-    div()
-        .id(id)
-        .test_support()
-        .role(Role::Label)
-        .aria_label(text.clone())
-        .text_color(color)
-        .child(text)
 }
 
 impl EventEmitter<ConfirmEvent> for ConfirmView {}

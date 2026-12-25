@@ -9,9 +9,10 @@ use df_core::commands::Command;
 use gpui_kit::*;
 
 use super::ExplorerPanel;
-use super::actions::{OpenConfirmation, open_dialog};
+use super::actions::OpenConfirmation;
 use super::confirm::ConfirmEvent;
 use super::model::Node;
+use crate::dialog::open_dialog;
 use view::NewTableView;
 
 impl ExplorerPanel {

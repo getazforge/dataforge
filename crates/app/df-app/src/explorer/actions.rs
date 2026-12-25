@@ -13,21 +13,10 @@ use gpui_kit::*;
 use super::confirm::{ConfirmEvent, ConfirmView};
 use super::model::Node;
 use super::{ExplorerPanel, NewQueryRequested, ddl};
+use crate::dialog::{DialogBody, open_dialog};
 
 pub(super) struct OpenConfirmation {
     pub(super) _events: Subscription,
-}
-
-/// The content of a dialog that runs a statement and shows its failure.
-pub(super) trait DialogBody: Render + Sized {
-    /// What has the focus when the dialog opens.
-    fn first_input(&self) -> Option<&Entity<InputState>>;
-    fn is_running(&self) -> bool;
-    fn failed(&mut self, error: String, cx: &mut Context<Self>);
-    /// `None` for the dialog's own width.
-    fn width() -> Option<Pixels> {
-        None
-    }
 }
 
 impl DialogBody for ConfirmView {
@@ -193,37 +182,4 @@ fn changed_schema(action: &ObjectAction) -> Option<&str> {
             | DbObject::MaterializedView { schema, .. } => Some(schema),
         },
     }
-}
-
-/// A modal that only its Cancel button and Escape close, and neither while the
-/// statement runs.
-pub(super) fn open_dialog<V: DialogBody>(
-    title: SharedString,
-    view: &Entity<V>,
-    window: &mut Window,
-    cx: &mut App,
-) -> DialogId {
-    let view = view.clone();
-    let unfocused = std::cell::Cell::new(true);
-    window.open_dialog(cx, move |dialog, window, cx| {
-        // The builder runs again on rebuilds, which must not take the focus back.
-        if unfocused.replace(false)
-            && let Some(input) = view.read(cx).first_input()
-        {
-            input.focus_handle(cx).focus(window, cx);
-        }
-        let running = view.clone();
-        let dialog = match V::width() {
-            Some(width) => dialog.w(width),
-            None => dialog,
-        };
-        dialog
-            .title(title.clone())
-            .close_button(false)
-            .overlay_closable(false)
-            // Enter runs nothing: a statement takes a click.
-            .on_ok(|_, _, _| false)
-            .on_cancel(move |_, _, cx| !running.read(cx).is_running())
-            .child(view.clone())
-    })
 }
