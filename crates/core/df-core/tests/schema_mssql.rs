@@ -224,3 +224,63 @@ async fn a_change_the_server_refuses_leaves_the_default_on() {
         assert_eq!(table.columns().await, before, "{change}");
     }
 }
+
+#[tokio::test]
+async fn a_default_keeps_a_backslash_before_a_line_break() {
+    // The server stores a default's literal as the value it read, and reads that text as
+    // T-SQL again for a new row, so only `kept`, written twice over, gives rows the pair.
+    let definition = "(lf varchar(20) constraint df_schema_lf default 'a\\\\\n\nb''c', \
+         crlf varchar(20) constraint df_schema_crlf default 'a\\\\\r\n\r\nb', \
+         kept varchar(20) constraint df_schema_kept default 'a\\\\\\\n\n\nb', \
+         [x\\\ny] int constraint df_schema_xy default 1, other int)";
+    let Some(mut table) = Table::create("breaks", definition).await else {
+        return;
+    };
+    let defaulted = |type_and_bytes: &str| {
+        [
+            format!("lf {type_and_bytes}|df_schema_lf|('a\\\nb''c')"),
+            format!("crlf {type_and_bytes}|df_schema_crlf|('a\\\r\nb')"),
+            format!("kept {type_and_bytes}|df_schema_kept|('a\\\\\n\nb')"),
+        ]
+    };
+    assert_eq!(table.columns().await[..3], defaulted("varchar(20)"));
+
+    let changes = ["lf", "crlf", "kept"].map(|name| retype(name, "nvarchar(30)"));
+    table.modify(&changes).await.expect("retypes");
+    assert_eq!(table.columns().await[..3], defaulted("nvarchar(60)"));
+
+    let changes = [drop_column("x\\\ny"), drop_column("other")];
+    table.modify(&changes).await.expect("drops both");
+    assert_eq!(table.columns().await, defaulted("nvarchar(60)"));
+    assert_eq!(table.insert_defaults("kept").await, ["a\\\nb"]);
+}
+
+#[tokio::test]
+async fn renames_to_and_from_names_with_a_backslash_before_a_line_break() {
+    let definition = "([a\\\n'b] int constraint df_schema_rename default 7, [c\\\r\nd] int)";
+    let Some(mut table) = Table::create("rename", definition).await else {
+        return;
+    };
+    let rename = |name: &str, new_name: &str| TableChange::RenameColumn {
+        name: name.to_owned(),
+        new_name: new_name.to_owned(),
+    };
+
+    let changes = [
+        rename("a\\\n'b", "e\\\r\n'f"),
+        rename("c\\\r\nd", "g\\\nh"),
+        retype("e\\\r\n'f", "bigint"),
+    ];
+    table.modify(&changes).await.expect("renames and retypes");
+    assert_eq!(
+        table.columns().await,
+        [
+            "e\\\r\n'f bigint(8)|df_schema_rename|((7))",
+            "g\\\nh int(4)||",
+        ]
+    );
+
+    let changes = [drop_column("e\\\r\n'f")];
+    table.modify(&changes).await.expect("drops");
+    assert_eq!(table.columns().await, ["g\\\nh int(4)||"]);
+}

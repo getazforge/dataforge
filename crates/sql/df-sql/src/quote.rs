@@ -62,14 +62,18 @@ pub fn literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
-/// `value` as a SQL Server Unicode literal. T-SQL reads a backslash before a line break
-/// as "the string goes on" and drops both, so such a pair is written twice: of the four
-/// parts, the server drops the second backslash and line break.
+/// `value` as a SQL Server Unicode literal.
 pub fn mssql_literal(value: &str) -> String {
-    let kept = value
-        .replace("\\\r\n", "\\\\\r\n\r\n")
-        .replace("\\\n", "\\\\\n\n");
-    format!("N{}", literal(&kept))
+    format!("N{}", literal(&mssql_continued(value)))
+}
+
+/// `text`, which is to stand inside a SQL Server literal, so that the server reads it
+/// whole. T-SQL reads a backslash before a line break as "the string goes on" and drops
+/// both, so such a pair is written twice: of the four parts, the server drops the second
+/// backslash and line break. Quotes are left as they are.
+pub(crate) fn mssql_continued(text: &str) -> String {
+    text.replace("\\\r\n", "\\\\\r\n\r\n")
+        .replace("\\\n", "\\\\\n\n")
 }
 
 /// The literal to compare a column of type `type_name` (as the catalog writes it) with

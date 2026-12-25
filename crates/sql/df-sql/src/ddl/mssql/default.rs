@@ -3,7 +3,7 @@
 //! column looks it up there.
 
 use super::{alter_table, quote};
-use crate::quote::literal;
+use crate::quote::{mssql_continued, mssql_literal};
 
 /// `change` to the column `name`, run with the column's default constraint out of the
 /// way, if it has one. With `restore`, the expression of that default, the constraint is
@@ -19,24 +19,27 @@ pub(super) fn without_default(
     restore: Option<&str>,
 ) -> String {
     let target = alter_table(schema, table);
-    let object = literal(&super::qualified(schema, table));
-    let column = literal(name);
-    let drop = literal(&format!("{target} drop constraint "));
+    let object = mssql_literal(&super::qualified(schema, table));
+    let column = mssql_literal(name);
+    let drop = mssql_literal(&format!("{target} drop constraint "));
     let mut batch = format!(
         "declare @default sysname, @sql nvarchar(max)\n\
          select @default = name from sys.default_constraints\n  \
-           where parent_object_id = object_id(N{object})\n  \
-           and parent_column_id = columnproperty(parent_object_id, N{column}, 'ColumnId')\n\
-         set @sql = N{drop} + quotename(@default)\n\
+           where parent_object_id = object_id({object})\n  \
+           and parent_column_id = columnproperty(parent_object_id, {column}, 'ColumnId')\n\
+         set @sql = {drop} + quotename(@default)\n\
          if @default is not null exec (@sql)\n\
          {change}"
     );
     if let Some(expression) = restore {
-        let add = literal(&format!("{target} add constraint "));
-        let rest = literal(&format!(" default {expression} for {}", quote(name)));
+        let add = mssql_literal(&format!("{target} add constraint "));
+        // The catalog writes the expression's literals raw, and `@sql` is read as T-SQL:
+        // they are escaped for that reading, then with the rest for the batch's.
+        let expression = mssql_continued(expression);
+        let rest = mssql_literal(&format!(" default {expression} for {}", quote(name)));
         // `nvarchar(max)` first: a long expression would be cut at 4000 characters.
         batch.push_str(&format!(
-            "\nset @sql = convert(nvarchar(max), N{add}) + quotename(@default) + N{rest}\n\
+            "\nset @sql = convert(nvarchar(max), {add}) + quotename(@default) + {rest}\n\
              if @default is not null exec (@sql)"
         ));
     }
@@ -75,5 +78,25 @@ mod tests {
              + quotename(@default) + N' default (''x'') for [a]]b]'\n\
              if @default is not null exec (@sql)"
         );
+    }
+
+    #[test]
+    fn keeps_a_backslash_before_a_line_break_through_both_readings() {
+        for line_break in ["\n", "\r\n"] {
+            let name = format!("a\\{line_break}'b");
+            let expression = format!("('c\\{line_break}''d')");
+
+            let batch = without_default("dbo", "t", &name, "change", Some(&expression));
+
+            let (two, three) = (line_break.repeat(2), line_break.repeat(3));
+            // Read once, as the batch is.
+            assert!(batch.contains(&format!(
+                "columnproperty(parent_object_id, N'a\\\\{two}''b', 'ColumnId')"
+            )));
+            // The expression is read twice, the name in brackets only once.
+            assert!(batch.contains(&format!(
+                "N' default (''c\\\\\\{three}''''d'') for [a\\\\{two}''b]'"
+            )));
+        }
     }
 }
