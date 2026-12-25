@@ -6,16 +6,19 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Caret, QueryHistory, SavedTab, WorkspaceError};
+use super::{Caret, QueryHistory, SavedDocks, SavedTab, WorkspaceError};
 use crate::json_file;
 
-/// Everything saved for a project. Each save replaces one part and keeps the other.
+/// Everything saved for a project. Each save replaces one part and keeps the rest.
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct WorkspaceFile {
     tabs: Vec<TabShape>,
     /// Absent in files written before there was a history.
     #[serde(default)]
     pub(super) history: QueryHistory,
+    /// Absent until the docks are first saved.
+    #[serde(default)]
+    pub(super) docks: Option<SavedDocks>,
 }
 
 impl WorkspaceFile {
