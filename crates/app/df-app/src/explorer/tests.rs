@@ -1,6 +1,6 @@
 use df_core::commands;
 use df_core::{CoreError, ObjectKind};
-use df_driver_api::{Engine, SchemaObjects, TableEntry};
+use df_driver_api::{Engine, RoutineEntry, RoutineKind, SchemaObjects, TableEntry};
 use gpui_kit::component::WindowExt;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{Entity, Focusable, SharedString, TestAppContext, VisualTestContext};
@@ -51,7 +51,11 @@ pub(super) fn objects() -> SchemaObjects {
         }],
         views: vec!["My View".into()],
         materialized_views: vec!["m".into()],
-        routines: vec!["f".into()],
+        routines: vec![RoutineEntry {
+            name: "f".into(),
+            kind: RoutineKind::Function,
+            arguments: String::new(),
+        }],
     }
 }
 

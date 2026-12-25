@@ -137,18 +137,19 @@ fn add_schema(
     let named = [
         (ObjectKind::View, &objects.views),
         (ObjectKind::MaterializedView, &objects.materialized_views),
-        (ObjectKind::Routine, &objects.routines),
     ];
     for (kind, names) in named {
         entries.extend(names.iter().map(|name| entry(kind.clone(), name)));
     }
+    let routines = objects.routines.iter();
+    entries.extend(routines.map(|routine| entry(ObjectKind::Routine, &routine.name)));
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
 
-    use df_driver_api::TableEntry;
+    use df_driver_api::{RoutineEntry, RoutineKind, TableEntry};
 
     use super::*;
 
@@ -168,7 +169,13 @@ mod tests {
             ],
             views: names(&["category_tree"]),
             materialized_views: names(&["sales_by_category"]),
-            routines: names(&["categorize", "categorize"]),
+            routines: ["integer", "text"]
+                .map(|arguments| RoutineEntry {
+                    name: "categorize".to_owned(),
+                    kind: RoutineKind::Function,
+                    arguments: arguments.to_owned(),
+                })
+                .into(),
         };
         let archive = SchemaObjects {
             tables: vec![table("categories", &[])],

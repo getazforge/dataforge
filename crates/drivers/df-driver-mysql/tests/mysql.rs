@@ -12,7 +12,7 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use df_driver_api::{ErrorKind, ExecOutcome, Param, RowSet, SchemaObjects, Session};
+use df_driver_api::{ErrorKind, ExecOutcome, Param, RoutineKind, RowSet, SchemaObjects, Session};
 use df_driver_mysql::{MySqlSession, connect};
 use support::{DropOnExit, connect_test, run, session, test_server, var};
 
@@ -398,15 +398,20 @@ async fn lists_a_databases_tables_views_and_routines() {
     let name = |suffix: &str| format!("{prefix}{suffix}");
     let [first, second, partitioned] = ["a_table", "b_table", "c_partitioned"].map(name);
     let view = name("view");
-    let procedures = ["a_procedure", "b_procedure"].map(name);
-    let _cleanup = DropOnExit::new([
+    let procedures = ["a_procedure", "c_procedure"].map(name);
+    // With binary logging on, creating a function takes `SUPER` or
+    // `log_bin_trust_function_creators`, so this one is asked for.
+    let function = std::env::var_os("DF_TEST_MYSQL_CREATE_FUNCTION").map(|_| name("b_function"));
+    let mut created = vec![
         format!("view {view}"),
         format!("procedure {}", procedures[0]),
         format!("procedure {}", procedures[1]),
         format!("table {first}"),
         format!("table {second}"),
         format!("table {partitioned}"),
-    ]);
+    ];
+    created.extend(function.iter().map(|f| format!("function {f}")));
+    let _cleanup = DropOnExit::new(created);
     // Created against name order, so the order listed is the query's.
     run(
         &mut s,
@@ -416,10 +421,12 @@ async fn lists_a_databases_tables_views_and_routines() {
     run(&mut s, &format!("create table {second} (id int)")).await;
     run(&mut s, &format!("create table {first} (id int)")).await;
     run(&mut s, &format!("create view {view} as select 1 as one")).await;
-    // Procedures only: a function cannot be created without `SUPER` while the server
-    // writes a binary log.
     for procedure in procedures.iter().rev() {
         run(&mut s, &format!("create procedure {procedure}() select 1")).await;
+    }
+    if let Some(function) = &function {
+        let create = format!("create function {function}() returns int deterministic return 1");
+        run(&mut s, &create).await;
     }
     s.take_sent();
 
@@ -439,15 +446,26 @@ async fn lists_a_databases_tables_views_and_routines() {
             (partitioned.as_str(), true, 0),
         ]
     );
-    let own = |names: &[String]| -> Vec<String> {
-        names
-            .iter()
-            .filter(|n| n.starts_with(&prefix))
-            .cloned()
-            .collect()
-    };
-    assert_eq!(own(&objects.views), [view]);
-    assert_eq!(own(&objects.routines), procedures);
+    let views: Vec<_> = objects
+        .views
+        .iter()
+        .filter(|n| n.starts_with(&prefix))
+        .collect();
+    assert_eq!(views, [&view]);
+    let routines: Vec<_> = objects
+        .routines
+        .iter()
+        .filter(|r| r.name.starts_with(&prefix))
+        .map(|r| (r.name.as_str(), r.kind, r.arguments.as_str()))
+        .collect();
+    let [a, c] = procedures
+        .each_ref()
+        .map(|p| (p.as_str(), RoutineKind::Procedure, ""));
+    let mut expected = vec![a, c];
+    if let Some(function) = &function {
+        expected.insert(1, (function.as_str(), RoutineKind::Function, ""));
+    }
+    assert_eq!(routines, expected);
     assert!(objects.materialized_views.is_empty());
     // The database's name is bound, never written into a statement.
     assert!(s.take_sent().iter().all(|sql| !sql.contains(&database)));

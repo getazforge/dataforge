@@ -3,7 +3,8 @@
 //! described.
 
 use df_driver_api::{
-    DriverError, ExecOutcome, Param, Row, SchemaDefaults, SchemaObjects, Session, TableEntry,
+    DriverError, ErrorKind, ExecOutcome, Param, RoutineEntry, RoutineKind, Row, SchemaDefaults,
+    SchemaObjects, Session, TableEntry,
 };
 
 use crate::MySqlSession;
@@ -25,7 +26,7 @@ const RELATIONS: &str = "select table_name, table_type = 'VIEW', \
 
 /// Routine names compare without case; the binary collation sorts them as the other
 /// drivers do.
-const ROUTINES: &str = "select routine_name from information_schema.routines \
+const ROUTINES: &str = "select routine_name, routine_type from information_schema.routines \
      where routine_schema = ? and routine_type in ('FUNCTION', 'PROCEDURE') \
      order by routine_name collate utf8mb3_bin";
 
@@ -68,9 +69,28 @@ pub(crate) async fn list_schema(
         }
     }
     for row in query(session, ROUTINES, &params).await? {
-        objects.routines.push(text(&row, 0));
+        objects.routines.push(routine(&row)?);
     }
     Ok(objects)
+}
+
+/// MySQL has no overloads, so the name is enough to tell a routine.
+fn routine(row: &Row) -> Result<RoutineEntry, DriverError> {
+    let kind = match text(row, 1).as_str() {
+        "FUNCTION" => RoutineKind::Function,
+        "PROCEDURE" => RoutineKind::Procedure,
+        other => {
+            return Err(DriverError::new(
+                ErrorKind::Server,
+                format!("unknown routine type `{other}`"),
+            ));
+        }
+    };
+    Ok(RoutineEntry {
+        name: text(row, 0),
+        kind,
+        arguments: String::new(),
+    })
 }
 
 pub(crate) async fn query(

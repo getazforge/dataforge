@@ -1,7 +1,10 @@
 //! What the catalog views of the connected database say its schemas hold. Listing a
 //! schema reads names only.
 
-use df_driver_api::{DriverError, ExecOutcome, Param, Row, SchemaObjects, Session, TableEntry};
+use df_driver_api::{
+    DriverError, ErrorKind, ExecOutcome, Param, RoutineEntry, RoutineKind, Row, SchemaObjects,
+    Session, TableEntry,
+};
 
 use crate::MssqlSession;
 
@@ -10,9 +13,9 @@ use crate::MssqlSession;
 const SYSTEM: &str =
     "(name in ('sys', 'INFORMATION_SCHEMA', 'guest') or schema_id between 16384 and 16399)";
 
-/// Kind (`t`, `v`, `r`), name and whether a table is partitioned, sorted by byte as the
+/// Type code (`sys.objects.type`, without its `char(2)` padding), name and whether a table is partitioned, sorted by byte as the
 /// other drivers sort. A table is partitioned when its rows are on a partition scheme.
-const OBJECTS: &str = "select case o.type when 'U' then 't' when 'V' then 'v' else 'r' end, \
+const OBJECTS: &str = "select rtrim(o.type), \
        o.name, \
        case when exists (select 1 from sys.indexes i \
          join sys.partition_schemes p on p.data_space_id = i.data_space_id \
@@ -53,16 +56,32 @@ pub(crate) async fn list_schema(
         let name = text(&row, 1);
         match text(&row, 0).as_str() {
             // `partitions` stays empty: a partition is not a table of its own.
-            "t" => objects.tables.push(TableEntry {
+            "U" => objects.tables.push(TableEntry {
                 name,
                 partitioned: flag(&row, 2),
                 ..TableEntry::default()
             }),
-            "v" => objects.views.push(name),
-            _ => objects.routines.push(name),
+            "V" => objects.views.push(name),
+            code => objects.routines.push(RoutineEntry {
+                kind: routine_kind(code)?,
+                name,
+                arguments: String::new(),
+            }),
         }
     }
     Ok(objects)
+}
+
+/// `PC`, `FS` and `FT` are the CLR ones.
+fn routine_kind(code: &str) -> Result<RoutineKind, DriverError> {
+    match code {
+        "P" | "PC" => Ok(RoutineKind::Procedure),
+        "FN" | "IF" | "TF" | "FS" | "FT" => Ok(RoutineKind::Function),
+        other => Err(DriverError::new(
+            ErrorKind::Server,
+            format!("unknown object type `{other}`"),
+        )),
+    }
 }
 
 pub(crate) async fn query(
