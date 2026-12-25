@@ -1,7 +1,7 @@
-//! Copying the selection to the clipboard: the copy chord, and a row's "Copy as" menu.
+//! Copying the selection to the clipboard: the copy chord, and a row's copy menu.
 
 use df_core::Format;
-use df_core::export::{ExportOptions, to_text};
+use df_core::export::{ExportOptions, to_insert, to_markdown, to_text};
 use df_driver_api::Row;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::{TableDelegate, TableSelection, TableState};
@@ -12,10 +12,21 @@ use super::delegate::{GridDelegate, Source};
 
 actions!(grid, [CopySelection]);
 
-const ROW_FORMATS: [(&str, Format); 3] = [
-    ("Copy (TSV)", Format::Tsv),
-    ("Copy as CSV", Format::Csv),
-    ("Copy as JSON", Format::Json),
+/// What a copied row is written as.
+#[derive(Clone, Copy)]
+enum CopyAs {
+    /// As a file export writes it.
+    File(Format),
+    Markdown,
+    SqlInsert,
+}
+
+const ROW_FORMATS: [(&str, CopyAs); 5] = [
+    ("Copy (TSV)", CopyAs::File(Format::Tsv)),
+    ("Copy as CSV", CopyAs::File(Format::Csv)),
+    ("Copy as JSON", CopyAs::File(Format::Json)),
+    ("Copy as Markdown", CopyAs::Markdown),
+    ("Copy as SQL INSERT", CopyAs::SqlInsert),
 ];
 
 impl GridPanel {
@@ -26,15 +37,18 @@ impl GridPanel {
         cx: &mut Context<Self>,
     ) {
         let table = self.table.read(cx);
-        if let Some(text) = table.delegate().copied(table.selection(), Format::Tsv) {
+        if let Some(text) = table
+            .delegate()
+            .copied(table.selection(), CopyAs::File(Format::Tsv))
+        {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
 }
 
 impl GridDelegate {
-    /// The selection as clipboard text: a cell's value alone, or a row in `format`.
-    fn copied(&self, selection: TableSelection, format: Format) -> Option<String> {
+    /// The selection as clipboard text: a cell's value alone, or a row as `kind`.
+    fn copied(&self, selection: TableSelection, kind: CopyAs) -> Option<String> {
         match selection {
             TableSelection::Cell(row, column) => Some(
                 self.shown_row(row)?
@@ -42,14 +56,26 @@ impl GridDelegate {
                     .clone()
                     .unwrap_or_default(),
             ),
-            TableSelection::Row(row) => {
+            TableSelection::Row(row) => Some(self.row_text(&[self.shown_row(row)?], kind)),
+            TableSelection::Column(_) | TableSelection::None => None,
+        }
+    }
+
+    fn row_text(&self, rows: &[Row], kind: CopyAs) -> String {
+        match kind {
+            CopyAs::File(format) => {
                 let options = ExportOptions {
                     format,
                     header: true,
                 };
-                Some(to_text(&self.schema, &[self.shown_row(row)?], options))
+                to_text(&self.schema, rows, options)
             }
-            TableSelection::Column(_) | TableSelection::None => None,
+            CopyAs::Markdown => to_markdown(&self.schema, rows),
+            CopyAs::SqlInsert => {
+                let table = self.table_name.as_ref();
+                let table = table.map(|(schema, name)| (schema.as_str(), name.as_str()));
+                to_insert(self.engine, table, &self.schema, rows)
+            }
         }
     }
 
@@ -77,12 +103,12 @@ pub(super) fn row_menu(
     menu: PopupMenu,
     cx: &mut Context<TableState<GridDelegate>>,
 ) -> PopupMenu {
-    ROW_FORMATS.into_iter().fold(menu, |menu, (label, format)| {
+    ROW_FORMATS.into_iter().fold(menu, |menu, (label, kind)| {
         let table = cx.weak_entity();
         menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
             // The table is gone only with its window.
             let _ = table.update(cx, |state, cx| {
-                let text = state.delegate().copied(TableSelection::Row(row), format);
+                let text = state.delegate().copied(TableSelection::Row(row), kind);
                 if let Some(text) = text {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }

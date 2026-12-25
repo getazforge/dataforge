@@ -1,6 +1,6 @@
 //! Copying the selection of a table grid and of a console's result grid.
 
-use df_driver_api::{Column, RowSet};
+use df_driver_api::{Column, Engine, RowSet};
 use gpui_kit::component::Root;
 use gpui_kit::component::table::TableSelection;
 use gpui_kit::test::TestWindowExt;
@@ -37,11 +37,15 @@ fn page() -> Page {
     .into()
 }
 
-fn build(backend: Backend, cx: &mut TestAppContext) -> (Entity<GridPanel>, &mut VisualTestContext) {
+fn build(
+    backend: Backend,
+    engine: Engine,
+    cx: &mut TestAppContext,
+) -> (Entity<GridPanel>, &mut VisualTestContext) {
     cx.update(gpui_kit::init);
     let mut panel = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| GridPanel::new(backend, window, cx));
+        let view = cx.new(|cx| GridPanel::new(backend, engine, window, cx));
         panel = Some(view.clone());
         Root::new(view, window, cx)
     });
@@ -57,8 +61,19 @@ fn table(
     tokio::sync::mpsc::UnboundedReceiver<Command>,
     &mut VisualTestContext,
 ) {
+    table_of(Engine::Postgres, cx)
+}
+
+fn table_of(
+    engine: Engine,
+    cx: &mut TestAppContext,
+) -> (
+    Entity<GridPanel>,
+    tokio::sync::mpsc::UnboundedReceiver<Command>,
+    &mut VisualTestContext,
+) {
     let (backend, mut received) = Backend::fake();
-    let (panel, cx) = build(backend, cx);
+    let (panel, cx) = build(backend, engine, cx);
     panel.update(cx, |panel, cx| panel.open_table("s", "t", cx));
     let Ok(Command::Browse(BrowseCommand::OpenTable(_, _, reply))) = received.try_recv() else {
         panic!("expected the table to be opened");
@@ -167,12 +182,46 @@ fn a_pending_edit_is_copied_with_its_new_value(cx: &mut TestAppContext) {
     assert_eq!(copy(cx), "amy");
     select(&panel, TableSelection::Row(1), cx);
     assert_eq!(copy(cx), "id\tname\n2\tamy\n");
+    assert_eq!(
+        pick("cell-1-0", 3, cx),
+        "| id | name |\n| --- | --- |\n| 2 | amy |\n"
+    );
+    assert_eq!(
+        pick("cell-1-0", 4, cx),
+        "insert into s.t (id, name) values ('2', 'amy');\n"
+    );
+}
+
+#[gpui_kit::test]
+fn a_table_row_copies_as_markdown_and_as_an_insert_into_its_table(cx: &mut TestAppContext) {
+    let (panel, _commands, cx) = table(cx);
+    select(&panel, TableSelection::Cell(0, 0), cx);
+
+    assert_eq!(
+        pick("cell-0-0", 3, cx),
+        "| id | name |\n| --- | --- |\n| 1 | say \"hi\", ñ |\n"
+    );
+    assert_eq!(
+        pick("cell-1-0", 4, cx),
+        "insert into s.t (id, name) values ('2', null);\n"
+    );
+}
+
+#[gpui_kit::test]
+fn an_insert_is_written_for_the_grids_engine(cx: &mut TestAppContext) {
+    let (panel, _commands, cx) = table_of(Engine::SqlServer, cx);
+    select(&panel, TableSelection::Cell(0, 0), cx);
+
+    assert_eq!(
+        pick("cell-0-0", 4, cx),
+        "insert into [s].[t] ([id], [name]) values (N'1', N'say \"hi\", ñ');\n"
+    );
 }
 
 #[gpui_kit::test]
 fn a_result_grid_copies_like_a_table_grid(cx: &mut TestAppContext) {
     let (backend, _received) = Backend::fake();
-    let (panel, cx) = build(backend, cx);
+    let (panel, cx) = build(backend, Engine::Postgres, cx);
     panel.update(cx, |panel, cx| panel.show_result(&rows(), cx));
     cx.run_until_parked();
 
@@ -183,6 +232,14 @@ fn a_result_grid_copies_like_a_table_grid(cx: &mut TestAppContext) {
     assert_eq!(
         pick("cell-0-0", 1, cx),
         "id,name\n1,\"say \"\"hi\"\", ñ\"\n"
+    );
+    assert_eq!(
+        pick("cell-1-0", 3, cx),
+        "| id | name |\n| --- | --- |\n| 2 |  |\n"
+    );
+    assert_eq!(
+        pick("cell-1-0", 4, cx),
+        "insert into my_table (id, name) values ('2', null);\n"
     );
 }
 
