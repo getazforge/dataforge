@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::PathBuf;
 
 use gpui_kit::component::Root;
@@ -8,6 +9,23 @@ use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext, px};
 
 use super::{EXPLORER_WIDTH, OUTPUT_HEIGHT, Workspace};
 use crate::backend::Backend;
+
+/// A configuration folder that removes itself.
+pub(crate) struct Folder(pub(crate) PathBuf);
+
+impl Folder {
+    pub(crate) fn new(test: &str) -> Self {
+        let directory = std::env::temp_dir().join(format!("df-app-{}-{test}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        Self(directory)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 
 pub(crate) fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
     open_with(Backend::disconnected(), cx)

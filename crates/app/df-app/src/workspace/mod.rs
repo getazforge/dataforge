@@ -42,7 +42,8 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    /// Without a `config_dir`, no tabs are restored or saved.
+    /// Without a `config_dir`, no tabs are restored or saved, and the data sources
+    /// are read-only.
     pub fn new(
         backend: Backend,
         config_dir: Option<PathBuf>,
@@ -71,7 +72,14 @@ impl Workspace {
             area.set_locked(true, window, cx);
         });
 
-        let editors = cx.new(|_| EditorArea::new(dock_area.clone(), backend, output.clone()));
+        let editors = cx.new(|_| {
+            EditorArea::new(
+                dock_area.clone(),
+                backend,
+                output.clone(),
+                config_dir.clone(),
+            )
+        });
         let save_on_quit = saved_tabs::restore(config_dir, &editors, window, cx);
         let status_line = cx.new(|cx| StatusLine::new(data_source.name, editors.clone(), cx));
         let new_query = cx.subscribe_in(

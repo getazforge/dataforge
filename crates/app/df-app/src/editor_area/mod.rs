@@ -1,16 +1,18 @@
 //! The consoles open as tabs in the editor area, the centre of the dock area, and
-//! the tab groups they are split into.
+//! the tab groups they are split into. The data sources tab sits among them.
 
 mod closing;
+mod data_sources;
 mod restore;
 mod saved;
 #[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use gpui_kit::component::dock::{
-    DockArea, DockPlacement, InsertTarget, NodeId, PaneRef, PanelId, panel_handle,
+    DockArea, DockPlacement, InsertTarget, NodeId, PaneRef, Panel, PanelId, panel_handle,
 };
 use gpui_kit::component::{Placement, WindowExt};
 use gpui_kit::*;
@@ -30,6 +32,9 @@ pub struct EditorArea {
     next_number: u64,
     /// Listens to the dialog asking about a console's open transaction.
     closing: Option<Subscription>,
+    /// Where the data sources are saved; without it they are read-only.
+    config_dir: Option<PathBuf>,
+    data_sources: Option<data_sources::Tab>,
 }
 
 struct Console {
@@ -46,7 +51,12 @@ struct Group {
 
 impl EditorArea {
     /// Starts without consoles: see [`Self::open_saved`].
-    pub fn new(dock_area: Entity<DockArea>, backend: Backend, output: Entity<OutputPanel>) -> Self {
+    pub fn new(
+        dock_area: Entity<DockArea>,
+        backend: Backend,
+        output: Entity<OutputPanel>,
+        config_dir: Option<PathBuf>,
+    ) -> Self {
         Self {
             dock_area,
             backend,
@@ -55,6 +65,8 @@ impl EditorArea {
             active: None,
             next_number: 1,
             closing: None,
+            config_dir,
+            data_sources: None,
         }
     }
 
@@ -115,10 +127,21 @@ impl EditorArea {
 
     /// Creates a console in the active group, without activating it.
     fn add(&mut self, script: Option<Script>, window: &mut Window, cx: &mut Context<Self>) -> u64 {
-        let active_group = self.active_group(cx).map(|group| group.node);
-        let first_group = self.groups(cx).into_iter().next();
         let number = self.next_number;
         let panel = self.create(number, script, window, cx);
+        self.dock_tab(panel, window, cx);
+        number
+    }
+
+    /// Adds `panel` as the last tab of the active group.
+    fn dock_tab<P: Panel>(
+        &mut self,
+        panel: Entity<P>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let active_group = self.active_group(cx).map(|group| group.node);
+        let first_group = self.groups(cx).into_iter().next();
         let id = PanelId::from(panel.entity_id());
 
         self.dock_area.update(cx, |area, cx| {
@@ -141,7 +164,6 @@ impl EditorArea {
                 area.select_panel(displayed, window, cx);
             }
         });
-        number
     }
 
     /// Moves the active console into a new group beside its own.
@@ -260,16 +282,14 @@ impl EditorArea {
         });
     }
 
-    /// Activates the console on screen in `group`, or in the first group when that
-    /// one is gone.
+    /// Activates the console on screen in `group`, or in the first group that shows
+    /// one when that group is gone or shows none.
     fn activate_displayed(&mut self, group: Option<NodeId>, cx: &mut Context<Self>) {
-        let groups = self.groups(cx);
+        let mut groups = self.groups(cx);
+        groups.sort_by_key(|candidate| Some(candidate.node) != group);
         let displayed = groups
             .iter()
-            .find(|candidate| Some(candidate.node) == group)
-            .or_else(|| groups.first())
-            .and_then(|group| group.displayed)
-            .and_then(|id| self.number_of(id));
+            .find_map(|group| self.number_of(group.displayed?));
         self.activate(displayed, cx);
     }
 

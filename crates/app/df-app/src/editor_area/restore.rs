@@ -10,6 +10,7 @@ use gpui_kit::*;
 
 use super::EditorArea;
 use crate::console::PANEL_NAME;
+use crate::data_sources;
 
 impl EditorArea {
     /// Loads `layout` into the dock area. A console that is still open is reused,
@@ -30,6 +31,9 @@ impl EditorArea {
             if !self.consoles.contains_key(&number) {
                 self.create(number, None, window, cx);
             }
+        }
+        if holds_data_sources(&layout.center) {
+            self.register_data_sources(window, cx);
         }
         let backend = &self.backend;
         self.consoles.retain(|&number, _| {
@@ -77,6 +81,10 @@ impl EditorArea {
         }
         Ok(())
     }
+}
+
+fn holds_data_sources(state: &PanelState) -> bool {
+    state.panel_name == data_sources::PANEL_NAME || state.children.iter().any(holds_data_sources)
 }
 
 fn number_of(info: &PanelInfo) -> Option<u64> {

@@ -1,0 +1,163 @@
+mod editing;
+mod tab;
+
+use std::sync::Arc;
+
+use df_core::connection::{PasswordStorage, ProfileStore, SavedProfile};
+use df_driver_api::{ConnectionConfig, Engine};
+use forge_secrets::MemoryStore;
+use gpui_kit::component::WindowExt;
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::{ElementId, Entity, Role, TestAppContext, VisualTestContext};
+
+use super::form::Field;
+use crate::backend::Backend;
+use crate::workspace::Workspace;
+use crate::workspace::tests::{Folder, open_in};
+
+pub(super) fn open<'a>(
+    folder: &Folder,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let (workspace, cx) = open_in(Backend::disconnected(), Some(folder.0.clone()), cx);
+    click("open-data-sources", cx);
+    (workspace, cx)
+}
+
+pub(super) fn store(folder: &Folder) -> ProfileStore {
+    ProfileStore::new(folder.0.join("profiles"), Arc::new(MemoryStore::default()))
+}
+
+/// The configurations on disk, by name.
+pub(super) fn on_disk(folder: &Folder) -> Vec<ConnectionConfig> {
+    let saved = store(folder).load_all().expect("the profiles load");
+    saved
+        .into_iter()
+        .map(|saved| saved.profile.config)
+        .collect()
+}
+
+pub(super) fn names_on_disk(folder: &Folder) -> Vec<String> {
+    on_disk(folder)
+        .into_iter()
+        .map(|config| config.name)
+        .collect()
+}
+
+pub(super) fn click(id: impl Into<ElementId>, cx: &mut VisualTestContext) {
+    let id = id.into();
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+    });
+    cx.run_until_parked();
+}
+
+pub(super) fn shows(id: impl Into<ElementId>, cx: &mut VisualTestContext) -> bool {
+    let id = id.into();
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.try_find(id).is_some()
+    })
+}
+
+pub(super) fn label(id: &'static str, cx: &mut VisualTestContext) -> Option<String> {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.try_find(id)?.label().map(str::to_owned)
+    })
+}
+
+pub(super) fn type_text(text: &str, cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.input(text, cx));
+    cx.run_until_parked();
+}
+
+/// Replaces what `field` holds by typing `text` in it.
+pub(super) fn fill(field: Field, text: &str, cx: &mut VisualTestContext) {
+    click(field.id(), cx);
+    cx.simulate_keystrokes("secondary-a");
+    if text.is_empty() {
+        cx.simulate_keystrokes("backspace");
+    }
+    type_text(text, cx);
+}
+
+/// What the form's inputs hold, in the order of [`Field::ALL`].
+pub(super) fn form(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> [String; 5] {
+    cx.run_until_parked();
+    workspace.read_with(cx, |workspace, cx| {
+        let editors = workspace.editors().read(cx);
+        let panel = editors.data_sources().expect("the tab is open").read(cx);
+        Field::ALL.map(|field| panel.inputs.get(field).read(cx).value().to_string())
+    })
+}
+
+/// The names in the list.
+pub(super) fn listed(cx: &mut VisualTestContext) -> Vec<String> {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        (0..)
+            .map_while(|row: usize| window.try_find(("data-source", row)))
+            .map(|row| row.label().expect("a row is named").to_owned())
+            .collect()
+    })
+}
+
+/// The engines the picker offers.
+pub(super) fn offered(cx: &mut VisualTestContext) -> Vec<String> {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window
+            .find_all_by_role(Role::ListBoxOption)
+            .iter()
+            .map(|row| row.label().expect("a row is named").to_owned())
+            .collect()
+    })
+}
+
+/// Adds a data source of the first engine `query` finds.
+pub(super) fn add(query: &str, cx: &mut VisualTestContext) {
+    click("source-add", cx);
+    type_text(query, cx);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+}
+
+pub(super) fn dialog_open(cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.has_active_dialog(cx))
+}
+
+/// A saved PostgreSQL profile for each name.
+pub(super) fn save(folder: &Folder, names: &[&str]) {
+    let store = store(folder);
+    for name in names {
+        let saved = SavedProfile {
+            profile: df_core::ConnectionProfile {
+                config: ConnectionConfig {
+                    name: (*name).to_owned(),
+                    engine: Engine::Postgres,
+                    host: "db".to_owned(),
+                    host_addr: None,
+                    port: 5432,
+                    database: "shop".to_owned(),
+                    user: Some("audit".to_owned()),
+                    read_only: true,
+                    ssl_mode: Default::default(),
+                },
+                password: None,
+                application_name: None,
+                ssh: None,
+            },
+            storage: PasswordStorage::Never,
+        };
+        store.save(&saved, None).expect("the profile is written");
+    }
+}
