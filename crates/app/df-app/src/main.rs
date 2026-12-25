@@ -21,7 +21,7 @@ use gpui_kit::*;
 fn main() -> anyhow::Result<()> {
     let backend = backend::Backend::start()?;
     let config_dir = config_dir::from_env()
-        .map_err(|why| eprintln!("open tabs and data sources will not be saved: {why}"))
+        .map_err(|why| eprintln!("open tabs, dock sizes and data sources will not be saved: {why}"))
         .ok();
 
     gpui_kit::application()

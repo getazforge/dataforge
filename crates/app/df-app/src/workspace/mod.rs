@@ -42,8 +42,8 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    /// Without a `config_dir`, no tabs are restored or saved, and the data sources
-    /// are read-only.
+    /// Without a `config_dir`, no tabs or dock layout are restored or saved, and the
+    /// data sources are read-only.
     pub fn new(
         backend: Backend,
         config_dir: Option<PathBuf>,
@@ -80,7 +80,7 @@ impl Workspace {
                 config_dir.clone(),
             )
         });
-        let save_on_quit = saved_tabs::restore(config_dir, &editors, window, cx);
+        let save_on_quit = saved_tabs::restore(config_dir, &dock_area, &editors, window, cx);
         let status_line = cx.new(|cx| StatusLine::new(data_source.name, editors.clone(), cx));
         let new_query = cx.subscribe_in(
             &explorer,
@@ -183,7 +183,7 @@ impl Workspace {
     }
 
     /// The dock sizes, which docks are open, and the editor area's tabs and splits.
-    // Nothing writes it to disk yet: where the app's local store lives is undecided.
+    // Only the dock sizes and open state are saved so far, by `saved_tabs`.
     #[cfg_attr(not(test), expect(dead_code))]
     pub fn layout(&self, cx: &App) -> DockAreaState {
         self.dock_area.read(cx).dump(cx)
