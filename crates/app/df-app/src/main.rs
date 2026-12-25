@@ -4,6 +4,7 @@
 mod backend;
 mod config_dir;
 mod console;
+mod data_sources;
 mod dev_source;
 mod editor_area;
 mod explorer;
@@ -20,7 +21,7 @@ use gpui_kit::*;
 fn main() -> anyhow::Result<()> {
     let backend = backend::Backend::start()?;
     let config_dir = config_dir::from_env()
-        .map_err(|why| eprintln!("open tabs will not be saved: {why}"))
+        .map_err(|why| eprintln!("open tabs and data sources will not be saved: {why}"))
         .ok();
 
     gpui_kit::application()

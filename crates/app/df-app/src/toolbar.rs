@@ -21,6 +21,7 @@ pub fn toolbar(
         .border_b_1()
         .border_color(cx.theme().border)
         .child(new_console(editors))
+        .child(data_sources(editors))
         .child(split(
             Button::new("split-right").label("Split right"),
             Placement::Right,
@@ -60,6 +61,17 @@ fn new_console(editors: &Entity<EditorArea>) -> Button {
         .small()
         .on_click(move |_, window, cx| {
             editors.update(cx, |editors, cx| editors.open_console(window, cx));
+        })
+}
+
+fn data_sources(editors: &Entity<EditorArea>) -> Button {
+    let editors = editors.clone();
+    Button::new("open-data-sources")
+        .label("Data sources")
+        .ghost()
+        .small()
+        .on_click(move |_, window, cx| {
+            editors.update(cx, |editors, cx| editors.open_data_sources(window, cx));
         })
 }
 
