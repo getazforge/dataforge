@@ -190,7 +190,8 @@ fn changed_schema(action: &ObjectAction) -> Option<&str> {
             DbObject::Schema { .. } => None,
             DbObject::Table { schema, .. }
             | DbObject::View { schema, .. }
-            | DbObject::MaterializedView { schema, .. } => Some(schema),
+            | DbObject::MaterializedView { schema, .. }
+            | DbObject::Routine { schema, .. } => Some(schema),
         },
     }
 }
