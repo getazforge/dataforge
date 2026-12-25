@@ -7,7 +7,7 @@
 #[path = "../../../drivers/df-driver-mssql/tests/support/mod.rs"]
 mod support;
 
-use df_core::{TableGrid, TxMode, TxState};
+use df_core::{CoreError, TableGrid, TxMode, TxState};
 use df_driver_api::{Engine, Row};
 use df_driver_mssql::MssqlSession;
 use support::{DropOnExit, rows, run, session};
@@ -156,4 +156,36 @@ async fn a_rollback_discards_what_was_submitted() {
     grid.rollback().await.unwrap();
 
     assert_eq!(grid.window().rows, [row(&["1"])]);
+}
+
+#[tokio::test]
+async fn a_read_that_loses_the_transaction_says_so_at_once() {
+    let definition = "(id int primary key, qty int)";
+    let Some((table, _cleanup, mut other)) = table("read", definition).await else {
+        return;
+    };
+    run(
+        &mut other,
+        &format!("insert into dbo.{table} values (1, 1)"),
+    )
+    .await;
+    let mut grid = open(&table, 10).await;
+    grid.set_tx_mode(TxMode::Manual);
+    grid.edit_cell(0, "qty", Some("10".into())).unwrap();
+    grid.submit().await.unwrap();
+
+    let lost = grid.apply("qty = 'abc'", "").await;
+    assert!(
+        matches!(lost, Err(CoreError::RolledBackByServer(_))),
+        "{lost:?}"
+    );
+    assert_eq!(grid.tx_state(), TxState::Idle);
+    assert_eq!(grid.filter(), "");
+    assert_eq!(grid.window().rows[0][1].as_deref(), Some("1"));
+
+    // Outside a transaction the failure is only the statement's.
+    let failed = grid.apply("qty = 'abc'", "").await;
+    assert!(matches!(failed, Err(CoreError::Driver(_))), "{failed:?}");
+    let sql = format!("select id, qty from dbo.{table}");
+    assert_eq!(stored(&mut other, &sql).await, [row(&["1", "1"])]);
 }

@@ -132,7 +132,15 @@ impl QueryTab {
 
     async fn end_script_transaction(&mut self, all_succeeded: bool) -> TxEnd {
         let ended = if all_succeeded {
-            self.commit().await.map(|()| TxEnd::Committed)
+            // The script can leave a nested transaction, which its commit does not end.
+            self.commit()
+                .await
+                .and_then(|()| match self.state.is_open() {
+                    true => Err(CoreError::UnexpectedResult(
+                        "the script left a transaction open".to_owned(),
+                    )),
+                    false => Ok(TxEnd::Committed),
+                })
         } else {
             self.rollback()
                 .await
@@ -142,8 +150,8 @@ impl QueryTab {
         match ended {
             Ok(end) => end,
             Err(err) => {
-                // SQLite keeps a transaction whose commit failed; the script's own must
-                // not outlive the run. The commit's error is the one to report.
+                // The script's own transaction must not outlive the run, though SQLite
+                // keeps one whose commit failed. The commit's error is the one to report.
                 let _ = self.rollback().await;
                 TxEnd::Failed(err)
             }

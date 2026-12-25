@@ -21,6 +21,8 @@ struct Scripted {
     details: TableDetails,
     rows: RowSet,
     rows_affected: u64,
+    /// What `select xact_state()` answers.
+    xact_state: &'static str,
     sent: Vec<String>,
 }
 
@@ -36,6 +38,9 @@ impl Session for Scripted {
         let first = sql.split_whitespace().next().unwrap_or_default();
         if sql.contains(REJECTED) {
             return Err(DriverError::new(ErrorKind::Server, "no such column"));
+        }
+        if sql == "select xact_state()" {
+            return Ok(ExecOutcome::Rows(rows(&["state"], &[&[self.xact_state]])));
         }
         Ok(match first {
             "select" => ExecOutcome::Rows(self.rows.clone()),
@@ -134,6 +139,11 @@ fn rows(names: &[&str], rows: &[&[&str]]) -> RowSet {
 
 /// `t (id primary key, label, mood enum)` holding ids 1 and 2.
 async fn keyed(rows_affected: u64) -> TableGrid {
+    keyed_reporting(rows_affected, "1").await
+}
+
+/// [`keyed`], on a server that reports `xact_state` when asked for its transaction.
+async fn keyed_reporting(rows_affected: u64, xact_state: &'static str) -> TableGrid {
     let details = TableDetails {
         columns: vec![
             column("id", &[]),
@@ -154,6 +164,7 @@ async fn keyed(rows_affected: u64) -> TableGrid {
             &[&["1", "a", "ok"], &["2", "b", "sad"]],
         ),
         rows_affected,
+        xact_state,
         sent: Vec::new(),
     };
     let mut grid = TableGrid::open(Box::new(session), Engine::Postgres, "s", "t", 10)
@@ -261,6 +272,7 @@ async fn a_keyless_table_edits_by_its_row_locator_or_not_at_all() {
         details: details.clone(),
         rows: rows(&["ctid", "label"], &[&["(0,1)", "dup"], &["(0,2)", "dup"]]),
         rows_affected: 1,
+        xact_state: "1",
         sent: Vec::new(),
     };
     let mut grid = TableGrid::open(Box::new(session), Engine::Postgres, "s", "t", 10)
@@ -283,6 +295,7 @@ async fn a_keyless_table_edits_by_its_row_locator_or_not_at_all() {
         },
         rows: rows(&["label"], &[&["dup"]]),
         rows_affected: 1,
+        xact_state: "1",
         sent: Vec::new(),
     };
     let mut grid = TableGrid::open(Box::new(session), Engine::Postgres, "s", "t", 10)
@@ -335,4 +348,55 @@ async fn following_a_foreign_key_on_mysql_is_refused() {
         refused,
         CoreError::UnsupportedNavigation(Engine::MySql)
     ));
+}
+
+/// A SQL Server grid in manual mode, with one change submitted and not committed.
+async fn submitted(engine: Engine, xact_state: &'static str) -> TableGrid {
+    let mut grid = keyed_reporting(1, xact_state).await;
+    grid.engine = engine;
+    grid.set_tx_mode(TxMode::Manual);
+    grid.edit_cell(0, "label", Some("x".into())).unwrap();
+    grid.submit().await.unwrap();
+    grid.take_sent();
+    grid
+}
+
+#[tokio::test]
+async fn a_failed_read_takes_the_servers_word_for_the_transaction() {
+    let cases = [
+        ("0", TxState::Idle),
+        ("1", TxState::InTransaction),
+        ("-1", TxState::Failed),
+    ];
+    for (reported, expected) in cases {
+        let mut grid = submitted(Engine::SqlServer, reported).await;
+        let failed = grid.apply(REJECTED, "").await.unwrap_err();
+
+        let lost = expected == TxState::Idle;
+        assert_eq!(
+            matches!(failed, CoreError::RolledBackByServer(_)),
+            lost,
+            "{reported}"
+        );
+        assert_eq!(grid.tx_state(), expected, "{reported}");
+        let sent = grid.take_sent();
+        assert_eq!(sent[1], "select xact_state()", "{reported}");
+        // The rows of a lost transaction are read again.
+        assert_eq!(sent.len(), if lost { 3 } else { 2 }, "{reported}");
+    }
+}
+
+#[tokio::test]
+async fn a_failed_read_asks_nothing_without_a_transaction_or_on_other_engines() {
+    let mut idle = keyed(1).await;
+    idle.engine = Engine::SqlServer;
+    assert!(idle.apply(REJECTED, "").await.is_err());
+    assert_eq!(idle.take_sent().len(), 1);
+
+    for engine in [Engine::Postgres, Engine::MySql, Engine::Sqlite] {
+        let mut grid = submitted(engine, "0").await;
+        assert!(grid.apply(REJECTED, "").await.is_err());
+        assert_eq!(grid.take_sent().len(), 1, "{engine}");
+        assert_eq!(grid.tx_state(), TxState::InTransaction, "{engine}");
+    }
 }

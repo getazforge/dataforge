@@ -44,8 +44,8 @@ pub(crate) fn rollback_statement(engine: Engine) -> &'static str {
 /// The transaction a statement left behind, asked of the server on the same session
 /// before anything else is sent. SQL Server rolls it back on some errors, keeps it
 /// usable on others, keeps one that a failed batch had opened, and keeps it on a
-/// rollback to a savepoint. `None` where the engine needs no asking, or when the server
-/// does not answer.
+/// rollback to a savepoint or a commit of a nested level. `None` where the engine needs
+/// no asking, or when the server does not answer.
 pub(crate) async fn state_after_failure(
     session: &mut dyn Session,
     engine: Engine,
@@ -151,6 +151,8 @@ pub(crate) fn effect_of(engine: Engine, statement: &df_sql::Statement<'_>) -> Tx
         Some("begin") if tsql && !begins_tsql_transaction(statement.text) => TxEffect::None,
         Some("start" | "end" | "abort") if tsql => TxEffect::None,
         Some("rollback") if tsql => TxEffect::RollsBack,
+        // T-SQL has no `and chain`: the words after `commit` never say what is left.
+        Some("commit") if tsql => TxEffect::Ends,
         Some("begin" | "start") => TxEffect::Begins,
         // `rollback to savepoint` and `commit ... and chain` keep the transaction open.
         Some("commit" | "end" | "rollback" | "abort") if !keeps_transaction(statement.text) => {
@@ -211,7 +213,12 @@ mod tests {
         ] {
             assert_eq!(tsql(sql), TxEffect::None, "{sql}");
         }
-        for sql in ["commit", "commit tran"] {
+        for sql in [
+            "commit",
+            "commit tran",
+            "commit transaction t1",
+            "commit /* back to work */",
+        ] {
             assert_eq!(tsql(sql), TxEffect::Ends, "{sql}");
         }
         for sql in [
