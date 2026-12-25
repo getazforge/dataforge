@@ -1,5 +1,5 @@
 use df_core::CoreError;
-use df_driver_api::{ColumnDefinition, Engine, TableDefinition};
+use df_driver_api::{ColumnDefault, ColumnDefinition, Engine, TableDefinition};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{TestAppContext, VisualTestContext};
 use tokio::sync::oneshot;
@@ -145,6 +145,46 @@ fn a_change_sqlite_cannot_make_disables_apply(cx: &mut TestAppContext) {
     );
     press("edit-table-apply", cx);
     assert!(commands.try_recv().is_err());
+}
+
+/// Retypes `note`, a column with a default, and applies the script shown.
+fn retype_and_apply(engine: Engine, cx: &mut TestAppContext) -> String {
+    let (mut commands, cx) = mysql_tests::open(engine, cx);
+    let mut table = definition();
+    table.columns[1].not_null = true;
+    table.columns[1].default = ColumnDefault::Expression("'none'".to_owned());
+    ask(&mut commands, cx)
+        .send(Ok(table))
+        .expect("the dialog waits");
+    cx.run_until_parked();
+
+    retype_in("column-type", 1, "varchar(80)", cx);
+    let shown = script(cx).expect("the script shows");
+    press("edit-table-apply", cx);
+    let BrowseCommand::RunScript(confirmation, _) = browse(&mut commands) else {
+        panic!("expected a script to run");
+    };
+    assert_eq!(confirmation.script(), shown);
+    shown
+}
+
+#[gpui_kit::test]
+fn a_mysql_retype_repeats_what_the_column_has(cx: &mut TestAppContext) {
+    assert_eq!(
+        retype_and_apply(Engine::MySql, cx),
+        "alter table `s`.`t` modify column `note` varchar(80) not null default 'none';"
+    );
+}
+
+#[gpui_kit::test]
+fn a_sql_server_retype_keeps_the_default(cx: &mut TestAppContext) {
+    let script = retype_and_apply(Engine::SqlServer, cx);
+
+    assert!(script.contains("alter table [s].[t] alter column [note] varchar(80) not null\n"));
+    assert!(
+        script.contains("N' default ''none'' for [note]'"),
+        "{script}"
+    );
 }
 
 #[gpui_kit::test]

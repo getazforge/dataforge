@@ -18,7 +18,8 @@ enum Columns {
     Loading,
     /// Why the server's definition could not be read.
     Unread(SharedString),
-    Read(Draft, Vec<ColumnRow>),
+    /// The definition as read, which a script may repeat parts of.
+    Read(Box<TableDefinition>, Draft, Vec<ColumnRow>),
 }
 
 struct ColumnRow {
@@ -67,8 +68,8 @@ impl EditTableView {
             Ok(definition) => {
                 let columns: Vec<_> = definition
                     .columns
-                    .into_iter()
-                    .map(|column| (column.name, column.type_name))
+                    .iter()
+                    .map(|column| (column.name.clone(), column.type_name.clone()))
                     .collect();
                 let rows = columns
                     .iter()
@@ -78,7 +79,7 @@ impl EditTableView {
                     })
                     .collect();
                 self.next_row = columns.len();
-                Columns::Read(Draft::new(columns), rows)
+                Columns::Read(Box::new(definition), Draft::new(columns), rows)
             }
             Err(why) => Columns::Unread(why.into()),
         };
@@ -125,7 +126,7 @@ impl EditTableView {
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut Draft, &mut Vec<ColumnRow>),
     ) {
-        if let Columns::Read(draft, rows) = &mut self.columns {
+        if let Columns::Read(_, draft, rows) = &mut self.columns {
             change(draft, rows);
             self.error = None;
             self.discarding = false;
@@ -148,17 +149,21 @@ impl EditTableView {
     /// The script to run, or why the engine takes none; `None` while there is no change
     /// or one is incomplete.
     pub fn script(&self) -> Option<Result<ScriptConfirmation, CoreError>> {
-        let Columns::Read(draft, _) = &self.columns else {
+        let Columns::Read(definition, draft, _) = &self.columns else {
             return None;
         };
         let changes = draft.changes().filter(|changes| !changes.is_empty())?;
-        let script =
-            ScriptConfirmation::modify_table(self.engine, &self.schema, &self.table, &changes);
-        Some(script)
+        Some(ScriptConfirmation::modify_table_with(
+            self.engine,
+            definition,
+            &self.schema,
+            &self.table,
+            &changes,
+        ))
     }
 
     fn is_pending(&self) -> bool {
-        matches!(&self.columns, Columns::Read(draft, _) if draft.is_pending())
+        matches!(&self.columns, Columns::Read(_, draft, _) if draft.is_pending())
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) {
@@ -321,7 +326,7 @@ impl Render for EditTableView {
                 Columns::Unread(why) => {
                     v_flex().child(message("edit-table-unread", why.clone(), danger))
                 }
-                Columns::Read(draft, rows) => {
+                Columns::Read(_, draft, rows) => {
                     let rows: Vec<_> = rows.iter().map(|row| self.row(row, draft, cx)).collect();
                     v_flex()
                         .gap_3()
