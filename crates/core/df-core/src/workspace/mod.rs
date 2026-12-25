@@ -9,6 +9,8 @@ mod tests;
 
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
+
 pub use history::{HistoryEntry, HistoryOutcome, QueryHistory};
 
 /// Where the caret of a tab is, both counted from 1; the column counts characters.
@@ -25,6 +27,35 @@ pub struct SavedTab {
     pub data_source: String,
     pub text: String,
     pub caret: Caret,
+}
+
+/// The range a loaded dock size is brought into: under the first a dock cannot be
+/// used, and the second is past any screen.
+const DOCK_SIZES: (f32, f32) = (100., 4000.);
+
+/// How a dock was left.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedDock {
+    /// Its width or height, in logical pixels, along the axis it resizes on.
+    pub size: f32,
+    pub open: bool,
+}
+
+impl SavedDock {
+    fn within_limits(self) -> Self {
+        let (min, max) = DOCK_SIZES;
+        Self {
+            size: self.size.clamp(min, max),
+            ..self
+        }
+    }
+}
+
+/// The docks around the editor area, as they were left.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedDocks {
+    pub left: SavedDock,
+    pub bottom: SavedDock,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -68,6 +99,21 @@ impl WorkspaceStore {
     /// The project's tabs in their order. A project never saved has none.
     pub fn load(&self, project: &str) -> Result<Vec<SavedTab>, WorkspaceError> {
         Ok(file::read(&file::path(&self.directory, project))?.tabs())
+    }
+
+    /// Replaces how the project's docks were left, with the same care as [`Self::save`].
+    pub fn save_docks(&self, project: &str, docks: SavedDocks) -> Result<(), WorkspaceError> {
+        self.update(project, |file| file.docks = Some(docks))
+    }
+
+    /// How the project's docks were left, with sizes no dock could have brought into
+    /// range. `None` when they were never saved.
+    pub fn load_docks(&self, project: &str) -> Result<Option<SavedDocks>, WorkspaceError> {
+        let docks = file::read(&file::path(&self.directory, project))?.docks;
+        Ok(docks.map(|docks| SavedDocks {
+            left: docks.left.within_limits(),
+            bottom: docks.bottom.within_limits(),
+        }))
     }
 
     /// Replaces the project's query history, with the same care as [`Self::save`].

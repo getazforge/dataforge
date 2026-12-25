@@ -1,16 +1,17 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use df_core::workspace::{Caret, SavedTab, WorkspaceStore};
+use df_core::workspace::{Caret, SavedDock, SavedDocks, SavedTab, WorkspaceStore};
+use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::component::input::Position;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, TestAppContext, VisualTestContext, px};
 
-use super::PROJECT;
+use super::{PROJECT, docks};
 use crate::backend::{Backend, BrowseCommand, Command};
 use crate::dev_source;
 use crate::output::log::Outcome;
 use crate::workspace::Workspace;
-use crate::workspace::tests::{Folder, click, open_in};
+use crate::workspace::tests::{Folder, click, open, open_in, shown};
 
 const DAMAGED: &str = "{\"tabs\": [";
 
@@ -209,6 +210,18 @@ fn a_file_that_cannot_be_read_is_reported_and_left_as_it_is(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_damaged_layout_is_reported_and_left_as_it_is(cx: &mut TestAppContext) {
+    const WIDE: &str = r#"{"tabs": [], "docks": {"left": "wide"}}"#;
+    let folder = Folder::new("damaged-docks");
+    let path = folder.file();
+    fs::write(&path, WIDE).unwrap();
+
+    assert_opens_the_default_console_and_names(&path, &folder, cx);
+
+    assert_eq!(fs::read_to_string(&path).unwrap(), WIDE);
+}
+
+#[gpui_kit::test]
 fn a_file_damaged_while_the_app_runs_is_not_saved_over(cx: &mut TestAppContext) {
     let folder = Folder::new("damaged-later");
     let (_, cx) = folder.open(cx);
@@ -218,4 +231,111 @@ fn a_file_damaged_while_the_app_runs_is_not_saved_over(cx: &mut TestAppContext) 
     close_window(cx);
 
     assert_eq!(fs::read_to_string(&path).unwrap(), DAMAGED);
+}
+
+fn saved_docks(left: (f32, bool), bottom: (f32, bool)) -> SavedDocks {
+    let dock = |(size, open)| SavedDock { size, open };
+    SavedDocks {
+        left: dock(left),
+        bottom: dock(bottom),
+    }
+}
+
+fn docks_of(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> SavedDocks {
+    cx.run_until_parked();
+    workspace.read_with(cx, |workspace, cx| {
+        docks::read(workspace.dock_area().read(cx)).expect("both docks exist")
+    })
+}
+
+fn resize(workspace: &Entity<Workspace>, left: f32, bottom: f32, cx: &mut VisualTestContext) {
+    let area = workspace.read_with(cx, |workspace, _| workspace.dock_area().clone());
+    cx.update(|window, cx| {
+        area.update(cx, |area, cx| {
+            area.set_dock_size(DockPlacement::Left, px(left), window, cx);
+            area.set_dock_size(DockPlacement::Bottom, px(bottom), window, cx);
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn dock_sizes_and_closed_docks_survive_closing_the_window(cx: &mut TestAppContext) {
+    let folder = Folder::new("docks-close");
+    let (first, visual) = folder.open(cx);
+    resize(&first, 250., 220., visual);
+    click("toggle-output", visual);
+    close_window(visual);
+
+    let (second, cx) = folder.open(cx);
+
+    assert_eq!(shown(cx), [true, true, false]);
+    assert_eq!(
+        docks_of(&second, cx),
+        saved_docks((250., true), (220., false))
+    );
+    // A closed dock keeps the size it opens with.
+    click("toggle-output", cx);
+    assert_eq!(
+        docks_of(&second, cx),
+        saved_docks((250., true), (220., true))
+    );
+}
+
+#[gpui_kit::test]
+fn quitting_saves_the_docks(cx: &mut TestAppContext) {
+    let folder = Folder::new("docks-quit");
+    let (workspace, visual) = folder.open(cx);
+    resize(&workspace, 280., 300., visual);
+    click("toggle-explorer", visual);
+    visual.run_until_parked();
+
+    cx.quit();
+
+    assert_eq!(
+        folder.store().load_docks(PROJECT).unwrap(),
+        Some(saved_docks((280., false), (300., true)))
+    );
+}
+
+#[gpui_kit::test]
+fn a_first_run_and_a_file_without_docks_get_the_defaults(cx: &mut TestAppContext) {
+    let (without_folder, visual) = open(cx);
+    let defaults = docks_of(&without_folder, visual);
+    let folder = Folder::new("docks-first-run");
+
+    let (first_run, visual) = folder.open(cx);
+    assert_eq!(docks_of(&first_run, visual), defaults);
+
+    let tabs = [tab("dfaudit-pg-a", "select 1", 1, 1)];
+    fs::remove_file(folder.file()).ok();
+    folder.store().save(PROJECT, &tabs).unwrap();
+    let (old_file, visual) = folder.open(cx);
+    assert_eq!(docks_of(&old_file, visual), defaults);
+    assert_eq!(open_tabs(&old_file, visual), tabs);
+}
+
+#[gpui_kit::test]
+fn a_dock_saved_larger_than_the_window_leaves_room_to_resize_it(cx: &mut TestAppContext) {
+    let folder = Folder::new("docks-large");
+    let docks = saved_docks((3000., true), (3000., true));
+    folder.file();
+    folder.store().save_docks(PROJECT, docks).unwrap();
+
+    let (workspace, cx) = folder.open(cx);
+
+    let viewport = cx.update(|window, _| window.viewport_size());
+    let restored = docks_of(&workspace, cx);
+    assert_eq!(restored.left.size, f32::from(viewport.width) - 100.);
+    assert_eq!(restored.bottom.size, f32::from(viewport.height) - 100.);
+}
+
+#[gpui_kit::test]
+fn without_a_config_folder_nothing_is_saved_on_the_way_out(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx);
+
+    // Saving is what would hook the window's close.
+    assert!(
+        !cx.simulate_close(),
+        "nothing waits for the window to close"
+    );
 }

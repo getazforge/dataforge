@@ -1,13 +1,15 @@
-//! The query tabs kept from one run of the app to the next: opened when the window is
-//! built, saved when it closes or the app quits.
+//! The query tabs and the dock layout kept from one run of the app to the next:
+//! restored when the window is built, saved when it closes or the app quits.
 
+mod docks;
 #[cfg(test)]
 mod tests;
 
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use df_core::workspace::{SavedTab, WorkspaceError, WorkspaceStore};
+use df_core::workspace::{SavedDocks, SavedTab, WorkspaceError, WorkspaceStore};
+use gpui_kit::component::dock::DockArea;
 use gpui_kit::*;
 
 use crate::editor_area::EditorArea;
@@ -15,10 +17,13 @@ use crate::editor_area::EditorArea;
 /// The one project there is, until the projects slice replaces it.
 const PROJECT: &str = "default";
 
-/// Opens the saved tabs, or the first console, and saves what is open on the way out
-/// for as long as the returned subscription lives.
+type Saved = (Option<Vec<SavedTab>>, Option<SavedDocks>);
+
+/// Lays out the docks as saved and opens the saved tabs, or the first console, and
+/// saves both on the way out for as long as the returned subscription lives.
 pub fn restore<T: 'static>(
     config_dir: Option<PathBuf>,
+    dock_area: &Entity<DockArea>,
     editors: &Entity<EditorArea>,
     window: &mut Window,
     cx: &mut Context<T>,
@@ -28,32 +33,46 @@ pub fn restore<T: 'static>(
         return None;
     };
     let store = WorkspaceStore::new(config_dir);
-    let unreadable = editors.update(cx, |editors, cx| match load(&store) {
-        Ok(tabs) => {
-            editors.open_saved(tabs, window, cx);
-            None
+    let (tabs, unreadable) = match load(&store) {
+        Ok((tabs, saved_docks)) => {
+            if let Some(saved_docks) = saved_docks {
+                docks::apply(saved_docks, dock_area, window, cx);
+            }
+            (tabs, None)
         }
         Err(error) => {
-            editors.open_saved(None, window, cx);
-            let error = format!("{error}. It is left as it is: open tabs will not be saved.");
-            editors.log_failure("Restore open tabs".to_owned(), error.clone(), window, cx);
-            Some(error)
+            let error = format!(
+                "{error}. It is left as it is: open tabs and dock sizes will not be saved."
+            );
+            (None, Some(error))
+        }
+    };
+    editors.update(cx, |editors, cx| {
+        editors.open_saved(tabs, window, cx);
+        if let Some(error) = &unreadable {
+            editors.log_failure("Restore workspace".to_owned(), error.clone(), window, cx);
         }
     });
 
     let editors = editors.downgrade();
+    let dock_area = dock_area.downgrade();
     let save = Rc::new(move |cx: &App| {
         // A file that did not load stays untouched, even if it can be read by now:
         // what is open did not come from it.
         if let Some(error) = &unreadable {
-            eprintln!("open tabs not saved: {error}");
+            eprintln!("workspace not saved: {error}");
             return;
         }
-        let Some(editors) = editors.upgrade() else {
+        let (Some(editors), Some(dock_area)) = (editors.upgrade(), dock_area.upgrade()) else {
             return;
         };
         if let Err(error) = store.save(PROJECT, &editors.read(cx).saved_tabs(cx)) {
             eprintln!("open tabs not saved: {error}");
+        }
+        if let Some(docks) = docks::read(dock_area.read(cx))
+            && let Err(error) = store.save_docks(PROJECT, docks)
+        {
+            eprintln!("dock sizes not saved: {error}");
         }
     });
     let save_on_close = save.clone();
@@ -67,8 +86,9 @@ pub fn restore<T: 'static>(
     }))
 }
 
-/// `None` when nothing was ever saved.
-fn load(store: &WorkspaceStore) -> Result<Option<Vec<SavedTab>>, WorkspaceError> {
+/// The tabs and the docks, each `None` when it was never saved.
+fn load(store: &WorkspaceStore) -> Result<Saved, WorkspaceError> {
     let tabs = store.load(PROJECT)?;
-    Ok((!tabs.is_empty() || store.is_saved(PROJECT)).then_some(tabs))
+    let tabs = (!tabs.is_empty() || store.is_saved(PROJECT)).then_some(tabs);
+    Ok((tabs, store.load_docks(PROJECT)?))
 }
