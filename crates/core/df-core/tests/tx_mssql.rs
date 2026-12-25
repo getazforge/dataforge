@@ -8,28 +8,14 @@
 
 #[path = "../../../drivers/df-driver-mssql/tests/support/mod.rs"]
 mod support;
+mod tx_mssql_support;
 
 use df_core::plan::plan_tree;
-use df_core::{CoreError, ParamValues, QueryTab, ScriptMode, TableGrid, TxEnd, TxMode, TxState};
+use df_core::{CoreError, ParamValues, QueryTab, TableGrid, TxMode, TxState};
 use df_driver_api::{Engine, ExecOutcome};
 use df_driver_mssql::MssqlSession;
-use support::{DropOnExit, rows, run, session, test_server};
-
-/// Creates `dbo.{name}` of this process and returns it with a second session.
-async fn table(id: &str) -> Option<(String, DropOnExit, MssqlSession)> {
-    let mut other = session().await?;
-    let name = format!("df_tx_{}_{id}", std::process::id());
-    let cleanup = DropOnExit::new([format!("table dbo.{name}")]);
-    let definition = "(id int primary key, qty int)";
-    run(&mut other, &format!("create table dbo.{name} {definition}")).await;
-    Some((name, cleanup, other))
-}
-
-async fn tab(mode: TxMode) -> QueryTab {
-    let (config, _) = test_server().unwrap();
-    let session = Box::new(session().await.unwrap());
-    QueryTab::new(session, &config, mode)
-}
+use support::{DropOnExit, rows, run, session};
+use tx_mssql_support::{stored, tab, table};
 
 async fn manual_tab() -> QueryTab {
     tab(TxMode::Manual).await
@@ -51,16 +37,6 @@ async fn send(tab: &mut QueryTab, sql: &str) -> Result<(), CoreError> {
 
 async fn ok(tab: &mut QueryTab, sql: &str) {
     send(tab, sql).await.unwrap();
-}
-
-/// `id:qty` of every row, as another session sees them.
-async fn stored(session: &mut MssqlSession, table: &str) -> Vec<String> {
-    let sql = format!("select concat(id, ':', qty) from dbo.{table} order by id");
-    let set = rows(session, &sql).await;
-    set.rows
-        .into_iter()
-        .filter_map(|mut r| r.remove(0))
-        .collect()
 }
 
 fn rolled_back(outcome: Result<(), CoreError>) {
@@ -394,22 +370,6 @@ async fn procedures_and_dynamic_sql_that_move_the_transaction_are_noticed() {
     }
 }
 
-#[tokio::test]
-async fn a_script_in_one_transaction_stops_where_a_block_ends_it() {
-    let Some((table, _cleanup, mut other)) = table("inside_script").await else {
-        return;
-    };
-    let insert = |id: u8| format!("insert into dbo.{table} values ({id}, {id})");
-    let script = format!("{};\nif @@trancount > 0 commit;\n{}", insert(1), insert(2));
-    let mut tab = tab(TxMode::Auto).await;
-
-    let run = tab.run_script(&script, ScriptMode::SingleTransaction).await;
-    assert!(matches!(run.transaction, Some(TxEnd::Failed(_))), "{run:?}");
-    assert_eq!(run.not_run, 1);
-    assert_eq!(tab.tx_state(), TxState::Idle);
-    assert_eq!(stored(&mut other, &table).await, ["1:1"]);
-}
-
 /// The `@@trancount` of the tab's session, read from outside: a manual tab would begin a
 /// transaction to be asked.
 async fn open_count(other: &mut MssqlSession, spid: &str) -> String {
@@ -469,44 +429,5 @@ async fn a_batch_that_starts_with_transaction_control_and_goes_on_shows_what_is_
             );
             tab.rollback().await.unwrap();
         }
-    }
-}
-
-#[tokio::test]
-async fn a_script_in_one_transaction_stops_where_a_batch_ends_its_transaction() {
-    let Some((table, _cleanup, mut other)) = table("leading_script").await else {
-        return;
-    };
-    let insert = |id: u8| format!("insert into dbo.{table} values ({id}, {id})");
-    // The middle batch, whether it ends the script's transaction, what is stored, and
-    // whether a transaction is open afterwards.
-    let cases: [(String, bool, &[&str], bool); 4] = [
-        (
-            format!("begin tran {} commit", insert(2)),
-            false,
-            &["1:1", "2:2", "3:3"],
-            false,
-        ),
-        (
-            format!("begin tran {} rollback", insert(2)),
-            true,
-            &[],
-            false,
-        ),
-        ("commit begin transaction".to_owned(), true, &["1:1"], true),
-        ("rollback begin tran".to_owned(), true, &[], true),
-    ];
-    for (batch, ends, kept, open) in cases {
-        run(&mut other, &format!("delete from dbo.{table}")).await;
-        let script = format!("{};\n{batch};\n{}", insert(1), insert(3));
-        let mut tab = tab(TxMode::Auto).await;
-
-        let run = tab.run_script(&script, ScriptMode::SingleTransaction).await;
-        let stopped = matches!(run.transaction, Some(TxEnd::Failed(_)));
-        assert_eq!(stopped, ends, "{batch}: {run:?}");
-        assert_eq!(run.not_run, usize::from(ends), "{batch}");
-        assert_eq!(tab.tx_state().is_open(), open, "{batch}");
-        tab.rollback().await.unwrap();
-        assert_eq!(stored(&mut other, &table).await, kept, "{batch}");
     }
 }

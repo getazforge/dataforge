@@ -34,7 +34,8 @@ pub enum TxEnd {
     Committed,
     RolledBack,
     /// `begin`, `commit` or `rollback` failed, and the server keeps nothing of the
-    /// script; or a statement ended the transaction itself, and the error says so.
+    /// script; or a statement ended the transaction itself, the script's own `commit`
+    /// or `rollback` included, and the error says so.
     Failed(CoreError),
 }
 
@@ -129,23 +130,23 @@ impl QueryTab {
             false => None,
         };
         let no_values = ParamValues::new();
-        let mut ended_inside = false;
+        let mut ended_early = false;
         for (index, statement) in statements.iter().enumerate() {
             let line = line_of(script, statement.span.start);
             let result = self.run_one(statement, line, &no_values).await;
             let failed = result.outcome.is_err();
             // Going on would run the rest of the script outside its transaction.
-            ended_inside = single
+            ended_early = single
                 && self
-                    .ended_from_inside(statement, &result, began.as_deref())
+                    .ended_the_transaction(statement, &result, began.as_deref())
                     .await;
             run.statements.push(result);
-            if ended_inside || failed && mode != ScriptMode::PerStatement(OnError::Continue) {
+            if ended_early || failed && mode != ScriptMode::PerStatement(OnError::Continue) {
                 run.not_run = statements.len() - index - 1;
                 break;
             }
         }
-        if ended_inside {
+        if ended_early {
             let why = CoreError::UnexpectedResult(ENDED_INSIDE.to_owned());
             run.transaction = Some(TxEnd::Failed(why));
         } else if single {
@@ -161,17 +162,16 @@ impl QueryTab {
             || goes_on_to_move(self.engine, statement)
     }
 
-    /// Whether `statement` ended the transaction `began` without being one that only
-    /// ends it, and without the server having rolled it back for a failure.
-    async fn ended_from_inside(
+    /// Whether `statement` ended the transaction `began` while the script was still
+    /// running, other than by failing and being rolled back.
+    async fn ended_the_transaction(
         &mut self,
         statement: &df_sql::Statement<'_>,
         result: &StatementResult,
         began: Option<&str>,
     ) -> bool {
-        if !self.can_end_from_inside(statement) {
-            return false;
-        }
+        // Whatever ran, a `commit` or `rollback` the script wrote included: the tab's
+        // state already says what is left.
         if !self.state.is_open() {
             return match &result.outcome {
                 Ok(_) => true,
@@ -182,7 +182,8 @@ impl QueryTab {
         let Some(began) = began else {
             return false;
         };
-        may_have_moved(self.engine, statement, result.outcome.is_ok())
+        self.can_end_from_inside(statement)
+            && may_have_moved(self.engine, statement, result.outcome.is_ok())
             && transaction_id(&mut *self.session, self.engine)
                 .await
                 .is_some_and(|now| now != began)
