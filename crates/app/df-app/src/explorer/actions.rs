@@ -45,6 +45,7 @@ pub(super) enum Run {
     /// Confirm the command's statement, then run it.
     Confirm,
     NewTable,
+    EditTable,
 }
 
 impl Run {
@@ -56,6 +57,8 @@ impl Run {
         let id = command.id();
         if id == Action::OpenData.id() {
             Some(Self::OpenData)
+        } else if id == Action::EditTable.id() {
+            Some(Self::EditTable)
         } else if id == Action::Refresh.id() {
             Some(Self::Refresh)
         } else {
@@ -102,6 +105,7 @@ impl ExplorerPanel {
             Run::GenerateDdl => self.generate_ddl(node, cx),
             Run::Confirm => self.confirm(command, node, window, cx),
             Run::NewTable => self.new_table(command, node, window, cx),
+            Run::EditTable => self.edit_table(node, window, cx),
         }
     }
 

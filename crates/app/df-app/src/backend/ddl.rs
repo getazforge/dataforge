@@ -1,7 +1,7 @@
-//! The DDL scripts the explorer asks for.
+//! What the explorer reads from the catalog: DDL scripts and table definitions.
 
 use df_core::{CoreError, schema_ddl, table_ddl, view_ddl};
-use df_driver_api::Engine;
+use df_driver_api::{Engine, TableDefinition};
 
 use super::{Core, get_or_open};
 
@@ -46,5 +46,19 @@ impl Core {
             *slot = None;
         }
         script
+    }
+
+    pub(super) async fn table_definition(
+        &self,
+        schema: &str,
+        table: &str,
+    ) -> Result<TableDefinition, CoreError> {
+        let mut slot = self.ddl_session.lock().await;
+        let session = get_or_open(&mut slot, self.session()).await?;
+        let definition = session.table_definition(schema, table).await;
+        if definition.is_err() {
+            *slot = None;
+        }
+        definition?.ok_or_else(|| CoreError::TableNotFound(format!("{schema}.{table}")))
     }
 }

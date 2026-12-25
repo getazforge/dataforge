@@ -47,6 +47,7 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
         [
             "Open data",
             "New query",
+            "Edit table",
             "Copy name",
             "Copy qualified name",
             "Generate DDL",

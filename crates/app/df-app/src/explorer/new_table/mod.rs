@@ -36,7 +36,7 @@ impl ExplorerPanel {
                 ConfirmEvent::Run => {
                     // The button is disabled while there is no script to run.
                     if let Some(Ok(confirmation)) = view.read(cx).script(cx) {
-                        let answer = this.backend.create_table(confirmation);
+                        let answer = this.backend.run_script(confirmation);
                         let changed = Some(schema.clone());
                         this.await_action(answer, view.clone(), dialog, changed, window, cx);
                     }

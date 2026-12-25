@@ -2,6 +2,7 @@ mod actions;
 mod column_form;
 mod confirm;
 mod ddl;
+mod edit_table;
 mod menu;
 mod model;
 #[cfg(test)]

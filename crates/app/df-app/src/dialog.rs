@@ -12,6 +12,10 @@ pub trait DialogBody: Render + Sized {
     fn first_input(&self) -> Option<&Entity<InputState>>;
     fn is_running(&self) -> bool;
     fn failed(&mut self, error: String, cx: &mut Context<Self>);
+    /// Asked on Escape; a dialog with work to lose says no and asks the user.
+    fn allows_close(&mut self, _: &mut Context<Self>) -> bool {
+        !self.is_running()
+    }
     /// `None` for the dialog's own width.
     fn width() -> Option<Pixels> {
         None
@@ -30,7 +34,7 @@ pub fn message(id: &'static str, text: SharedString, color: Hsla) -> impl IntoEl
 }
 
 /// A modal that only its Cancel button and Escape close, and neither while its
-/// action runs.
+/// action runs or, for a view that says so, without asking.
 pub fn open_dialog<V: DialogBody>(
     title: SharedString,
     view: &Entity<V>,
@@ -46,7 +50,7 @@ pub fn open_dialog<V: DialogBody>(
         {
             input.focus_handle(cx).focus(window, cx);
         }
-        let running = view.clone();
+        let closing = view.clone();
         let dialog = match V::width() {
             Some(width) => dialog.w(width),
             None => dialog,
@@ -57,7 +61,7 @@ pub fn open_dialog<V: DialogBody>(
             .overlay_closable(false)
             // Enter is left to the content: a statement takes a click.
             .on_ok(|_, _, _| false)
-            .on_cancel(move |_, _, cx| !running.read(cx).is_running())
+            .on_cancel(move |_, _, cx| closing.update(cx, |view, cx| view.allows_close(cx)))
             .child(view.clone())
     })
 }
