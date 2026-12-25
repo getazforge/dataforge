@@ -1,5 +1,6 @@
 use df_driver_api::{DriverError, Engine, ExecOutcome, Session};
-use df_sql::lexer::{TokenKind, tokenize};
+
+use super::tx_words::{opens_after_begin, words};
 
 /// Who ends transactions: the server after each statement, or the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,15 +55,20 @@ pub(crate) async fn state_after_failure(
     reported_state(&session.execute(sql, 1).await.ok()?)
 }
 
+/// The transaction the session is in, to tell it from one opened after it ended. `None`
+/// where the engine needs no asking, or when the server does not answer.
+pub(super) async fn transaction_id(session: &mut dyn Session, engine: Engine) -> Option<String> {
+    state_statement(engine)?;
+    let answer = session.execute("select current_transaction_id()", 1).await;
+    single_value(&answer.ok()?).map(str::to_owned)
+}
+
 fn state_statement(engine: Engine) -> Option<&'static str> {
     (engine == Engine::SqlServer).then_some("select xact_state()")
 }
 
 fn reported_state(answer: &ExecOutcome) -> Option<TxState> {
-    let ExecOutcome::Rows(set) = answer else {
-        return None;
-    };
-    match set.rows.first()?.first()?.as_deref()? {
+    match single_value(answer)? {
         "0" => Some(TxState::Idle),
         "1" => Some(TxState::InTransaction),
         // Uncommittable: it can only be rolled back.
@@ -71,35 +77,11 @@ fn reported_state(answer: &ExecOutcome) -> Option<TxState> {
     }
 }
 
-/// Whether the server must be asked what a statement left of the transaction. A failed
-/// batch may have rolled it back or left one it opened, a rollback may only have gone
-/// back to a savepoint, a T-SQL commit may only have left a nested level, and T-SQL can
-/// move it from the middle of a statement.
-pub(super) fn may_have_moved(
-    engine: Engine,
-    statement: &df_sql::Statement<'_>,
-    succeeded: bool,
-) -> bool {
-    match effect_of(engine, statement) {
-        _ if !succeeded => true,
-        TxEffect::Ends | TxEffect::RollsBack => true,
-        TxEffect::None => engine == Engine::SqlServer && moves_from_inside(statement.text),
-        TxEffect::Begins => false,
-    }
-}
-
-/// Words that commit, roll back or open a transaction inside a T-SQL block or batch, or
-/// that run code which may.
-fn moves_from_inside(text: &str) -> bool {
-    let words = words(text);
-    words
-        .iter()
-        .enumerate()
-        .any(|(at, word)| match word.as_str() {
-            "commit" | "rollback" | "save" | "exec" | "execute" => true,
-            "begin" => opens_after_begin(words.get(at + 1)),
-            _ => false,
-        })
+fn single_value(answer: &ExecOutcome) -> Option<&str> {
+    let ExecOutcome::Rows(set) = answer else {
+        return None;
+    };
+    set.rows.first()?.first()?.as_deref()
 }
 
 /// Error 266: a procedure or dynamic SQL returned with another transaction count than it
@@ -154,21 +136,6 @@ pub(super) fn is_commit(statement: &df_sql::Statement<'_>) -> bool {
     matches!(rest, [] | ["and", "chain"] | ["and", "no", "chain"])
 }
 
-/// The statement's tokens in lower case. One that is not a word is left empty: it cannot
-/// be part of transaction control.
-fn words(text: &str) -> Vec<String> {
-    tokenize(text)
-        .iter()
-        .filter(|t| !t.kind.is_trivia())
-        .map(|t| (t.kind, t.text(text)))
-        .filter(|&(_, text)| text != ";")
-        .map(|(kind, text)| match kind {
-            TokenKind::Word => text.to_ascii_lowercase(),
-            _ => String::new(),
-        })
-        .collect()
-}
-
 /// What a statement does to the transaction, judged from its first keywords.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TxEffect {
@@ -201,14 +168,6 @@ pub(crate) fn effect_of(engine: Engine, statement: &df_sql::Statement<'_>) -> Tx
 
 fn begins_tsql_transaction(text: &str) -> bool {
     opens_after_begin(words(text).get(1))
-}
-
-/// Whether the word after a T-SQL `begin` makes it a transaction rather than a block.
-fn opens_after_begin(next: Option<&String>) -> bool {
-    matches!(
-        next.map(String::as_str),
-        Some("tran" | "transaction" | "distributed")
-    )
 }
 
 fn keeps_transaction(text: &str) -> bool {
@@ -273,37 +232,6 @@ mod tests {
         }
         assert_eq!(effect("end"), TxEffect::Ends);
         assert_eq!(effect_on(Engine::MySql, "begin"), TxEffect::Begins);
-    }
-
-    #[test]
-    fn only_tsql_that_can_move_a_transaction_from_inside_is_asked_about() {
-        let asked = |engine, sql: &str| may_have_moved(engine, &df_sql::split(sql)[0], true);
-        for sql in [
-            "if @@trancount > 0 commit",
-            "begin try select 1 end try begin catch ROLLBACK end catch",
-            "if 1 = 1 begin transaction",
-            "if 1 = 1 begin /* a */ tran",
-            "select 1 begin distributed transaction",
-            "if 1 = 1 save transaction a",
-            "exec dbo.p",
-            "execute ('select 1')",
-        ] {
-            assert!(asked(Engine::SqlServer, sql), "{sql}");
-            for engine in [Engine::Postgres, Engine::MySql, Engine::Sqlite] {
-                assert!(!asked(engine, sql), "{engine}: {sql}");
-            }
-        }
-        for sql in [
-            "select 'commit', 'exec' -- rollback",
-            "insert into t values (1) /* begin tran */",
-            "select [a], \"rollback\" from t",
-            "select committed, executed from transactions",
-            "begin select 1 end",
-            "begin try select 1 end try begin catch end catch",
-            "begin transaction",
-        ] {
-            assert!(!asked(Engine::SqlServer, sql), "{sql}");
-        }
     }
 
     #[test]

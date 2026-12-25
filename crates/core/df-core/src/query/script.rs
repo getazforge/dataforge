@@ -2,7 +2,8 @@
 //! transaction.
 
 use super::tab::{ParamValues, QueryTab, StatementResult};
-use super::transaction::{TxEffect, effect_of, leaves_outcome_unknown};
+use super::transaction::{TxEffect, effect_of, leaves_outcome_unknown, transaction_id};
+use super::tx_words::{goes_on_to_move, may_have_moved};
 use crate::CoreError;
 
 /// Why a single-transaction run stopped though nothing was left to roll back.
@@ -121,6 +122,12 @@ impl QueryTab {
             run.transaction = Some(TxEnd::Failed(err));
             return run;
         }
+        // Only asked when a batch could end the script's transaction and open another.
+        let may_end = |s| self.can_end_from_inside(s) && may_have_moved(self.engine, s, true);
+        let began = match single && statements.iter().any(may_end) {
+            true => transaction_id(&mut *self.session, self.engine).await,
+            false => None,
+        };
         let no_values = ParamValues::new();
         let mut ended_inside = false;
         for (index, statement) in statements.iter().enumerate() {
@@ -128,7 +135,10 @@ impl QueryTab {
             let result = self.run_one(statement, line, &no_values).await;
             let failed = result.outcome.is_err();
             // Going on would run the rest of the script outside its transaction.
-            ended_inside = single && self.ended_from_inside(statement, &result);
+            ended_inside = single
+                && self
+                    .ended_from_inside(statement, &result, began.as_deref())
+                    .await;
             run.statements.push(result);
             if ended_inside || failed && mode != ScriptMode::PerStatement(OnError::Continue) {
                 run.not_run = statements.len() - index - 1;
@@ -144,20 +154,38 @@ impl QueryTab {
         run
     }
 
-    /// Whether `statement` left no transaction without being one that ends it, and
-    /// without the server having rolled it back for a failure.
-    fn ended_from_inside(
-        &self,
+    /// Whether `statement` is more than the transaction control the script's author
+    /// wrote on its own.
+    fn can_end_from_inside(&self, statement: &df_sql::Statement<'_>) -> bool {
+        effect_of(self.engine, statement) == TxEffect::None
+            || goes_on_to_move(self.engine, statement)
+    }
+
+    /// Whether `statement` ended the transaction `began` without being one that only
+    /// ends it, and without the server having rolled it back for a failure.
+    async fn ended_from_inside(
+        &mut self,
         statement: &df_sql::Statement<'_>,
         result: &StatementResult,
+        began: Option<&str>,
     ) -> bool {
-        let may_have_stored = match &result.outcome {
-            Ok(_) => true,
-            Err(err) => err.driver_error().is_some_and(leaves_outcome_unknown),
+        if !self.can_end_from_inside(statement) {
+            return false;
+        }
+        if !self.state.is_open() {
+            return match &result.outcome {
+                Ok(_) => true,
+                Err(err) => err.driver_error().is_some_and(leaves_outcome_unknown),
+            };
+        }
+        // One is open, but a batch may have ended the script's and begun it.
+        let Some(began) = began else {
+            return false;
         };
-        may_have_stored
-            && !self.state.is_open()
-            && effect_of(self.engine, statement) == TxEffect::None
+        may_have_moved(self.engine, statement, result.outcome.is_ok())
+            && transaction_id(&mut *self.session, self.engine)
+                .await
+                .is_some_and(|now| now != began)
     }
 
     async fn end_script_transaction(&mut self, all_succeeded: bool) -> TxEnd {
