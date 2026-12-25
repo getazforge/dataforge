@@ -64,6 +64,17 @@ fn a_project_never_saved_has_no_tabs() {
 }
 
 #[test]
+fn a_project_saved_without_tabs_is_told_from_one_never_saved() {
+    let folder = Folder::new("saved-empty");
+    let store = folder.open();
+    assert!(!store.is_saved("shop"));
+
+    store.save("shop", &[]).unwrap();
+
+    assert!(store.is_saved("shop"));
+}
+
+#[test]
 fn saving_again_replaces_the_file() {
     let folder = Folder::new("replace");
     let store = folder.open();

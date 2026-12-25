@@ -58,6 +58,11 @@ impl WorkspaceStore {
         file::write(&file::path(&self.directory, project), tabs)
     }
 
+    /// Whether the project has a saved workspace, which may hold no tabs.
+    pub fn is_saved(&self, project: &str) -> bool {
+        file::path(&self.directory, project).exists()
+    }
+
     /// The project's tabs in their order. A project never saved has none.
     pub fn load(&self, project: &str) -> Result<Vec<SavedTab>, WorkspaceError> {
         file::read(&file::path(&self.directory, project))
