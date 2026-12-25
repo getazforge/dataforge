@@ -307,6 +307,7 @@ async fn round_trip(
         };
         let imported = df_core::import::to_table(
             session.as_mut(),
+            env.default_profile().config.engine,
             file,
             schema,
             &copy_name,

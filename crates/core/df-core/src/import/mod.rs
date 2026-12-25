@@ -5,25 +5,27 @@
 
 mod infer;
 mod insert;
+mod mssql;
 mod reader;
+mod rows;
 
 use std::fmt;
 use std::path::Path;
 
-use df_driver_api::{DriverError, ErrorKind, Session};
-use df_sql::quote;
+use df_driver_api::{DriverError, Engine, Session};
 
 pub use infer::SqlType;
-use insert::Insert;
+use insert::ident;
 use reader::{Reader, Record};
+use rows::Target;
 
+use crate::query::{begin_statement, rollback_statement};
 use crate::{CoreError, Format};
 
 /// Rows per INSERT.
 const BATCH_ROWS: usize = 500;
 /// Records read to propose column types.
 const SAMPLE_ROWS: usize = 1_000;
-const SAVEPOINT: &str = "df_import";
 
 #[derive(Clone, Copy, Debug)]
 pub struct ImportOptions {
@@ -93,38 +95,43 @@ impl fmt::Display for Rejection {
 }
 
 /// The columns a new table would get: names from the header (or `column1`, ...) and
-/// types from the first records.
+/// types of `engine` from the first records.
 pub async fn preview(
+    engine: Engine,
     path: &Path,
     format: Format,
     header: bool,
 ) -> Result<Vec<ProposedColumn>, CoreError> {
     let (mut reader, names) = Reader::open(path, format, header).await?;
     let sample = read_up_to(&mut reader, SAMPLE_ROWS).await?;
-    Ok(propose(names, &sample))
+    Ok(propose(engine, names, &sample))
 }
 
 /// Imports `path` into `schema.table` and returns what was stored and rejected.
 /// `progress` hears the running total of imported rows after each batch.
 pub async fn to_table(
     session: &mut dyn Session,
+    engine: Engine,
     path: &Path,
     schema: &str,
     table: &str,
     options: ImportOptions,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<ImportReport, CoreError> {
+    if engine == Engine::MySql {
+        return Err(CoreError::UnsupportedImport(engine));
+    }
     let (reader, names) = Reader::open(path, options.format, options.header).await?;
-    let target = quote::qualified(schema, table);
-    session.execute("begin", 0).await?;
-    match load(session, reader, names, &target, options, progress).await {
+    session.execute(begin_statement(engine), 0).await?;
+    let target = Target::new(engine, schema, table);
+    match load(session, reader, names, target, options, progress).await {
         Ok(report) => {
             session.execute("commit", 0).await?;
             Ok(report)
         }
         Err(err) => {
             // Best effort: the import error matters more than a failed rollback.
-            let _ = session.execute("rollback", 0).await;
+            let _ = session.execute(rollback_statement(engine), 0).await;
             Err(err)
         }
     }
@@ -133,17 +140,21 @@ pub async fn to_table(
 async fn load(
     session: &mut dyn Session,
     mut reader: Reader,
-    mut columns: Option<Vec<String>>,
-    target: &str,
+    names: Option<Vec<String>>,
+    mut target: Target,
     options: ImportOptions,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<ImportReport, CoreError> {
     let mut batch = Vec::new();
     if options.create_table {
         batch = read_up_to(&mut reader, SAMPLE_ROWS).await?;
-        let proposed = propose(columns, &batch);
-        session.execute(&create_table(target, &proposed), 0).await?;
-        columns = Some(proposed.into_iter().map(|c| c.name).collect());
+        let proposed = propose(target.engine, names, &batch);
+        session
+            .execute(&create_table(&target, &proposed), 0)
+            .await?;
+        target.created(proposed);
+    } else {
+        target.existing(session, names).await?;
     }
     let mut report = ImportReport::default();
     loop {
@@ -152,15 +163,9 @@ async fn load(
             return Ok(report);
         }
         for chunk in batch.chunks(BATCH_ROWS) {
-            insert(
-                session,
-                target,
-                columns.as_deref(),
-                chunk,
-                options.on_error,
-                &mut report,
-            )
-            .await?;
+            target
+                .insert(session, chunk, options.on_error, &mut report)
+                .await?;
             progress(report.imported);
         }
         batch.clear();
@@ -178,7 +183,7 @@ async fn read_up_to(reader: &mut Reader, max: usize) -> Result<Vec<Record>, Core
     Ok(records)
 }
 
-fn propose(names: Option<Vec<String>>, sample: &[Record]) -> Vec<ProposedColumn> {
+fn propose(engine: Engine, names: Option<Vec<String>>, sample: &[Record]) -> Vec<ProposedColumn> {
     let names = names.unwrap_or_else(|| {
         let width = sample.iter().map(|r| r.fields.len()).max().unwrap_or(0);
         (1..=width).map(|ix| format!("column{ix}")).collect()
@@ -187,98 +192,61 @@ fn propose(names: Option<Vec<String>>, sample: &[Record]) -> Vec<ProposedColumn>
         .into_iter()
         .enumerate()
         .map(|(ix, name)| ProposedColumn {
-            sql_type: SqlType::of(sample.iter().filter_map(|r| r.fields.get(ix)?.as_deref())),
+            sql_type: SqlType::of(
+                engine,
+                sample.iter().filter_map(|r| r.fields.get(ix)?.as_deref()),
+            ),
             name,
         })
         .collect()
 }
 
-fn create_table(target: &str, columns: &[ProposedColumn]) -> String {
+fn create_table(target: &Target, columns: &[ProposedColumn]) -> String {
+    let engine = target.engine;
+    // Said on SQL Server: there a column without it takes NULLs or not by session option.
+    let null = if engine == Engine::SqlServer {
+        " null"
+    } else {
+        ""
+    };
     let definitions: Vec<String> = columns
         .iter()
-        .map(|c| format!("{} {}", quote::ident(&c.name), c.sql_type.name()))
+        .map(|c| {
+            let name = ident(engine, &c.name);
+            format!("{name} {}{null}", c.sql_type.name(engine))
+        })
         .collect();
-    format!("create table {target} ({})", definitions.join(", "))
+    format!("create table {} ({})", target.name, definitions.join(", "))
 }
 
-async fn insert(
-    session: &mut dyn Session,
-    target: &str,
-    columns: Option<&[String]>,
-    records: &[Record],
-    on_error: OnError,
-    report: &mut ImportReport,
-) -> Result<(), CoreError> {
-    let statement = Insert::new(target, columns, records);
-    if on_error == OnError::Abort {
-        session.execute(&statement.sql, 0).await.map_err(|err| {
-            CoreError::ImportRejected(Box::new(rejection(&statement, records, columns, err)))
-        })?;
-        report.imported += records.len() as u64;
-        return Ok(());
-    }
-    if try_insert(session, &statement).await?.is_ok() {
-        report.imported += records.len() as u64;
-        return Ok(());
-    }
-    // The batch failed: insert its records one by one to keep the good ones.
-    for record in records {
-        let single = Insert::new(target, columns, std::slice::from_ref(record));
-        match try_insert(session, &single).await? {
-            Ok(()) => report.imported += 1,
-            Err(err) => report.rejected.push(rejection(
-                &single,
-                std::slice::from_ref(record),
-                columns,
-                err,
-            )),
-        }
-    }
-    Ok(())
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_session::Scripted;
 
-/// Runs `statement` under a savepoint. A server rejection is rolled back and returned
-/// as the inner error; anything else, such as a lost connection, stops the import.
-async fn try_insert(
-    session: &mut dyn Session,
-    statement: &Insert,
-) -> Result<Result<(), DriverError>, CoreError> {
-    session
-        .execute(&format!("savepoint {SAVEPOINT}"), 0)
-        .await?;
-    match session.execute(&statement.sql, 0).await {
-        Ok(_) => {
-            session
-                .execute(&format!("release savepoint {SAVEPOINT}"), 0)
-                .await?;
-            Ok(Ok(()))
-        }
-        Err(err) if err.kind == ErrorKind::Server => {
-            session
-                .execute(&format!("rollback to savepoint {SAVEPOINT}"), 0)
-                .await?;
-            Ok(Err(err))
-        }
-        Err(err) => Err(err.into()),
-    }
-}
+    #[tokio::test]
+    async fn refuses_mysql_before_sending_anything() {
+        let mut session = Scripted::default();
+        let options = ImportOptions {
+            format: Format::Csv,
+            header: true,
+            create_table: false,
+            on_error: OnError::Abort,
+        };
+        let path = Path::new("no-such-file.csv");
 
-fn rejection(
-    statement: &Insert,
-    records: &[Record],
-    columns: Option<&[String]>,
-    error: DriverError,
-) -> Rejection {
-    let cell = error.position.and_then(|p| statement.cell_at(p));
-    let record = &records[cell.map_or(0, |(row, _)| row)];
-    let column = cell.map(|(_, col)| match columns.and_then(|c| c.get(col)) {
-        Some(name) => name.clone(),
-        None => format!("column{}", col + 1),
-    });
-    Rejection {
-        line: record.line,
-        column,
-        value: cell.and_then(|(_, col)| record.fields.get(col).cloned().flatten()),
-        error,
+        let result = to_table(
+            &mut session,
+            Engine::MySql,
+            path,
+            "s",
+            "t",
+            options,
+            &mut |_| {},
+        )
+        .await;
+
+        assert!(matches!(result, Err(CoreError::UnsupportedImport(_))));
+        assert!(session.sent.is_empty());
     }
 }
