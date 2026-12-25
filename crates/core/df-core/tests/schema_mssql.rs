@@ -12,6 +12,12 @@ use df_core::{ConfirmAnswer, QueryTab, ScriptConfirmation, TableChange, TxMode};
 use df_driver_api::Engine;
 use df_driver_mssql::MssqlSession;
 use support::{DropOnExit, rows, run, session, test_server};
+use tokio::sync::{Mutex, MutexGuard};
+
+/// One test at a time: creating, altering and dropping tables locks catalog rows, which
+/// the constraint lookup of another test reads, and SQL Server ends one of the two as a
+/// deadlock victim.
+static CATALOG: Mutex<()> = Mutex::const_new(());
 
 /// A tab, a second session and `dbo.{name}` of this process, with the columns of
 /// `definition`.
@@ -20,10 +26,13 @@ struct Table {
     other: MssqlSession,
     tab: QueryTab,
     _cleanup: DropOnExit,
+    /// Last, so that it is released after the table is dropped.
+    _turn: MutexGuard<'static, ()>,
 }
 
 impl Table {
     async fn create(id: &str, definition: &str) -> Option<Self> {
+        let turn = CATALOG.lock().await;
         let mut other = session().await?;
         let name = format!("df_schema_{}_{id}", std::process::id());
         let cleanup = DropOnExit::new([format!("table dbo.{name}")]);
@@ -35,6 +44,7 @@ impl Table {
             other,
             tab,
             _cleanup: cleanup,
+            _turn: turn,
         })
     }
 
