@@ -8,7 +8,7 @@ mod support;
 
 use df_driver_api::{ColumnInfo, ForeignKey, IndexInfo, KeyInfo, Session, TableDetails};
 use df_driver_mssql::MssqlSession;
-use support::{DropOnExit, run, session};
+use support::{DropOnExit, catalog_turn, run, session};
 
 fn name(suffix: &str) -> String {
     format!("df_desc_{}_{suffix}", std::process::id())
@@ -25,6 +25,7 @@ fn owned(names: &[&str]) -> Vec<String> {
 #[tokio::test]
 async fn describes_columns_keys_foreign_keys_and_indexes() {
     let Some(mut s) = session().await else { return };
+    let _turn = catalog_turn().await;
     let (parent, child) = (name("parent"), name("child"));
     let _cleanup = DropOnExit::new([format!("table dbo.{child}"), format!("table dbo.{parent}")]);
     run(
@@ -102,6 +103,7 @@ async fn describes_columns_keys_foreign_keys_and_indexes() {
 #[tokio::test]
 async fn only_an_ordinary_table_has_a_row_locator() {
     let Some(mut s) = session().await else { return };
+    let _turn = catalog_turn().await;
     let (heap, view) = (name("heap"), name("view"));
     let _cleanup = DropOnExit::new([format!("view dbo.{view}"), format!("table dbo.{heap}")]);
     run(&mut s, &format!("create table dbo.{heap} (a int)")).await;
