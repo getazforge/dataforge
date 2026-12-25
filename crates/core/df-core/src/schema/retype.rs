@@ -183,6 +183,43 @@ mod tests {
     }
 
     #[test]
+    fn repeats_the_attributes_of_a_definition_already_read_after_a_rename() {
+        let column = ColumnDefinition {
+            name: "n".to_owned(),
+            type_name: "int".to_owned(),
+            not_null: true,
+            default: ColumnDefault::Expression("7".to_owned()),
+            ..ColumnDefinition::default()
+        };
+        let definition = TableDefinition {
+            columns: vec![column],
+            ..TableDefinition::default()
+        };
+        let changes = [
+            TableChange::RenameColumn {
+                name: "n".to_owned(),
+                new_name: "m".to_owned(),
+            },
+            retype("m"),
+        ];
+        let script = |engine| {
+            ScriptConfirmation::modify_table_with(engine, &definition, "s", "t", &changes)
+                .expect("retypes")
+                .script()
+                .to_owned()
+        };
+
+        assert_eq!(
+            script(Engine::MySql),
+            "alter table `s`.`t` rename column `n` to `m`;\n\
+             alter table `s`.`t` modify column `m` bigint not null default 7;"
+        );
+        let mssql = script(Engine::SqlServer);
+        assert!(mssql.contains("alter table [s].[t] alter column [m] bigint not null\n"));
+        assert!(mssql.contains("N' default 7 for [m]'"));
+    }
+
+    #[test]
     fn refuses_a_retype_without_the_definition() {
         for engine in [Engine::MySql, Engine::SqlServer] {
             let refused = ScriptConfirmation::modify_table(engine, "s", "t", &[retype("n")]);
