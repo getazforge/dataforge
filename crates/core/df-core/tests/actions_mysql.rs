@@ -3,7 +3,8 @@
 //! test works in objects of its own.
 //!
 //! Dropping a database also needs `DF_TEST_MYSQL_CREATE_DATABASE`, set where the account
-//! may create `df_it_*` databases.
+//! may create `df_it_*` databases, and dropping a function
+//! `DF_TEST_MYSQL_CREATE_FUNCTION`, set where it may create functions.
 
 // Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
 #![allow(clippy::unwrap_used)]
@@ -13,6 +14,7 @@ mod mysql_table;
 use df_core::{ConfirmAnswer, DbObject, ObjectAction, QueryTab, TxMode};
 use df_driver_api::{Engine, ExecOutcome, Row, SchemaObjects, Session};
 use df_driver_mysql::MySqlSession;
+use df_sql::ddl::RoutineKind;
 use mysql_table::{DropOnExit, connect_test, run, session, table, test_server, var};
 
 /// Confirms the action in a query tab and expects the server to accept it.
@@ -163,6 +165,88 @@ async fn a_truncate_empties_the_table_and_restarts_its_ids() {
     run(&mut other, &format!("insert into {table} (n) values (4)")).await;
     let ids = format!("select id from {table}");
     assert_eq!(rows(&mut other, &ids).await, [[Some("1".to_owned())]]);
+}
+
+fn routine_object(kind: RoutineKind, name: &str) -> DbObject {
+    DbObject::Routine {
+        schema: database(),
+        name: name.to_owned(),
+        kind,
+        arguments: String::new(),
+    }
+}
+
+/// How many routines of the database have this name.
+async fn routines_named(session: &mut MySqlSession, name: &str) -> Vec<Row> {
+    let sql = format!(
+        "select count(*) from information_schema.routines \
+         where routine_schema = database() and routine_name = '{name}'"
+    );
+    rows(session, &sql).await
+}
+
+#[tokio::test]
+async fn drops_a_procedure() {
+    let Some(mut other) = session().await else {
+        return;
+    };
+    let name = format!("df_it_act_p_{}", std::process::id());
+    let _cleanup = DropOnExit::new([format!("procedure {name}")]);
+    run(&mut other, &format!("create procedure {name}() select 1")).await;
+    assert_eq!(
+        routines_named(&mut other, &name).await,
+        [[Some("1".to_owned())]]
+    );
+
+    act(drop_of(routine_object(RoutineKind::Procedure, &name))).await;
+
+    assert_eq!(
+        routines_named(&mut other, &name).await,
+        [[Some("0".to_owned())]]
+    );
+}
+
+/// With binary logging on, creating a function takes `SUPER` or
+/// `log_bin_trust_function_creators`, so this one is asked for.
+#[tokio::test]
+async fn drops_a_function() {
+    if std::env::var_os("DF_TEST_MYSQL_CREATE_FUNCTION").is_none() {
+        eprintln!("DF_TEST_MYSQL_CREATE_FUNCTION is not set; skipping");
+        return;
+    }
+    let Some(mut other) = session().await else {
+        return;
+    };
+    let name = format!("df_it_act_f_{}", std::process::id());
+    let _cleanup = DropOnExit::new([format!("function {name}")]);
+    let create = format!("create function {name}() returns int deterministic return 1");
+    run(&mut other, &create).await;
+    assert_eq!(
+        routines_named(&mut other, &name).await,
+        [[Some("1".to_owned())]]
+    );
+
+    act(drop_of(routine_object(RoutineKind::Function, &name))).await;
+
+    assert_eq!(
+        routines_named(&mut other, &name).await,
+        [[Some("0".to_owned())]]
+    );
+}
+
+#[tokio::test]
+async fn if_exists_forgives_a_missing_routine() {
+    if session().await.is_none() {
+        return;
+    }
+    for kind in [RoutineKind::Function, RoutineKind::Procedure] {
+        act(ObjectAction::Drop {
+            object: routine_object(kind, "df_it_act_missing"),
+            if_exists: true,
+            cascade: false,
+        })
+        .await;
+    }
 }
 
 #[tokio::test]

@@ -11,6 +11,7 @@ mod support;
 use df_core::{ConfirmAnswer, DbObject, ObjectAction, QueryTab, TxMode, TxState};
 use df_driver_api::{Engine, Row, SchemaObjects, Session};
 use df_driver_mssql::MssqlSession;
+use df_sql::ddl::RoutineKind;
 use df_sql::quote::mssql_ident;
 use support::{DropOnExit, rows, run, session, test_server};
 use tokio::sync::{Mutex, MutexGuard};
@@ -135,6 +136,40 @@ async fn drops_a_table_and_a_view_with_and_without_if_exists() {
 
         let after = listed(&mut other).await;
         assert!(!has_table(&after, &table) && !has_view(&after, &view));
+    }
+}
+
+#[tokio::test]
+async fn drops_a_function_and_a_procedure_with_and_without_if_exists() {
+    let Some((_turn, mut other)) = server().await else {
+        return;
+    };
+    for (id, if_exists) in [("routine", false), ("routine_if", true)] {
+        let function = format!("{}_f", unique(id));
+        let procedure = format!("{}_p", unique(id));
+        let body = "() returns int as begin return 1 end";
+        let _function_cleanup = create(&mut other, "function", &function, body).await;
+        let _procedure_cleanup = create(&mut other, "procedure", &procedure, "as select 1").await;
+        let sql = format!(
+            "select count(*) from sys.objects where schema_id = schema_id('dbo') \
+             and name in ('{function}', '{procedure}')"
+        );
+        assert_eq!(stored(&mut other, &sql).await, [row(&["2"])]);
+
+        for (kind, name) in [
+            (RoutineKind::Function, function),
+            (RoutineKind::Procedure, procedure),
+        ] {
+            let routine = DbObject::Routine {
+                schema: "dbo".to_owned(),
+                name,
+                kind,
+                arguments: String::new(),
+            };
+            act(drop_of(routine, if_exists)).await;
+        }
+
+        assert_eq!(stored(&mut other, &sql).await, [row(&["0"])]);
     }
 }
 
