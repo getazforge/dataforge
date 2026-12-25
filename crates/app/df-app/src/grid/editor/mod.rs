@@ -11,6 +11,7 @@ use gpui_kit::*;
 
 use super::GridPanel;
 use super::changes::Cell;
+use super::copy::CopySelection;
 use super::delegate::GridDelegate;
 
 mod view;
@@ -35,6 +36,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f2", EditCell, Some(CONTEXT)),
         KeyBinding::new("ctrl-alt-n", SetNull, Some(CONTEXT)),
         KeyBinding::new("ctrl-enter", SubmitChanges, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-c", CopySelection, Some(CONTEXT)),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-c", CopySelection, Some(CONTEXT)),
     ]);
 }
 

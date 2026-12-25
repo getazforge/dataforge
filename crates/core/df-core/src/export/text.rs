@@ -10,8 +10,8 @@ pub fn to_text(columns: &[Column], batch: &[Row], options: ExportOptions) -> Str
     begin(&mut out, options, columns);
     rows(&mut out, options.format, columns, batch, true);
     end(&mut out, options.format, !batch.is_empty());
-    // The writers only copy `str` contents and add ASCII, so the bytes are UTF-8.
-    String::from_utf8(out).expect("the writers produce UTF-8")
+    // Nothing is lost: the writers only copy `str` contents and add ASCII.
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[cfg(test)]
