@@ -471,3 +471,42 @@ async fn a_batch_that_starts_with_transaction_control_and_goes_on_shows_what_is_
         }
     }
 }
+
+#[tokio::test]
+async fn a_script_in_one_transaction_stops_where_a_batch_ends_its_transaction() {
+    let Some((table, _cleanup, mut other)) = table("leading_script").await else {
+        return;
+    };
+    let insert = |id: u8| format!("insert into dbo.{table} values ({id}, {id})");
+    // The middle batch, whether it ends the script's transaction, what is stored, and
+    // whether a transaction is open afterwards.
+    let cases: [(String, bool, &[&str], bool); 4] = [
+        (
+            format!("begin tran {} commit", insert(2)),
+            false,
+            &["1:1", "2:2", "3:3"],
+            false,
+        ),
+        (
+            format!("begin tran {} rollback", insert(2)),
+            true,
+            &[],
+            false,
+        ),
+        ("commit begin transaction".to_owned(), true, &["1:1"], true),
+        ("rollback begin tran".to_owned(), true, &[], true),
+    ];
+    for (batch, ends, kept, open) in cases {
+        run(&mut other, &format!("delete from dbo.{table}")).await;
+        let script = format!("{};\n{batch};\n{}", insert(1), insert(3));
+        let mut tab = tab(TxMode::Auto).await;
+
+        let run = tab.run_script(&script, ScriptMode::SingleTransaction).await;
+        let stopped = matches!(run.transaction, Some(TxEnd::Failed(_)));
+        assert_eq!(stopped, ends, "{batch}: {run:?}");
+        assert_eq!(run.not_run, usize::from(ends), "{batch}");
+        assert_eq!(tab.tx_state().is_open(), open, "{batch}");
+        tab.rollback().await.unwrap();
+        assert_eq!(stored(&mut other, &table).await, kept, "{batch}");
+    }
+}

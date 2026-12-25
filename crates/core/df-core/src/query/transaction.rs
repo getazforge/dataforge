@@ -55,6 +55,14 @@ pub(crate) async fn state_after_failure(
     reported_state(&session.execute(sql, 1).await.ok()?)
 }
 
+/// The transaction the session is in, to tell it from one opened after it ended. `None`
+/// where the engine needs no asking, or when the server does not answer.
+pub(super) async fn transaction_id(session: &mut dyn Session, engine: Engine) -> Option<String> {
+    state_statement(engine)?;
+    let answer = session.execute("select current_transaction_id()", 1).await;
+    single_value(&answer.ok()?).map(str::to_owned)
+}
+
 fn state_statement(engine: Engine) -> Option<&'static str> {
     (engine == Engine::SqlServer).then_some("select xact_state()")
 }
