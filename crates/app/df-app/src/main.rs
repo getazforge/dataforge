@@ -2,6 +2,7 @@
 //! driving the headless core on a Tokio thread of its own (see `backend`).
 
 mod backend;
+mod config_dir;
 mod console;
 mod dev_source;
 mod editor_area;
@@ -9,6 +10,7 @@ mod explorer;
 mod grid;
 mod output;
 mod palette;
+mod saved_tabs;
 mod status_bar;
 mod toolbar;
 mod workspace;
@@ -17,6 +19,9 @@ use gpui_kit::*;
 
 fn main() -> anyhow::Result<()> {
     let backend = backend::Backend::start()?;
+    let config_dir = config_dir::from_env()
+        .map_err(|why| eprintln!("open tabs will not be saved: {why}"))
+        .ok();
 
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
@@ -28,7 +33,7 @@ fn main() -> anyhow::Result<()> {
                 ..Default::default()
             };
             gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| workspace::Workspace::new(backend, window, cx))
+                cx.new(|cx| workspace::Workspace::new(backend, config_dir, window, cx))
             })
             .detach_and_log_err(cx);
         });

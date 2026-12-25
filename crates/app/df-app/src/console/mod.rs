@@ -31,7 +31,8 @@ pub struct ShowOutput;
 
 /// What a console opened for a script starts with.
 pub struct Script {
-    pub title: SharedString,
+    /// `None` names the console after its number.
+    pub title: Option<SharedString>,
     pub text: String,
 }
 
@@ -43,6 +44,9 @@ pub struct ConsolePanel {
     number: u64,
     /// `None` for a console named after its number.
     title: Option<SharedString>,
+    /// The name of the data source the tab is bound to, as it is saved. Runs go to the
+    /// development source, the only one there is, whatever it says.
+    data_source: String,
     editor: Entity<EditorState>,
     backend: Backend,
     output: Entity<ConsoleOutput>,
@@ -61,7 +65,7 @@ impl ConsolePanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let (title, text) = match script {
-            Some(script) => (Some(script.title), script.text),
+            Some(script) => (script.title, script.text),
             None => (None, dev_source::SCRIPT.to_owned()),
         };
         let editor = cx.new(|cx| {
@@ -77,6 +81,7 @@ impl ConsolePanel {
         Self {
             number,
             title,
+            data_source: dev_source::profile().config.name,
             editor,
             backend,
             output,
@@ -89,6 +94,14 @@ impl ConsolePanel {
         self.title
             .clone()
             .unwrap_or_else(|| format!("Console {}", self.number).into())
+    }
+
+    pub fn data_source(&self) -> &str {
+        &self.data_source
+    }
+
+    pub fn bind(&mut self, data_source: String) {
+        self.data_source = data_source;
     }
 
     pub fn editor(&self) -> &Entity<EditorState> {
