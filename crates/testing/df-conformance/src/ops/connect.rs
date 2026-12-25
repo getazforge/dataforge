@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow};
 use df_core::{ConnectionProfile, CoreError, SshConfig, SshError};
-use df_driver_api::{DriverError, ExecOutcome, Session, SslMode};
+use df_driver_api::{DriverError, Engine, ExecOutcome, Session, SslMode};
 
 use super::{Check, OpError, OpOutcome, OpResult, Params, report_checks};
 use crate::case::Case;
@@ -31,13 +31,19 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
         return through_ssh(env, case, &params.mapping("ssh")?, profile).await;
     }
     let mut session = df_core::open_session(&profile, env.secrets.as_ref()).await?;
-    let encrypted = is_encrypted(session.as_mut()).await?;
+    // Only PostgreSQL is asked: elsewhere the report line stays unchecked.
+    let encrypted = match profile.config.engine {
+        Engine::Postgres => Some(is_encrypted(session.as_mut()).await?),
+        _ => None,
+    };
 
     let report = report_checks(case, |line| match line {
-        "the session is encrypted" => Some(Check::new(
-            encrypted,
-            format!("the server reports pg_stat_ssl.ssl = {encrypted} for this session"),
-        )),
+        "the session is encrypted" => encrypted.map(|encrypted| {
+            Check::new(
+                encrypted,
+                format!("the server reports pg_stat_ssl.ssl = {encrypted} for this session"),
+            )
+        }),
         _ => None,
     });
     Ok(OpOutcome {

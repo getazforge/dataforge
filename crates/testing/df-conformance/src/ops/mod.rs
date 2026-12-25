@@ -26,6 +26,7 @@ mod grid_find;
 mod grid_goto_row;
 mod grid_navigate_related;
 mod grid_show_query;
+mod history;
 mod import;
 mod inspect;
 mod introspect;
@@ -53,7 +54,7 @@ mod test_connection;
 use std::collections::BTreeMap;
 
 use df_core::{QueryTab, ScriptRun, TableGrid, TxMode};
-use df_driver_api::{Engine, Session};
+use df_driver_api::{ConnectionConfig, Engine, Session};
 
 use crate::case::Case;
 use crate::env::Env;
@@ -135,6 +136,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "drop_object" => drop_object::run(env, case, &params).await,
         "explain" => explain::run(env, case, &params).await,
         "edit_routine_source" => edit_routine_source::run(env, case, &params).await,
+        "dump" => dump_restore::dump_scope(case, &params),
         "dump_restore" => dump_restore::run(env, case, &params).await,
         "editor_find"
         | "editor_replace_all"
@@ -153,6 +155,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "grid_goto_row" => grid_goto_row::run(env, case, &params).await,
         "grid_show_query" => grid_show_query::run(env, case, &params).await,
         "grid_navigate_related" => grid_navigate_related::run(env, case, &params).await,
+        "history" => history::run(env, case, &params).await,
         "import" => import::run(env, case, &params).await,
         "import_preview" => import::preview(env, case, &params).await,
         "inspect" => inspect::run(env, case, &params).await,
@@ -232,11 +235,25 @@ pub async fn open_session(
 /// Rows per page when a case does not say: the first batch of a table tab.
 pub const DEFAULT_PAGE_SIZE: usize = 500;
 
-/// A case's table as schema and name. A SQLite case names a table of the file itself
-/// without its schema, `main`.
-pub fn table_of(engine: Engine, table: &str) -> Result<(&str, &str), OpError> {
-    match engine {
+/// A case's table as schema and name on the data source `config`. A SQLite case names a
+/// table of the file itself without its schema, `main`; a SQL Server case may put the
+/// data source's database first.
+pub fn table_of<'a>(
+    config: &ConnectionConfig,
+    table: &'a str,
+) -> Result<(&'a str, &'a str), OpError> {
+    match config.engine {
         Engine::Sqlite if !table.contains('.') => Ok(("main", table)),
+        Engine::SqlServer if table.matches('.').count() == 2 => {
+            let (database, rest) = split_table(table)?;
+            if database != config.database {
+                return Err(OpError::Failed(anyhow::anyhow!(
+                    "table `{table}` is in database `{database}`, but the data source is on `{}`",
+                    config.database
+                )));
+            }
+            split_table(rest)
+        }
         _ => split_table(table),
     }
 }
@@ -248,9 +265,9 @@ pub async fn open_grid(
     table: &str,
     page_size: usize,
 ) -> Result<TableGrid, OpError> {
-    let engine = env.default_profile().config.engine;
-    let (schema, name) = table_of(engine, table)?;
-    Ok(TableGrid::open(session, engine, schema, name, page_size).await?)
+    let config = env.default_profile().config;
+    let (schema, name) = table_of(&config, table)?;
+    Ok(TableGrid::open(session, config.engine, schema, name, page_size).await?)
 }
 
 /// A query tab on the default data source, named after it.
@@ -313,5 +330,45 @@ pub fn count_of(count: usize, noun: &str) -> String {
         (1, _) => format!("1 {noun}"),
         (_, "index") => format!("{count} indexes"),
         _ => format!("{count} {noun}s"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use df_driver_api::SslMode;
+
+    use super::*;
+
+    fn named(config: &ConnectionConfig, table: &str) -> Result<String, String> {
+        match table_of(config, table) {
+            Ok((schema, name)) => Ok(format!("{schema} {name}")),
+            Err(OpError::Failed(error)) => Err(error.to_string()),
+            Err(OpError::Pending(reason)) => Err(reason),
+        }
+    }
+
+    #[test]
+    fn takes_the_data_sources_database_out_of_a_sql_server_name() {
+        let config = ConnectionConfig {
+            name: "mssql".to_owned(),
+            engine: Engine::SqlServer,
+            host: String::new(),
+            host_addr: None,
+            port: 0,
+            database: "shop".to_owned(),
+            user: None,
+            read_only: false,
+            ssl_mode: SslMode::Disable,
+        };
+        for table in ["shop.dbo.t", "dbo.t"] {
+            assert_eq!(named(&config, table), Ok("dbo t".to_owned()), "{table}");
+        }
+        assert_eq!(
+            named(&config, "master.dbo.t"),
+            Err(
+                "table `master.dbo.t` is in database `master`, but the data source is on `shop`"
+                    .to_owned()
+            )
+        );
     }
 }

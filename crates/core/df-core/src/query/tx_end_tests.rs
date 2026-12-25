@@ -2,7 +2,7 @@
 
 use df_driver_api::Engine;
 
-use super::scripted::scripted_tab;
+use super::scripted::{scripted_tab, tab_reporting};
 use super::{CloseAnswer, ParamValues, QueryTab, ScriptMode, TxEnd, TxMode, TxState};
 use crate::CoreError;
 
@@ -88,5 +88,101 @@ async fn a_script_in_one_transaction_leaves_none_when_its_commit_fails() {
             .await;
         assert!(matches!(run.transaction, Some(TxEnd::Failed(_))));
         assert_eq!(tab.tx_state(), TxState::Idle, "{engine}");
+    }
+}
+
+#[tokio::test]
+async fn opens_and_rolls_back_in_the_engine_syntax() {
+    let cases = [
+        (Engine::Postgres, "begin", "rollback"),
+        (
+            Engine::SqlServer,
+            "begin transaction",
+            "if @@trancount > 0 rollback",
+        ),
+    ];
+    for (engine, begin, rollback) in cases {
+        let mut tab = scripted_tab(engine, TxMode::Manual, &[]);
+        run(&mut tab, "delete from t").await;
+        tab.rollback().await.expect("rolls back");
+        assert_eq!(tab.take_sent(), [begin, "delete from t", rollback]);
+    }
+}
+
+/// SQL Server ends an uncommittable transaction with the batch, so no live test can
+/// leave one open.
+#[tokio::test]
+async fn takes_the_servers_word_for_a_transaction_after_a_failure() {
+    let cases = [
+        ("0", TxState::Idle),
+        ("1", TxState::InTransaction),
+        ("-1", TxState::Failed),
+    ];
+    for (reported, expected) in cases {
+        let mut tab = tab_reporting(TxMode::Manual, reported, &["nope"]);
+        let result = tab.run_statement("nope", &ParamValues::new()).await;
+
+        let rolled_back = matches!(result.outcome, Err(CoreError::RolledBackByServer(_)));
+        assert_eq!(rolled_back, expected == TxState::Idle, "{reported}");
+        assert_eq!(tab.tx_state(), expected, "{reported}");
+        assert_eq!(
+            tab.take_sent(),
+            ["begin transaction", "nope", "select xact_state()"]
+        );
+        let committed = tab.commit().await;
+        assert_eq!(
+            committed.is_err(),
+            expected == TxState::Failed,
+            "{reported}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_failure_with_no_transaction_known_shows_the_one_the_server_holds() {
+    let cases = [
+        ("0", TxState::Idle),
+        ("1", TxState::InTransaction),
+        ("-1", TxState::Failed),
+    ];
+    for (reported, expected) in cases {
+        let mut tab = tab_reporting(TxMode::Auto, reported, &["nope"]);
+        let result = tab.run_statement("nope", &ParamValues::new()).await;
+
+        // Nothing the tab knew of was rolled back: the server's error stands.
+        assert!(matches!(result.outcome, Err(CoreError::Driver(_))));
+        assert_eq!(tab.tx_state(), expected, "{reported}");
+        assert_eq!(tab.take_sent(), ["nope", "select xact_state()"]);
+    }
+}
+
+#[tokio::test]
+async fn a_tsql_rollback_ends_what_the_server_says_it_ended() {
+    let cases = [("0", TxState::Idle), ("1", TxState::InTransaction)];
+    for (reported, expected) in cases {
+        let mut tab = tab_reporting(TxMode::Manual, reported, &[]);
+        assert!(run(&mut tab, "insert").await);
+
+        assert!(run(&mut tab, "rollback tran a").await);
+        assert_eq!(tab.tx_state(), expected, "{reported}");
+        assert_eq!(
+            tab.take_sent(),
+            [
+                "begin transaction",
+                "insert",
+                "rollback tran a",
+                "select xact_state()"
+            ]
+        );
+    }
+}
+
+#[tokio::test]
+async fn other_engines_are_not_asked_about_their_transaction() {
+    for engine in [Engine::Postgres, Engine::MySql, Engine::Sqlite] {
+        let mut tab = scripted_tab(engine, TxMode::Auto, &["nope"]);
+        run(&mut tab, "nope").await;
+        run(&mut tab, "rollback").await;
+        assert_eq!(tab.take_sent(), ["nope", "rollback"], "{engine}");
     }
 }

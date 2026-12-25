@@ -19,8 +19,8 @@ pub(crate) fn from_mysql(err: Error) -> DriverError {
                 server.message,
             )
         },
-        // Refused by the client before anything ran: the connection is fine. `mysql_async`
-        // reads `:name` as a placeholder, so a statement written with one lands here.
+        // The client refused the statement itself: its values do not fit its placeholders
+        // (`mysql_async` reads `:name` as one). That is no failure of the connection.
         Error::Driver(
             e @ (ClientError::StmtParamsMismatch { .. }
             | ClientError::StmtParamsNumberExceedsLimit { .. }

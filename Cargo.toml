@@ -13,6 +13,7 @@ publish = false
 # Internal crates
 df-core = { path = "crates/core/df-core" }
 df-driver-api = { path = "crates/drivers/df-driver-api" }
+df-driver-mssql = { path = "crates/drivers/df-driver-mssql" }
 df-driver-mysql = { path = "crates/drivers/df-driver-mysql" }
 df-driver-postgres = { path = "crates/drivers/df-driver-postgres" }
 df-driver-sqlite = { path = "crates/drivers/df-driver-sqlite" }
@@ -30,6 +31,7 @@ percent-encoding = "2"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust"] }
 regex = "1"
+roxmltree = "=0.21.3"
 # `aws-lc-rs` is the crypto provider (P-02: rustls, never OpenSSL).
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 # `aws-lc-rs` as for rustls; russh offers no pure-Rust backend.
@@ -39,9 +41,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 serde_yaml = "0.9"
 thiserror = "2"
+# rustls only (P-02): the default features bring native-tls, which is OpenSSL on Linux.
+# Exact: df-driver-mssql's cancel relies on how this version handles an unsendable request.
+tiberius = { version = "=0.13.0", default-features = false, features = ["rustls", "tds73"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "process", "sync", "fs", "io-util"] }
 tokio-postgres = { version = "0.7", features = ["with-jiff-1", "with-uuid-1"] }
 tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["aws-lc-rs"] }
+tokio-util = { version = "0.7", features = ["compat"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-appender = "0.2"
 # No default features: the `log` bridge would write dependencies' records, which carry

@@ -1,4 +1,7 @@
-//! `explain`: the raw plan of a statement, as a query tab shows it.
+//! `explain`: the plan of a statement as a query tab shows it, either as the server's
+//! text or as a tree of operators.
+
+mod tree;
 
 use df_core::TxMode;
 use df_core::plan::raw_plan;
@@ -9,11 +12,16 @@ use crate::case::Case;
 use crate::env::Env;
 
 pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
-    if params.opt_str("view")? != Some("raw") {
-        return Err(OpError::Pending(
-            "only the raw plan view is implemented".to_owned(),
-        ));
+    match params.opt_str("view")? {
+        Some("raw") => raw(env, case, params).await,
+        None => tree::run(env, case, params).await,
+        Some(view) => Err(OpError::Pending(format!(
+            "the `{view}` view of a plan is not implemented"
+        ))),
     }
+}
+
+async fn raw(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     params.only(&["statement", "view", "options"])?;
     let statement = params.str("statement")?;
     let mut options = ExplainOptions::default();
@@ -24,7 +32,8 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     }
 
     let mut tab = open_query_tab(env, TxMode::Auto, false).await?;
-    let plan = raw_plan(&mut tab, statement, options).await;
+    let engine = env.default_profile().config.engine;
+    let plan = raw_plan(engine, &mut tab, statement, options).await;
     let mut outcome = OpOutcome {
         sent: tab.take_sent(),
         error: plan.as_ref().err().map(ToString::to_string),

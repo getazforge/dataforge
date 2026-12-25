@@ -1,5 +1,4 @@
-//! `dump_restore`: dump one schema with the vendor tool and restore it into a new,
-//! empty database, which is dropped afterwards.
+//! The PostgreSQL round trip: `pg_dump`, then `pg_restore` or `psql`.
 
 use anyhow::{Context, Result};
 use df_core::dump::{self, DumpFormat, DumpOptions, RestoreOptions, ToolRun};
@@ -7,9 +6,10 @@ use df_core::{ConnectionProfile, CoreError};
 use df_sql::quote;
 use forge_secrets::SecretStore;
 
-use super::{Check, OpError, OpOutcome, OpResult, Params, report_checks};
+use super::{dump_dir, not_implemented, password};
 use crate::case::Case;
 use crate::env::{Env, Native};
+use crate::ops::{Check, OpOutcome, OpResult, Params, report_checks};
 
 /// The tables the report lines name, with their seeded row counts.
 const TABLES: [(&str, &str); 2] = [("catalog.categories", "25"), ("catalog.products", "2000")];
@@ -51,10 +51,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     let database = params.str("target_database")?;
     let single_transaction = params.bool("single_transaction", false)?;
 
-    let dir = env
-        .work_dir
-        .join(format!("dump_restore-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = dump_dir(env)?;
     let file = dir.join("schema.dump");
     let dump_options = DumpOptions::new(format, schema, &file);
     let mut restore_options = RestoreOptions::new(format, database, &file);
@@ -73,11 +70,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     dropped?;
     removed?;
 
-    let password = match &env.default_profile().password {
-        Some(reference) => env.secrets.get(reference)?,
-        None => None,
-    }
-    .context("the data source has no password to look for")?;
+    let password = password(env)?;
 
     Ok(OpOutcome {
         report: report_checks(case, |line| {
@@ -180,8 +173,4 @@ fn check(line: &str, trip: &RoundTrip, password: &str, single_transaction: bool)
         }
         _ => None,
     }
-}
-
-fn not_implemented(key: &str, value: &str) -> OpError {
-    OpError::Pending(format!("{key} `{value}` is not implemented yet"))
 }

@@ -16,9 +16,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, DriverError, ExecOutcome, IndexDefinition, RowStream, SchemaObjects,
-    SequenceDefinition, ServerInfo, Session, TableDefinition, TableDetails, TypeDefinition,
-    ViewDefinition,
+    Canceller, Closer, DriverError, ExecOutcome, IndexDefinition, Param, RowStream, SchemaDefaults,
+    SchemaObjects, SequenceDefinition, ServerInfo, Session, TableDefinition, TableDetails,
+    TypeDefinition, ViewDefinition,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_postgres::Client;
@@ -51,7 +51,7 @@ impl Session for PgSession {
     async fn execute_with_params(
         &mut self,
         sql: &str,
-        params: &[Option<String>],
+        params: &[Option<Param>],
         max_rows: usize,
     ) -> Result<ExecOutcome, DriverError> {
         self.record(sql);
@@ -74,6 +74,14 @@ impl Session for PgSession {
 
     async fn list_schema(&mut self, schema: &str) -> Result<SchemaObjects, DriverError> {
         catalog::list_schema(self, schema).await
+    }
+
+    /// A PostgreSQL schema has neither a character set nor a collation.
+    async fn schema_defaults(
+        &mut self,
+        _schema: &str,
+    ) -> Result<Option<SchemaDefaults>, DriverError> {
+        Ok(None)
     }
 
     async fn describe_table(

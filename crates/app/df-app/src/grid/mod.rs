@@ -1,6 +1,11 @@
 //! A grid with a status line above it: an open table, or one result of a console.
 
+mod changes;
+mod count;
 mod delegate;
+#[cfg(test)]
+mod edit_tests;
+mod editor;
 mod filter;
 mod pages;
 #[cfg(test)]
@@ -14,6 +19,7 @@ use gpui_kit::*;
 
 use crate::backend::Backend;
 use delegate::{Count, GridDelegate, Status};
+use editor::{EditCell, SubmitChanges};
 use filter::FilterFields;
 
 pub struct GridPanel {
@@ -26,8 +32,15 @@ pub struct GridPanel {
 
 impl GridPanel {
     pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        editor::bind_keys(cx);
         let delegate = GridDelegate::new(backend);
-        let table = cx.new(|cx| TableState::new(delegate, window, cx));
+        // Cells are selected, to be edited; rows are not.
+        let table = cx.new(|cx| {
+            TableState::new(delegate, window, cx)
+                .cell_selectable(true)
+                .row_selectable(false)
+                .row_header(false)
+        });
         // The status line above the table follows the delegate, and another table
         // starts with empty fields.
         let observe_table = cx.observe_in(&table, window, |this, table, window, cx| {
@@ -90,7 +103,29 @@ impl GridPanel {
             .child(title)
             .children(rows.map(|rows| label("grid-rows", rows)))
             .children(self.count_control(cx))
+            .children(self.pending_controls(cx))
             .child(label("grid-status", text).text_color(color))
+    }
+
+    /// How many changes wait, and the buttons that send or drop them.
+    fn pending_controls(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let pending = self.table.read(cx).delegate().pending;
+        if pending == 0 {
+            return None;
+        }
+        let submit = Button::new("submit-changes")
+            .label("Submit")
+            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)));
+        let revert = Button::new("revert-changes")
+            .label("Revert")
+            .on_click(cx.listener(|this, _, window, cx| this.revert(window, cx)));
+        Some(
+            h_flex()
+                .gap_1()
+                .child(label("grid-pending", format!("{pending} pending")))
+                .child(submit.ghost().xsmall())
+                .child(revert.ghost().xsmall()),
+        )
     }
 
     /// Counts the rows while their total is unknown, and stops the count that runs.
@@ -132,6 +167,20 @@ impl Render for GridPanel {
             .size_full()
             .child(status_line)
             .children(fields)
-            .child(div().flex_1().min_h_0().child(DataTable::new(&self.table)))
+            .child(
+                div()
+                    .key_context(editor::CONTEXT)
+                    .on_action(cx.listener(|this, _: &EditCell, window, cx| {
+                        this.open_editor(None, window, cx);
+                    }))
+                    .on_action(cx.listener(Self::set_null))
+                    .on_action(cx.listener(|this, _: &SubmitChanges, window, cx| {
+                        this.submit(window, cx);
+                    }))
+                    .on_key_down(cx.listener(Self::type_on_cell))
+                    .flex_1()
+                    .min_h_0()
+                    .child(DataTable::new(&self.table)),
+            )
     }
 }

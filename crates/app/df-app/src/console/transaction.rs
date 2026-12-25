@@ -8,7 +8,7 @@ use gpui_kit::component::{Disableable, Selectable, h_flex};
 use gpui_kit::*;
 
 use super::{ConsolePanel, ShowOutput};
-use crate::backend::{RunReport, TxReport, TxRequest};
+use crate::backend::{TxReport, TxRequest};
 
 impl ConsolePanel {
     pub fn tx_state(&self) -> TxState {
@@ -68,11 +68,12 @@ impl ConsolePanel {
     }
 
     /// `answer`, once the console has taken the transaction state it reports.
-    pub(super) fn learning_tx_state(
+    pub(super) fn learning_tx_state<T: 'static>(
         &self,
-        answer: impl Future<Output = Result<RunReport, String>> + 'static,
+        answer: impl Future<Output = Result<T, String>> + 'static,
+        tx_state: fn(&T) -> TxState,
         cx: &mut Context<Self>,
-    ) -> impl Future<Output = Result<RunReport, String>> + 'static {
+    ) -> impl Future<Output = Result<T, String>> + 'static {
         let this = cx.weak_entity();
         let mut cx = cx.to_async();
         async move {
@@ -80,7 +81,7 @@ impl ConsolePanel {
             if let Ok(report) = &answer {
                 // A closed console has no badge left to update.
                 let _ = this.update(&mut cx, |this, cx| {
-                    this.tx_state = report.tx_state;
+                    this.tx_state = tx_state(report);
                     cx.notify();
                 });
             }

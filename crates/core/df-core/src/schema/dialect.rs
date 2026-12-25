@@ -11,18 +11,20 @@ pub(super) fn of(engine: Engine) -> Result<Dialect, CoreError> {
     match engine {
         Engine::Postgres => Ok(Dialect::Postgres),
         Engine::Sqlite => Ok(Dialect::Sqlite),
-        Engine::MySql | Engine::MariaDb | Engine::SqlServer | Engine::MongoDb | Engine::Redis => {
-            Err(CoreError::UnsupportedDdl(engine))
-        }
+        Engine::MySql => Ok(Dialect::MySql),
+        Engine::SqlServer => Ok(Dialect::SqlServer),
+        Engine::MariaDb | Engine::MongoDb | Engine::Redis => Err(CoreError::UnsupportedDdl(engine)),
     }
 }
 
 /// For what only PostgreSQL can do: reading its catalog, and the view, index and
-/// routine scripts, which SQLite does not take as they are written.
+/// routine scripts, which no other engine takes as they are written.
 pub(crate) fn postgres_only(engine: Engine) -> Result<(), CoreError> {
     match of(engine)? {
         Dialect::Postgres => Ok(()),
-        Dialect::Sqlite => Err(CoreError::UnsupportedDdl(engine)),
+        Dialect::Sqlite | Dialect::MySql | Dialect::SqlServer => {
+            Err(CoreError::UnsupportedDdl(engine))
+        }
     }
 }
 
@@ -40,9 +42,7 @@ mod tests {
     #[test]
     fn refuses_every_change_on_an_engine_without_ddl_and_names_it() {
         let cases = [
-            (Engine::MySql, "MySQL"),
             (Engine::MariaDb, "MariaDB"),
-            (Engine::SqlServer, "SQL Server"),
             (Engine::MongoDb, "MongoDB"),
             (Engine::Redis, "Redis"),
         ];
@@ -62,6 +62,142 @@ mod tests {
             for refusal in refusals {
                 assert_eq!(refusal.expect("refused").to_string(), message);
             }
+        }
+    }
+
+    #[test]
+    fn sql_server_creates_and_modifies_tables_and_refuses_object_actions() {
+        let engine = Engine::SqlServer;
+        assert!(ScriptConfirmation::create_table(engine, &TableDesign::default()).is_ok());
+        assert!(ScriptConfirmation::modify_table(engine, "s", "t", &[]).is_ok());
+        let refusals = [
+            drop(table("t"), false, false).preview(engine).err(),
+            truncate("t", true).preview(engine).err(),
+            rename(table("t"), "u").preview(engine).err(),
+        ];
+        for refusal in refusals {
+            assert_eq!(
+                refusal.expect("refused").to_string(),
+                "DataForge cannot change the structure of SQL Server databases yet"
+            );
+        }
+    }
+
+    fn mysql(action: &ObjectAction) -> Result<String, String> {
+        action
+            .preview(Engine::MySql)
+            .map(|confirmation| confirmation.statement().to_owned())
+            .map_err(|error| error.to_string())
+    }
+
+    fn table(name: &str) -> DbObject {
+        DbObject::Table {
+            schema: "shop".to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    fn view(name: &str) -> DbObject {
+        DbObject::View {
+            schema: "shop".to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    fn materialized_view() -> DbObject {
+        DbObject::MaterializedView {
+            schema: "shop".to_owned(),
+            name: "m".to_owned(),
+        }
+    }
+
+    fn database(name: &str) -> DbObject {
+        DbObject::Schema {
+            name: name.to_owned(),
+        }
+    }
+
+    fn drop(object: DbObject, if_exists: bool, cascade: bool) -> ObjectAction {
+        ObjectAction::Drop {
+            object,
+            if_exists,
+            cascade,
+        }
+    }
+
+    fn rename(object: DbObject, new_name: &str) -> ObjectAction {
+        ObjectAction::Rename {
+            object,
+            new_name: new_name.to_owned(),
+        }
+    }
+
+    fn truncate(table: &str, restart_identity: bool) -> ObjectAction {
+        ObjectAction::Truncate {
+            schema: "shop".to_owned(),
+            table: table.to_owned(),
+            restart_identity,
+        }
+    }
+
+    #[test]
+    fn mysql_writes_each_action_with_every_name_in_backticks() {
+        let cases = [
+            (
+                drop(table("order"), false, false),
+                "drop table `shop`.`order`",
+            ),
+            (
+                drop(table("a`; b"), true, false),
+                "drop table if exists `shop`.`a``; b`",
+            ),
+            (drop(view("v"), false, false), "drop view `shop`.`v`"),
+            (
+                drop(view("v"), true, false),
+                "drop view if exists `shop`.`v`",
+            ),
+            (
+                drop(database("My Db"), false, false),
+                "drop database `My Db`",
+            ),
+            (
+                drop(database("d"), true, false),
+                "drop database if exists `d`",
+            ),
+            (
+                rename(table("t"), "New `Name"),
+                "rename table `shop`.`t` to `shop`.`New ``Name`",
+            ),
+            (
+                rename(view("v"), "w"),
+                "rename table `shop`.`v` to `shop`.`w`",
+            ),
+            (truncate("t", true), "truncate table `shop`.`t`"),
+        ];
+        for (action, statement) in cases {
+            assert_eq!(mysql(&action), Ok(statement.to_owned()));
+        }
+    }
+
+    #[test]
+    fn mysql_refuses_what_its_syntax_lacks_and_names_it() {
+        let cases = [
+            (drop(table("t"), false, true), "cascade"),
+            (drop(view("v"), false, true), "cascade"),
+            (drop(database("d"), true, true), "cascade"),
+            (
+                drop(materialized_view(), false, false),
+                "drop materialized view",
+            ),
+            (rename(materialized_view(), "n"), "rename materialized view"),
+            (rename(database("d"), "e"), "rename database"),
+            (truncate("t", false), "keep identity"),
+        ];
+        for (action, option) in cases {
+            assert_eq!(
+                mysql(&action),
+                Err(format!("`{option}` is not supported on MySQL"))
+            );
         }
     }
 
@@ -103,15 +239,21 @@ mod tests {
                 ScriptConfirmation::modify_view(engine, &view, &change).err(),
                 ScriptConfirmation::modify_index(engine, &index, true).err(),
                 ScriptConfirmation::edit_routine(engine, "select 1").err(),
-                table_ddl(engine, &mut session, "a", "t", "b").await.err(),
-                schema_ddl(engine, &mut session, "a").await.err(),
-                view_ddl(engine, &mut session, "a", "v").await.err(),
                 compare_schemas(engine, &mut session, TxState::Idle, "a", "b")
                     .await
                     .err(),
             ];
             let message = format!("DataForge cannot change the structure of {name} databases yet");
-            for refusal in refusals {
+            // MySQL's tables, views and databases have scripts of their own.
+            let scripts = match engine {
+                Engine::MySql => Vec::new(),
+                _ => vec![
+                    schema_ddl(engine, &mut session, "a").await.err(),
+                    table_ddl(engine, &mut session, "a", "t", "b").await.err(),
+                    view_ddl(engine, &mut session, "a", "v").await.err(),
+                ],
+            };
+            for refusal in refusals.into_iter().chain(scripts) {
                 assert_eq!(refusal.expect("refused").to_string(), message);
             }
             assert!(session.sent.is_empty(), "{name}: {:?}", session.sent);

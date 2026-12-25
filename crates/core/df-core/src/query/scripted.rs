@@ -4,17 +4,19 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, ConnectionConfig, DriverError, Engine, ErrorKind, ExecOutcome, RowStream,
-    SchemaObjects, ServerInfo, Session, SslMode, TableDetails,
+    Canceller, Closer, ConnectionConfig, DriverError, Engine, ErrorKind, ExecOutcome, RowSet,
+    RowStream, SchemaObjects, ServerInfo, Session, SslMode, TableDetails,
 };
 
 use super::{QueryTab, TxMode};
 
-/// Has the schemas `sales` and `Order Data`.
+/// Has the schemas `sales` and `Order Data`, and says it is in the latter.
 #[derive(Debug)]
 struct Scripted {
     sent: Vec<String>,
     failing: &'static [&'static str],
+    /// What `select xact_state()` answers.
+    xact_state: Option<&'static str>,
 }
 
 #[async_trait]
@@ -22,12 +24,26 @@ impl Session for Scripted {
     async fn execute_with_params(
         &mut self,
         sql: &str,
-        _params: &[Option<String>],
+        _params: &[Option<df_driver_api::Param>],
         _max_rows: usize,
     ) -> Result<ExecOutcome, DriverError> {
         self.sent.push(sql.to_owned());
         if self.failing.contains(&sql) {
             return Err(DriverError::new(ErrorKind::Server, "refused"));
+        }
+        if let Some(state) = self.xact_state
+            && sql == "select xact_state()"
+        {
+            return Ok(ExecOutcome::Rows(RowSet {
+                rows: vec![vec![Some(state.to_owned())]],
+                ..RowSet::default()
+            }));
+        }
+        if sql == "select database()" {
+            return Ok(ExecOutcome::Rows(RowSet {
+                rows: vec![vec![Some("Order Data".to_owned())]],
+                ..RowSet::default()
+            }));
         }
         Ok(ExecOutcome::Command { rows_affected: 0 })
     }
@@ -97,6 +113,24 @@ pub(super) fn scripted_tab(
     mode: TxMode,
     failing: &'static [&'static str],
 ) -> QueryTab {
+    tab(engine, mode, failing, None)
+}
+
+/// A SQL Server tab whose server reports `state` when asked for its transaction.
+pub(super) fn tab_reporting(
+    mode: TxMode,
+    state: &'static str,
+    failing: &'static [&'static str],
+) -> QueryTab {
+    tab(Engine::SqlServer, mode, failing, Some(state))
+}
+
+fn tab(
+    engine: Engine,
+    mode: TxMode,
+    failing: &'static [&'static str],
+    xact_state: Option<&'static str>,
+) -> QueryTab {
     let config = ConnectionConfig {
         name: "scripted".to_owned(),
         engine,
@@ -111,6 +145,7 @@ pub(super) fn scripted_tab(
     let session = Scripted {
         sent: Vec::new(),
         failing,
+        xact_state,
     };
     QueryTab::new(Box::new(session), &config, mode)
 }

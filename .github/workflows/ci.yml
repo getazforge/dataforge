@@ -80,6 +80,93 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p df-driver-postgres --test postgres
 
+  mysql:
+    name: MySQL driver against a live server
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        # The database and the account the tests connect to unless told otherwise.
+        env:
+          MYSQL_DATABASE: shop
+          MYSQL_USER: audit
+          MYSQL_PASSWORD: mysql
+          MYSQL_ROOT_PASSWORD: mysql
+        ports: ["3306:3306"]
+        # Over TCP: the temporary server that initialises the database does not listen.
+        options: >-
+          --health-cmd "mysqladmin ping --protocol=tcp"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    env:
+      DF_TEST_MYSQL_PORT: "3306"
+      # The account may create databases of its own, granted below.
+      DF_TEST_MYSQL_CREATE_DATABASE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p df-driver-mysql --test mysql
+      - run: cargo test -p df-driver-mysql --test definition
+      - run: cargo test -p df-driver-mysql --test view
+      - run: cargo test -p df-core --test grid_mysql
+      - run: cargo test -p df-core --test value_panel_mysql
+      - run: cargo test -p df-core --test retype_mysql
+      - run: >-
+          docker exec ${{ job.services.mysql.id }} mysql -uroot -pmysql
+          -e 'grant all on `df\_it\_%`.* to audit'
+      - run: cargo test -p df-core --test actions_mysql
+      - run: cargo test -p df-core --test table_ddl_mysql
+      - run: cargo test -p df-core --test view_ddl_mysql
+      - run: cargo test -p df-core --test schema_ddl_mysql
+      # The plan tests read the seeded tables, so the seed comes after the other tests.
+      - run: >-
+          docker exec -i ${{ job.services.mysql.id }} mysql -uroot -pmysql shop
+          < tests/conformance/env/seed/mysql_shop.sql
+      - run: cargo test -p df-core --test plan_mysql
+        env:
+          DF_TEST_MYSQL_USER: audit
+          DF_TEST_MYSQL_PASSWORD: mysql
+
+  mssql:
+    name: SQL Server driver against a live server
+    runs-on: ubuntu-latest
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Audit_pass1!
+          MSSQL_PID: Developer
+        ports: ["1433:1433"]
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'Audit_pass1!' -C -b -Q 'select 1'"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    env:
+      DF_TEST_MSSQL_PORT: "1433"
+      DF_TEST_MSSQL_PASSWORD: Audit_pass1!
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100
+      - uses: Swatinem/rust-cache@v2
+      # The image creates no database of its own.
+      - run: >-
+          docker exec ${{ job.services.mssql.id }} /opt/mssql-tools18/bin/sqlcmd
+          -S localhost -U sa -P 'Audit_pass1!' -C -b -Q 'create database shop'
+      - run: cargo test -p df-driver-mssql --test mssql
+      - run: cargo test -p df-driver-mssql --test definition
+      - run: cargo test -p df-driver-mssql --test describe
+      - run: cargo test -p df-core --test grid_mssql
+      - run: cargo test -p df-core --test plan_mssql
+      - run: cargo test -p df-core --test tx_mssql
+      - run: cargo test -p df-core --test schema_mssql
+      # Holds the cancel tests: cancelling relies on `tiberius` internals, so a version
+      # bump must not break it unnoticed.
+      - run: cargo test -p df-driver-mssql --test session
+
   conformance:
     name: Conformance suite (PostgreSQL)
     runs-on: ubuntu-latest
@@ -102,6 +189,7 @@ jobs:
           DFAUDIT_HOME: ${{ runner.temp }}/dfaudit
       # The dump and restore cases run pg_dump, which refuses a server newer than
       # itself: the runner's client can be older than the postgres:17 container.
+      # MySQL's needs no step: ubuntu-latest ships mysqldump and mysql 8.4.
       - name: Install the PostgreSQL 17 client
         run: |
           sudo apt-get update
@@ -109,11 +197,13 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y postgresql-client-17
           echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
-      # Starts the dfaudit-pg-a, dfaudit-pg-b and dfaudit-sshd containers from tests/conformance/env,
-      # waits for their seeds, runs every case; pending cases do not fail the job,
+      # Starts the dfaudit-pg-a, dfaudit-pg-b, dfaudit-sshd and dfaudit-mysql containers from
+      # tests/conformance/env, waits for their seeds, runs every case; pending cases do not fail the job,
       # failures do. Release build: the cases' time limits are targets for the shipped
       # binary, and a debug build runs them several times slower.
       - run: cargo run --release -p df-conformance
         env:
+          # No SQL Server here: its cases are reported pending.
+          DFAUDIT_SKIP_MSSQL: "1"
           # The `runner` context exists only at step level.
           DFAUDIT_HOME: ${{ runner.temp }}/dfaudit

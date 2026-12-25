@@ -60,6 +60,12 @@ impl Console {
         answer
     }
 
+    fn explain(&self, sql: &str) -> oneshot::Receiver<Result<PlanReport, CoreError>> {
+        let (reply, answer) = oneshot::channel();
+        assert!(self.0.send(Request::Explain(sql.into(), reply)).is_ok());
+        answer
+    }
+
     fn transaction(&self, request: TxRequest) -> oneshot::Receiver<Result<TxReport, CoreError>> {
         let (reply, answer) = oneshot::channel();
         assert!(self.0.send(Request::Transaction(request, reply)).is_ok());
@@ -175,6 +181,65 @@ async fn a_failed_commit_leaves_the_console_in_its_transaction() {
     assert_eq!(ran(typed).await, TxState::InTransaction);
     assert_eq!(ran(next).await, TxState::InTransaction);
     assert_eq!(count(&mut other).await, "0");
+}
+
+#[tokio::test]
+async fn an_explain_runs_in_the_console_transaction() {
+    let file = database("explain");
+    let console = Console::start(Some(tab_on(&file).await));
+    drop(console.transaction(TxRequest::SetMode(TxMode::Manual)));
+
+    // `explain (...)` is PostgreSQL's: SQLite refuses it, which fails the transaction
+    // the explain opened on the console's session.
+    let explained = console.explain("select 1");
+    let commit = console.transaction(TxRequest::Commit);
+
+    let report = explained.await.expect("answered").expect("there is a tab");
+    assert!(report.plan.is_err());
+    assert_eq!(report.tx_state, TxState::Failed);
+    assert_eq!(done(commit).await, (TxState::Failed, false));
+}
+
+/// A live check against the development source: a join that reaches one side by its
+/// index. Run it with `cargo test -p df-app -- --ignored`.
+#[tokio::test]
+#[ignore = "needs the dfaudit-pg-a container"]
+async fn a_live_explain_brings_the_text_and_the_tree() {
+    const JOIN: &str = "select * from sales.orders o \
+                        join sales.order_items i on i.order_id = o.id where o.id = 1";
+    let core = Core::new().expect("the development source loads");
+    let mut slot = None;
+    let canceller = CancellerSlot::default();
+
+    let report = explain(&core, &mut slot, TxMode::Auto, &canceller, JOIN).await;
+    let plan = report.expect("it connects").plan.expect("a plan");
+    let tree = plan.tree.expect("a tree");
+    println!("{}\n{tree:#?}", plan.text);
+    assert!(plan.text.contains("Index"), "{}", plan.text);
+    assert!(!tree.children.is_empty());
+}
+
+/// MySQL gives its own text and no tree yet. The container takes the development
+/// source's user and password.
+#[tokio::test]
+#[ignore = "needs the dfaudit-mysql container"]
+async fn a_live_mysql_explain_brings_the_text_without_a_tree() {
+    const JOIN: &str = "select * from customers c \
+                        join orders o on o.customer_id = c.id where c.id = 1";
+    let mut core = Core::new().expect("the development source loads");
+    core.profile.config.engine = Engine::MySql;
+    core.profile.config.port = 53306;
+    let mut slot = None;
+    let canceller = CancellerSlot::default();
+
+    let report = explain(&core, &mut slot, TxMode::Auto, &canceller, JOIN).await;
+    let plan = report.expect("it connects").plan.expect("a plan");
+    println!("{}", plan.text);
+    assert!(plan.text.contains("fk_ord_cust"), "{}", plan.text);
+    assert_eq!(
+        plan.tree.expect("a tree").index.as_deref(),
+        Some("fk_ord_cust")
+    );
 }
 
 #[tokio::test]

@@ -4,14 +4,17 @@ use anyhow::anyhow;
 use df_core::{ConfirmAnswer, ScriptConfirmation, TableChange, TxMode};
 
 use super::create_table::column;
-use super::{OpError, OpOutcome, OpResult, Params, first_error, open_query_tab, table_of};
+use super::{
+    OpError, OpOutcome, OpResult, Params, first_error, open_query_tab, open_session, table_of,
+};
 use crate::case::Case;
 use crate::env::Env;
 
 pub async fn run(env: &Env, _case: &Case, params: &Params<'_>) -> OpResult {
     params.only(&["table", "changes"])?;
-    let engine = env.default_profile().config.engine;
-    let (schema, table) = table_of(engine, params.str("table")?)?;
+    let config = env.default_profile().config;
+    let engine = config.engine;
+    let (schema, table) = table_of(&config, params.str("table")?)?;
     // Every change is read before anything is sent.
     let changes = params
         .list("changes")?
@@ -20,9 +23,12 @@ pub async fn run(env: &Env, _case: &Case, params: &Params<'_>) -> OpResult {
         .collect::<Result<Vec<_>, _>>()?;
     let mut tab = open_query_tab(env, TxMode::Auto, false).await?;
 
-    let run = ScriptConfirmation::modify_table(engine, schema, table, &changes)?
-        .answer(ConfirmAnswer::Run, &mut tab)
-        .await;
+    // The script is built from what a second session reads, so `sent` holds only its run.
+    let mut catalog = open_session(env, None).await?;
+    let confirmation =
+        ScriptConfirmation::modify_table_on(engine, catalog.as_mut(), schema, table, &changes)
+            .await?;
+    let run = confirmation.answer(ConfirmAnswer::Run, &mut tab).await;
 
     Ok(OpOutcome {
         error: run.as_ref().and_then(first_error),

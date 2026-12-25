@@ -1,0 +1,74 @@
+//! Columns of bytes on MySQL and SQL Server: the grid shows their cells as `0x…` hex, and
+//! sends them back as the bytes that text stands for.
+
+use df_driver_api::{ColumnInfo, Engine};
+
+/// MySQL's types whose cells are bytes.
+const MYSQL_BYTE_TYPES: [&str; 7] = [
+    "binary",
+    "varbinary",
+    "tinyblob",
+    "blob",
+    "mediumblob",
+    "longblob",
+    "bit",
+];
+
+/// SQL Server's, which refuses to read them from text. `timestamp` is `rowversion`.
+const MSSQL_BYTE_TYPES: [&str; 4] = ["binary", "varbinary", "image", "timestamp"];
+
+/// The type of the column `name` when its values are sent as bytes, without its length.
+/// PostgreSQL and SQLite read the text of theirs themselves.
+pub(crate) fn byte_type(
+    engine: Engine,
+    columns: &[ColumnInfo],
+    name: &str,
+) -> Option<&'static str> {
+    let byte_types: &'static [&str] = match engine {
+        Engine::MySql => &MYSQL_BYTE_TYPES,
+        Engine::SqlServer => &MSSQL_BYTE_TYPES,
+        _ => return None,
+    };
+    let declared = &columns.iter().find(|c| c.name == name)?.type_name;
+    // The declared type may end in a length, as in `varbinary(16)`.
+    let base = declared.split('(').next()?;
+    byte_types.iter().copied().find(|t| *t == base)
+}
+
+/// The bytes of a cell as shown, `0x` and pairs of hex digits.
+pub(crate) fn from_shown(text: &str) -> Option<Vec<u8>> {
+    decode_hex(text.strip_prefix("0x")?)
+}
+
+/// The bytes written by pairs of hex digits; `None` for anything else.
+pub(crate) fn decode_hex(digits: &str) -> Option<Vec<u8>> {
+    let digit = |b: u8| char::from(b).to_digit(16);
+    let (pairs, rest) = digits.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() {
+        return None;
+    }
+    pairs
+        .iter()
+        .map(|&[high, low]| u8::try_from(digit(high)? << 4 | digit(low)?).ok())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_bytes_of_a_shown_cell() {
+        assert_eq!(from_shown("0x"), Some(Vec::new()));
+        assert_eq!(from_shown("0x00fF41"), Some(vec![0x00, 0xFF, 0x41]));
+    }
+
+    #[test]
+    fn refuses_text_that_is_not_hex() {
+        for text in [
+            "", "41", "0X41", "\\x41", "0x4", "0x414", "0xZZ", "0x4 ", "0x+1", "0xé",
+        ] {
+            assert_eq!(from_shown(text), None, "{text:?}");
+        }
+    }
+}

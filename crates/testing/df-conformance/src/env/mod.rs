@@ -1,9 +1,11 @@
 //! The test environment: the `dfaudit` containers, the data sources the cases name,
-//! the database file of a SQLite case, and an independent native client for setup,
-//! teardown and state checks.
+//! the database a MySQL, SQL Server or SQLite case runs on, and an independent native client for
+//! setup, teardown and state checks.
 
 mod compose;
 pub mod fixtures;
+mod mssql;
+mod mysql;
 mod native;
 mod sources;
 mod sqlite;
@@ -15,7 +17,9 @@ use anyhow::{Result, bail};
 use df_core::ConnectionProfile;
 use forge_secrets::MemoryStore;
 
+pub use mssql::mssql_skipped;
 pub use native::{Native, TextRows};
+pub use sqlite::SqliteCase;
 
 /// The engine of a case that exercises the app alone, with no database.
 pub const NO_ENGINE: &str = "none";
@@ -25,8 +29,47 @@ pub const SQLITE_ENGINE: &str = "sqlite";
 /// The operations that work on a SQLite file; its other cases are reported pending.
 pub const SQLITE_OPS: &[&str] = &["create_table", "grid_edit", "modify_table"];
 
+pub const MYSQL_ENGINE: &str = "mysql";
+
+/// The operations that work on MySQL; its other cases are reported pending.
+pub const MYSQL_OPS: &[&str] = &[
+    "connect",
+    "create_table",
+    "dump",
+    "dump_restore",
+    "grid_edit",
+    "modify_table",
+    "run_script",
+    "switch_schema",
+];
+
+pub const MSSQL_ENGINE: &str = "mssql";
+
+/// The operations that work on SQL Server; its other cases are reported pending.
+pub const MSSQL_OPS: &[&str] = &[
+    "create_table",
+    "explain",
+    "grid_edit",
+    "modify_table",
+    "run_script",
+];
+
 /// Engines whose cases this harness can run today; the others are reported pending.
-pub const SUPPORTED_ENGINES: &[&str] = &["postgres", "postgres-tls", SQLITE_ENGINE, NO_ENGINE];
+pub const SUPPORTED_ENGINES: &[&str] = &[
+    "postgres",
+    "postgres-tls",
+    MYSQL_ENGINE,
+    MSSQL_ENGINE,
+    SQLITE_ENGINE,
+    NO_ENGINE,
+];
+
+/// The servers a run reaches besides PostgreSQL, so that only those are started.
+#[derive(Clone, Copy, Debug)]
+pub struct Servers {
+    pub mysql: bool,
+    pub mssql: bool,
+}
 
 #[derive(Debug)]
 pub struct Env {
@@ -42,8 +85,13 @@ pub struct Env {
 }
 
 impl Env {
-    /// Starts the PostgreSQL container if needed and connects the native client.
-    pub async fn start(repo_root: &Path, manage_containers: bool) -> Result<Self> {
+    /// Starts the PostgreSQL container if needed and connects the native client. MySQL
+    /// and SQL Server are started and waited for only when `servers` asks for them.
+    pub async fn start(
+        repo_root: &Path,
+        manage_containers: bool,
+        servers: Servers,
+    ) -> Result<Self> {
         if manage_containers {
             compose::ensure_running(&compose_file(repo_root), sources::DEFAULT_SERVICE).await?;
         }
@@ -56,6 +104,18 @@ impl Env {
             );
         }
         fixtures::create_audit_demo(&native).await?;
+        if servers.mysql {
+            if manage_containers {
+                compose::start(&compose_file(repo_root), sources::MYSQL_SERVICE).await?;
+            }
+            mysql::wait_for_seed(secrets.as_ref()).await?;
+        }
+        if servers.mssql {
+            if manage_containers {
+                compose::start(&compose_file(repo_root), sources::MSSQL_SERVICE).await?;
+            }
+            mssql::wait_for_seed(secrets.as_ref()).await?;
+        }
         let work_dir = work_dir();
         std::fs::create_dir_all(&work_dir)?;
         Ok(Self {
@@ -70,6 +130,17 @@ impl Env {
     /// The saved connection a case calls `data_source`.
     pub fn profile(&self, data_source: &str) -> Result<ConnectionProfile> {
         sources::profile(data_source)
+    }
+
+    /// This environment with `profile` as its default data source and its native client.
+    async fn case_on(&self, profile: ConnectionProfile) -> Result<Env> {
+        Ok(Env {
+            secrets: Arc::clone(&self.secrets),
+            golden_dir: self.golden_dir.clone(),
+            work_dir: self.work_dir.clone(),
+            native: Native::connect(&profile, self.secrets.as_ref()).await?,
+            default_profile: profile,
+        })
     }
 
     /// The connection used when a case names none.

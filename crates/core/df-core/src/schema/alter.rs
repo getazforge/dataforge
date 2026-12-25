@@ -2,12 +2,14 @@
 
 use std::fmt;
 
-use df_driver_api::Engine;
+use df_driver_api::{Engine, Session};
 use df_sql::Dialect;
+use df_sql::ddl::mysql::{ColumnAttributes, ColumnValue};
 use df_sql::ddl::{self, Column};
 
 use super::ScriptConfirmation;
 use super::dialect;
+use super::retype::attributes_by_change;
 use crate::CoreError;
 
 /// One change the user made to a table. Names are unquoted; types and check expressions
@@ -50,45 +52,137 @@ impl ScriptConfirmation {
     /// One statement per change, in the order given: a change after a rename uses the
     /// new name. A change the engine cannot make to an existing table refuses the whole
     /// script, so nothing of it is sent.
+    ///
+    /// A MySQL or SQL Server retype is refused here: it needs the column as it is, which
+    /// [`Self::modify_table_on`] reads.
     pub fn modify_table(
         engine: Engine,
         schema: &str,
         table: &str,
         changes: &[TableChange],
     ) -> Result<Self, CoreError> {
-        let dialect = dialect::of(engine)?;
-        if let Some(change) = changes.iter().find(|change| !change.is_native_to(dialect)) {
-            return Err(CoreError::UnsupportedChange {
-                engine,
-                change: change.clone(),
-            });
+        let dialect = accepted(engine, changes)?;
+        if needs_definition(dialect, changes) {
+            return Err(CoreError::DefinitionNeeded(engine));
         }
-        Ok(Self::new(
-            changes
-                .iter()
-                .map(|change| statement(dialect, schema, table, change)),
-        ))
+        Ok(script(dialect, schema, table, changes, &[]))
+    }
+
+    /// [`Self::modify_table`] for a table on the server of `session`. MySQL and SQL Server
+    /// define a column anew to retype it, so its definition is read first, once, and what
+    /// the column has is repeated.
+    pub async fn modify_table_on(
+        engine: Engine,
+        session: &mut dyn Session,
+        schema: &str,
+        table: &str,
+        changes: &[TableChange],
+    ) -> Result<Self, CoreError> {
+        let dialect = accepted(engine, changes)?;
+        if !needs_definition(dialect, changes) {
+            return Self::modify_table(engine, schema, table, changes);
+        }
+        let definition = session
+            .table_definition(schema, table)
+            .await?
+            .ok_or_else(|| CoreError::TableNotFound(format!("{schema}.{table}")))?;
+        let attributes = attributes_by_change(&definition, changes)?;
+        Ok(script(dialect, schema, table, changes, &attributes))
     }
 }
 
-fn statement(dialect: Dialect, schema: &str, table: &str, change: &TableChange) -> String {
+/// The dialect to write `changes` in, when `engine` can make every one of them.
+fn accepted(engine: Engine, changes: &[TableChange]) -> Result<Dialect, CoreError> {
+    let dialect = dialect::of(engine)?;
+    match changes.iter().find(|change| !change.is_native_to(dialect)) {
+        Some(change) => Err(CoreError::UnsupportedChange {
+            engine,
+            change: change.clone(),
+        }),
+        None => Ok(dialect),
+    }
+}
+
+fn needs_definition(dialect: Dialect, changes: &[TableChange]) -> bool {
+    matches!(dialect, Dialect::MySql | Dialect::SqlServer)
+        && changes
+            .iter()
+            .any(|change| matches!(change, TableChange::RetypeColumn { .. }))
+}
+
+/// `attributes` goes with `changes`, one for one; only a retype reads its own.
+fn script(
+    dialect: Dialect,
+    schema: &str,
+    table: &str,
+    changes: &[TableChange],
+    attributes: &[ColumnAttributes],
+) -> ScriptConfirmation {
+    let plain = ColumnAttributes::default();
+    ScriptConfirmation::written_in(
+        dialect,
+        changes.iter().enumerate().map(|(index, change)| {
+            let column = attributes.get(index).unwrap_or(&plain);
+            statement(dialect, schema, table, change, column)
+        }),
+    )
+}
+
+fn statement(
+    dialect: Dialect,
+    schema: &str,
+    table: &str,
+    change: &TableChange,
+    column_now: &ColumnAttributes,
+) -> String {
     match change {
         TableChange::RenameColumn { name, new_name } => match dialect {
             Dialect::Sqlite => ddl::sqlite::rename_column(schema, table, name, new_name),
             Dialect::Postgres => ddl::rename_column(schema, table, name, new_name),
+            Dialect::MySql => ddl::mysql::rename_column(schema, table, name, new_name),
+            Dialect::SqlServer => ddl::mssql::rename_column(schema, table, name, new_name),
         },
         TableChange::AddColumn(column) => match dialect {
             Dialect::Sqlite => ddl::sqlite::add_column(schema, table, column),
             Dialect::Postgres => ddl::add_column(schema, table, column),
+            Dialect::MySql => ddl::mysql::add_column(schema, table, column),
+            Dialect::SqlServer => ddl::mssql::add_column(schema, table, column),
         },
-        TableChange::RetypeColumn { name, data_type } => {
-            ddl::retype_column(schema, table, name, data_type)
-        }
+        TableChange::RetypeColumn { name, data_type } => match dialect {
+            Dialect::MySql => ddl::mysql::retype_column(schema, table, name, data_type, column_now),
+            Dialect::SqlServer => {
+                let alter = ddl::mssql::retype_column(
+                    schema,
+                    table,
+                    name,
+                    data_type,
+                    column_now.collation.as_deref(),
+                    column_now.not_null,
+                );
+                match &column_now.value {
+                    ColumnValue::Default(expression) => ddl::mssql::retype_column_keeping_default(
+                        schema, table, name, expression, &alter,
+                    ),
+                    _ => alter,
+                }
+            }
+            // SQLite never gets here: `is_native_to` refused the change.
+            Dialect::Postgres | Dialect::Sqlite => {
+                ddl::retype_column(schema, table, name, data_type)
+            }
+        },
         TableChange::DropColumn { name } => match dialect {
             Dialect::Sqlite => ddl::sqlite::drop_column(schema, table, name),
             Dialect::Postgres => ddl::drop_column(schema, table, name),
+            Dialect::MySql => ddl::mysql::drop_column(schema, table, name),
+            Dialect::SqlServer => ddl::mssql::drop_column(schema, table, name),
         },
-        TableChange::AddCheck { expression } => ddl::add_check(schema, table, expression),
+        TableChange::AddCheck { expression } => match dialect {
+            Dialect::MySql => ddl::mysql::add_check(schema, table, expression),
+            Dialect::SqlServer => ddl::mssql::add_check(schema, table, expression),
+            // As above, SQLite never gets here.
+            Dialect::Postgres | Dialect::Sqlite => ddl::add_check(schema, table, expression),
+        },
     }
 }
 

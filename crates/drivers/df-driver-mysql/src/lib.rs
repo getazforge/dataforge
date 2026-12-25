@@ -1,26 +1,34 @@
 //! MySQL driver on `mysql_async`, running in-process on the core's Tokio runtime.
 
 mod cancel;
+mod catalog;
 mod close;
 mod connect;
 mod decode;
+mod definition;
+mod describe;
 mod error;
 mod execute;
 mod link;
 mod server_info;
+mod view;
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, DriverError, ErrorKind, ExecOutcome, RowStream, SchemaObjects, ServerInfo,
-    Session, TableDetails,
+    Canceller, Closer, DriverError, ExecOutcome, Param, RowStream, SchemaDefaults, SchemaObjects,
+    ServerInfo, Session, TableDefinition, TableDetails, ViewDefinition,
 };
 use mysql_async::Conn;
 
 use link::Link;
 
 pub use connect::connect;
+
+/// The driver's name and version, as this build has them.
+pub const NAME: &str = env!("CARGO_PKG_NAME");
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct MySqlSession {
     /// `None` once the session was closed or the connection lost.
@@ -48,7 +56,7 @@ impl Session for MySqlSession {
     async fn execute_with_params(
         &mut self,
         sql: &str,
-        params: &[Option<String>],
+        params: &[Option<Param>],
         max_rows: usize,
     ) -> Result<ExecOutcome, DriverError> {
         let (conn, link) = link::live(&mut self.conn, &self.link)?;
@@ -74,19 +82,42 @@ impl Session for MySqlSession {
     }
 
     async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError> {
-        Err(no_catalog())
+        catalog::list_schemas(self).await
     }
 
-    async fn list_schema(&mut self, _schema: &str) -> Result<SchemaObjects, DriverError> {
-        Err(no_catalog())
+    async fn list_schema(&mut self, schema: &str) -> Result<SchemaObjects, DriverError> {
+        catalog::list_schema(self, schema).await
+    }
+
+    async fn schema_defaults(
+        &mut self,
+        schema: &str,
+    ) -> Result<Option<SchemaDefaults>, DriverError> {
+        catalog::schema_defaults(self, schema).await
     }
 
     async fn describe_table(
         &mut self,
-        _schema: &str,
-        _table: &str,
+        schema: &str,
+        table: &str,
     ) -> Result<TableDetails, DriverError> {
-        Err(no_catalog())
+        describe::describe_table(self, schema, table).await
+    }
+
+    async fn table_definition(
+        &mut self,
+        schema: &str,
+        table: &str,
+    ) -> Result<Option<TableDefinition>, DriverError> {
+        definition::table(self, schema, table).await
+    }
+
+    async fn describe_view(
+        &mut self,
+        schema: &str,
+        view: &str,
+    ) -> Result<Option<ViewDefinition>, DriverError> {
+        view::describe_view(self, schema, view).await
     }
 
     fn canceller(&self) -> Arc<dyn Canceller> {
@@ -109,11 +140,4 @@ impl Session for MySqlSession {
     async fn server_info(&mut self) -> Result<ServerInfo, DriverError> {
         server_info::read(self).await
     }
-}
-
-fn no_catalog() -> DriverError {
-    DriverError::new(
-        ErrorKind::Unsupported,
-        "the MySQL driver cannot browse the catalog yet",
-    )
 }

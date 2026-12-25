@@ -1,0 +1,236 @@
+//! What each column a script retypes has at that point of the script.
+
+use df_driver_api::TableDefinition;
+use df_sql::ddl::mysql::ColumnAttributes;
+
+use super::TableChange;
+use crate::CoreError;
+use crate::generate::mysql_attributes;
+
+/// The attributes for each change, one for one: empty for a change that is no retype.
+/// Columns are followed through the changes before, so a renamed one is found by its new
+/// name. Names are compared as [`position`] says.
+pub(super) fn attributes_by_change(
+    definition: &TableDefinition,
+    changes: &[TableChange],
+) -> Result<Vec<ColumnAttributes>, CoreError> {
+    let mut columns: Vec<(String, ColumnAttributes)> = definition
+        .columns
+        .iter()
+        .map(|column| (column.name.clone(), mysql_attributes(column)))
+        .collect();
+    let mut by_change = Vec::with_capacity(changes.len());
+    for change in changes {
+        let mut of_change = ColumnAttributes::default();
+        match change {
+            TableChange::RetypeColumn { name, .. } => {
+                of_change = columns[position(&columns, name)?].1.clone();
+            }
+            TableChange::RenameColumn { name, new_name } => {
+                let index = position(&columns, name)?;
+                columns[index].0.clone_from(new_name);
+            }
+            TableChange::AddColumn(column) => {
+                let added = ColumnAttributes {
+                    not_null: column.not_null,
+                    ..ColumnAttributes::default()
+                };
+                columns.push((column.name.clone(), added));
+            }
+            TableChange::DropColumn { name } => {
+                columns.remove(position(&columns, name)?);
+            }
+            TableChange::AddCheck { .. } => {}
+        }
+        by_change.push(of_change);
+    }
+    Ok(by_change)
+}
+
+/// MySQL's column names ignore case, as SQL Server's do under its usual collations. A
+/// database whose collation does not may hold two that differ in case alone, so the name
+/// written as asked goes first.
+fn position(columns: &[(String, ColumnAttributes)], name: &str) -> Result<usize, CoreError> {
+    let wanted = name.to_lowercase();
+    columns
+        .iter()
+        .position(|(column, _)| column == name)
+        .or_else(|| {
+            columns
+                .iter()
+                .position(|(column, _)| column.to_lowercase() == wanted)
+        })
+        .ok_or_else(|| CoreError::UnknownColumn(name.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use df_driver_api::{ColumnDefault, ColumnDefinition, Engine};
+
+    use crate::ScriptConfirmation;
+    use crate::test_session::Scripted;
+    use crate::{Column, TableChange};
+
+    use super::*;
+
+    fn session() -> Scripted {
+        let column = ColumnDefinition {
+            name: "N".to_owned(),
+            type_name: "int".to_owned(),
+            not_null: true,
+            ..ColumnDefinition::default()
+        };
+        let table = TableDefinition {
+            columns: vec![column],
+            ..TableDefinition::default()
+        };
+        Scripted {
+            tables: vec![("t".to_owned(), table)],
+            ..Scripted::default()
+        }
+    }
+
+    fn retype(name: &str) -> TableChange {
+        TableChange::RetypeColumn {
+            name: name.to_owned(),
+            data_type: "bigint".to_owned(),
+        }
+    }
+
+    async fn script(table: &str, changes: &[TableChange]) -> Result<String, String> {
+        ScriptConfirmation::modify_table_on(Engine::MySql, &mut session(), "s", table, changes)
+            .await
+            .map(|confirmation| confirmation.script().to_owned())
+            .map_err(|error| error.to_string())
+    }
+
+    #[tokio::test]
+    async fn finds_a_column_through_the_changes_before_its_retype() {
+        let changes = [
+            TableChange::RenameColumn {
+                name: "n".to_owned(),
+                new_name: "m".to_owned(),
+            },
+            retype("m"),
+            TableChange::AddColumn(Column {
+                name: "added".to_owned(),
+                data_type: "int".to_owned(),
+                not_null: true,
+            }),
+            retype("added"),
+        ];
+        assert_eq!(
+            script("t", &changes).await.as_deref(),
+            Ok("alter table `s`.`t` rename column `n` to `m`;\n\
+                alter table `s`.`t` modify column `m` bigint not null;\n\
+                alter table `s`.`t` add column `added` int not null;\n\
+                alter table `s`.`t` modify column `added` bigint not null;")
+        );
+    }
+
+    #[tokio::test]
+    async fn refuses_a_retype_of_what_is_not_there() {
+        let missing = "column gone does not exist in this table";
+        assert_eq!(
+            script("t", &[retype("gone")]).await,
+            Err(missing.to_owned())
+        );
+        let dropped = [
+            TableChange::DropColumn {
+                name: "n".to_owned(),
+            },
+            retype("n"),
+        ];
+        let missing = "column n does not exist in this table";
+        assert_eq!(script("t", &dropped).await, Err(missing.to_owned()));
+        let no_table = "table s.other was not found";
+        assert_eq!(
+            script("other", &[retype("n")]).await,
+            Err(no_table.to_owned())
+        );
+    }
+
+    #[tokio::test]
+    async fn keeps_on_sql_server_the_default_of_a_retyped_column() {
+        let column = ColumnDefinition {
+            name: "n".to_owned(),
+            type_name: "int".to_owned(),
+            default: ColumnDefault::Expression("((7))".to_owned()),
+            ..ColumnDefinition::default()
+        };
+        let table = TableDefinition {
+            columns: vec![column],
+            ..TableDefinition::default()
+        };
+        let mut session = Scripted {
+            tables: vec![("t".to_owned(), table)],
+            ..Scripted::default()
+        };
+
+        let confirmation = ScriptConfirmation::modify_table_on(
+            Engine::SqlServer,
+            &mut session,
+            "dbo",
+            "t",
+            &[retype("n")],
+        )
+        .await
+        .expect("retypes");
+
+        let script = confirmation.script();
+        assert!(script.contains("alter table [dbo].[t] alter column [n] bigint null\n"));
+        assert!(script.contains("N' default ((7)) for [n]'"));
+    }
+
+    #[test]
+    fn refuses_a_retype_without_the_definition() {
+        for engine in [Engine::MySql, Engine::SqlServer] {
+            let refused = ScriptConfirmation::modify_table(engine, "s", "t", &[retype("n")]);
+            assert!(matches!(refused, Err(CoreError::DefinitionNeeded(_))));
+        }
+    }
+
+    #[tokio::test]
+    async fn repeats_on_sql_server_the_nullability_and_collation_of_each_retyped_column() {
+        let column = |name: &str, collation: Option<&str>, not_null| ColumnDefinition {
+            name: name.to_owned(),
+            type_name: "varchar(9)".to_owned(),
+            collation: collation.map(str::to_owned),
+            not_null,
+            ..ColumnDefinition::default()
+        };
+        let table = TableDefinition {
+            columns: vec![
+                column("a", Some("Latin1_General_BIN2"), false),
+                // Only a case-sensitive database holds both.
+                column("A", None, true),
+            ],
+            ..TableDefinition::default()
+        };
+        let mut session = Scripted {
+            tables: vec![("t".to_owned(), table)],
+            ..Scripted::default()
+        };
+        let retype = |name: &str| TableChange::RetypeColumn {
+            name: name.to_owned(),
+            data_type: "varchar(20)".to_owned(),
+        };
+        let changes = [retype("A"), retype("a")];
+
+        let confirmation = ScriptConfirmation::modify_table_on(
+            Engine::SqlServer,
+            &mut session,
+            "dbo",
+            "t",
+            &changes,
+        )
+        .await
+        .expect("retypes");
+
+        assert_eq!(
+            confirmation.script(),
+            "alter table [dbo].[t] alter column [A] varchar(20) not null;\n\
+             alter table [dbo].[t] alter column [a] varchar(20) collate Latin1_General_BIN2 null;"
+        );
+    }
+}

@@ -1,0 +1,17 @@
+{
+  "query": "insert into `shop`.`categories` (`shop`.`categories`.`name`) values ('a')",
+  "inputs": [
+    {
+      "operation": "Rows fetched before execution",
+      "access_type": "rows_fetched_before_execution"
+    }
+  ],
+  "operation": "Insert into categories",
+  "query_type": "insert",
+  "table_name": "categories",
+  "access_type": "insert_values",
+  "schema_name": "shop",
+  "used_columns": [
+    "name"
+  ]
+}

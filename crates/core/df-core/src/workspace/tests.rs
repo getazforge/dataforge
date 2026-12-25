@@ -1,7 +1,11 @@
 use std::fs;
 use std::path::PathBuf;
+use std::time::{Duration, UNIX_EPOCH};
+
+use df_driver_api::{ExecOutcome, RowSet};
 
 use super::*;
+use crate::{CoreError, StatementResult};
 
 /// A configuration directory that removes itself.
 struct Folder(PathBuf);
@@ -39,6 +43,92 @@ fn tab(data_source: &str, text: &str, line: usize, column: usize) -> SavedTab {
         text: text.to_owned(),
         caret: Caret { line, column },
     }
+}
+
+fn entry(sql: &str, outcome: Result<ExecOutcome, CoreError>) -> HistoryEntry {
+    let result = StatementResult {
+        sql: sql.to_owned(),
+        span: 0..sql.len(),
+        line: 1,
+        outcome,
+        started_at: UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789),
+        elapsed: Duration::from_micros(1_500),
+        notices: Vec::new(),
+    };
+    HistoryEntry::new("pg-a", &result)
+}
+
+fn history(statements: &[&str]) -> QueryHistory {
+    let mut history = QueryHistory::default();
+    for sql in statements {
+        history.push(entry(sql, Ok(ExecOutcome::Command { rows_affected: 1 })));
+    }
+    history
+}
+
+#[test]
+fn an_entry_keeps_how_the_run_ended() {
+    let rows = RowSet {
+        rows: vec![vec![None]; 2],
+        has_more: true,
+        ..RowSet::default()
+    };
+
+    let read = entry("select 1", Ok(ExecOutcome::Rows(rows)));
+    let changed = entry(
+        "delete from t",
+        Ok(ExecOutcome::Command { rows_affected: 3 }),
+    );
+    let failed = entry("selec", Err(CoreError::TransactionFailed));
+
+    let succeeded = |rows, has_more| HistoryOutcome::Succeeded { rows, has_more };
+    assert_eq!(read.outcome, succeeded(2, true));
+    assert_eq!(changed.outcome, succeeded(3, false));
+    assert_eq!(failed.outcome, HistoryOutcome::Failed);
+}
+
+#[test]
+fn search_ignores_case_and_keeps_run_order() {
+    let history = history(&["SELECT Año", "select 2", "select año from t"]);
+
+    let found: Vec<&str> = history.search("AÑO").iter().map(|e| &*e.sql).collect();
+
+    assert_eq!(found, ["SELECT Año", "select año from t"]);
+}
+
+#[test]
+fn the_history_comes_back_and_neither_save_loses_the_other() {
+    let folder = Folder::new("history");
+    let tabs = [tab("pg-a", "select 1", 1, 1)];
+    let history = history(&["select 1", "select 2", "select 1"]);
+    let store = folder.open();
+
+    store.save("shop", &tabs).unwrap();
+    store.save_history("shop", &history).unwrap();
+
+    assert_eq!(folder.open().load("shop").unwrap(), tabs);
+    assert_eq!(folder.open().load_history("shop").unwrap(), history);
+
+    store.save("shop", &[]).unwrap();
+
+    assert_eq!(folder.open().load_history("shop").unwrap(), history);
+}
+
+#[test]
+fn a_file_from_before_the_history_loads_with_an_empty_one() {
+    let folder = Folder::new("old-file");
+    fs::create_dir_all(folder.0.join("projects")).unwrap();
+    fs::write(
+        folder.0.join("projects/shop.json"),
+        r#"{"tabs": [{"data_source": "pg-a", "text": "select 1", "line": 1, "column": 1}]}"#,
+    )
+    .unwrap();
+
+    assert_eq!(folder.open().load_history("shop").unwrap().entries(), []);
+    assert_eq!(
+        folder.open().load("shop").unwrap(),
+        [tab("pg-a", "select 1", 1, 1)]
+    );
 }
 
 #[test]
@@ -109,6 +199,7 @@ fn a_corrupt_file_is_reported_and_kept() {
 
     let loaded = store.load("shop");
     let saved = store.save("shop", &[]);
+    let history_saved = store.save_history("shop", &QueryHistory::default());
 
     assert!(
         matches!(loaded, Err(WorkspaceError::Parse { .. })),
@@ -117,6 +208,10 @@ fn a_corrupt_file_is_reported_and_kept() {
     assert!(
         matches!(saved, Err(WorkspaceError::Parse { .. })),
         "{saved:?}"
+    );
+    assert!(
+        matches!(history_saved, Err(WorkspaceError::Parse { .. })),
+        "{history_saved:?}"
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), "{\"tabs\": [");
 }

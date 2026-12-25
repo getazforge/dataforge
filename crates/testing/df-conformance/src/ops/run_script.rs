@@ -57,9 +57,30 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
                 format!("second session counted {before:?} before Commit and {after:?} after"),
             ));
         }
+        if let Some(summary) =
+            line.strip_suffix(" (statements are split by the client, not sent as one batch)")
+        {
+            return Some(split_by_client(&run, &outcome.sent, summary));
+        }
         check_output(&run, &script, line)
     });
     Ok(outcome)
+}
+
+/// The summary is `expected`, and the server got each statement on its own.
+fn split_by_client(run: &ScriptRun, sent: &[String], expected: &str) -> Check {
+    let summary = run.summary();
+    // In order, though a driver may send queries of its own in between.
+    let mut messages = sent.iter();
+    let one_by_one = run.statements.len() > 1
+        && run
+            .statements
+            .iter()
+            .all(|r| messages.any(|message| *message == r.sql));
+    Check::new(
+        one_by_one && summary.iter().any(|l| l == expected),
+        format!("app reports: {summary:?}; sent: {sent:?}"),
+    )
 }
 
 /// Checks a report line against the run's summary and output entries.

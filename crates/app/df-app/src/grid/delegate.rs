@@ -4,19 +4,19 @@
 
 use std::ops::Range;
 
-use df_core::grid::Window as RowWindow;
 use df_driver_api::{Column as CoreColumn, Row, RowSet};
 use gpui_kit::component::table::{Column, TableDelegate, TableState};
 use gpui_kit::*;
 
+use super::editor::Editor;
 use super::pages::Pages;
-use crate::backend::{Backend, PAGE_SIZE};
+use crate::backend::{Backend, PAGE_SIZE, Page};
 
 /// Shown for a cell whose page is still being read.
-const PENDING: &str = "…";
+const UNREAD: &str = "…";
 
 #[derive(Debug)]
-enum Source {
+pub(super) enum Source {
     /// Nothing to show: before the first action, while opening, or after a failure.
     Empty,
     Table(Pages),
@@ -41,21 +41,34 @@ pub enum Status {
 }
 
 pub struct GridDelegate {
-    backend: Backend,
-    columns: Vec<Column>,
-    source: Source,
+    pub(super) backend: Backend,
+    pub(super) columns: Vec<Column>,
+    pub(super) source: Source,
     /// Bumped whenever the source changes, so answers for an older one are dropped.
-    generation: u64,
-    fetching: bool,
+    pub(super) generation: u64,
+    pub(super) fetching: bool,
+    /// Bumped when pending changes are dropped or sent, so that pages read before
+    /// are read again.
+    pub(super) reads: u64,
     /// The last page read failed. The table asks for more rows at every frame, so it
     /// is told there are none until the user scrolls.
     read_failed: bool,
     /// A new filter is being read; the rows on screen are still the previous ones.
-    applying: bool,
+    pub(super) applying: bool,
     /// The generation that last replaced what is shown, unlike a new filter.
     pub opened: u64,
     pub count: Count,
-    visible: Range<u64>,
+    pub(super) visible: Range<u64>,
+    /// Changes waiting to be submitted.
+    pub pending: usize,
+    /// Per column of the open table, the only values it accepts.
+    pub(super) allowed: Vec<Option<Vec<String>>>,
+    pub(super) editor: Option<Editor>,
+    /// An edit, a submit or a revert waits for its answer; one at a time, so that
+    /// they reach the core in order.
+    pub(super) writing: bool,
+    /// Submit was asked for while an edit was on its way.
+    pub(super) submit_next: bool,
     pub title: String,
     pub status: Status,
 }
@@ -68,11 +81,17 @@ impl GridDelegate {
             source: Source::Empty,
             generation: 0,
             fetching: false,
+            reads: 0,
             read_failed: false,
             applying: false,
             opened: 0,
             count: Count::Unknown,
             visible: 0..0,
+            pending: 0,
+            allowed: Vec::new(),
+            editor: None,
+            writing: false,
+            submit_next: false,
             title: String::new(),
             status: Status::Idle(String::new()),
         }
@@ -110,7 +129,7 @@ impl GridDelegate {
     /// until the server answers, and stay for good if it refuses.
     pub fn apply_filter(&mut self, filter: &str, order: &str, cx: &mut Context<TableState<Self>>) {
         // One at a time, so that the core's clauses are those of the rows on screen.
-        if self.applying || !matches!(self.source, Source::Table(_)) {
+        if self.applying || self.writing || !matches!(self.source, Source::Table(_)) {
             return;
         }
         self.applying = true;
@@ -137,66 +156,23 @@ impl GridDelegate {
     }
 
     /// Whether the answer is for the table still shown.
-    fn applied(&mut self, generation: u64, window: Result<RowWindow, String>) -> bool {
+    fn applied(&mut self, generation: u64, page: Result<Page, String>) -> bool {
         if generation != self.generation {
             return false;
         }
         self.applying = false;
-        match window {
-            Ok(window) => {
+        match page {
+            Ok(page) => {
                 // Answers to reads of the previous filter are dropped from here on.
                 self.generation += 1;
                 self.fetching = false;
                 self.read_failed = false;
                 self.count = Count::Unknown;
-                self.show_window(window);
+                self.show_page(page);
             }
             Err(err) => self.status = Status::Error(err),
         }
         true
-    }
-
-    /// Counts the rows that match the filter, unless a count or a filter is running.
-    pub fn count_rows(&mut self, cx: &mut Context<TableState<Self>>) {
-        if self.applying || self.count == Count::Running {
-            return;
-        }
-        self.count = Count::Running;
-        self.status = Status::Busy("counting".into());
-        cx.notify();
-        let answer = self.backend.count_rows();
-        let generation = self.generation;
-        cx.spawn(async move |state, cx| {
-            let total = answer.await;
-            state.update(cx, |state, cx| {
-                state.delegate_mut().counted(generation, total);
-                cx.notify();
-            })
-        })
-        .detach();
-    }
-
-    pub fn stop_count(&self) {
-        if self.count == Count::Running {
-            self.backend.stop_count();
-        }
-    }
-
-    fn counted(&mut self, generation: u64, total: Result<u64, String>) {
-        // A new filter or another table has forgotten this count.
-        if generation != self.generation || self.count != Count::Running {
-            return;
-        }
-        match total {
-            Ok(total) => {
-                self.count = Count::Total(total);
-                self.status = Status::Idle(String::new());
-            }
-            Err(err) => {
-                self.count = Count::Unknown;
-                self.status = Status::Error(err);
-            }
-        }
     }
 
     /// Shows the rows a console's run returned.
@@ -219,6 +195,10 @@ impl GridDelegate {
         self.read_failed = false;
         self.applying = false;
         self.count = Count::Unknown;
+        self.pending = 0;
+        self.editor = None;
+        self.writing = false;
+        self.submit_next = false;
         self.columns.clear();
         self.source = Source::Empty;
         self.title = title;
@@ -226,21 +206,37 @@ impl GridDelegate {
         self.generation
     }
 
-    fn opened(&mut self, generation: u64, window: Result<RowWindow, String>) {
+    fn opened(&mut self, generation: u64, page: Result<Page, String>) {
         if generation != self.generation {
             return;
         }
-        match window {
-            Ok(window) => self.show_window(window),
+        match page {
+            Ok(page) => self.show_page(page),
             Err(err) => self.status = Status::Error(err),
         }
     }
 
     /// The first page of a table, replacing what was held.
-    fn show_window(&mut self, window: RowWindow) {
-        self.columns = columns(&window.columns);
-        self.source = Source::Table(Pages::new(window, PAGE_SIZE));
+    pub(super) fn show_page(&mut self, page: Page) {
+        self.columns = columns(&page.window.columns);
+        let (first, len) = (page.window.first_row, page.window.rows.len());
+        let mut pages = Pages::new(page.window, PAGE_SIZE);
+        pages.set_edits(first, len, page.edits);
+        self.source = Source::Table(pages);
+        self.pending = page.pending;
+        self.allowed = page.allowed;
+        self.editor = None;
         self.status = Status::Idle(String::new());
+    }
+
+    /// Adds a page read while scrolling to the rows held.
+    pub(super) fn hold_page(&mut self, page: Page) {
+        if let Source::Table(pages) = &mut self.source {
+            let (first, len) = (page.window.first_row, page.window.rows.len());
+            pages.insert(page.window, self.visible.clone());
+            pages.set_edits(first, len, page.edits);
+            self.pending = page.pending;
+        }
     }
 
     /// Reads the page holding the first visible row that is not held.
@@ -260,37 +256,36 @@ impl GridDelegate {
         }
         self.fetching = true;
         let answer = self.backend.goto_row(row);
-        let generation = self.generation;
+        let sent = (self.generation, self.reads);
         cx.spawn(async move |state, cx| {
-            let window = answer.await;
-            state.update(cx, |state, cx| {
-                state.delegate_mut().fetched(generation, window, cx)
-            })
+            let page = answer.await;
+            state.update(cx, |state, cx| state.delegate_mut().fetched(sent, page, cx))
         })
         .detach();
     }
 
     fn fetched(
         &mut self,
-        generation: u64,
-        window: Result<RowWindow, String>,
+        (generation, reads): (u64, u64),
+        page: Result<Page, String>,
         cx: &mut Context<TableState<Self>>,
     ) {
         if generation != self.generation {
             return;
         }
         self.fetching = false;
-        match (window, &mut self.source) {
-            (Ok(window), Source::Table(pages)) => {
-                pages.insert(window, self.visible.clone());
+        match page {
+            Ok(page) => {
+                if reads == self.reads {
+                    self.hold_page(page);
+                }
                 // The user may have scrolled past this page while it was read.
                 self.fetch_missing(cx);
             }
-            (Err(err), _) => {
+            Err(err) => {
                 self.read_failed = true;
                 self.status = Status::Error(err);
             }
-            (Ok(_), _) => {}
         }
         cx.notify();
     }
@@ -298,17 +293,24 @@ impl GridDelegate {
     fn cell(&self, row: usize, col: usize) -> SharedString {
         let text = match &self.source {
             Source::Empty => None,
-            Source::Table(pages) => match pages.row(row as u64) {
-                Some(cells) => cells.get(col),
-                None => return PENDING.into(),
+            Source::Table(pages) => match pages.value(row as u64, col) {
+                Some(value) => Some(value),
+                None => return UNREAD.into(),
             },
             Source::Result(rows) => rows.get(row).and_then(|cells| cells.get(col)),
         };
         match text {
-            Some(Some(value)) => value.clone().into(),
-            Some(None) => "<null>".into(),
+            Some(value) => shown_value(value),
             None => SharedString::default(),
         }
+    }
+}
+
+/// How a cell reads in the grid.
+pub(super) fn shown_value(value: &Option<String>) -> SharedString {
+    match value {
+        Some(value) => value.clone().into(),
+        None => "<null>".into(),
     }
 }
 
@@ -341,10 +343,10 @@ impl TableDelegate for GridDelegate {
         &mut self,
         row_ix: usize,
         col_ix: usize,
-        _: &mut Window,
-        _: &mut Context<TableState<Self>>,
+        window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        self.cell(row_ix, col_ix)
+        self.render_cell(row_ix, col_ix, self.cell(row_ix, col_ix), window, cx)
     }
 
     fn cell_text(&self, row_ix: usize, col_ix: usize, _: &App) -> String {

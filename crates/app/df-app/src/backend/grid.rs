@@ -3,10 +3,50 @@
 
 use std::future::Future;
 
-use df_core::grid::Window;
+use df_core::grid::{Value, Window};
 use df_core::{CoreError, TableGrid};
+use df_driver_api::Row;
 
 use super::{Backend, BrowseCommand, Command, Core, PAGE_SIZE, query};
+
+/// A window of the open table, with what the grid needs to edit it.
+#[derive(Debug)]
+pub struct Page {
+    pub window: Window,
+    /// Changes waiting to be submitted, in the whole table.
+    pub pending: usize,
+    /// The pending cells of the window, as (row in the window, column, new value).
+    pub edits: Vec<(usize, usize, Value)>,
+    /// Per column, the only values it accepts; `None` for any value of its type.
+    pub allowed: Vec<Option<Vec<String>>>,
+}
+
+/// A new value for one cell of the open table.
+#[derive(Debug)]
+pub struct CellEdit {
+    /// 0-based position of the row in the table's current order.
+    pub row: u64,
+    pub column: String,
+    pub value: Value,
+    /// The row as the grid shows it, to refuse an edit of another one.
+    pub shown: Row,
+}
+
+#[derive(Debug)]
+pub enum Edited {
+    /// Staged; the number of changes now pending.
+    Staged(usize),
+    /// The row at that position is no longer the one shown; here is what is there.
+    Moved(Page),
+}
+
+/// What a submit that reached the server's transaction left behind.
+#[derive(Debug)]
+pub enum Submitted {
+    Reloaded(Page),
+    /// The changes are kept on the server, but the rows could not be read again.
+    ReloadFailed(String),
+}
 
 impl Backend {
     /// Opens a table on a new session, replacing the table open before.
@@ -14,12 +54,12 @@ impl Backend {
         &self,
         schema: &str,
         table: &str,
-    ) -> impl Future<Output = Result<Window, String>> + use<> {
+    ) -> impl Future<Output = Result<Page, String>> + use<> {
         let (schema, table) = (schema.to_owned(), table.to_owned());
         self.browse(move |reply| BrowseCommand::OpenTable(schema, table, reply))
     }
 
-    pub fn goto_row(&self, row: u64) -> impl Future<Output = Result<Window, String>> + use<> {
+    pub fn goto_row(&self, row: u64) -> impl Future<Output = Result<Page, String>> + use<> {
         self.browse(move |reply| BrowseCommand::GotoRow(row, reply))
     }
 
@@ -29,9 +69,31 @@ impl Backend {
         &self,
         filter: &str,
         order: &str,
-    ) -> impl Future<Output = Result<Window, String>> + use<> {
+    ) -> impl Future<Output = Result<Page, String>> + use<> {
         let (filter, order) = (filter.to_owned(), order.to_owned());
         self.browse(move |reply| BrowseCommand::ApplyFilter(filter, order, reply))
+    }
+
+    /// Stages a new value for a cell, without sending it to the server.
+    pub fn edit_cell(
+        &self,
+        edit: CellEdit,
+    ) -> impl Future<Output = Result<Edited, String>> + use<> {
+        self.browse(move |reply| BrowseCommand::EditCell(edit, reply))
+    }
+
+    /// Sends every pending change, then reads the page from the 0-based `first_row`,
+    /// the first one on screen.
+    pub fn submit(
+        &self,
+        first_row: u64,
+    ) -> impl Future<Output = Result<Submitted, String>> + use<> {
+        self.browse(move |reply| BrowseCommand::Submit(first_row, reply))
+    }
+
+    /// Drops every pending change.
+    pub fn revert(&self) -> impl Future<Output = Result<(), String>> + use<> {
+        self.browse(BrowseCommand::Revert)
     }
 
     /// The exact number of rows of the open table that match its filter.
@@ -46,7 +108,7 @@ impl Backend {
 }
 
 impl Core {
-    pub(super) async fn open_table(&self, schema: &str, table: &str) -> Result<Window, CoreError> {
+    pub(super) async fn open_table(&self, schema: &str, table: &str) -> Result<Page, CoreError> {
         // Nobody waits for what the previous table still runs, and it holds the grid.
         self.stop_grid();
         let mut grid = self.grid.lock().await;
@@ -55,21 +117,17 @@ impl Core {
         let session = self.session().await?;
         let engine = self.profile.config.engine;
         let opened = TableGrid::open(session, engine, schema, table, PAGE_SIZE).await?;
-        Ok(grid.insert(opened).window().clone())
+        Ok(page(grid.insert(opened)))
     }
 
-    pub(super) async fn goto_row(&self, row: u64) -> Result<Window, CoreError> {
+    pub(super) async fn goto_row(&self, row: u64) -> Result<Page, CoreError> {
         let mut grid = self.grid.lock().await;
         let grid = grid.as_mut().ok_or_else(no_table)?;
         grid.goto_row(row).await?;
-        Ok(grid.window().clone())
+        Ok(page(grid))
     }
 
-    pub(super) async fn apply_filter(
-        &self,
-        filter: &str,
-        order: &str,
-    ) -> Result<Window, CoreError> {
+    pub(super) async fn apply_filter(&self, filter: &str, order: &str) -> Result<Page, CoreError> {
         // A count of the previous filter is of no use, and it holds the grid.
         self.stop_grid();
         let mut grid = self.grid.lock().await;
@@ -85,7 +143,7 @@ impl Core {
             let _ = grid.apply(&shown_filter, &shown_order).await;
             return Err(err);
         }
-        Ok(grid.window().clone())
+        Ok(page(grid))
     }
 
     pub(super) async fn count_rows(&self) -> Result<u64, CoreError> {
@@ -98,9 +156,89 @@ impl Core {
         count
     }
 
+    pub(super) async fn edit_cell(&self, edit: CellEdit) -> Result<Edited, CoreError> {
+        let mut grid = self.grid.lock().await;
+        let grid = grid.as_mut().ok_or_else(no_table)?;
+        // The core edits the rows of its window, which paging may have left elsewhere.
+        if index_in(grid.window(), edit.row).is_none() {
+            grid.goto_row(edit.row + 1).await?;
+        }
+        let window = grid.window();
+        let index = index_in(window, edit.row).filter(|&ix| window.rows[ix] == edit.shown);
+        let Some(index) = index else {
+            return Ok(Edited::Moved(page(grid)));
+        };
+        grid.edit_cell(index, &edit.column, edit.value)?;
+        Ok(Edited::Staged(grid.pending().len()))
+    }
+
+    pub(super) async fn submit(&self, first_row: u64) -> Result<Submitted, CoreError> {
+        // A count is out of date after a submit, and it holds the grid.
+        self.stop_grid();
+        let mut grid = self.grid.lock().await;
+        let grid = grid.as_mut().ok_or_else(no_table)?;
+        // A submit reads its window again, which is then the one on screen.
+        grid.goto_row(first_row + 1).await?;
+        match grid.submit().await {
+            Ok(()) => Ok(Submitted::Reloaded(page(grid))),
+            // The core forgets the changes only once the server has kept them.
+            Err(err) if grid.pending().is_empty() => Ok(Submitted::ReloadFailed(err.to_string())),
+            Err(err) => Err(err),
+        }
+    }
+
+    pub(super) async fn revert(&self) -> Result<(), CoreError> {
+        let mut grid = self.grid.lock().await;
+        let grid = grid.as_mut().ok_or_else(no_table)?;
+        while grid.revert(0).is_some() {}
+        Ok(())
+    }
+
     /// Cancels the count or filter that is running, if any.
     pub(super) fn stop_grid(&self) {
         query::cancel(&self.grid_running);
+    }
+}
+
+/// Where the table's 0-based `row` is in `window`, if it is there.
+fn index_in(window: &Window, row: u64) -> Option<usize> {
+    let index = usize::try_from(row.checked_sub(window.first_row)?).ok()?;
+    (index < window.rows.len()).then_some(index)
+}
+
+fn page(grid: &TableGrid) -> Page {
+    let window = grid.window().clone();
+    let columns = 0..window.columns.len();
+    let edits = (0..window.rows.len())
+        .flat_map(|row| columns.clone().map(move |column| (row, column)))
+        .filter_map(|(row, column)| {
+            let value = grid.pending_value(row, column)?;
+            Some((row, column, value.clone()))
+        })
+        .collect();
+    let allowed = window
+        .columns
+        .iter()
+        .map(|column| grid.allowed_values(&column.name).map(<[String]>::to_vec))
+        .collect();
+    Page {
+        pending: grid.pending().len(),
+        window,
+        edits,
+        allowed,
+    }
+}
+
+#[cfg(test)]
+impl From<Window> for Page {
+    /// A window with nothing pending and no column limited to some values.
+    fn from(window: Window) -> Self {
+        Self {
+            pending: 0,
+            edits: Vec::new(),
+            allowed: vec![None; window.columns.len()],
+            window,
+        }
     }
 }
 

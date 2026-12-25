@@ -1,12 +1,15 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use df_driver_api::{Canceller, ConnectionConfig, DriverError, Engine, ExecOutcome, Session};
 
 use super::close::{CloseAnswer, CloseOutcome, ClosePrompt};
-use super::transaction::{TxEffect, TxMode, TxState, after_failed_commit, effect_of, is_commit};
+use super::transaction::{
+    TxEffect, TxMode, TxState, after_failed_commit, begin_statement, effect_of, is_commit,
+    rollback_statement, state_after_failure,
+};
 use crate::CoreError;
 
 /// Rows read for a result before the user asks for more (P-04).
@@ -20,12 +23,13 @@ pub type ParamValues = BTreeMap<String, Option<String>>;
 pub struct QueryTab {
     pub(super) session: Box<dyn Session>,
     connection: String,
-    /// Decides what a failed commit leaves behind.
-    engine: Engine,
+    /// Decides how the schema is switched and what a failed commit leaves behind.
+    pub(super) engine: Engine,
     read_only: bool,
     mode: TxMode,
     state: TxState,
-    /// The schema last switched to; `None` while the server's default applies.
+    /// The schema last switched to, or a MySQL connection's database; `None` while the
+    /// server's default applies.
     pub(super) current_schema: Option<String>,
 }
 
@@ -38,6 +42,7 @@ pub struct StatementResult {
     /// 1-based line of the script where the statement starts.
     pub line: usize,
     pub outcome: Result<ExecOutcome, CoreError>,
+    pub started_at: SystemTime,
     pub elapsed: Duration,
     /// Messages the server raised while it ran, such as `raise notice`.
     pub notices: Vec<String>,
@@ -54,7 +59,9 @@ impl QueryTab {
             read_only: connection.read_only,
             mode,
             state: TxState::Idle,
-            current_schema: None,
+            // A MySQL session starts in the database it connects to.
+            current_schema: Some(connection.database.clone())
+                .filter(|name| connection.engine == Engine::MySql && !name.is_empty()),
         }
     }
 
@@ -113,7 +120,10 @@ impl QueryTab {
         }
         if let Err(err) = self.session.execute("commit", 0).await {
             self.state = after_failed_commit(self.engine, self.state);
-            return Err(err.into());
+            return Err(match self.ask_after_failure().await {
+                true => CoreError::RolledBackByServer(err.into()),
+                false => err.into(),
+            });
         }
         self.state = TxState::Idle;
         Ok(())
@@ -121,10 +131,22 @@ impl QueryTab {
 
     pub async fn rollback(&mut self) -> Result<(), DriverError> {
         if self.state.is_open() {
-            self.session.execute("rollback", 0).await?;
+            self.session
+                .execute(rollback_statement(self.engine), 0)
+                .await?;
             self.state = TxState::Idle;
         }
         Ok(())
+    }
+
+    /// Takes the server's word for the transaction, where it gives one; true if it says
+    /// there is none.
+    pub(crate) async fn ask_after_failure(&mut self) -> bool {
+        let Some(state) = state_after_failure(&mut *self.session, self.engine).await else {
+            return false;
+        };
+        self.state = state;
+        state == TxState::Idle
     }
 
     /// Stops the running statement; the session stays usable.
@@ -178,6 +200,7 @@ impl QueryTab {
         values: &ParamValues,
         max_rows: usize,
     ) -> StatementResult {
+        let started_at = SystemTime::now();
         let started = Instant::now();
         let outcome = match self.prepare(statement, values) {
             Ok((sql, params)) => self.send(statement, &sql, &params, max_rows).await,
@@ -188,6 +211,7 @@ impl QueryTab {
             span: statement.span.clone(),
             line,
             outcome,
+            started_at,
             elapsed: started.elapsed(),
             notices: self.session.take_notices(),
         }
@@ -199,7 +223,7 @@ impl QueryTab {
         &self,
         statement: &df_sql::Statement<'_>,
         values: &ParamValues,
-    ) -> Result<(String, Vec<Option<String>>), CoreError> {
+    ) -> Result<(String, Vec<Option<df_driver_api::Param>>), CoreError> {
         if self.read_only && statement.is_write() {
             let keyword = statement.first_keyword().unwrap_or_default();
             return Err(CoreError::ReadOnly(keyword));
@@ -214,7 +238,7 @@ impl QueryTab {
             .names
             .into_iter()
             .map(|name| match values.get(&name) {
-                Some(value) => Ok(value.clone()),
+                Some(value) => Ok(value.clone().map(df_driver_api::Param::Text)),
                 None => Err(CoreError::MissingParameter(name)),
             })
             .collect::<Result<_, _>>()?;
@@ -225,10 +249,10 @@ impl QueryTab {
         &mut self,
         statement: &df_sql::Statement<'_>,
         sql: &str,
-        params: &[Option<String>],
+        params: &[Option<df_driver_api::Param>],
         max_rows: usize,
     ) -> Result<ExecOutcome, CoreError> {
-        let effect = effect_of(statement);
+        let effect = effect_of(self.engine, statement);
         let started = Instant::now();
         let outcome = match self.begin_if_manual(effect).await {
             Ok(()) => {
@@ -238,10 +262,22 @@ impl QueryTab {
             }
             Err(err) => Err(err),
         };
+        let was_open = self.state.is_open();
         self.state = match &outcome {
             Err(_) if is_commit(statement) => after_failed_commit(self.engine, self.state),
             _ => next_state(self.state, effect, outcome.is_ok()),
         };
+        // A failed batch may have rolled the transaction back or left one it opened, and
+        // a rollback may only have gone back to a savepoint.
+        let asks = outcome.is_err() || effect == TxEffect::RollsBack;
+        let none_left = asks && self.ask_after_failure().await;
+        let rolled_back = none_left && was_open;
+        if outcome.is_ok()
+            && self.engine == Engine::MySql
+            && statement.first_keyword().as_deref() == Some("use")
+        {
+            self.read_database().await;
+        }
         // The server's error is left out: it can quote bound values and row data.
         let rows = match &outcome {
             Ok(ExecOutcome::Rows(set)) => Some(set.rows.len() as u64),
@@ -256,7 +292,10 @@ impl QueryTab {
             bound.values = ?params,
             "statement run"
         );
-        Ok(outcome?)
+        outcome.map_err(|err| match rolled_back {
+            true => CoreError::RolledBackByServer(err.into()),
+            false => err.into(),
+        })
     }
 
     /// Opens a transaction the tab ends itself.
@@ -264,7 +303,9 @@ impl QueryTab {
         if self.state.is_open() {
             return Err(CoreError::TransactionOpen);
         }
-        self.session.execute("begin", 0).await?;
+        self.session
+            .execute(begin_statement(self.engine), 0)
+            .await?;
         self.state = TxState::InTransaction;
         Ok(())
     }
@@ -272,7 +313,9 @@ impl QueryTab {
     /// In manual mode the first statement opens the transaction the user later ends.
     async fn begin_if_manual(&mut self, effect: TxEffect) -> Result<(), DriverError> {
         if self.mode == TxMode::Manual && self.state == TxState::Idle && effect == TxEffect::None {
-            self.session.execute("begin", 0).await?;
+            self.session
+                .execute(begin_statement(self.engine), 0)
+                .await?;
             self.state = TxState::InTransaction;
         }
         Ok(())

@@ -26,6 +26,10 @@ pub enum CoreError {
     SchemaNotFound(String),
     #[error("DDL for {0} cannot be generated: only ordinary and partitioned tables are supported")]
     NoDdl(String),
+    #[error(
+        "DDL for {0} cannot be generated: on MySQL views and partitioned tables are not supported"
+    )]
+    NotAPlainTable(String),
     #[error("{0} was not found")]
     ObjectNotFound(String),
     #[error("{0} is a materialized view: its query cannot be replaced")]
@@ -36,6 +40,9 @@ pub enum CoreError {
     UnexpectedResult(String),
     #[error("the export was cancelled")]
     ExportCancelled,
+    /// Refused before any tool starts.
+    #[error("choose the database to dump: DataForge never dumps every database on its own")]
+    NoDatabaseChosen,
     #[error("could not start `{tool}`: {source}")]
     ToolNotStarted {
         tool: String,
@@ -61,6 +68,9 @@ pub enum CoreError {
     TransactionOpen,
     #[error("the transaction failed: it can only be rolled back")]
     TransactionFailed,
+    /// A statement failed and the server rolled back the whole open transaction with it.
+    #[error("{0}. The server rolled the transaction back")]
+    RolledBackByServer(Box<DriverError>),
     #[error("a transaction is open: commit or roll it back before comparing schemas")]
     CompareInTransaction,
     #[error("schema {0} does not exist")]
@@ -78,6 +88,9 @@ pub enum CoreError {
         change: crate::schema::TableChange,
     },
     /// Refused before anything is sent.
+    #[error("changing a column's type on {0} needs the table as it is on the server")]
+    DefinitionNeeded(Engine),
+    /// Refused before anything is sent.
     #[error("DataForge cannot change the structure of {0} databases yet")]
     UnsupportedDdl(Engine),
     /// Refused before anything is sent.
@@ -86,6 +99,15 @@ pub enum CoreError {
         engine: Engine,
         option: &'static str,
     },
+    /// Refused before anything is sent.
+    #[error("DataForge cannot follow foreign keys on {0} yet")]
+    UnsupportedNavigation(Engine),
+    /// Refused while editing, before anything is sent.
+    #[error("column {0} holds bytes: write them as 0x followed by pairs of hex digits")]
+    InvalidHex(String),
+    /// Refused before anything is sent.
+    #[error("DataForge cannot show the plan tree of {0} databases yet")]
+    UnsupportedPlanTree(Engine),
     #[error("column {0} does not exist in this table")]
     UnknownColumn(String),
     #[error("column {0} is not part of a foreign key")]
@@ -111,6 +133,7 @@ impl CoreError {
     pub fn driver_error(&self) -> Option<&DriverError> {
         match self {
             Self::Driver(err) => Some(err),
+            Self::RolledBackByServer(err) => Some(err),
             Self::ImportRejected(rejection) => Some(&rejection.error),
             _ => None,
         }

@@ -15,9 +15,9 @@ mod query;
 use std::future::Future;
 use std::sync::Arc;
 
-use df_core::grid::Window;
 use df_core::{
-    Confirmation, ConnectionProfile, CoreError, Explorer, QueryTab, TableGrid, open_session,
+    Confirmation, ConnectionProfile, CoreError, Explorer, QueryTab, ScriptConfirmation, TableGrid,
+    open_session,
 };
 use df_driver_api::{Engine, SchemaObjects, Session};
 use forge_secrets::MemoryStore;
@@ -25,7 +25,8 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 
 use crate::dev_source;
 pub use ddl::DdlRequest;
-pub use query::{QueryCommand, RunReport, TxReport, TxRequest};
+pub use grid::{CellEdit, Edited, Page, Submitted};
+pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
 
 /// Rows the table grid reads per page.
 pub const PAGE_SIZE: usize = 200;
@@ -41,17 +42,23 @@ pub enum Command {
 pub enum BrowseCommand {
     Schemas(Reply<Vec<String>>),
     Schema(String, Reply<SchemaObjects>),
-    OpenTable(String, String, Reply<Window>),
+    OpenTable(String, String, Reply<Page>),
     /// Moves the open table's window to a 1-based row.
-    GotoRow(u64, Reply<Window>),
+    GotoRow(u64, Reply<Page>),
     /// Applies a WHERE and ORDER BY to the open table.
-    ApplyFilter(String, String, Reply<Window>),
+    ApplyFilter(String, String, Reply<Page>),
+    EditCell(CellEdit, Reply<Edited>),
+    /// Sends the pending changes; the number is the first row on screen.
+    Submit(u64, Reply<Submitted>),
+    Revert(Reply<()>),
     CountRows(Reply<u64>),
     /// Cancels the count on the server.
     StopCount,
     /// Runs the statement the user confirmed.
     RunAction(Confirmation, Reply<()>),
-    /// Cancels it on the server.
+    /// Runs a new table's script on the same session.
+    CreateTable(ScriptConfirmation, Reply<()>),
+    /// Cancels either on the server.
     StopAction,
     /// Reads a DDL script, in the syntax of the engine.
     GenerateDdl(Engine, DdlRequest, Reply<String>),
@@ -114,6 +121,14 @@ impl Backend {
         self.browse(move |reply| BrowseCommand::RunAction(confirmation, reply))
     }
 
+    /// Creates a table with the script shown to the user, on the same session.
+    pub fn create_table(
+        &self,
+        confirmation: ScriptConfirmation,
+    ) -> impl Future<Output = Result<(), String>> + use<> {
+        self.browse(move |reply| BrowseCommand::CreateTable(confirmation, reply))
+    }
+
     /// Cancels the action that is running; its result reports the cancel.
     pub fn stop_action(&self) {
         self.send(Command::Browse(BrowseCommand::StopAction));
@@ -137,6 +152,22 @@ impl Backend {
         let sql = sql.to_owned();
         self.ask(move |reply| {
             Command::Query(QueryCommand::Run {
+                console,
+                sql,
+                reply,
+            })
+        })
+    }
+
+    /// The plan of `sql` from the console's own session, after the runs sent before.
+    pub fn explain(
+        &self,
+        console: u64,
+        sql: &str,
+    ) -> impl Future<Output = Result<PlanReport, String>> + use<> {
+        let sql = sql.to_owned();
+        self.ask(move |reply| {
+            Command::Query(QueryCommand::Explain {
                 console,
                 sql,
                 reply,
@@ -256,10 +287,16 @@ impl Core {
             BrowseCommand::ApplyFilter(filter, order, reply) => {
                 answer(reply, self.apply_filter(&filter, &order).await)
             }
+            BrowseCommand::EditCell(edit, reply) => answer(reply, self.edit_cell(edit).await),
+            BrowseCommand::Submit(row, reply) => answer(reply, self.submit(row).await),
+            BrowseCommand::Revert(reply) => answer(reply, self.revert().await),
             BrowseCommand::CountRows(reply) => answer(reply, self.count_rows().await),
             BrowseCommand::StopCount => self.stop_grid(),
             BrowseCommand::RunAction(confirmation, reply) => {
                 answer(reply, self.run_action(confirmation).await)
+            }
+            BrowseCommand::CreateTable(confirmation, reply) => {
+                answer(reply, self.create_table(confirmation).await)
             }
             BrowseCommand::StopAction => query::cancel(&self.action_canceller),
             BrowseCommand::GenerateDdl(engine, request, reply) => {

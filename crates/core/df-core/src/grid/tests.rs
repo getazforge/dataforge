@@ -5,13 +5,17 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use df_driver_api::{
     Canceller, Closer, Column, ColumnInfo, DriverError, Engine, ErrorKind, ExecOutcome, KeyInfo,
-    RowSet, RowStream, SchemaObjects, ServerInfo, Session, TableDetails,
+    Param, RowSet, RowStream, SchemaObjects, ServerInfo, Session, TableDetails,
 };
 
 use super::{Change, TableGrid};
 use crate::{CoreError, TxMode, TxState};
 
-/// Answers every SELECT with `rows` and every write with `rows_affected`.
+/// A WHERE clause the scripted server rejects.
+const REJECTED: &str = "no_such_column = 1";
+
+/// Answers every SELECT with `rows`, except one filtered by [`REJECTED`], and every
+/// write with `rows_affected`.
 #[derive(Debug)]
 struct Scripted {
     details: TableDetails,
@@ -25,11 +29,14 @@ impl Session for Scripted {
     async fn execute_with_params(
         &mut self,
         sql: &str,
-        _params: &[Option<String>],
+        _params: &[Option<df_driver_api::Param>],
         _max_rows: usize,
     ) -> Result<ExecOutcome, DriverError> {
         self.sent.push(sql.to_owned());
         let first = sql.split_whitespace().next().unwrap_or_default();
+        if sql.contains(REJECTED) {
+            return Err(DriverError::new(ErrorKind::Server, "no such column"));
+        }
         Ok(match first {
             "select" => ExecOutcome::Rows(self.rows.clone()),
             "insert" | "update" | "delete" => ExecOutcome::Command {
@@ -174,7 +181,11 @@ async fn edits_of_a_row_merge_and_each_change_reverts_alone() {
     );
     assert_eq!(
         preview[0].params,
-        [Some("y".into()), None, Some("1".into())]
+        [
+            Some(Param::Text("y".into())),
+            None,
+            Some(Param::Text("1".into()))
+        ]
     );
 
     assert!(matches!(grid.revert(1), Some(Change::Delete { .. })));
@@ -263,7 +274,7 @@ async fn a_keyless_table_edits_by_its_row_locator_or_not_at_all() {
     grid.edit_cell(1, "label", Some("one".into())).unwrap();
     let preview = grid.preview();
     assert_eq!(preview[0].sql, "update s.t set label = $1 where ctid = $2");
-    assert_eq!(preview[0].params[1].as_deref(), Some("(0,2)"));
+    assert_eq!(preview[0].params[1], Some(Param::Text("(0,2)".into())));
 
     let session = Scripted {
         details: TableDetails {
@@ -279,4 +290,49 @@ async fn a_keyless_table_edits_by_its_row_locator_or_not_at_all() {
         .unwrap();
     let refused = grid.edit_cell(0, "label", None).unwrap_err();
     assert!(matches!(refused, CoreError::NotEditable(_)));
+}
+
+#[tokio::test]
+async fn a_rejected_filter_leaves_the_grid_as_it_was() {
+    let mut grid = keyed(1).await;
+    grid.apply("id > 0", "label").await.unwrap();
+    grid.edit_cell(0, "label", Some("x".into())).unwrap();
+    let window = grid.window().clone();
+    let shown = grid.shown_query().to_owned();
+    let pending = grid.pending().to_vec();
+    grid.take_sent();
+
+    let rejected = grid.apply(REJECTED, "id desc").await.unwrap_err();
+    assert!(matches!(rejected, CoreError::Driver(_)));
+    assert_eq!(
+        grid.take_sent(),
+        ["select * from s.t where no_such_column = 1 order by id desc limit 11"]
+    );
+    assert_eq!((grid.filter(), grid.order()), ("id > 0", "label"));
+    assert_eq!(grid.shown_query(), shown);
+    assert_eq!(grid.window(), &window);
+    assert_eq!(grid.pending(), pending);
+
+    grid.goto_row(1).await.unwrap();
+    // The scripted rows are not a count; only the statement matters here.
+    let _ = grid.count().await;
+    assert_eq!(
+        grid.take_sent(),
+        [
+            "select * from s.t where id > 0 order by label limit 11",
+            "select count(*) from s.t where id > 0"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn following_a_foreign_key_on_mysql_is_refused() {
+    let mut grid = keyed(1).await;
+    grid.engine = Engine::MySql;
+    let session = Box::new(crate::test_session::Scripted::default());
+    let refused = grid.open_related(session, 0, "id").await.unwrap_err();
+    assert!(matches!(
+        refused,
+        CoreError::UnsupportedNavigation(Engine::MySql)
+    ));
 }

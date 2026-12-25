@@ -14,12 +14,16 @@ df-driver-api.workspace = true
 df-sql.workspace = true
 forge-log.workspace = true
 forge-secrets.workspace = true
+mysql_async.workspace = true
 regex.workspace = true
+roxmltree.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_yaml.workspace = true
+tiberius.workspace = true
 tokio.workspace = true
 tokio-postgres.workspace = true
+tokio-util.workspace = true
 
 [lints]
 workspace = true

@@ -57,4 +57,6 @@ pub use schema::{
     ScriptConfirmation, TableChange, TableDesign, ViewChange,
 };
 pub use value_panel::ValuePanel;
-pub use workspace::{Caret, SavedTab, WorkspaceError, WorkspaceStore};
+pub use workspace::{
+    Caret, HistoryEntry, HistoryOutcome, QueryHistory, SavedTab, WorkspaceError, WorkspaceStore,
+};

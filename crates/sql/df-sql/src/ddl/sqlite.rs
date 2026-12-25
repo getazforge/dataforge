@@ -16,9 +16,8 @@ use crate::quote::{qualified_with, quoted_ident};
 /// that names another schema keeps it: SQLite then refuses the script instead of
 /// referencing a namesake.
 pub fn create_table(design: &TableDesign) -> String {
-    table_statement(design, &Partitioning::default(), quote, |key| {
-        referenced_table(&design.schema, key)
-    })
+    let referenced = |key: &ForeignKey| referenced_table(&design.schema, key);
+    table_statement(design, &Partitioning::default(), quote, referenced, [])
 }
 
 /// The non-unique index a table design asks for.

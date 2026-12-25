@@ -3,9 +3,11 @@
 //! user's filter and sort run on the server. Edits wait in the tab until submitted.
 
 mod aggregate;
+pub(crate) mod bytes;
 mod dml;
 mod edit;
 pub mod find;
+pub(crate) mod quoting;
 mod related;
 mod sql;
 mod submit;
@@ -16,16 +18,15 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use df_driver_api::{
-    Canceller, Column, ColumnInfo, Engine, ExecOutcome, ForeignKey, Row, RowSet, Session,
-};
-use df_sql::quote;
-
 use crate::export::{self, ExportOptions};
 use crate::{CoreError, TxMode, TxState};
 pub use aggregate::{Aggregate, aggregate};
+use df_driver_api::{
+    Canceller, Column, ColumnInfo, Engine, ExecOutcome, ForeignKey, Row, RowSet, Session,
+};
 pub use dml::Dml;
 pub use edit::{Change, RowId, Value};
+use quoting::quote_for;
 use sql::TableQuery;
 
 /// The rows currently held by a table tab.
@@ -42,7 +43,7 @@ pub struct Window {
 #[derive(Debug)]
 pub struct TableGrid {
     session: Box<dyn Session>,
-    /// Decides the placeholders of the statements a submit sends.
+    /// Decides how the tab's statements write names and placeholders.
     engine: Engine,
     /// Already quoted.
     table: String,
@@ -106,7 +107,10 @@ impl TableGrid {
         let mut grid = Self {
             session,
             engine,
-            table: quote::qualified(schema, table),
+            table: {
+                let quote = quote_for(engine);
+                format!("{}.{}", quote(schema), quote(table))
+            },
             key,
             columns: details.columns,
             foreign_keys: details.foreign_keys,
@@ -130,7 +134,7 @@ impl TableGrid {
         &self.window
     }
 
-    /// The WHERE text as typed; it stays editable even when the server rejected it.
+    /// The WHERE the window was read with, as typed.
     pub fn filter(&self) -> &str {
         &self.filter
     }
@@ -163,11 +167,18 @@ impl TableGrid {
     }
 
     /// Applies a WHERE and ORDER BY and goes back to the first page. On failure the
-    /// window keeps its rows and the typed clauses are kept for editing.
+    /// grid keeps its previous clauses and rows.
     pub async fn apply(&mut self, filter: &str, order: &str) -> Result<(), CoreError> {
+        let query = TableQuery {
+            filter,
+            order,
+            ..self.query()
+        };
+        let sql = query.page(0, self.page_size + 1);
+        // The clauses are stored only once the server has accepted them.
+        let page = self.read_page(sql, 0).await?;
         self.filter = filter.to_owned();
         self.order = order.to_owned();
-        let page = self.fetch_page(0).await?;
         self.show(page);
         Ok(())
     }
@@ -228,6 +239,7 @@ impl TableGrid {
     fn query(&self) -> TableQuery<'_> {
         TableQuery {
             table: &self.table,
+            engine: self.engine,
             filter: &self.filter,
             order: &self.order,
             key: &self.key,
@@ -248,9 +260,15 @@ impl TableGrid {
         Ok(())
     }
 
-    /// One page from `offset`, asking for one extra row to learn whether more exist.
+    /// One page from `offset` with the tab's clauses.
     async fn fetch_page(&mut self, offset: u64) -> Result<Page, CoreError> {
         let sql = self.query().page(offset, self.page_size + 1);
+        self.read_page(sql, offset).await
+    }
+
+    /// Reads the page `sql` selects from `offset`; it asks for one row more than a
+    /// page holds, to learn whether more exist.
+    async fn read_page(&mut self, sql: String, offset: u64) -> Result<Page, CoreError> {
         let (columns, mut rows, mut locators) = self.read_rows(&sql, self.page_size + 1).await?;
         let has_more = rows.len() > self.page_size;
         rows.truncate(self.page_size);

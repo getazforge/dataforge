@@ -1,0 +1,105 @@
+//! What the confirm dialog offers on MySQL, against PostgreSQL where the two differ.
+
+use df_driver_api::Engine;
+use gpui_kit::component::Root;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AppContext, TestAppContext, VisualTestContext};
+
+use super::ExplorerPanel;
+use super::tests::{
+    Commands, SEP, browse, choose, click, dialog_open, label, objects, press, schema_id, table_id,
+};
+use crate::backend::{Backend, BrowseCommand};
+use crate::output::OutputPanel;
+
+/// A window with only an explorer of `engine`, which lists the schema `s` and its table.
+/// The app has no MySQL data source, so the workspace cannot make one.
+fn open(engine: Engine, cx: &mut TestAppContext) -> (Commands, &mut VisualTestContext) {
+    let (backend, mut commands) = Backend::fake();
+    cx.update(gpui_kit::init);
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let output = cx.new(|cx| OutputPanel::new(backend.clone(), window, cx));
+        let explorer = cx.new(|cx| ExplorerPanel::new(backend, engine, output, cx));
+        Root::new(explorer, window, cx)
+    });
+    cx.run_until_parked();
+    let BrowseCommand::Schemas(reply) = browse(&mut commands) else {
+        panic!("expected the schema list");
+    };
+    reply.send(Ok(vec!["s".into()])).expect("the panel waits");
+    click(schema_id(), cx);
+    let BrowseCommand::Schema(_, reply) = browse(&mut commands) else {
+        panic!("expected the schema's objects");
+    };
+    reply.send(Ok(objects())).expect("the panel waits");
+    click(format!("g{SEP}s{SEP}tables").into(), cx);
+    (commands, cx)
+}
+
+fn drawn(id: &'static str, cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.try_find(id).is_some()
+    })
+}
+
+#[gpui_kit::test]
+fn a_mysql_truncate_opens_runnable_without_a_box(cx: &mut TestAppContext) {
+    let (mut commands, cx) = open(Engine::MySql, cx);
+
+    choose(table_id(), "truncate", cx);
+
+    assert!(dialog_open(cx));
+    assert!(!drawn("restart-identity", cx));
+    assert!(!drawn("confirm-refusal", cx));
+    assert!(!drawn("confirm-warning", cx));
+    let shown = label("confirm-statement", cx).expect("the statement shows");
+    assert_eq!(shown, "truncate table `s`.`t`");
+    press("confirm-run", cx);
+    let BrowseCommand::RunAction(confirmation, _) = browse(&mut commands) else {
+        panic!("expected a statement to run");
+    };
+    assert_eq!(confirmation.statement(), shown);
+}
+
+#[gpui_kit::test]
+fn a_mysql_table_drop_offers_no_cascade(cx: &mut TestAppContext) {
+    let (_commands, cx) = open(Engine::MySql, cx);
+
+    choose(table_id(), "drop", cx);
+
+    assert_eq!(
+        label("confirm-statement", cx).as_deref(),
+        Some("drop table `s`.`t`")
+    );
+    assert!(!drawn("cascade", cx));
+    assert!(!drawn("confirm-warning", cx));
+}
+
+#[gpui_kit::test]
+fn a_mysql_database_drop_warns_of_what_goes_with_it(cx: &mut TestAppContext) {
+    let (_commands, cx) = open(Engine::MySql, cx);
+
+    choose(schema_id(), "drop", cx);
+
+    assert_eq!(
+        label("confirm-statement", cx).as_deref(),
+        Some("drop database `s`")
+    );
+    assert_eq!(
+        label("confirm-warning", cx).as_deref(),
+        Some("Drops all its tables, views and data.")
+    );
+    assert!(!drawn("cascade", cx));
+}
+
+#[gpui_kit::test]
+fn a_postgres_schema_drop_offers_cascade_and_warns_of_nothing(cx: &mut TestAppContext) {
+    let (_commands, cx) = open(Engine::Postgres, cx);
+
+    choose(schema_id(), "drop", cx);
+
+    assert!(drawn("cascade", cx));
+    assert!(!drawn("confirm-warning", cx));
+}
