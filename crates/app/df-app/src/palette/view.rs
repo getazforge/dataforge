@@ -11,6 +11,17 @@ use crate::explorer::{ExplorerPanel, Node};
 
 const LIST_HEIGHT: Pixels = px(400.);
 
+/// The list keeps the highlight by position. An empty group before every other search
+/// moves the positions, so that each query starts at its first result. Call it before
+/// adding the results, with the number of queries searched so far.
+pub(crate) fn restart_highlight(command: Command, searches: usize) -> Command {
+    if searches % 2 == 1 {
+        command.group(CommandGroup::new())
+    } else {
+        command
+    }
+}
+
 pub enum PaletteEvent {
     Run(&'static RegisteredCommand),
     Reveal(Node),
@@ -137,11 +148,7 @@ impl Render for Palette {
         if self.query.starts_with(OBJECTS_PREFIX) && self.query.len() == 1 {
             command = command.empty(|_, _, _| div());
         }
-        // The list keeps the highlight by position. An empty group before every other
-        // search moves the positions, so that each query starts at its first result.
-        if self.searches % 2 == 1 {
-            command = command.group(CommandGroup::new());
-        }
+        command = restart_highlight(command, self.searches);
         div()
             .capture_action(cx.listener(Self::dismiss))
             .capture_action(cx.listener(Self::open_data))

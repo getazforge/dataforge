@@ -17,6 +17,7 @@ use crate::editor_area::EditorArea;
 use crate::explorer::{ExplorerPanel, Node};
 pub use keys::{CONTEXT, OpenCommands, OpenObjects, bind_keys};
 use results::AppCommand;
+pub(crate) use view::restart_highlight;
 use view::{Palette, PaletteEvent};
 
 const WIDTH: Pixels = px(640.);

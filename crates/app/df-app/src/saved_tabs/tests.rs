@@ -10,20 +10,11 @@ use crate::backend::{Backend, BrowseCommand, Command};
 use crate::dev_source;
 use crate::output::log::Outcome;
 use crate::workspace::Workspace;
-use crate::workspace::tests::{click, open_in};
+use crate::workspace::tests::{Folder, click, open_in};
 
 const DAMAGED: &str = "{\"tabs\": [";
 
-/// A configuration folder that removes itself.
-struct Folder(PathBuf);
-
 impl Folder {
-    fn new(test: &str) -> Self {
-        let directory = std::env::temp_dir().join(format!("df-app-{}-{test}", std::process::id()));
-        let _ = fs::remove_dir_all(&directory);
-        Self(directory)
-    }
-
     fn store(&self) -> WorkspaceStore {
         WorkspaceStore::new(&self.0)
     }
@@ -40,12 +31,6 @@ impl Folder {
         cx: &'a mut TestAppContext,
     ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
         open_in(Backend::disconnected(), Some(self.0.clone()), cx)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
