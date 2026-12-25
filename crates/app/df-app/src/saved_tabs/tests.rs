@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use df_core::workspace::{Caret, SavedTab, WorkspaceStore};
 use gpui_kit::component::input::Position;
@@ -11,6 +11,8 @@ use crate::dev_source;
 use crate::output::log::Outcome;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{click, open_in};
+
+const DAMAGED: &str = "{\"tabs\": [";
 
 /// A configuration folder that removes itself.
 struct Folder(PathBuf);
@@ -24,6 +26,13 @@ impl Folder {
 
     fn store(&self) -> WorkspaceStore {
         WorkspaceStore::new(&self.0)
+    }
+
+    /// Where the project's tabs are saved, with the directory it is in made.
+    fn file(&self) -> PathBuf {
+        let projects = self.0.join("projects");
+        fs::create_dir_all(&projects).unwrap();
+        projects.join(format!("{PROJECT}.json"))
     }
 
     fn open<'a>(
@@ -74,7 +83,7 @@ fn saved_tabs_come_back_in_order_and_open_no_session(cx: &mut TestAppContext) {
     let folder = Folder::new("restore");
     let tabs = [
         tab("dfaudit-pg-a", "select 1;\nselect 2;\n", 2, 5),
-        tab("elsewhere", "-- año 漢字 🦀\n\tselect 3", 1, 9),
+        tab("elsewhere", "-- año 漢字 🦀\n\tselect 3", 1, 12),
         tab("dfaudit-pg-a", "", 1, 1),
     ];
     folder.store().save(PROJECT, &tabs).unwrap();
@@ -93,6 +102,10 @@ fn saved_tabs_come_back_in_order_and_open_no_session(cx: &mut TestAppContext) {
         asked.as_slice(),
         [Command::Browse(BrowseCommand::Schemas(_))]
     ));
+
+    // A source the app does not know keeps its name through the next save.
+    close_window(cx);
+    assert_eq!(folder.store().load(PROJECT).unwrap(), tabs);
 }
 
 #[gpui_kit::test]
@@ -149,13 +162,28 @@ fn a_saved_list_without_tabs_opens_one_empty_console(cx: &mut TestAppContext) {
     assert_eq!(open_tabs(&workspace, cx), [tab(&source, "", 1, 1)]);
 }
 
-#[gpui_kit::test]
-fn a_damaged_file_is_reported_and_left_as_it_is(cx: &mut TestAppContext) {
-    let folder = Folder::new("damaged");
-    let path = folder.0.join(format!("projects/{PROJECT}.json"));
-    fs::create_dir_all(folder.0.join("projects")).unwrap();
-    fs::write(&path, "{\"tabs\": [").unwrap();
+/// The errors among the messages of the console on screen.
+fn failures(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    cx.run_until_parked();
+    workspace.read_with(cx, |workspace, cx| {
+        let output = workspace.output().read(cx).console().expect("a console");
+        let entries = output.read(cx).log().entries();
+        entries
+            .iter()
+            .filter_map(|entry| match &entry.outcome {
+                Outcome::Failed(error) => Some(error.clone()),
+                _ => None,
+            })
+            .collect()
+    })
+}
 
+/// Opens on a file that cannot be loaded, and checks what is shown and logged.
+fn assert_opens_the_default_console_and_names(
+    path: &Path,
+    folder: &Folder,
+    cx: &mut TestAppContext,
+) {
     let (workspace, cx) = folder.open(cx);
 
     let source = dev_source::profile().config.name;
@@ -163,16 +191,46 @@ fn a_damaged_file_is_reported_and_left_as_it_is(cx: &mut TestAppContext) {
         open_tabs(&workspace, cx),
         [tab(&source, dev_source::SCRIPT, 1, 1)]
     );
-    let logged: Vec<_> = workspace.read_with(cx, |workspace, cx| {
-        let output = workspace.output().read(cx).console().expect("a console");
-        let entries = output.read(cx).log().entries();
-        entries.iter().map(|entry| entry.outcome.clone()).collect()
-    });
-    let [Outcome::Failed(error)] = logged.as_slice() else {
+    let logged = failures(&workspace, cx);
+    let [error] = logged.as_slice() else {
         panic!("{logged:?}");
     };
     assert!(error.contains(&path.display().to_string()), "{error}");
 
     close_window(cx);
-    assert_eq!(fs::read_to_string(&path).unwrap(), "{\"tabs\": [");
+}
+
+#[gpui_kit::test]
+fn a_file_that_does_not_parse_is_reported_and_left_as_it_is(cx: &mut TestAppContext) {
+    let folder = Folder::new("damaged");
+    let path = folder.file();
+    fs::write(&path, DAMAGED).unwrap();
+
+    assert_opens_the_default_console_and_names(&path, &folder, cx);
+
+    assert_eq!(fs::read_to_string(&path).unwrap(), DAMAGED);
+}
+
+#[gpui_kit::test]
+fn a_file_that_cannot_be_read_is_reported_and_left_as_it_is(cx: &mut TestAppContext) {
+    let folder = Folder::new("unreadable");
+    // A directory in the file's place fails to read, whoever runs the test.
+    let path = folder.file();
+    fs::create_dir(&path).unwrap();
+
+    assert_opens_the_default_console_and_names(&path, &folder, cx);
+
+    assert!(path.is_dir());
+}
+
+#[gpui_kit::test]
+fn a_file_damaged_while_the_app_runs_is_not_saved_over(cx: &mut TestAppContext) {
+    let folder = Folder::new("damaged-later");
+    let (_, cx) = folder.open(cx);
+    let path = folder.file();
+    fs::write(&path, DAMAGED).unwrap();
+
+    close_window(cx);
+
+    assert_eq!(fs::read_to_string(&path).unwrap(), DAMAGED);
 }

@@ -33,6 +33,14 @@ only while the window lives.
 area's tabs and splits, and `Workspace::restore` applies them. The layout is not written
 to disk yet, and it carries neither a console's text nor its output.
 
+What does survive a restart is each console's text, caret and data source name, in tab
+order. They are saved when the window closes or the app quits, not while you type, and
+opening them runs nothing. Splits and console titles are not kept. The file is
+`projects/default.json` in `$XDG_CONFIG_HOME/dataforge` (or `~/.config/dataforge`) on
+Linux, `~/Library/Application Support/DataForge` on macOS and `%APPDATA%\DataForge` on
+Windows. A file that cannot be loaded is reported and never written over. Every console
+still runs on the development data source, even one saved under another name.
+
 It connects to one fixed development data source, the `dfaudit-pg-a` container
 (`src/dev_source.rs`).
 
