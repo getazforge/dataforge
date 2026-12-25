@@ -168,7 +168,7 @@ jobs:
       - run: cargo test -p df-driver-mssql --test session
 
   conformance:
-    name: Conformance suite (PostgreSQL)
+    name: Conformance suite
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -197,13 +197,12 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y postgresql-client-17
           echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
-      # Starts the dfaudit-pg-a, dfaudit-pg-b, dfaudit-sshd and dfaudit-mysql containers from
-      # tests/conformance/env, waits for their seeds, runs every case; pending cases do not fail the job,
-      # failures do. Release build: the cases' time limits are targets for the shipped
-      # binary, and a debug build runs them several times slower.
+      # Starts the dfaudit-pg-a, dfaudit-pg-b, dfaudit-sshd, dfaudit-mysql and dfaudit-mssql
+      # containers from tests/conformance/env, waits for their seeds (loading SQL Server's, which
+      # its image does not), runs every case; pending cases do not fail the job, failures do.
+      # Release build: the cases' time limits are targets for the shipped binary, and a debug
+      # build runs them several times slower.
       - run: cargo run --release -p df-conformance
         env:
-          # No SQL Server here: its cases are reported pending.
-          DFAUDIT_SKIP_MSSQL: "1"
           # The `runner` context exists only at step level.
           DFAUDIT_HOME: ${{ runner.temp }}/dfaudit

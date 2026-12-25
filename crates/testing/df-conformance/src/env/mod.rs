@@ -114,7 +114,7 @@ impl Env {
             if manage_containers {
                 compose::start(&compose_file(repo_root), sources::MSSQL_SERVICE).await?;
             }
-            mssql::wait_for_seed(secrets.as_ref()).await?;
+            mssql::wait_for_seed(secrets.as_ref(), manage_containers).await?;
         }
         let work_dir = work_dir();
         std::fs::create_dir_all(&work_dir)?;
