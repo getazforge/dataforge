@@ -8,8 +8,9 @@ use df_driver_api::{Canceller, ConnectionConfig, DriverError, Engine, ExecOutcom
 use super::close::{CloseAnswer, CloseOutcome, ClosePrompt};
 use super::transaction::{
     TxEffect, TxMode, TxState, after_failed_commit, begin_statement, effect_of, is_commit,
-    leaves_outcome_unknown, may_have_moved, rollback_statement, state_after_failure,
+    leaves_outcome_unknown, rollback_statement, state_after_failure,
 };
+use super::tx_words::may_have_moved;
 use crate::CoreError;
 
 /// Rows read for a result before the user asks for more (P-04).

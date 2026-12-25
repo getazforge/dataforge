@@ -10,6 +10,7 @@ mod tab;
 mod transaction;
 #[cfg(test)]
 mod tx_end_tests;
+mod tx_words;
 
 pub use close::{CloseAnswer, CloseOutcome, ClosePrompt};
 pub use results::{ResultTab, ResultTabs};
