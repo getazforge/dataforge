@@ -58,5 +58,6 @@ pub use schema::{
 };
 pub use value_panel::ValuePanel;
 pub use workspace::{
-    Caret, HistoryEntry, HistoryOutcome, QueryHistory, SavedTab, WorkspaceError, WorkspaceStore,
+    Caret, HistoryEntry, HistoryOutcome, LayoutError, LayoutStore, ListedLayout, QueryHistory,
+    SavedTab, WorkspaceError, WorkspaceStore,
 };

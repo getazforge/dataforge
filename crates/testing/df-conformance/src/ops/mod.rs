@@ -31,6 +31,7 @@ mod import;
 mod inspect;
 mod introspect;
 mod keymap;
+mod layout_roundtrip;
 mod list_drivers;
 mod log_capture;
 mod modify_index;
@@ -164,6 +165,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "modify_table" => modify_table::run(env, case, &params).await,
         "modify_view" => modify_view::run(env, case, &params).await,
         "keymap_compare" => keymap::run(case, &params),
+        "layout_roundtrip" => layout_roundtrip::run(env, case, &params),
         "list_drivers" => list_drivers::run(env, case, &params).await,
         "object_actions" => object_actions::run(env, case, &params).await,
         "open_table" => open_table::run(env, case, &params).await,

@@ -8,10 +8,10 @@ use super::*;
 use crate::{CoreError, StatementResult};
 
 /// A configuration directory that removes itself.
-struct Folder(PathBuf);
+pub(super) struct Folder(pub(super) PathBuf);
 
 impl Folder {
-    fn new(test: &str) -> Self {
+    pub(super) fn new(test: &str) -> Self {
         let directory =
             std::env::temp_dir().join(format!("df-workspace-{}-{test}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
