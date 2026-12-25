@@ -1,0 +1,139 @@
+//! A script in one transaction that writes its own transaction control.
+
+use df_driver_api::Engine;
+
+use super::scripted::{scripted_tab, tab_reporting};
+use super::{QueryTab, ScriptMode, ScriptRun, TxEnd, TxMode};
+
+const ENGINES: [Engine; 4] = [
+    Engine::Postgres,
+    Engine::MySql,
+    Engine::Sqlite,
+    Engine::SqlServer,
+];
+
+/// A tab whose SQL Server, once asked, reports no transaction left.
+fn tab(engine: Engine, failing: &'static [&'static str]) -> QueryTab {
+    match engine {
+        Engine::SqlServer => tab_reporting(TxMode::Auto, "0", failing),
+        _ => scripted_tab(engine, TxMode::Auto, failing),
+    }
+}
+
+async fn run(tab: &mut QueryTab, script: &str) -> ScriptRun {
+    tab.run_script(script, ScriptMode::SingleTransaction).await
+}
+
+fn assert_ended_early(run: &ScriptRun, not_run: usize, what: &str) {
+    assert_eq!(run.not_run, not_run, "{what}");
+    assert!(matches!(run.transaction, Some(TxEnd::Failed(_))), "{what}");
+    assert_eq!(
+        run.summary().last().map(String::as_str),
+        Some("a statement ended the script's transaction: check what was stored"),
+        "{what}"
+    );
+}
+
+#[tokio::test]
+async fn a_commit_or_rollback_in_the_script_stops_it() {
+    for engine in ENGINES {
+        for end in ["commit", "rollback"] {
+            let mut tab = tab(engine, &[]);
+            let run = run(&mut tab, &format!("first; {end}; second")).await;
+
+            let what = format!("{engine}: {end}");
+            assert_ended_early(&run, 1, &what);
+            assert!(!tab.tx_state().is_open(), "{what}");
+            // Nothing follows the script's own statement but what the tab already asks.
+            let sent = tab.take_sent();
+            let after: &[&str] = match engine {
+                Engine::SqlServer => &["first", end, "select xact_state()"],
+                _ => &["first", end],
+            };
+            assert_eq!(sent[1..], *after, "{what}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_script_that_ends_with_its_own_commit_is_not_reported_as_committed() {
+    for engine in ENGINES {
+        let mut tab = tab(engine, &[]);
+        let run = run(&mut tab, "first; commit").await;
+        assert_ended_early(&run, 0, &engine.to_string());
+    }
+}
+
+#[tokio::test]
+async fn a_script_without_transaction_control_sends_only_its_own() {
+    for engine in ENGINES {
+        let mut tab = tab(engine, &[]);
+        let run = run(&mut tab, "first; second").await;
+
+        assert!(
+            matches!(run.transaction, Some(TxEnd::Committed)),
+            "{engine}"
+        );
+        let expected: &[&str] = match engine {
+            Engine::SqlServer => &[
+                "begin transaction",
+                "first",
+                "second",
+                "commit",
+                "select xact_state()",
+            ],
+            _ => &["begin", "first", "second", "commit"],
+        };
+        assert_eq!(tab.take_sent(), expected, "{engine}");
+    }
+}
+
+#[tokio::test]
+async fn a_commit_that_fails_is_not_one_that_ended_the_script() {
+    for engine in ENGINES {
+        // SQL Server says the transaction survived.
+        let mut tab = match engine {
+            Engine::SqlServer => tab_reporting(TxMode::Auto, "1", &["commit work"]),
+            _ => scripted_tab(engine, TxMode::Auto, &["commit work"]),
+        };
+        let run = run(&mut tab, "first; commit work; second").await;
+
+        assert_eq!(run.not_run, 1, "{engine}");
+        assert!(
+            matches!(run.transaction, Some(TxEnd::RolledBack)),
+            "{engine}: {run:?}"
+        );
+    }
+}
+
+/// The server only knows whether these left the script's transaction open.
+#[tokio::test]
+async fn a_tsql_commit_or_rollback_that_leaves_the_transaction_goes_on() {
+    for sql in [
+        "commit tran",
+        "rollback tran point",
+        "save transaction point",
+    ] {
+        let mut tab = tab_reporting(TxMode::Auto, "1", &[]);
+        let run = run(&mut tab, &format!("{sql}; second")).await;
+
+        assert_eq!(run.not_run, 0, "{sql}");
+        assert_eq!(run.succeeded(), 2, "{sql}");
+    }
+}
+
+/// PostgreSQL ignores it with a warning and MySQL commits and begins again: the tab is
+/// left in a transaction. SQLite refuses it, which stops the script as any failure does.
+#[tokio::test]
+async fn a_begin_in_the_script_does_not_stop_it() {
+    for engine in [Engine::Postgres, Engine::MySql] {
+        let mut tab = scripted_tab(engine, TxMode::Auto, &[]);
+        let run = run(&mut tab, "first; start transaction; second").await;
+
+        assert!(
+            matches!(run.transaction, Some(TxEnd::Committed)),
+            "{engine}"
+        );
+        assert_eq!(run.succeeded(), 3, "{engine}");
+    }
+}
