@@ -10,7 +10,7 @@
 mod support;
 
 use df_core::plan::plan_tree;
-use df_core::{CoreError, ParamValues, QueryTab, TableGrid, TxMode, TxState};
+use df_core::{CoreError, ParamValues, QueryTab, ScriptMode, TableGrid, TxEnd, TxMode, TxState};
 use df_driver_api::Engine;
 use df_driver_mssql::MssqlSession;
 use support::{DropOnExit, rows, run, session, test_server};
@@ -286,4 +286,126 @@ async fn a_submit_after_a_server_rollback_runs_in_a_new_transaction() {
     assert_eq!(grid.tx_state(), TxState::InTransaction);
     grid.rollback().await.unwrap();
     assert_eq!(stored(&mut other, &table).await, ["1:1", "2:2"]);
+}
+
+/// A tab inside a transaction that has inserted row 1.
+async fn tab_in_transaction(mode: TxMode, table: &str) -> QueryTab {
+    let mut tab = tab(mode).await;
+    if mode == TxMode::Auto {
+        ok(&mut tab, "begin transaction").await;
+    }
+    ok(&mut tab, &format!("insert into dbo.{table} values (1, 1)")).await;
+    tab
+}
+
+#[tokio::test]
+async fn a_block_that_ends_the_transaction_leaves_the_tab_idle() {
+    let Some((table, _cleanup, mut other)) = table("inside_end").await else {
+        return;
+    };
+    let caught = format!(
+        "begin try insert into dbo.{table} values (1, 1) end try begin catch rollback end catch"
+    );
+    let cases: [(&str, &[&str]); 2] = [(&caught, &[]), ("if @@trancount > 0 commit", &["1:1"])];
+    for mode in [TxMode::Auto, TxMode::Manual] {
+        for (sql, kept) in cases {
+            run(&mut other, &format!("delete from dbo.{table}")).await;
+            let mut tab = tab_in_transaction(mode, &table).await;
+
+            ok(&mut tab, sql).await;
+            assert_eq!(tab.tx_state(), TxState::Idle, "{mode:?}: {sql}");
+            assert_eq!(stored(&mut other, &table).await, kept, "{mode:?}: {sql}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_batch_that_opens_a_transaction_from_inside_shows_it() {
+    let Some((table, _cleanup, mut other)) = table("inside_open").await else {
+        return;
+    };
+    let insert = format!("insert into dbo.{table} values (1, 1)");
+    for mode in [TxMode::Auto, TxMode::Manual] {
+        for opening in ["if 1 = 1 begin transaction", "select 1 begin tran"] {
+            let mut tab = tab(mode).await;
+            ok(&mut tab, opening).await;
+            assert_eq!(
+                tab.tx_state(),
+                TxState::InTransaction,
+                "{mode:?}: {opening}"
+            );
+
+            ok(&mut tab, &insert).await;
+            tab.rollback().await.unwrap();
+            assert!(stored(&mut other, &table).await.is_empty());
+        }
+    }
+}
+
+/// SQL Server answers each with error 266: the transaction count changed.
+#[tokio::test]
+async fn procedures_and_dynamic_sql_that_move_the_transaction_are_noticed() {
+    let Some((table, _cleanup, mut other)) = table("inside_exec").await else {
+        return;
+    };
+    let procedure = |kind: &str| format!("dbo.{table}_{kind}");
+    let _procedures = DropOnExit::new(
+        ["commit", "rollback", "begin"].map(|k| format!("procedure {}", procedure(k))),
+    );
+    for (kind, body) in [
+        ("commit", "commit"),
+        ("rollback", "rollback"),
+        ("begin", "begin transaction"),
+    ] {
+        let create = format!("create procedure {} as {body}", procedure(kind));
+        run(&mut other, &create).await;
+    }
+    let ending: [(String, &[&str]); 4] = [
+        (format!("exec {}", procedure("commit")), &["1:1"]),
+        (format!("exec {}", procedure("rollback")), &[]),
+        ("exec ('commit')".to_owned(), &["1:1"]),
+        // Without `exec`, only the error makes the tab ask.
+        (procedure("commit"), &["1:1"]),
+    ];
+    let opening = [
+        format!("exec {}", procedure("begin")),
+        "exec ('begin transaction')".to_owned(),
+    ];
+    let code = |outcome: Result<(), CoreError>| {
+        let error = outcome.unwrap_err();
+        assert!(matches!(error, CoreError::Driver(_)), "{error:?}");
+        error.driver_error().and_then(|e| e.code.clone())
+    };
+    for mode in [TxMode::Auto, TxMode::Manual] {
+        for (sql, kept) in &ending {
+            run(&mut other, &format!("delete from dbo.{table}")).await;
+            let mut tab = tab_in_transaction(mode, &table).await;
+
+            assert_eq!(code(send(&mut tab, sql).await).as_deref(), Some("266"));
+            assert_eq!(tab.tx_state(), TxState::Idle, "{mode:?}: {sql}");
+            assert_eq!(stored(&mut other, &table).await, *kept, "{mode:?}: {sql}");
+        }
+        for sql in &opening {
+            let mut tab = tab(mode).await;
+            assert_eq!(code(send(&mut tab, sql).await).as_deref(), Some("266"));
+            assert_eq!(tab.tx_state(), TxState::InTransaction, "{mode:?}: {sql}");
+            tab.rollback().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_script_in_one_transaction_stops_where_a_block_ends_it() {
+    let Some((table, _cleanup, mut other)) = table("inside_script").await else {
+        return;
+    };
+    let insert = |id: u8| format!("insert into dbo.{table} values ({id}, {id})");
+    let script = format!("{};\nif @@trancount > 0 commit;\n{}", insert(1), insert(2));
+    let mut tab = tab(TxMode::Auto).await;
+
+    let run = tab.run_script(&script, ScriptMode::SingleTransaction).await;
+    assert!(matches!(run.transaction, Some(TxEnd::Failed(_))), "{run:?}");
+    assert_eq!(run.not_run, 1);
+    assert_eq!(tab.tx_state(), TxState::Idle);
+    assert_eq!(stored(&mut other, &table).await, ["1:1"]);
 }

@@ -1,4 +1,4 @@
-use df_driver_api::{Engine, ExecOutcome, Session};
+use df_driver_api::{DriverError, Engine, ExecOutcome, Session};
 use df_sql::lexer::{TokenKind, tokenize};
 
 /// Who ends transactions: the server after each statement, or the user.
@@ -69,6 +69,43 @@ fn reported_state(answer: &ExecOutcome) -> Option<TxState> {
         "-1" => Some(TxState::Failed),
         _ => None,
     }
+}
+
+/// Whether the server must be asked what a statement left of the transaction. A failed
+/// batch may have rolled it back or left one it opened, a rollback may only have gone
+/// back to a savepoint, a T-SQL commit may only have left a nested level, and T-SQL can
+/// move it from the middle of a statement.
+pub(super) fn may_have_moved(
+    engine: Engine,
+    statement: &df_sql::Statement<'_>,
+    succeeded: bool,
+) -> bool {
+    match effect_of(engine, statement) {
+        _ if !succeeded => true,
+        TxEffect::Ends | TxEffect::RollsBack => true,
+        TxEffect::None => engine == Engine::SqlServer && moves_from_inside(statement.text),
+        TxEffect::Begins => false,
+    }
+}
+
+/// Words that commit, roll back or open a transaction inside a T-SQL block or batch, or
+/// that run code which may.
+fn moves_from_inside(text: &str) -> bool {
+    let words = words(text);
+    words
+        .iter()
+        .enumerate()
+        .any(|(at, word)| match word.as_str() {
+            "commit" | "rollback" | "save" | "exec" | "execute" => true,
+            "begin" => opens_after_begin(words.get(at + 1)),
+            _ => false,
+        })
+}
+
+/// Error 266: a procedure or dynamic SQL returned with another transaction count than it
+/// started with. It may have committed, so it says nothing of what was stored.
+pub(super) fn leaves_outcome_unknown(error: &DriverError) -> bool {
+    error.code.as_deref() == Some("266")
 }
 
 /// What marks a point inside a transaction to go back to.
@@ -163,8 +200,13 @@ pub(crate) fn effect_of(engine: Engine, statement: &df_sql::Statement<'_>) -> Tx
 }
 
 fn begins_tsql_transaction(text: &str) -> bool {
+    opens_after_begin(words(text).get(1))
+}
+
+/// Whether the word after a T-SQL `begin` makes it a transaction rather than a block.
+fn opens_after_begin(next: Option<&String>) -> bool {
     matches!(
-        words(text).get(1).map(String::as_str),
+        next.map(String::as_str),
         Some("tran" | "transaction" | "distributed")
     )
 }
@@ -231,6 +273,37 @@ mod tests {
         }
         assert_eq!(effect("end"), TxEffect::Ends);
         assert_eq!(effect_on(Engine::MySql, "begin"), TxEffect::Begins);
+    }
+
+    #[test]
+    fn only_tsql_that_can_move_a_transaction_from_inside_is_asked_about() {
+        let asked = |engine, sql: &str| may_have_moved(engine, &df_sql::split(sql)[0], true);
+        for sql in [
+            "if @@trancount > 0 commit",
+            "begin try select 1 end try begin catch ROLLBACK end catch",
+            "if 1 = 1 begin transaction",
+            "if 1 = 1 begin /* a */ tran",
+            "select 1 begin distributed transaction",
+            "if 1 = 1 save transaction a",
+            "exec dbo.p",
+            "execute ('select 1')",
+        ] {
+            assert!(asked(Engine::SqlServer, sql), "{sql}");
+            for engine in [Engine::Postgres, Engine::MySql, Engine::Sqlite] {
+                assert!(!asked(engine, sql), "{engine}: {sql}");
+            }
+        }
+        for sql in [
+            "select 'commit', 'exec' -- rollback",
+            "insert into t values (1) /* begin tran */",
+            "select [a], \"rollback\" from t",
+            "select committed, executed from transactions",
+            "begin select 1 end",
+            "begin try select 1 end try begin catch end catch",
+            "begin transaction",
+        ] {
+            assert!(!asked(Engine::SqlServer, sql), "{sql}");
+        }
     }
 
     #[test]

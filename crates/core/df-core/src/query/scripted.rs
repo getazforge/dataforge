@@ -1,4 +1,5 @@
-//! A tab on a session that runs nothing and fails the statements a test names.
+//! A tab on a session that runs nothing and fails the statements a test names, those
+//! that start with `exec` with error 266.
 
 use std::sync::Arc;
 
@@ -29,7 +30,10 @@ impl Session for Scripted {
     ) -> Result<ExecOutcome, DriverError> {
         self.sent.push(sql.to_owned());
         if self.failing.contains(&sql) {
-            return Err(DriverError::new(ErrorKind::Server, "refused"));
+            let mut refused = DriverError::new(ErrorKind::Server, "refused");
+            // As SQL Server does when a procedure returns with another transaction count.
+            refused.code = sql.starts_with("exec").then(|| "266".to_owned());
+            return Err(refused);
         }
         if let Some(state) = self.xact_state
             && sql == "select xact_state()"

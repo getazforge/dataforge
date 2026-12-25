@@ -8,7 +8,7 @@ use df_driver_api::{Canceller, ConnectionConfig, DriverError, Engine, ExecOutcom
 use super::close::{CloseAnswer, CloseOutcome, ClosePrompt};
 use super::transaction::{
     TxEffect, TxMode, TxState, after_failed_commit, begin_statement, effect_of, is_commit,
-    rollback_statement, state_after_failure,
+    leaves_outcome_unknown, may_have_moved, rollback_statement, state_after_failure,
 };
 use crate::CoreError;
 
@@ -280,12 +280,10 @@ impl QueryTab {
             Err(_) if is_commit(statement) => after_failed_commit(self.engine, self.state),
             _ => next_state(self.state, effect, outcome.is_ok()),
         };
-        // A failed batch may have rolled the transaction back or left one it opened, a
-        // rollback may only have gone back to a savepoint, and a T-SQL commit may only
-        // have left a nested level.
-        let asks = outcome.is_err() || matches!(effect, TxEffect::RollsBack | TxEffect::Ends);
+        let asks = may_have_moved(self.engine, statement, outcome.is_ok());
         let none_left = asks && self.ask_after_failure().await;
-        let rolled_back = none_left && was_open;
+        let rolled_back =
+            none_left && was_open && !matches!(&outcome, Err(err) if leaves_outcome_unknown(err));
         if outcome.is_ok()
             && self.engine == Engine::MySql
             && statement.first_keyword().as_deref() == Some("use")

@@ -228,13 +228,63 @@ async fn a_script_that_leaves_a_nested_transaction_stores_nothing() {
 }
 
 #[tokio::test]
+async fn a_statement_that_ends_the_transaction_from_inside_is_asked_about() {
+    let cases = [("0", TxState::Idle), ("1", TxState::InTransaction)];
+    for (reported, expected) in cases {
+        let mut tab = tab_reporting(TxMode::Manual, reported, &[]);
+        assert!(run(&mut tab, "insert").await);
+        tab.take_sent();
+
+        assert!(run(&mut tab, "if 1 = 1 commit").await);
+        assert_eq!(tab.tx_state(), expected, "{reported}");
+        assert_eq!(tab.take_sent(), ["if 1 = 1 commit", "select xact_state()"]);
+    }
+}
+
+/// Error 266 follows a commit as well as a rollback.
+#[tokio::test]
+async fn a_count_mismatch_is_not_reported_as_a_rollback() {
+    let mut tab = tab_reporting(TxMode::Manual, "0", &["exec p"]);
+    assert!(run(&mut tab, "insert").await);
+
+    let result = tab.run_statement("exec p", &ParamValues::new()).await;
+    assert!(matches!(result.outcome, Err(CoreError::Driver(_))));
+    assert_eq!(tab.tx_state(), TxState::Idle);
+}
+
+#[tokio::test]
+async fn a_script_stops_where_a_statement_ends_its_transaction() {
+    let cases: [(&str, &[&str]); 2] = [
+        ("if 1 = 1 commit; insert", &[]),
+        ("exec p; insert", &["exec p"]),
+    ];
+    for (script, failing) in cases {
+        let mut tab = tab_reporting(TxMode::Auto, "0", failing);
+        let run = tab.run_script(script, ScriptMode::SingleTransaction).await;
+
+        assert_eq!(run.not_run, 1, "{script}");
+        assert!(matches!(run.transaction, Some(TxEnd::Failed(_))));
+        assert_eq!(
+            run.summary().last().map(String::as_str),
+            Some("a statement ended the script's transaction: check what was stored"),
+        );
+        assert!(!tab.take_sent().iter().any(|sql| sql == "insert"));
+    }
+}
+
+#[tokio::test]
 async fn other_engines_are_not_asked_about_their_transaction() {
     for engine in [Engine::Postgres, Engine::MySql, Engine::Sqlite] {
         let mut tab = scripted_tab(engine, TxMode::Auto, &["nope"]);
         run(&mut tab, "nope").await;
         run(&mut tab, "rollback").await;
         run(&mut tab, "commit").await;
-        assert_eq!(tab.take_sent(), ["nope", "rollback", "commit"], "{engine}");
+        run(&mut tab, "exec p").await;
+        assert_eq!(
+            tab.take_sent(),
+            ["nope", "rollback", "commit", "exec p"],
+            "{engine}"
+        );
 
         run(&mut tab, "begin").await;
         tab.commit().await.expect("commits");
