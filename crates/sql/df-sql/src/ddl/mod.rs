@@ -27,7 +27,9 @@ pub use index::{
     cluster_on_index, comment_on_index, create_index, drop_index, replica_identity_using_index,
     set_index_tablespace,
 };
-pub use routine::{lowercase_keywords, without_terminator};
+pub use routine::{
+    RoutineKind, drop_routine, lowercase_keywords, rename_routine, without_terminator,
+};
 pub use schema::{drop_schema, rename_schema};
 pub use sequence::{Sequence, alter_sequence_owned_by, comment_on_sequence, create_sequence};
 pub use table::{comment_on_column, comment_on_table, drop_table, rename_table, truncate_table};
