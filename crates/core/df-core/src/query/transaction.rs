@@ -1,4 +1,4 @@
-use df_driver_api::{Engine, ExecOutcome, Session};
+use df_driver_api::{DriverError, Engine, ExecOutcome, Session};
 use df_sql::lexer::{TokenKind, tokenize};
 
 /// Who ends transactions: the server after each statement, or the user.
@@ -69,6 +69,12 @@ fn reported_state(answer: &ExecOutcome) -> Option<TxState> {
         "-1" => Some(TxState::Failed),
         _ => None,
     }
+}
+
+/// Error 266: a procedure or dynamic SQL returned with another transaction count than it
+/// started with. It may have committed, so it says nothing of what was stored.
+pub(super) fn leaves_outcome_unknown(error: &DriverError) -> bool {
+    error.code.as_deref() == Some("266")
 }
 
 /// What marks a point inside a transaction to go back to.

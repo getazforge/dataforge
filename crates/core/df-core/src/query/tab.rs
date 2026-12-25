@@ -8,7 +8,7 @@ use df_driver_api::{Canceller, ConnectionConfig, DriverError, Engine, ExecOutcom
 use super::close::{CloseAnswer, CloseOutcome, ClosePrompt};
 use super::transaction::{
     TxEffect, TxMode, TxState, after_failed_commit, begin_statement, effect_of, is_commit,
-    rollback_statement, state_after_failure,
+    leaves_outcome_unknown, rollback_statement, state_after_failure,
 };
 use crate::CoreError;
 
@@ -285,7 +285,8 @@ impl QueryTab {
         // have left a nested level.
         let asks = outcome.is_err() || matches!(effect, TxEffect::RollsBack | TxEffect::Ends);
         let none_left = asks && self.ask_after_failure().await;
-        let rolled_back = none_left && was_open;
+        let rolled_back =
+            none_left && was_open && !matches!(&outcome, Err(err) if leaves_outcome_unknown(err));
         if outcome.is_ok()
             && self.engine == Engine::MySql
             && statement.first_keyword().as_deref() == Some("use")

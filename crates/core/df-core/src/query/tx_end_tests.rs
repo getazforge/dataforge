@@ -227,6 +227,17 @@ async fn a_script_that_leaves_a_nested_transaction_stores_nothing() {
     );
 }
 
+/// Error 266 follows a commit as well as a rollback.
+#[tokio::test]
+async fn a_count_mismatch_is_not_reported_as_a_rollback() {
+    let mut tab = tab_reporting(TxMode::Manual, "0", &["exec p"]);
+    assert!(run(&mut tab, "insert").await);
+
+    let result = tab.run_statement("exec p", &ParamValues::new()).await;
+    assert!(matches!(result.outcome, Err(CoreError::Driver(_))));
+    assert_eq!(tab.tx_state(), TxState::Idle);
+}
+
 #[tokio::test]
 async fn other_engines_are_not_asked_about_their_transaction() {
     for engine in [Engine::Postgres, Engine::MySql, Engine::Sqlite] {
