@@ -1,0 +1,171 @@
+use gpui_kit::component::Root;
+use gpui_kit::component::dock::DockPlacement;
+use gpui_kit::component::input::Position;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext, px};
+
+use super::{EXPLORER_WIDTH, OUTPUT_HEIGHT, Workspace};
+use crate::backend::Backend;
+
+pub(crate) fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    open_with(Backend::disconnected(), cx)
+}
+
+pub(crate) fn open_with(
+    backend: Backend,
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, &mut VisualTestContext) {
+    cx.update(gpui_kit::init);
+    let mut workspace = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| Workspace::new(backend, window, cx));
+        workspace = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    // Focus listeners only run in the active window.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    (workspace.expect("the window builds its view"), cx)
+}
+
+/// Which of the explorer, the editor area and the output dock are drawn.
+pub(crate) fn shown(cx: &mut VisualTestContext) -> [bool; 3] {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        ["explorer", "run", "output"].map(|id| window.try_find(id).is_some())
+    })
+}
+
+pub(crate) fn click(id: &'static str, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+    });
+}
+
+fn docks(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> [(Option<gpui_kit::Pixels>, bool); 2] {
+    workspace.read_with(cx, |workspace, cx| {
+        let area = workspace.dock_area.read(cx);
+        [DockPlacement::Left, DockPlacement::Bottom]
+            .map(|dock| (area.dock_size(dock), area.is_dock_open(dock)))
+    })
+}
+
+#[gpui_kit::test]
+fn opens_with_the_explorer_the_editor_area_and_the_output_dock(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+
+    assert_eq!(shown(cx), [true, true, true]);
+    assert_eq!(
+        docks(&workspace, cx),
+        [(Some(EXPLORER_WIDTH), true), (Some(OUTPUT_HEIGHT), true)]
+    );
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("status-bar").visible());
+    });
+}
+
+#[gpui_kit::test]
+fn each_toggle_hides_and_shows_its_dock(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx);
+
+    click("toggle-explorer", cx);
+    assert_eq!(shown(cx), [false, true, true]);
+    click("toggle-output", cx);
+    assert_eq!(shown(cx), [false, true, false]);
+    click("toggle-explorer", cx);
+    assert_eq!(shown(cx), [true, true, false]);
+    click("toggle-output", cx);
+    assert_eq!(shown(cx), [true, true, true]);
+}
+
+#[gpui_kit::test]
+fn a_fresh_window_restores_the_captured_layout(cx: &mut TestAppContext) {
+    let (first, cx) = open(cx);
+    cx.update(|window, cx| {
+        let area = first.read(cx).dock_area.clone();
+        area.update(cx, |area, cx| {
+            area.set_dock_size(DockPlacement::Left, px(250.), window, cx);
+            area.set_dock_size(DockPlacement::Bottom, px(220.), window, cx);
+        });
+    });
+    click("toggle-output", cx);
+    let layout = first.read_with(cx, |workspace, cx| workspace.layout(cx));
+
+    let (second, cx) = open(cx);
+    cx.update(|window, cx| {
+        second
+            .update(cx, |workspace, cx| workspace.restore(layout, window, cx))
+            .expect("the layout loads");
+    });
+
+    assert_eq!(shown(cx), [true, true, false]);
+    assert_eq!(
+        docks(&second, cx),
+        [(Some(px(250.)), true), (Some(px(220.)), false)]
+    );
+    // The restored dock still holds this window's live output panel.
+    click("run", cx);
+    assert_eq!(shown(cx), [true, true, true]);
+    assert_eq!(logged(&second, cx).len(), 1);
+}
+
+#[gpui_kit::test]
+fn the_status_bar_follows_the_consoles_caret(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    let (status_line, editor) = workspace.read_with(cx, |workspace, cx| {
+        let console = workspace.editors.read(cx).active_console();
+        let editor = console
+            .expect("a console is open")
+            .read(cx)
+            .editor()
+            .clone();
+        (workspace.status_line.clone(), editor)
+    });
+    let caret = |cx: &mut VisualTestContext| status_line.read_with(cx, |line, cx| line.caret(cx));
+    assert_eq!(caret(cx).as_deref(), Some("1:1"));
+
+    cx.update(|window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.set_cursor_position(Position::new(1, 4), window, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    assert_eq!(caret(cx).as_deref(), Some("2:5"));
+}
+
+/// What the output dock's console logged, as each entry's outcome.
+fn logged(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    cx.run_until_parked();
+    workspace.read_with(cx, |workspace, cx| {
+        let output = workspace
+            .output
+            .read(cx)
+            .console()
+            .expect("a console shows");
+        let entries = output.read(cx).log().entries();
+        entries
+            .iter()
+            .map(|entry| format!("{:?}", entry.outcome))
+            .collect()
+    })
+}
+
+#[gpui_kit::test]
+fn run_logs_the_backends_error(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    assert!(logged(&workspace, cx).is_empty());
+
+    click("run", cx);
+
+    assert_eq!(
+        logged(&workspace, cx),
+        [r#"Failed("the core thread has stopped")"#]
+    );
+}
