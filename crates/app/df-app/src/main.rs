@@ -6,6 +6,7 @@ mod config_dir;
 mod console;
 mod data_sources;
 mod dev_source;
+mod dialog;
 mod editor_area;
 mod explorer;
 mod grid;

@@ -9,8 +9,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Disableable, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::super::actions::DialogBody;
-use super::super::confirm::{ConfirmEvent, message};
+use super::super::confirm::ConfirmEvent;
+use crate::dialog::{DialogBody, message};
 
 /// The widths of the two column headings and of the inputs under them.
 const NAME_WIDTH: Pixels = px(180.);
