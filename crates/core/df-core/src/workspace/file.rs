@@ -1,9 +1,11 @@
-//! The workspace file: its JSON shape and its name.
+//! The workspace file, its JSON shape and its name, and how the files of this module
+//! are read and written.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::{Caret, QueryHistory, SavedDocks, SavedTab, WorkspaceError};
@@ -63,10 +65,11 @@ pub(super) fn path(directory: &Path, project: &str) -> PathBuf {
         .join(format!("{}.json", json_file::escape(project)))
 }
 
-pub(super) fn read(path: &Path) -> Result<WorkspaceFile, WorkspaceError> {
+/// What the file holds; a file not there yet holds the default.
+pub(super) fn read<T: DeserializeOwned + Default>(path: &Path) -> Result<T, WorkspaceError> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(WorkspaceFile::default()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(T::default()),
         Err(source) => {
             return Err(WorkspaceError::Io {
                 path: path.to_owned(),
@@ -80,7 +83,7 @@ pub(super) fn read(path: &Path) -> Result<WorkspaceFile, WorkspaceError> {
     })
 }
 
-pub(super) fn write(path: &Path, file: &WorkspaceFile) -> Result<(), WorkspaceError> {
+pub(super) fn write(path: &Path, file: &impl Serialize) -> Result<(), WorkspaceError> {
     json_file::replace(path, file).map_err(|source| WorkspaceError::Io {
         path: path.to_owned(),
         source,

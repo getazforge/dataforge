@@ -1,9 +1,11 @@
 //! What the app had open and what it ran, kept per project so that it survives a
-//! restart: one JSON file per project under `projects/` in the configuration folder. It is plain data, so
-//! loading it opens no session.
+//! restart: one JSON file per project under `projects/` in the configuration folder, and one
+//! beside them for the named layouts all projects share. It is plain data, so loading it
+//! opens no session.
 
 mod file;
 mod history;
+mod layouts;
 #[cfg(test)]
 mod tests;
 
@@ -12,6 +14,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 pub use history::{HistoryEntry, HistoryOutcome, QueryHistory};
+pub use layouts::{LayoutError, LayoutStore, ListedLayout};
 
 /// Where the caret of a tab is, both counted from 1; the column counts characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +61,16 @@ pub struct SavedDocks {
     pub bottom: SavedDock,
 }
 
+impl SavedDocks {
+    /// The docks with sizes no dock could have brought into range.
+    fn within_limits(self) -> Self {
+        Self {
+            left: self.left.within_limits(),
+            bottom: self.bottom.within_limits(),
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum WorkspaceError {
     #[error("{}: {source}", path.display())]
@@ -65,7 +78,7 @@ pub enum WorkspaceError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("{} is not a valid workspace: {source}", path.display())]
+    #[error("{} is not valid: {source}", path.display())]
     Parse {
         path: PathBuf,
         source: serde_json::Error,
@@ -98,7 +111,8 @@ impl WorkspaceStore {
 
     /// The project's tabs in their order. A project never saved has none.
     pub fn load(&self, project: &str) -> Result<Vec<SavedTab>, WorkspaceError> {
-        Ok(file::read(&file::path(&self.directory, project))?.tabs())
+        let file: file::WorkspaceFile = file::read(&file::path(&self.directory, project))?;
+        Ok(file.tabs())
     }
 
     /// Replaces how the project's docks were left, with the same care as [`Self::save`].
@@ -109,11 +123,8 @@ impl WorkspaceStore {
     /// How the project's docks were left, with sizes no dock could have brought into
     /// range. `None` when they were never saved.
     pub fn load_docks(&self, project: &str) -> Result<Option<SavedDocks>, WorkspaceError> {
-        let docks = file::read(&file::path(&self.directory, project))?.docks;
-        Ok(docks.map(|docks| SavedDocks {
-            left: docks.left.within_limits(),
-            bottom: docks.bottom.within_limits(),
-        }))
+        let file: file::WorkspaceFile = file::read(&file::path(&self.directory, project))?;
+        Ok(file.docks.map(SavedDocks::within_limits))
     }
 
     /// Replaces the project's query history, with the same care as [`Self::save`].
@@ -127,7 +138,8 @@ impl WorkspaceStore {
 
     /// The project's query history. A project never saved has an empty one.
     pub fn load_history(&self, project: &str) -> Result<QueryHistory, WorkspaceError> {
-        Ok(file::read(&file::path(&self.directory, project))?.history)
+        let file: file::WorkspaceFile = file::read(&file::path(&self.directory, project))?;
+        Ok(file.history)
     }
 
     fn update(
