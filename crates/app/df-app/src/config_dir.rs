@@ -66,8 +66,8 @@ mod tests {
 
     #[test]
     fn linux_prefers_xdg_config_home_and_falls_back_to_the_home_folder() {
-        let fallback = Ok(Path::new("/home/u/.config/dataforge").to_owned());
-        let home = ("HOME", "/home/u");
+        let fallback = Ok(Path::new("/fake-home/.config/dataforge").to_owned());
+        let home = ("HOME", "/fake-home");
 
         assert_eq!(
             resolved(Platform::Linux, &[("XDG_CONFIG_HOME", "/xdg"), home]),
@@ -84,8 +84,8 @@ mod tests {
     #[test]
     fn macos_uses_application_support() {
         assert_eq!(
-            resolved(Platform::MacOs, &[("HOME", "/Users/u")]),
-            Ok(Path::new("/Users/u/Library/Application Support/DataForge").to_owned())
+            resolved(Platform::MacOs, &[("HOME", "/fake-home")]),
+            Ok(Path::new("/fake-home/Library/Application Support/DataForge").to_owned())
         );
         assert!(resolved(Platform::MacOs, &[("XDG_CONFIG_HOME", "/xdg")]).is_err());
     }
@@ -96,6 +96,6 @@ mod tests {
             resolved(Platform::Windows, &[("APPDATA", "/roaming")]),
             Ok(Path::new("/roaming/DataForge").to_owned())
         );
-        assert!(resolved(Platform::Windows, &[("HOME", "/home/u")]).is_err());
+        assert!(resolved(Platform::Windows, &[("HOME", "/fake-home")]).is_err());
     }
 }
