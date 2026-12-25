@@ -23,9 +23,18 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
         on_error: on_error(params)?,
     };
 
+    let engine = env.default_profile().config.engine;
     let mut session = open_session(env, None).await?;
-    let result =
-        import::to_table(session.as_mut(), &path, schema, table, options, &mut |_| {}).await;
+    let result = import::to_table(
+        session.as_mut(),
+        engine,
+        &path,
+        schema,
+        table,
+        options,
+        &mut |_| {},
+    )
+    .await;
     let mut outcome = OpOutcome {
         sent: session.take_sent(),
         ..Default::default()
@@ -83,10 +92,11 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
 pub async fn preview(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     params.only(&["file", "header"])?;
     let (path, format) = file(env, params)?;
-    let columns = import::preview(&path, format, params.bool("header", true)?).await?;
+    let engine = env.default_profile().config.engine;
+    let columns = import::preview(engine, &path, format, params.bool("header", true)?).await?;
     let proposed: Vec<String> = columns
         .iter()
-        .map(|c| format!("{} {}", c.name, c.sql_type.name()))
+        .map(|c| format!("{} {}", c.name, c.sql_type.name(engine)))
         .collect();
     let actual = format!("proposed types: {}", proposed.join(", "));
     Ok(OpOutcome {

@@ -20,6 +20,9 @@ pub enum CoreError {
     MissingPassword(String),
     #[error("{0} connections are not supported yet")]
     UnsupportedEngine(Engine),
+    /// Refused before anything is sent.
+    #[error("DataForge cannot import files into {0} databases yet")]
+    UnsupportedImport(Engine),
     #[error("table {0} was not found")]
     TableNotFound(String),
     #[error("schema {0} was not found")]

@@ -163,6 +163,7 @@ jobs:
       - run: cargo test -p df-core --test plan_mssql
       - run: cargo test -p df-core --test tx_mssql
       - run: cargo test -p df-core --test schema_mssql
+      - run: cargo test -p df-core --test import_mssql
       # Holds the cancel tests: cancelling relies on `tiberius` internals, so a version
       # bump must not break it unnoticed.
       - run: cargo test -p df-driver-mssql --test session

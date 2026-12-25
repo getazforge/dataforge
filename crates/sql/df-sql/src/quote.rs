@@ -62,6 +62,16 @@ pub fn literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
+/// `value` as a SQL Server Unicode literal. T-SQL reads a backslash before a line break
+/// as "the string goes on" and drops both, so such a pair is written twice: of the four
+/// parts, the server drops the second backslash and line break.
+pub fn mssql_literal(value: &str) -> String {
+    let kept = value
+        .replace("\\\r\n", "\\\\\r\n\r\n")
+        .replace("\\\n", "\\\\\n\n");
+    format!("N{}", literal(&kept))
+}
+
 /// The literal to compare a column of type `type_name` (as the catalog writes it) with
 /// `value`, the server's text for it. Integer and `numeric` values are written bare.
 /// Everything else is a string literal, which the server reads as the column's type:
@@ -318,6 +328,13 @@ mod tests {
     #[test]
     fn doubles_single_quotes_in_literals() {
         assert_eq!(literal("it's"), "'it''s'");
+    }
+
+    #[test]
+    fn keeps_a_backslash_before_a_line_break_in_sql_server_literals() {
+        assert_eq!(mssql_literal("it's \\ here\n"), "N'it''s \\ here\n'");
+        assert_eq!(mssql_literal("a\\\nb"), "N'a\\\\\n\nb'");
+        assert_eq!(mssql_literal("a\\\r\nb"), "N'a\\\\\r\n\r\nb'");
     }
 
     #[test]
