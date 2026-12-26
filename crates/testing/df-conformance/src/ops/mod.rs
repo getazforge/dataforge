@@ -34,6 +34,7 @@ mod keymap;
 mod layout_roundtrip;
 mod list_drivers;
 mod local_history;
+mod locate_setting;
 mod log_capture;
 mod modify_index;
 mod modify_table;
@@ -169,6 +170,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "layout_roundtrip" => layout_roundtrip::run(env, case, &params),
         "list_drivers" => list_drivers::run(env, case, &params).await,
         "local_history" => local_history::run(env, case, &params),
+        "locate_setting" => locate_setting::run(case, &params),
         "object_actions" => object_actions::run(env, case, &params).await,
         "open_table" => open_table::run(env, case, &params).await,
         "open_value_panel" => open_value_panel::run(env, case, &params).await,

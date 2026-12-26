@@ -30,10 +30,7 @@ impl EditorArea {
     /// Shows the data sources tab, opening it in the active group when there is none.
     pub fn open_data_sources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let panel = self.data_sources_panel(window, cx);
-        if !self.is_docked(&panel, cx) {
-            self.dock_tab(panel.clone(), window, cx);
-        }
-        self.show(&panel, window, cx);
+        self.show_tab(&panel, window, cx);
     }
 
     /// The store the tab is to be opened on.
@@ -74,9 +71,10 @@ impl EditorArea {
         let secrets = self.secrets.clone();
         let panel = cx.new(|cx| DataSourcesPanel::new(config_dir, secrets, window, cx));
         let focus_handle = panel.focus_handle(cx);
+        let id = PanelId::from(panel.entity_id());
         let subscriptions = [
-            cx.on_focus_in(&focus_handle, window, |this, _, cx| {
-                this.leave_hidden_console(cx)
+            cx.on_focus_in(&focus_handle, window, move |this, _, cx| {
+                this.leave_hidden_console(id, cx)
             }),
             cx.subscribe_in(&panel, window, |this, _, _: &CloseRequested, window, cx| {
                 this.close_data_sources(window, cx)
@@ -88,42 +86,6 @@ impl EditorArea {
             _subscriptions: subscriptions,
         });
         panel
-    }
-
-    /// The tab covers the consoles of its group, and a console out of sight must not
-    /// be the one that runs.
-    fn leave_hidden_console(&mut self, cx: &mut Context<Self>) {
-        let Some(tab) = &self.data_sources else {
-            return;
-        };
-        let id = PanelId::from(tab.panel.entity_id());
-        if self
-            .active_group(cx)
-            .is_some_and(|group| group.tabs.contains(&id))
-        {
-            self.activate(None, cx);
-        }
-    }
-
-    fn is_docked(&self, panel: &Entity<DataSourcesPanel>, cx: &App) -> bool {
-        let id = PanelId::from(panel.entity_id());
-        self.groups(cx).iter().any(|group| group.tabs.contains(&id))
-    }
-
-    fn show(
-        &mut self,
-        panel: &Entity<DataSourcesPanel>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let id = PanelId::from(panel.entity_id());
-        self.dock_area.update(cx, |area, cx| {
-            area.set_zoomed_out(window, cx);
-            area.select_panel(id, window, cx);
-        });
-        panel.focus_handle(cx).focus(window, cx);
-        // Also here: a tab just opened is not listening to its focus yet.
-        self.leave_hidden_console(cx);
     }
 
     /// Closes the tab, asking first when it has unsaved changes.
@@ -196,7 +158,7 @@ impl EditorArea {
         let panel = tab.panel.clone();
         let applied = panel.update(cx, |panel, cx| panel.apply(window, cx));
         if !applied {
-            self.show(&panel, window, cx);
+            self.show_tab(&panel, window, cx);
         }
         applied
     }
@@ -205,15 +167,7 @@ impl EditorArea {
         let Some(tab) = self.data_sources.take() else {
             return;
         };
-        let id = PanelId::from(tab.panel.entity_id());
-        let group = self.groups(cx).into_iter().find(|g| g.tabs.contains(&id));
-        self.dock_area
-            .update(cx, |area, cx| area.remove_panel(tab.panel, window, cx));
-        self.activate_displayed(group.map(|group| group.node), cx);
-        if let Some(console) = self.active_console() {
-            console.focus_handle(cx).focus(window, cx);
-        }
-        cx.notify();
+        self.undock_tab(tab.panel, window, cx);
     }
 }
 

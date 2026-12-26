@@ -14,6 +14,7 @@ mod output;
 mod palette;
 mod query_history;
 mod saved_tabs;
+mod settings_page;
 mod shortcuts;
 mod status_bar;
 mod toolbar;
