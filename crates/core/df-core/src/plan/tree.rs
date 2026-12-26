@@ -12,7 +12,8 @@ use serde_json::Value;
 use super::raw_plan;
 use crate::{CoreError, QueryTab};
 
-/// One step of a plan. Names and figures are the server's own.
+/// One step of a plan. Names and figures are the server's own; a figure the server did
+/// not send is `None`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlanNode {
     /// What the node does, such as `Seq Scan` or `Nested loop inner join`.
@@ -22,9 +23,10 @@ pub struct PlanNode {
     pub index: Option<String>,
     pub alias: Option<String>,
     pub sort_keys: Vec<String>,
-    pub estimated_rows: f64,
-    pub startup_cost: f64,
-    pub total_cost: f64,
+    pub estimated_rows: Option<f64>,
+    /// The cost of the first row, which SQL Server never gives and MySQL seldom does.
+    pub startup_cost: Option<f64>,
+    pub total_cost: Option<f64>,
     /// Everything else the server said about the node, in its order: name and value,
     /// where a value that is not a string is written as JSON.
     pub extra: Vec<(String, String)>,

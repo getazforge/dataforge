@@ -53,7 +53,7 @@ fn parse(json: &str) -> Result<PlanNode, CoreError> {
 }
 
 /// MySQL leaves the figures out of some nodes, such as a sort without a limit or an
-/// `insert`; they read as zero. It gives the cost of the first row on few nodes.
+/// `insert`. It gives the cost of the first row on few nodes.
 fn node(value: Value) -> Result<PlanNode, CoreError> {
     let Value::Object(properties) = value else {
         return Err(unreadable("a node is not an object"));
@@ -71,9 +71,9 @@ fn node(value: Value) -> Result<PlanNode, CoreError> {
             "index_name" => node.index = Some(text(value)),
             "alias" => node.alias = Some(text(value)),
             "sort_fields" => node.sort_keys = list(value)?.into_iter().map(text).collect(),
-            "estimated_rows" => node.estimated_rows = number(&name, &value)?,
-            "estimated_first_row_cost" => node.startup_cost = number(&name, &value)?,
-            "estimated_total_cost" => node.total_cost = number(&name, &value)?,
+            "estimated_rows" => node.estimated_rows = Some(number(&name, &value)?),
+            "estimated_first_row_cost" => node.startup_cost = Some(number(&name, &value)?),
+            "estimated_total_cost" => node.total_cost = Some(number(&name, &value)?),
             // Subqueries of the select list are listed apart from the other inputs.
             "inputs" | "inputs_from_select_list" => {
                 for child in list(value)? {

@@ -12,7 +12,13 @@ use crate::env::Env;
 
 /// What a node must say of its operator: operation, estimated rows, total cost, and
 /// the table and index it reads.
-type Operator = (String, f64, f64, Option<String>, Option<String>);
+type Operator = (
+    String,
+    Option<f64>,
+    Option<f64>,
+    Option<String>,
+    Option<String>,
+);
 
 pub(super) async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     params.only(&["statement", "analyze"])?;
@@ -92,8 +98,8 @@ async fn server_operators(env: &Env, statement: &str) -> Result<Vec<Operator>, O
                     .attribute("PhysicalOp")
                     .unwrap_or_default()
                     .to_owned(),
-                number("EstimateRows")?,
-                number("EstimatedTotalSubtreeCost")?,
+                Some(number("EstimateRows")?),
+                Some(number("EstimatedTotalSubtreeCost")?),
                 named("Table"),
                 named("Index"),
             ))

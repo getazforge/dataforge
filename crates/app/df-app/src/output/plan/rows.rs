@@ -59,15 +59,20 @@ fn add(node: PlanNode, depth: usize, steps: &mut Vec<Step>) {
             None => node.node_type,
         },
         object,
-        rows: format!("{:.0}", node.estimated_rows),
-        startup_cost: format!("{:.2}", node.startup_cost),
-        total_cost: format!("{:.2}", node.total_cost),
+        rows: figure(node.estimated_rows, 0),
+        startup_cost: figure(node.startup_cost, 2),
+        total_cost: figure(node.total_cost, 2),
         properties,
     });
     for child in node.children {
         add(child, depth + 1, steps);
     }
     steps[ix].descendants = steps.len() - ix - 1;
+}
+
+/// An empty cell for a figure the server did not send.
+fn figure(value: Option<f64>, decimals: usize) -> String {
+    value.map_or_else(String::new, |value| format!("{value:.decimals$}"))
 }
 
 /// `using orders_pkey on orders o`; an alias that only repeats the relation is left out.
