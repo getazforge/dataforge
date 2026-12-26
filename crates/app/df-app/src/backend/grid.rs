@@ -115,7 +115,7 @@ impl Core {
         // Close the previous table's session before opening the next one.
         *grid = None;
         let session = self.session().await?;
-        let engine = self.profile.config.engine;
+        let engine = self.config().engine;
         let opened = TableGrid::open(session, engine, schema, table, PAGE_SIZE).await?;
         Ok(page(grid.insert(opened)))
     }

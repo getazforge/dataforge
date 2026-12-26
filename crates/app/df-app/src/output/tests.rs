@@ -10,9 +10,8 @@ use tokio::sync::oneshot;
 
 use super::{ConsoleOutput, View};
 use crate::backend::{Backend, Command, QueryCommand, RunReport};
-use crate::dev_source;
 use crate::workspace::Workspace;
-use crate::workspace::tests::{click, open_with, shown};
+use crate::workspace::tests::{SCRIPT, click, open_with, shown, write};
 
 type Commands = UnboundedReceiver<Command>;
 type Reply = oneshot::Sender<Result<RunReport, CoreError>>;
@@ -124,6 +123,7 @@ fn each_console_keeps_its_output_and_the_dock_follows_focus(cx: &mut TestAppCont
     click("new-console", cx);
     let second = on_screen(&workspace, cx);
     assert_ne!(first, second);
+    write(&workspace, "select 2;", cx);
     assert!(statements(&second, cx).is_empty());
     click("run", cx);
     cx.run_until_parked();
@@ -144,7 +144,7 @@ fn run_script_sends_the_whole_text_and_logs_each_statement(cx: &mut TestAppConte
     click("run-script", cx);
     cx.run_until_parked();
     let (_, sql, reply) = run_request(&mut commands);
-    assert_eq!(sql, dev_source::SCRIPT);
+    assert_eq!(sql, SCRIPT);
 
     let mut block = statement(
         "do $$ begin raise notice 'cf notice'; end $$",

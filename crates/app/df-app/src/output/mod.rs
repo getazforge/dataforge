@@ -13,7 +13,6 @@ use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use crate::backend::Backend;
-use crate::dev_source;
 use crate::grid::GridPanel;
 pub use console::{ConsoleOutput, View};
 
@@ -30,8 +29,7 @@ pub struct OutputPanel {
 
 impl OutputPanel {
     pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // The one data source the app connects to.
-        let engine = dev_source::profile().config.engine;
+        let engine = backend.engine();
         Self {
             focus_handle: cx.focus_handle(),
             console: None,

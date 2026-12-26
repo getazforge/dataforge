@@ -1,10 +1,14 @@
 //! The data sources tab: one at most, among the consoles and never saved with them.
-//! With unsaved changes, closing it first asks what to do with them.
+//! With unsaved changes, closing it or the window first asks what to do with them.
 
+use std::rc::Rc;
+#[cfg(test)]
 use std::sync::Arc;
 
-use forge_secrets::{KeychainStore, MemoryStore, SecretStore};
+#[cfg(test)]
+use forge_secrets::SecretStore;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::dock::{PanelId, panel_handle, register_panel};
 use gpui_kit::component::{Disableable, WindowExt, h_flex};
 use gpui_kit::*;
@@ -12,17 +16,13 @@ use gpui_kit::*;
 use super::EditorArea;
 use crate::data_sources::{CloseRequested, DataSourcesPanel, PANEL_NAME};
 
-/// Where the tab keeps passwords. Tests never reach the real keychain.
-pub(super) fn secret_store() -> Arc<dyn SecretStore> {
-    if cfg!(test) {
-        Arc::new(MemoryStore::default())
-    } else {
-        Arc::new(KeychainStore::new("DataForge"))
-    }
-}
+/// What follows Discard, or an Apply that wrote everything.
+type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub(super) struct Tab {
     panel: Entity<DataSourcesPanel>,
+    /// The dialog about unsaved changes opened last, which may be closed by now.
+    dialog: Option<DialogId>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -84,6 +84,7 @@ impl EditorArea {
         ];
         self.data_sources = Some(Tab {
             panel: panel.clone(),
+            dialog: None,
             _subscriptions: subscriptions,
         });
         panel
@@ -127,37 +128,77 @@ impl EditorArea {
 
     /// Closes the tab, asking first when it has unsaved changes.
     fn close_data_sources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = &self.data_sources else {
-            return;
-        };
-        if !tab.panel.read(cx).has_unsaved_changes() {
+        if !self.has_unsaved_sources(cx) {
             self.remove_data_sources(window, cx);
             return;
         }
-        let (editors, panel) = (cx.entity(), tab.panel.clone());
-        window.open_dialog(cx, move |dialog, _, cx| {
+        let editors = cx.entity();
+        let remove = move |window: &mut Window, cx: &mut App| {
+            editors.update(cx, |editors, cx| editors.remove_data_sources(window, cx));
+        };
+        self.ask_about_unsaved_sources(Rc::new(remove), window, cx);
+    }
+
+    /// Whether the window may close now. With unsaved data sources it may not: that is
+    /// asked about first, and `close` runs when the answer lets the window go.
+    pub fn may_close_window(
+        &mut self,
+        close: impl Fn(&mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.has_unsaved_sources(cx) {
+            return true;
+        }
+        self.ask_about_unsaved_sources(Rc::new(close), window, cx);
+        false
+    }
+
+    fn has_unsaved_sources(&self, cx: &App) -> bool {
+        self.data_sources
+            .as_ref()
+            .is_some_and(|tab| tab.panel.read(cx).has_unsaved_changes())
+    }
+
+    /// Asks whether to drop or write the unsaved changes, then goes on with `then`;
+    /// Cancel leaves everything as it is.
+    fn ask_about_unsaved_sources(
+        &mut self,
+        then: Then,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let editors = cx.entity();
+        let Some(tab) = &mut self.data_sources else {
+            return;
+        };
+        // The last request is the one answered: two dialogs would ask the same twice.
+        if let Some(dialog) = tab.dialog.take() {
+            window.close_dialog_by_id(dialog, cx);
+        }
+        let panel = tab.panel.clone();
+        tab.dialog = Some(window.open_dialog(cx, move |dialog, _, cx| {
             dialog
                 .title("Unsaved data sources")
                 .close_button(false)
                 .overlay_closable(false)
                 // Enter writes nothing: the answer takes a click.
                 .on_ok(|_, _, _| false)
-                .child(answers(&editors, panel.read(cx).can_apply()))
-        });
+                .child(answers(&editors, panel.read(cx).can_apply(), then.clone()))
+        }));
     }
 
-    /// Writes the changes and closes the tab; when that fails the tab stays, showing
-    /// why.
-    fn apply_and_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Writes the changes; when that fails the tab is shown, saying why.
+    fn apply_data_sources(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(tab) = &self.data_sources else {
-            return;
+            return false;
         };
         let panel = tab.panel.clone();
-        if panel.update(cx, |panel, cx| panel.apply(window, cx)) {
-            self.remove_data_sources(window, cx);
-        } else {
+        let applied = panel.update(cx, |panel, cx| panel.apply(window, cx));
+        if !applied {
             self.show(&panel, window, cx);
         }
+        applied
     }
 
     fn remove_data_sources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -177,33 +218,35 @@ impl EditorArea {
 }
 
 /// The buttons of the dialog about unsaved changes. Each closes it.
-fn answers(editors: &Entity<EditorArea>, can_apply: bool) -> impl IntoElement {
-    let answer =
-        |id: &'static str,
-         label: &'static str,
-         then: fn(&mut EditorArea, &mut Window, &mut Context<EditorArea>)| {
-            let editors = editors.clone();
-            Button::new(id).label(label).on_click(move |_, window, cx| {
-                // The focus the dialog gives back comes first, then the answer moves it.
-                window.close_dialog(cx);
-                editors.update(cx, |editors, cx| then(editors, window, cx));
-            })
-        };
+fn answers(editors: &Entity<EditorArea>, can_apply: bool, then: Then) -> impl IntoElement {
+    let button = |id: &'static str, label: &'static str| Button::new(id).label(label);
+    let (editors, discard) = (editors.clone(), then.clone());
     h_flex()
         .justify_end()
         .gap_2()
-        .child(answer("close-sources-cancel", "Cancel", |_, _, _| {}))
         .child(
-            answer(
-                "close-sources-discard",
-                "Discard",
-                EditorArea::remove_data_sources,
-            )
-            .danger(),
+            button("close-sources-cancel", "Cancel")
+                .on_click(|_, window, cx| window.close_dialog(cx)),
         )
         .child(
-            answer("close-sources-apply", "Apply", EditorArea::apply_and_close)
+            button("close-sources-discard", "Discard")
+                .danger()
+                .on_click(move |_, window, cx| {
+                    // The focus the dialog gives back comes first, then `then` moves it.
+                    window.close_dialog(cx);
+                    // What is not applied goes with the tab, or with the window.
+                    discard(window, cx);
+                }),
+        )
+        .child(
+            button("close-sources-apply", "Apply")
                 .primary()
-                .disabled(!can_apply),
+                .disabled(!can_apply)
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    if editors.update(cx, |editors, cx| editors.apply_data_sources(window, cx)) {
+                        then(window, cx);
+                    }
+                }),
         )
 }

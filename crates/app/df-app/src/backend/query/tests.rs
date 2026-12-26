@@ -9,6 +9,7 @@ use forge_secrets::MemoryStore;
 use tokio::sync::oneshot;
 
 use super::*;
+use crate::backend::tests::container;
 
 /// An empty database file of the test's own.
 fn database(name: &str) -> PathBuf {
@@ -21,7 +22,7 @@ fn database(name: &str) -> PathBuf {
 }
 
 async fn tab_on(file: &Path) -> QueryTab {
-    let mut profile: ConnectionProfile = Core::new().expect("the development source loads").profile;
+    let mut profile: ConnectionProfile = container(Engine::Postgres, 55432).saved.profile;
     profile.password = None;
     profile.config.engine = Engine::Sqlite;
     profile.config.database = file.display().to_string();
@@ -49,7 +50,7 @@ struct Console(mpsc::UnboundedSender<Request>);
 impl Console {
     fn start(tab: Option<QueryTab>) -> Self {
         let (requests, received) = mpsc::unbounded_channel();
-        let core = Arc::new(Core::new().expect("the development source loads"));
+        let core = Arc::new(Core::new(container(Engine::Postgres, 55432)));
         tokio::spawn(work(core, CancellerSlot::default(), received, tab));
         Self(requests)
     }
@@ -200,14 +201,14 @@ async fn an_explain_runs_in_the_console_transaction() {
     assert_eq!(done(commit).await, (TxState::Failed, false));
 }
 
-/// A live check against the development source: a join that reaches one side by its
+/// A live check against the PostgreSQL container: a join that reaches one side by its
 /// index. Run it with `cargo test -p df-app -- --ignored`.
 #[tokio::test]
 #[ignore = "needs the dfaudit-pg-a container"]
 async fn a_live_explain_brings_the_text_and_the_tree() {
     const JOIN: &str = "select * from sales.orders o \
                         join sales.order_items i on i.order_id = o.id where o.id = 1";
-    let core = Core::new().expect("the development source loads");
+    let core = Core::new(container(Engine::Postgres, 55432));
     let mut slot = None;
     let canceller = CancellerSlot::default();
 
@@ -219,16 +220,13 @@ async fn a_live_explain_brings_the_text_and_the_tree() {
     assert!(!tree.children.is_empty());
 }
 
-/// MySQL gives its own text and no tree yet. The container takes the development
-/// source's user and password.
+/// MySQL gives its own text and no tree yet.
 #[tokio::test]
 #[ignore = "needs the dfaudit-mysql container"]
 async fn a_live_mysql_explain_brings_the_text_without_a_tree() {
     const JOIN: &str = "select * from customers c \
                         join orders o on o.customer_id = c.id where c.id = 1";
-    let mut core = Core::new().expect("the development source loads");
-    core.profile.config.engine = Engine::MySql;
-    core.profile.config.port = 53306;
+    let core = Core::new(container(Engine::MySql, 53306));
     let mut slot = None;
     let canceller = CancellerSlot::default();
 
@@ -244,7 +242,7 @@ async fn a_live_mysql_explain_brings_the_text_without_a_tree() {
 
 #[tokio::test]
 async fn closing_a_console_drops_its_session_and_its_pending_run() {
-    let core = Arc::new(Core::new().expect("the development source loads"));
+    let core = Arc::new(Core::new(container(Engine::Postgres, 55432)));
     let mut sessions = QuerySessions::new(core);
     let (reply, answer) = oneshot::channel();
     sessions.send(1, Request::Run("select 1".into(), reply));

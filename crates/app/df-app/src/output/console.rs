@@ -11,7 +11,6 @@ use gpui_kit::*;
 use super::log::{self, LogEntry, MessagesLog, Outcome};
 use super::plan::PlanView;
 use crate::backend::{Backend, Plan, PlanReport, RunReport};
-use crate::dev_source;
 use crate::grid::GridPanel;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,8 +35,7 @@ pub struct ConsoleOutput {
 
 impl ConsoleOutput {
     pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // The one data source the app connects to.
-        let engine = dev_source::profile().config.engine;
+        let engine = backend.engine();
         Self {
             log: MessagesLog::default(),
             results: ResultTabs::default(),
