@@ -5,9 +5,11 @@
 use std::ops::Range;
 
 use df_driver_api::{Column as CoreColumn, Row, RowSet};
+use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::table::{Column, TableDelegate, TableState};
 use gpui_kit::*;
 
+use super::copy;
 use super::editor::Editor;
 use super::pages::Pages;
 use crate::backend::{Backend, PAGE_SIZE, Page};
@@ -43,6 +45,8 @@ pub enum Status {
 pub struct GridDelegate {
     pub(super) backend: Backend,
     pub(super) columns: Vec<Column>,
+    /// The same columns as the core names and types them.
+    pub(super) schema: Vec<CoreColumn>,
     pub(super) source: Source,
     /// Bumped whenever the source changes, so answers for an older one are dropped.
     pub(super) generation: u64,
@@ -78,6 +82,7 @@ impl GridDelegate {
         Self {
             backend,
             columns: Vec::new(),
+            schema: Vec::new(),
             source: Source::Empty,
             generation: 0,
             fetching: false,
@@ -179,6 +184,7 @@ impl GridDelegate {
     pub fn show_result(&mut self, set: &RowSet) {
         self.reset(String::new(), "");
         self.columns = columns(&set.columns);
+        self.schema = set.columns.clone();
         self.source = Source::Result(set.rows.clone());
         let more = if set.has_more {
             ", more on the server"
@@ -200,6 +206,7 @@ impl GridDelegate {
         self.writing = false;
         self.submit_next = false;
         self.columns.clear();
+        self.schema.clear();
         self.source = Source::Empty;
         self.title = title;
         self.status = Status::Busy(action.to_owned());
@@ -220,6 +227,7 @@ impl GridDelegate {
     pub(super) fn show_page(&mut self, page: Page) {
         self.columns = columns(&page.window.columns);
         let (first, len) = (page.window.first_row, page.window.rows.len());
+        self.schema = page.window.columns.clone();
         let mut pages = Pages::new(page.window, PAGE_SIZE);
         pages.set_edits(first, len, page.edits);
         self.source = Source::Table(pages);
@@ -346,7 +354,18 @@ impl TableDelegate for GridDelegate {
         window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        self.render_cell(row_ix, col_ix, self.cell(row_ix, col_ix), window, cx)
+        let cell = self.render_cell(row_ix, col_ix, self.cell(row_ix, col_ix), window, cx);
+        copy::with_row_menu(row_ix, col_ix, cell, cx)
+    }
+
+    fn context_menu(
+        &mut self,
+        row_ix: usize,
+        menu: PopupMenu,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> PopupMenu {
+        copy::row_menu(row_ix, menu, cx)
     }
 
     fn cell_text(&self, row_ix: usize, col_ix: usize, _: &App) -> String {

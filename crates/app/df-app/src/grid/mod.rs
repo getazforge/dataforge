@@ -1,6 +1,9 @@
 //! A grid with a status line above it: an open table, or one result of a console.
 
 mod changes;
+mod copy;
+#[cfg(test)]
+mod copy_tests;
 mod count;
 mod delegate;
 #[cfg(test)]
@@ -34,12 +37,13 @@ impl GridPanel {
     pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
         editor::bind_keys(cx);
         let delegate = GridDelegate::new(backend);
-        // Cells are selected, to be edited; rows are not.
+        // Cells are selected, to be edited or copied; a row is, from the margin at
+        // its start.
         let table = cx.new(|cx| {
             TableState::new(delegate, window, cx)
                 .cell_selectable(true)
-                .row_selectable(false)
-                .row_header(false)
+                .row_selectable(true)
+                .row_header(true)
         });
         // The status line above the table follows the delegate, and another table
         // starts with empty fields.
@@ -174,6 +178,7 @@ impl Render for GridPanel {
                         this.open_editor(None, window, cx);
                     }))
                     .on_action(cx.listener(Self::set_null))
+                    .on_action(cx.listener(Self::copy_selection))
                     .on_action(cx.listener(|this, _: &SubmitChanges, window, cx| {
                         this.submit(window, cx);
                     }))
