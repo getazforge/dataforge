@@ -7,6 +7,8 @@ use df_driver_api::{ExecOutcome, RowSet};
 use super::*;
 use crate::{CoreError, StatementResult};
 
+mod local_history;
+
 /// A configuration directory that removes itself.
 pub(super) struct Folder(pub(super) PathBuf);
 
@@ -19,7 +21,7 @@ impl Folder {
     }
 
     /// A store as a fresh process would open it.
-    fn open(&self) -> WorkspaceStore {
+    pub(super) fn open(&self) -> WorkspaceStore {
         WorkspaceStore::new(&self.0)
     }
 

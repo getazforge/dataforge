@@ -6,6 +6,7 @@
 mod file;
 mod history;
 mod layouts;
+mod local_history;
 #[cfg(test)]
 mod tests;
 
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 pub use history::{HistoryEntry, HistoryOutcome, QueryHistory};
 pub use layouts::{LayoutError, LayoutStore, ListedLayout};
+pub use local_history::{DiffLine, LocalHistory, REVISIONS_PER_CONSOLE, Revision};
 
 /// Where the caret of a tab is, both counted from 1; the column counts characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +142,30 @@ impl WorkspaceStore {
     pub fn load_history(&self, project: &str) -> Result<QueryHistory, WorkspaceError> {
         let file: file::WorkspaceFile = file::read(&file::path(&self.directory, project))?;
         Ok(file.history)
+    }
+
+    /// Replaces the revisions of the project's console `console`, with the same care as
+    /// [`Self::save`].
+    pub fn save_local_history(
+        &self,
+        project: &str,
+        console: &str,
+        history: &LocalHistory,
+    ) -> Result<(), WorkspaceError> {
+        self.update(project, |file| {
+            file.local_history
+                .insert(console.to_owned(), history.clone());
+        })
+    }
+
+    /// The revisions of the project's console `console`. A console never saved has none.
+    pub fn load_local_history(
+        &self,
+        project: &str,
+        console: &str,
+    ) -> Result<LocalHistory, WorkspaceError> {
+        let mut file: file::WorkspaceFile = file::read(&file::path(&self.directory, project))?;
+        Ok(file.local_history.remove(console).unwrap_or_default())
     }
 
     fn update(

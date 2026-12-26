@@ -1,6 +1,7 @@
 //! The workspace file, its JSON shape and its name, and how the files of this module
 //! are read and written.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -8,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::{Caret, QueryHistory, SavedDocks, SavedTab, WorkspaceError};
+use super::{Caret, LocalHistory, QueryHistory, SavedDocks, SavedTab, WorkspaceError};
 use crate::json_file;
 
 /// Everything saved for a project. Each save replaces one part and keeps the rest.
@@ -21,6 +22,9 @@ pub(super) struct WorkspaceFile {
     /// Absent until the docks are first saved.
     #[serde(default)]
     pub(super) docks: Option<SavedDocks>,
+    /// By console name. Absent in files written before there was a local history.
+    #[serde(default)]
+    pub(super) local_history: BTreeMap<String, LocalHistory>,
 }
 
 impl WorkspaceFile {
