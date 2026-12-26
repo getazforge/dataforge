@@ -1,5 +1,6 @@
-//! The query tabs and the dock layout kept from one run of the app to the next:
-//! restored when the window is built, saved when it closes or the app quits.
+//! The query tabs, the dock layout and the query history kept from one run of the app
+//! to the next: restored when the window is built, saved when it closes or the app
+//! quits.
 
 mod docks;
 #[cfg(test)]
@@ -8,7 +9,7 @@ mod tests;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use df_core::workspace::{SavedDocks, SavedTab, WorkspaceError, WorkspaceStore};
+use df_core::workspace::{QueryHistory, SavedDocks, SavedTab, WorkspaceError, WorkspaceStore};
 use gpui_kit::component::dock::DockArea;
 use gpui_kit::*;
 
@@ -17,10 +18,11 @@ use crate::editor_area::EditorArea;
 /// The one project there is, until the projects slice replaces it.
 const PROJECT: &str = "default";
 
-type Saved = (Option<Vec<SavedTab>>, Option<SavedDocks>);
+type Saved = (Option<Vec<SavedTab>>, Option<SavedDocks>, QueryHistory);
 
-/// Lays out the docks as saved and opens the saved tabs, or the first console, and
-/// saves both on the way out for as long as the returned subscription lives.
+/// Lays out the docks as saved, opens the saved tabs, or the first console, and fills
+/// the history; saves all three on the way out for as long as the returned
+/// subscription lives.
 pub fn restore<T: 'static>(
     config_dir: Option<PathBuf>,
     dock_area: &Entity<DockArea>,
@@ -34,7 +36,9 @@ pub fn restore<T: 'static>(
     };
     let store = WorkspaceStore::new(config_dir);
     let (tabs, unreadable) = match load(&store) {
-        Ok((tabs, saved_docks)) => {
+        Ok((tabs, saved_docks, saved_history)) => {
+            let history = editors.read(cx).history().clone();
+            history.update(cx, |history, _| *history = saved_history);
             if let Some(saved_docks) = saved_docks {
                 docks::apply(saved_docks, dock_area, window, cx);
             }
@@ -42,7 +46,7 @@ pub fn restore<T: 'static>(
         }
         Err(error) => {
             let error = format!(
-                "{error}. It is left as it is: open tabs and dock sizes will not be saved."
+                "{error}. It is left as it is: open tabs, dock sizes and query history will not be saved."
             );
             (None, Some(error))
         }
@@ -69,6 +73,9 @@ pub fn restore<T: 'static>(
         if let Err(error) = store.save(PROJECT, &editors.read(cx).saved_tabs(cx)) {
             eprintln!("open tabs not saved: {error}");
         }
+        if let Err(error) = store.save_history(PROJECT, editors.read(cx).history().read(cx)) {
+            eprintln!("query history not saved: {error}");
+        }
         if let Some(docks) = docks::read(dock_area.read(cx))
             && let Err(error) = store.save_docks(PROJECT, docks)
         {
@@ -86,9 +93,10 @@ pub fn restore<T: 'static>(
     }))
 }
 
-/// The tabs and the docks, each `None` when it was never saved.
+/// The tabs and the docks, each `None` when it was never saved, and the history.
 fn load(store: &WorkspaceStore) -> Result<Saved, WorkspaceError> {
     let tabs = store.load(PROJECT)?;
     let tabs = (!tabs.is_empty() || store.is_saved(PROJECT)).then_some(tabs);
-    Ok((tabs, store.load_docks(PROJECT)?))
+    let docks = store.load_docks(PROJECT)?;
+    Ok((tabs, docks, store.load_history(PROJECT)?))
 }

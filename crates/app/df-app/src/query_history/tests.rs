@@ -1,15 +1,16 @@
-//! The history popup.
+//! The history popup, and the history kept from one run of the app to the next.
 
 use std::time::{Duration, UNIX_EPOCH};
 
-use df_core::workspace::{HistoryEntry, HistoryOutcome};
+use df_core::workspace::{HistoryEntry, HistoryOutcome, WorkspaceStore};
 use gpui_kit::component::input::{EditorState, Position};
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::popup::HistoryPopup;
+use crate::backend::Backend;
 use crate::explorer::tests::dialog_open;
 use crate::workspace::Workspace;
-use crate::workspace::tests::{click, open};
+use crate::workspace::tests::{Folder, click, open, open_in};
 
 fn entry(data_source: &str, sql: &str, outcome: HistoryOutcome) -> HistoryEntry {
     HistoryEntry {
@@ -193,4 +194,25 @@ fn the_paste_button_pastes_at_the_caret(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn escape_closes_and_pastes_nothing(cx: &mut TestAppContext) {
     assert_eq!(pasted("escape", cx), "select !;");
+}
+
+#[gpui_kit::test]
+fn the_history_survives_closing_the_window(cx: &mut TestAppContext) {
+    let folder = Folder::new("history");
+    let entries = vec![
+        entry("dfaudit-pg-a", "select 1", ONE_ROW),
+        entry("elsewhere", "select x", HistoryOutcome::Failed),
+    ];
+    let (first, visual) = open_in(Backend::disconnected(), Some(folder.0.clone()), cx);
+    record(entries.clone(), &first, visual);
+    assert!(visual.simulate_close(), "the window closes");
+
+    let store = WorkspaceStore::new(&folder.0);
+    assert_eq!(store.load_history("default").unwrap().entries(), entries);
+    let (second, cx) = open_in(Backend::disconnected(), Some(folder.0.clone()), cx);
+    let restored = second.read_with(cx, |workspace, cx| {
+        let history = workspace.editors().read(cx).history();
+        history.read(cx).entries().to_vec()
+    });
+    assert_eq!(restored, entries);
 }

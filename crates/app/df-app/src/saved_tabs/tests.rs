@@ -222,6 +222,18 @@ fn a_damaged_layout_is_reported_and_left_as_it_is(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_damaged_history_is_reported_and_left_as_it_is(cx: &mut TestAppContext) {
+    const NUMBER: &str = r#"{"tabs": [], "history": 5}"#;
+    let folder = Folder::new("damaged-history");
+    let path = folder.file();
+    fs::write(&path, NUMBER).unwrap();
+
+    assert_opens_the_default_console_and_names(&path, &folder, cx);
+
+    assert_eq!(fs::read_to_string(&path).unwrap(), NUMBER);
+}
+
+#[gpui_kit::test]
 fn a_file_damaged_while_the_app_runs_is_not_saved_over(cx: &mut TestAppContext) {
     let folder = Folder::new("damaged-later");
     let (_, cx) = folder.open(cx);
