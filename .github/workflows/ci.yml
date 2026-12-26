@@ -79,6 +79,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.100
       - uses: Swatinem/rust-cache@v2
       - run: "cargo test -p df-driver-postgres --test it -- postgres::driver::"
+      # Some `df-core` tests read the `sales` schema of the conformance seed.
+      - run: >-
+          docker exec -i ${{ job.services.postgres.id }}
+          psql -U postgres -q -v ON_ERROR_STOP=1
+          < tests/conformance/env/seed/pg_shop.sql
+      # The tunnel tests skip themselves: this job has no SSH bastion.
+      - run: "cargo test -p df-core --test it -- postgres:: failed_commit::after_postgres"
 
   mysql:
     name: MySQL driver against a live server
