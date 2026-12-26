@@ -5,6 +5,8 @@ mod current_schema;
 mod results;
 mod script;
 #[cfg(test)]
+mod script_tx_tests;
+#[cfg(test)]
 mod scripted;
 mod tab;
 mod transaction;
