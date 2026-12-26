@@ -159,3 +159,57 @@ async fn a_failed_read_leaves_the_session_in_its_database() {
     assert_eq!(sent.last(), Some(&back), "{sent:?}");
     assert_eq!(current_database(&mut s).await, Some(database));
 }
+
+#[tokio::test]
+async fn keeps_the_name_of_a_system_database_the_view_reads() {
+    let Some(mut s) = session().await else { return };
+    let database = var("DF_TEST_MYSQL_DB", "shop");
+    let ([_, view, _], _cleanup) = names("view_system");
+    let view_sql = format!(
+        "create view {} as select table_name from information_schema.tables",
+        quoted(&view)
+    );
+    run(&mut s, &view_sql).await;
+    s.take_sent();
+
+    let found = read(&mut s, &view).await;
+    let sent = s.take_sent();
+
+    let from = "from `information_schema`.`TABLES`";
+    assert!(found.source.contains(from), "{}", found.source);
+    // Nothing of the current database is read, so there is no reason to leave it.
+    assert!(!sent.iter().any(|sql| sql.starts_with("use ")), "{sent:?}");
+    assert_eq!(current_database(&mut s).await, Some(database));
+}
+
+/// From a database the view does not read, both of its names are kept. The test account may
+/// `use` no other than its own and `information_schema`, so from its own there is nowhere
+/// to go.
+#[tokio::test]
+async fn reads_a_view_of_both_databases_only_from_a_third() {
+    let Some(mut s) = session().await else { return };
+    let database = var("DF_TEST_MYSQL_DB", "shop");
+    let ([table, view, _], _cleanup) = names("view_mixed");
+    run(&mut s, &format!("create table {table} (id int)")).await;
+    let view_sql = format!(
+        "create view {} as select id, (select count(*) from information_schema.tables) as n \
+         from {table}",
+        quoted(&view)
+    );
+    run(&mut s, &view_sql).await;
+    let may_use_others = s.execute("use performance_schema", 1).await.is_ok();
+    run(&mut s, &format!("use `{database}`")).await;
+
+    let found = s.describe_view(&database, &view).await;
+
+    if may_use_others {
+        let source = found.unwrap().unwrap().source;
+        let from = format!("from `{database}`.`{table}`");
+        assert!(source.contains(&from), "{source}");
+        assert!(source.contains("`information_schema`.`TABLES`"), "{source}");
+    } else {
+        let kind = found.as_ref().err().map(|error| error.kind);
+        assert_eq!(kind, Some(ErrorKind::Unsupported), "{found:?}");
+    }
+    assert_eq!(current_database(&mut s).await, Some(database));
+}
