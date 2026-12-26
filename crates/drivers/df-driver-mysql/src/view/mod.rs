@@ -8,17 +8,19 @@
 //! `column_list`, the names in parentheses that the query does not carry. The definer is
 //! left out, as owners are.
 
+mod database;
 mod statement;
 
 use df_driver_api::{DriverError, ErrorKind, ViewDefinition};
 use df_sql::quote::mysql_ident;
 use mysql_async::prelude::Queryable;
 
-use crate::catalog::{flag, query, text};
+use crate::catalog::{query, text};
 use crate::{MySqlSession, describe, error, link};
+use database::Named;
 
-/// Whether the database has the view, and whether it is the current one.
-const VIEW: &str = "select database() = table_schema from information_schema.views \
+/// The session's current database and the view's query, if the database has the view.
+const VIEW: &str = "select database(), view_definition from information_schema.views \
      where table_schema = ? and table_name = ?";
 
 /// `ER_VIEW_INVALID`: the view reads something that is gone, or that its definer may not
@@ -29,6 +31,9 @@ const READS: &str = "select table_schema, table_name from information_schema.vie
      where view_schema = ? and view_name = ? \
      order by table_schema, table_name";
 
+const CALLS: &str = "select specific_schema from information_schema.view_routine_usage \
+     where table_schema = ? and table_name = ?";
+
 pub(crate) async fn describe_view(
     session: &mut MySqlSession,
     schema: &str,
@@ -38,13 +43,28 @@ pub(crate) async fn describe_view(
     let Some(row) = query(session, VIEW, &params).await?.pop() else {
         return Ok(None);
     };
-    let statement = show_create(session, schema, view, flag(&row, 0)).await?;
+    let reads: Vec<(String, String)> = query(session, READS, &params)
+        .await?
+        .iter()
+        .map(|row| (text(row, 0), text(row, 1)))
+        .collect();
+    let calls = query(session, CALLS, &params).await?;
+    let named = Named {
+        definition: text(&row, 1),
+        used: reads
+            .iter()
+            .map(|(database, _)| database.clone())
+            .chain(calls.iter().map(|row| text(row, 0)))
+            .collect(),
+    };
+    let current = row.first().cloned().flatten();
+    let home = current.filter(|database| named.names(database));
+    let statement = show_create(session, schema, view, &named, home.as_deref()).await?;
     let created = statement::parse(&statement).ok_or_else(|| {
         unsupported(format!(
             "the view {schema}.{view} has a clause DataForge does not know"
         ))
     })?;
-    let reads = query(session, READS, &params).await?;
     Ok(Some(ViewDefinition {
         schema: schema.to_owned(),
         name: view.to_owned(),
@@ -52,28 +72,29 @@ pub(crate) async fn describe_view(
         source: created.source,
         comment: None,
         options: created.options,
-        reads: reads
-            .iter()
-            .map(|row| (text(row, 0), text(row, 1)))
-            .collect(),
+        reads,
     }))
 }
 
-/// The server's `create view` statement. It names tables without their database when the
-/// view's database is the `current` one, so the session leaves it for this one statement.
+/// The server's `create view` statement. `home` is the session's current database when the
+/// view names it: the session leaves it for this one statement, and comes back.
 async fn show_create(
     session: &mut MySqlSession,
     schema: &str,
     view: &str,
-    current: bool,
+    named: &Named,
+    home: Option<&str>,
 ) -> Result<String, DriverError> {
     let sql = format!(
         "show create view {}.{}",
         mysql_ident(schema),
         mysql_ident(view)
     );
-    if current {
-        query(session, "use information_schema", &[]).await?;
+    if home.is_some() && !database::leave(session, named).await? {
+        return Err(unsupported(format!(
+            "the view {schema}.{view} reads the current database and every other one \
+             DataForge could read it from"
+        )));
     }
     let created = query(session, &sql, &[]).await;
     // Asked before the switch back, which would clear the warnings.
@@ -81,8 +102,8 @@ async fn show_create(
         Ok(_) => warnings(session).await,
         Err(_) => Ok(Vec::new()),
     };
-    if current {
-        let back = format!("use {}", mysql_ident(schema));
+    if let Some(home) = home {
+        let back = format!("use {}", mysql_ident(home));
         query(session, &back, &[]).await?;
     }
     let rows = created?;

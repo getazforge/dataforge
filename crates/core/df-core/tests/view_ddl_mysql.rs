@@ -112,3 +112,23 @@ async fn refuses_what_it_cannot_script() {
     };
     assert_eq!(kind, Some(ErrorKind::Unsupported), "{refused:?}");
 }
+
+#[tokio::test]
+async fn the_script_keeps_the_name_of_a_system_database() {
+    let Some(([_, first, _], _cleanup, mut other)) = two_views("vddl_system", "").await else {
+        return;
+    };
+    let replaced = format!(
+        "create or replace view {first} as select table_name from information_schema.tables \
+         where table_name = '{first}'"
+    );
+    run(&mut other, &replaced).await;
+    let before = definition(&mut other, &first).await;
+    let script = ddl(&mut other, &first).await.unwrap();
+
+    run(&mut other, &format!("drop view {first}")).await;
+    run(&mut other, script.strip_suffix(";\n").unwrap()).await;
+
+    assert!(script.contains("`information_schema`.`TABLES`"), "{script}");
+    assert_eq!(definition(&mut other, &first).await, before, "{script}");
+}
