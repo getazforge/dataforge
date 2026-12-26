@@ -62,6 +62,21 @@ impl Buffer {
         valid
     }
 
+    /// Selects every one of `ranges`, for an editor with several cursors. Refuses an
+    /// empty list, ranges out of order or overlapping, and any that `select` would.
+    #[must_use]
+    pub fn select_each(&mut self, ranges: Vec<Range<usize>>) -> bool {
+        let valid = !ranges.is_empty()
+            && ranges
+                .iter()
+                .all(|range| self.text.get(range.clone()).is_some())
+            && ranges.windows(2).all(|pair| pair[0].end <= pair[1].start);
+        if valid {
+            self.selections = ranges;
+        }
+        valid
+    }
+
     /// Puts a single caret at the start of `line`, counted from 1. Refuses a line the
     /// text does not have.
     #[must_use]
@@ -165,6 +180,20 @@ mod tests {
             assert!(!buffer.select(range.clone()), "{range:?}");
         }
         assert!(buffer.select(0..2));
+    }
+
+    #[test]
+    fn selects_several_ranges_in_text_order() {
+        let mut buffer = Buffer::new("abñ");
+        // None at all, inside a character, out of order and overlapping.
+        let refused: [&[(usize, usize)]; 4] =
+            [&[], &[(2, 3)], &[(1, 2), (0, 1)], &[(0, 2), (1, 4)]];
+        for pairs in refused {
+            let ranges: Vec<_> = pairs.iter().map(|&(start, end)| start..end).collect();
+            assert!(!buffer.select_each(ranges.clone()), "{ranges:?}");
+        }
+        assert!(buffer.select_each(vec![0..1, 1..1, 2..4]));
+        assert_eq!(buffer.selections(), [0..1, 1..1, 2..4]);
     }
 
     #[test]
