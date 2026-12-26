@@ -2,6 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use df_core::Settings;
 use forge_secrets::MemoryStore;
 use gpui_kit::component::Root;
 use gpui_kit::component::dock::DockPlacement;
@@ -69,11 +70,20 @@ pub(crate) fn open_in(
     config_dir: Option<PathBuf>,
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, &mut VisualTestContext) {
+    open_set(backend, config_dir, Settings::default(), cx)
+}
+
+pub(crate) fn open_set(
+    backend: Backend,
+    config_dir: Option<PathBuf>,
+    settings: Settings,
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, &mut VisualTestContext) {
     cx.update(gpui_kit::init);
     let mut workspace = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
         let secrets = Arc::new(MemoryStore::default());
-        let view = cx.new(|cx| Workspace::new(backend, config_dir, secrets, window, cx));
+        let view = cx.new(|cx| Workspace::new(backend, config_dir, settings, secrets, window, cx));
         workspace = Some(view.clone());
         Root::new(view, window, cx)
     });

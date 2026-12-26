@@ -19,8 +19,10 @@ mod status_bar;
 mod toolbar;
 mod workspace;
 
+use std::path::Path;
 use std::sync::Arc;
 
+use df_core::{Settings, SettingsStore};
 use forge_secrets::{KeychainStore, SecretStore};
 use gpui_kit::*;
 
@@ -28,9 +30,12 @@ fn main() -> anyhow::Result<()> {
     let secrets: Arc<dyn SecretStore> = Arc::new(KeychainStore::new("DataForge"));
     let config_dir = config_dir::from_env()
         .map_err(|why| {
-            eprintln!("open tabs, dock sizes, layouts and data sources will not be saved: {why}")
+            eprintln!(
+                "settings keep their defaults, and open tabs, dock sizes, layouts and data sources will not be saved: {why}"
+            )
         })
         .ok();
+    let settings = load_settings(config_dir.as_deref());
     let source = backend::ActiveSource::first_saved(config_dir.as_deref(), secrets.clone());
     let backend = backend::Backend::start(source)?;
 
@@ -44,9 +49,25 @@ fn main() -> anyhow::Result<()> {
                 ..Default::default()
             };
             gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| workspace::Workspace::new(backend, config_dir, secrets, window, cx))
+                cx.new(|cx| {
+                    workspace::Workspace::new(backend, config_dir, settings, secrets, window, cx)
+                })
             })
             .detach_and_log_err(cx);
         });
     Ok(())
+}
+
+/// The saved settings, or the defaults when they cannot be read. A damaged file stays
+/// as it is.
+fn load_settings(config_dir: Option<&Path>) -> Settings {
+    let Some(config_dir) = config_dir else {
+        return Settings::default();
+    };
+    SettingsStore::new(config_dir)
+        .load()
+        .unwrap_or_else(|error| {
+            eprintln!("settings keep their defaults: {error}");
+            Settings::default()
+        })
 }

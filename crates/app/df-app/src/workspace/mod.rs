@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use df_core::Settings;
 use df_core::workspace::QueryHistory;
 use forge_secrets::SecretStore;
 use gpui_kit::component::dock::{
@@ -48,10 +49,11 @@ pub struct Workspace {
 impl Workspace {
     /// Without a `config_dir`, no tabs or dock layout are restored or saved, there are
     /// no named layouts, and the data sources are read-only. `secrets` is where the data
-    /// sources' passwords are kept.
+    /// sources' passwords are kept. New consoles start as `settings` says.
     pub fn new(
         backend: Backend,
         config_dir: Option<PathBuf>,
+        settings: Settings,
         secrets: Arc<dyn SecretStore>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -89,6 +91,7 @@ impl Workspace {
                 secrets,
                 history,
             )
+            .with_settings(settings)
         });
         let save_on_quit =
             saved_tabs::restore(config_dir.clone(), &dock_area, &editors, window, cx);
