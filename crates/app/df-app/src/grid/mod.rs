@@ -1,6 +1,9 @@
 //! A grid with a status line above it: an open table, or one result of a console.
 
 mod changes;
+mod column_copy;
+#[cfg(test)]
+mod column_copy_tests;
 mod copy;
 #[cfg(test)]
 mod copy_tests;
@@ -11,6 +14,7 @@ mod edit_tests;
 mod editor;
 mod filter;
 mod pages;
+mod paging;
 #[cfg(test)]
 mod tests;
 

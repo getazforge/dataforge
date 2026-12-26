@@ -9,6 +9,7 @@ use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::table::{Column, TableDelegate, TableState};
 use gpui_kit::*;
 
+use super::column_copy;
 use super::copy;
 use super::editor::Editor;
 use super::pages::Pages;
@@ -59,7 +60,7 @@ pub struct GridDelegate {
     pub(super) reads: u64,
     /// The last page read failed. The table asks for more rows at every frame, so it
     /// is told there are none until the user scrolls.
-    read_failed: bool,
+    pub(super) read_failed: bool,
     /// A new filter is being read; the rows on screen are still the previous ones.
     pub(super) applying: bool,
     /// The generation that last replaced what is shown, unlike a new filter.
@@ -244,67 +245,6 @@ impl GridDelegate {
         self.status = Status::Idle(String::new());
     }
 
-    /// Adds a page read while scrolling to the rows held.
-    pub(super) fn hold_page(&mut self, page: Page) {
-        if let Source::Table(pages) = &mut self.source {
-            let (first, len) = (page.window.first_row, page.window.rows.len());
-            pages.insert(page.window, self.visible.clone());
-            pages.set_edits(first, len, page.edits);
-            self.pending = page.pending;
-        }
-    }
-
-    /// Reads the page holding the first visible row that is not held.
-    fn fetch_missing(&mut self, cx: &mut Context<TableState<Self>>) {
-        if let Source::Table(pages) = &self.source
-            && let Some(row) = pages.missing(self.visible.clone())
-        {
-            self.fetch(row, cx);
-        }
-    }
-
-    /// Moves the core's window to the 1-based `row`; one read at a time.
-    fn fetch(&mut self, row: u64, cx: &mut Context<TableState<Self>>) {
-        // The core would read the page under the new filter.
-        if self.fetching || self.applying {
-            return;
-        }
-        self.fetching = true;
-        let answer = self.backend.goto_row(row);
-        let sent = (self.generation, self.reads);
-        cx.spawn(async move |state, cx| {
-            let page = answer.await;
-            state.update(cx, |state, cx| state.delegate_mut().fetched(sent, page, cx))
-        })
-        .detach();
-    }
-
-    fn fetched(
-        &mut self,
-        (generation, reads): (u64, u64),
-        page: Result<Page, String>,
-        cx: &mut Context<TableState<Self>>,
-    ) {
-        if generation != self.generation {
-            return;
-        }
-        self.fetching = false;
-        match page {
-            Ok(page) => {
-                if reads == self.reads {
-                    self.hold_page(page);
-                }
-                // The user may have scrolled past this page while it was read.
-                self.fetch_missing(cx);
-            }
-            Err(err) => {
-                self.read_failed = true;
-                self.status = Status::Error(err);
-            }
-        }
-        cx.notify();
-    }
-
     fn cell(&self, row: usize, col: usize) -> SharedString {
         let text = match &self.source {
             Source::Empty => None,
@@ -352,6 +292,15 @@ impl TableDelegate for GridDelegate {
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
         self.columns[col_ix].clone()
+    }
+
+    fn render_th(
+        &mut self,
+        col_ix: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        column_copy::header(col_ix, self.column(col_ix, cx).name, cx)
     }
 
     fn render_td(
