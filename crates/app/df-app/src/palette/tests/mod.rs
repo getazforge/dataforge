@@ -1,3 +1,4 @@
+mod app_commands;
 mod commands;
 mod objects;
 mod opening;

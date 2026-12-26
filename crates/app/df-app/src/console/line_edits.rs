@@ -36,7 +36,7 @@ pub(super) fn bind_keys(cx: &mut App) {
 }
 
 impl ConsolePanel {
-    pub(super) fn toggle_line_comment(
+    pub fn toggle_line_comment(
         &mut self,
         _: &ToggleLineComment,
         window: &mut Window,
@@ -46,30 +46,15 @@ impl ConsolePanel {
         self.edit_buffer(|buffer| buffer.toggle_line_comment(dialect), window, cx);
     }
 
-    pub(super) fn duplicate(
-        &mut self,
-        _: &DuplicateLine,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn duplicate(&mut self, _: &DuplicateLine, window: &mut Window, cx: &mut Context<Self>) {
         self.edit_buffer(Buffer::duplicate, window, cx);
     }
 
-    pub(super) fn join_lines(
-        &mut self,
-        _: &JoinLines,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn join_lines(&mut self, _: &JoinLines, window: &mut Window, cx: &mut Context<Self>) {
         self.edit_buffer(Buffer::join_lines, window, cx);
     }
 
-    pub(super) fn toggle_case(
-        &mut self,
-        _: &ToggleCase,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn toggle_case(&mut self, _: &ToggleCase, window: &mut Window, cx: &mut Context<Self>) {
         self.edit_buffer(Buffer::toggle_case, window, cx);
     }
 

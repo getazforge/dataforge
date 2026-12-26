@@ -13,10 +13,11 @@ use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::dock::{DockArea, DockPlacement};
 use gpui_kit::*;
 
+use crate::console::{ConsolePanel, DuplicateLine, JoinLines, ToggleCase, ToggleLineComment};
 use crate::editor_area::EditorArea;
 use crate::explorer::{ExplorerPanel, Node};
 use crate::layouts::Layouts;
-pub use keys::{CONTEXT, OpenCommands, OpenObjects, bind_keys};
+pub use keys::{CONTEXT, OpenCommands, OpenObjects, OpenSettings, bind_keys};
 use results::{AppCommand, Available};
 pub(crate) use view::restart_highlight;
 use view::{Palette, PaletteEvent};
@@ -106,11 +107,22 @@ impl PaletteHost {
         self.recent.retain(|id| *id != command.id());
         self.recent.insert(0, command.id());
         match AppCommand::of(command) {
-            Some(AppCommand::Execute) => {
-                if let Some(console) = self.editors.read(cx).active_console().cloned() {
-                    console.update(cx, |console, cx| console.execute(window, cx));
-                }
-            }
+            Some(AppCommand::Execute) => self.in_console(window, cx, ConsolePanel::execute),
+            Some(AppCommand::ToggleLineComment) => self.in_console(window, cx, |console, w, cx| {
+                console.toggle_line_comment(&ToggleLineComment, w, cx)
+            }),
+            Some(AppCommand::DuplicateLine) => self.in_console(window, cx, |console, w, cx| {
+                console.duplicate(&DuplicateLine, w, cx)
+            }),
+            Some(AppCommand::JoinLines) => self.in_console(window, cx, |console, w, cx| {
+                console.join_lines(&JoinLines, w, cx)
+            }),
+            Some(AppCommand::ToggleCase) => self.in_console(window, cx, |console, w, cx| {
+                console.toggle_case(&ToggleCase, w, cx)
+            }),
+            Some(AppCommand::Settings) => self
+                .editors
+                .update(cx, |editors, cx| editors.open_settings(window, cx)),
             Some(AppCommand::FindObject) => self.open("@", window, cx),
             Some(AppCommand::FindAction) => self.open("", window, cx),
             Some(AppCommand::Layout(command)) => self
@@ -122,6 +134,21 @@ impl PaletteHost {
                 }
             }),
         }
+    }
+
+    /// Runs `does` on the active console, which takes the focus: the keys that follow,
+    /// such as undo, are meant for it.
+    fn in_console(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        does: impl FnOnce(&mut ConsolePanel, &mut Window, &mut Context<ConsolePanel>),
+    ) {
+        let Some(console) = self.editors.read(cx).active_console().cloned() else {
+            return;
+        };
+        console.focus_handle(cx).focus(window, cx);
+        console.update(cx, |console, cx| does(console, window, cx));
     }
 
     fn reveal(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) {

@@ -28,6 +28,7 @@ use crate::explorer::ExplorerPanel;
 use crate::output::ConsoleOutput;
 use crate::query_history::{self, HistoryDialog, ShowQueryHistory};
 use completions::SqlCompletions;
+pub use line_edits::{DuplicateLine, JoinLines, ToggleCase, ToggleLineComment};
 pub use transaction::tx_badge;
 
 /// The name the console goes by in a captured layout. Its number, saved next to it,
