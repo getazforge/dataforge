@@ -22,6 +22,7 @@ use gpui_kit::*;
 
 use crate::backend::Backend;
 use crate::console::{CloseRequested, ConsolePanel, Script, ShowOutput};
+use crate::explorer::ExplorerPanel;
 use crate::output::{ConsoleOutput, OutputPanel};
 
 /// Opens, closes and splits consoles, and knows which one is active: the one that
@@ -30,6 +31,8 @@ pub struct EditorArea {
     dock_area: Entity<DockArea>,
     backend: Backend,
     output: Entity<OutputPanel>,
+    /// Whose loaded schemas the consoles judge their SQL by.
+    explorer: Entity<ExplorerPanel>,
     /// What every console records its runs into.
     history: Entity<QueryHistory>,
     consoles: BTreeMap<u64, Console>,
@@ -62,6 +65,7 @@ impl EditorArea {
         dock_area: Entity<DockArea>,
         backend: Backend,
         output: Entity<OutputPanel>,
+        explorer: Entity<ExplorerPanel>,
         config_dir: Option<PathBuf>,
         secrets: Arc<dyn SecretStore>,
         history: Entity<QueryHistory>,
@@ -70,6 +74,7 @@ impl EditorArea {
             dock_area,
             backend,
             output,
+            explorer,
             history,
             consoles: BTreeMap::new(),
             active: None,
@@ -233,7 +238,9 @@ impl EditorArea {
     ) -> Entity<ConsolePanel> {
         let backend = self.backend.clone();
         let history = self.history.clone();
-        let panel = cx.new(|cx| ConsolePanel::new(number, script, backend, history, window, cx));
+        let explorer = self.explorer.clone();
+        let panel =
+            cx.new(|cx| ConsolePanel::new(number, script, backend, history, explorer, window, cx));
         let editor = panel.read(cx).editor().clone();
         let focus_handle = panel.focus_handle(cx);
         let subscriptions = [

@@ -5,6 +5,9 @@ mod reformat_tests;
 #[cfg(test)]
 mod tests;
 mod transaction;
+mod unknown_tables;
+#[cfg(test)]
+mod unknown_tables_tests;
 
 use std::rc::Rc;
 
@@ -18,6 +21,7 @@ use df_core::workspace::{HistoryEntry, QueryHistory};
 use df_core::{TxMode, TxState};
 
 use crate::backend::{Backend, RunReport};
+use crate::explorer::ExplorerPanel;
 use crate::output::ConsoleOutput;
 use crate::query_history::{self, HistoryDialog, ShowQueryHistory};
 use completions::SqlCompletions;
@@ -61,6 +65,8 @@ pub struct ConsolePanel {
     history: Entity<QueryHistory>,
     /// The last history popup opened from this console.
     history_dialog: Option<HistoryDialog>,
+    /// Keeps the unknown tables marked; `None` where none are judged.
+    _unknown_tables: Option<[Subscription; 2]>,
 }
 
 impl ConsolePanel {
@@ -70,6 +76,7 @@ impl ConsolePanel {
         script: Option<Script>,
         backend: Backend,
         history: Entity<QueryHistory>,
+        explorer: Entity<ExplorerPanel>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -89,6 +96,7 @@ impl ConsolePanel {
         let output = cx.new(|cx| ConsoleOutput::new(backend.clone(), window, cx));
         reformat::bind_keys(cx);
         let data_source = backend.source_name();
+        let unknown_tables = unknown_tables::watch(&editor, &explorer, &backend, cx);
         Self {
             number,
             title,
@@ -100,6 +108,7 @@ impl ConsolePanel {
             tx_state: TxState::Idle,
             history,
             history_dialog: None,
+            _unknown_tables: unknown_tables,
         }
     }
 

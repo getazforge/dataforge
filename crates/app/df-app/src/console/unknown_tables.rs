@@ -1,0 +1,83 @@
+//! Underlines the tables the console's SQL names that their schema does not have,
+//! judged from the schemas the explorer has loaded. Nothing is read from the server.
+
+use df_core::diagnostics::{UnknownTable, unknown_tables_in};
+use df_driver_api::Engine;
+use gpui_kit::component::highlighter::{Diagnostic, DiagnosticSeverity};
+use gpui_kit::component::input::{EditorState, InputEvent, RopeExt};
+use gpui_kit::*;
+
+use super::ConsolePanel;
+use crate::backend::Backend;
+use crate::explorer::ExplorerPanel;
+
+/// Marks the editor's text now, and again whenever it or the loaded schemas change.
+/// `None` unless the source is PostgreSQL, whose naming rules the core reads names by.
+pub(super) fn watch(
+    editor: &Entity<EditorState>,
+    explorer: &Entity<ExplorerPanel>,
+    backend: &Backend,
+    cx: &mut Context<ConsolePanel>,
+) -> Option<[Subscription; 2]> {
+    if backend.source().ok()?.engine != Engine::Postgres {
+        return None;
+    }
+    mark(editor, explorer, cx);
+    let typed = {
+        let explorer = explorer.clone();
+        cx.subscribe(editor, move |_, editor, event: &InputEvent, cx| {
+            // The editor drops its marks on every edit.
+            if matches!(event, InputEvent::Change) {
+                mark(&editor, &explorer, cx);
+            }
+        })
+    };
+    let listed = {
+        let editor = editor.clone();
+        cx.observe(explorer, move |_, explorer, cx| {
+            mark(&editor, &explorer, cx)
+        })
+    };
+    Some([typed, listed])
+}
+
+/// Replaces the editor's marks with those of its current text.
+fn mark(editor: &Entity<EditorState>, explorer: &Entity<ExplorerPanel>, cx: &mut App) {
+    let text = editor.read(cx).value();
+    let explorer = explorer.read(cx);
+    let unknown = unknown_tables_in(&text, |schema| {
+        let mut listed = explorer.listed();
+        listed.find_map(|(name, objects)| (name == schema).then_some(objects))
+    });
+    editor.update(cx, |editor, cx| {
+        let rope = editor.text().clone();
+        let Some(diagnostics) = editor.diagnostics_mut() else {
+            return;
+        };
+        diagnostics.clear();
+        diagnostics.extend(unknown.into_iter().map(|table| {
+            let range =
+                rope.offset_to_position(table.span.start)..rope.offset_to_position(table.span.end);
+            Diagnostic::new(range, message(&table)).with_severity(DiagnosticSeverity::Error)
+        }));
+        cx.notify();
+    });
+}
+
+/// The hover text. The popover renders it as Markdown, so the names are escaped.
+fn message(table: &UnknownTable) -> String {
+    format!(
+        "Table \"{}\" not found in schema \"{}\"",
+        escape(&table.name),
+        escape(&table.schema)
+    )
+}
+
+fn escape(name: &str) -> String {
+    name.chars()
+        .flat_map(|c| {
+            let special = matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '~' | '&');
+            special.then_some('\\').into_iter().chain([c])
+        })
+        .collect()
+}
