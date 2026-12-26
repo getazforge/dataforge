@@ -1,4 +1,7 @@
 mod completions;
+mod line_edits;
+#[cfg(test)]
+mod line_edits_tests;
 mod reformat;
 #[cfg(test)]
 mod reformat_tests;
@@ -95,6 +98,7 @@ impl ConsolePanel {
         });
         let output = cx.new(|cx| ConsoleOutput::new(backend.clone(), window, cx));
         reformat::bind_keys(cx);
+        line_edits::bind_keys(cx);
         let data_source = backend.source_name();
         let unknown_tables = unknown_tables::watch(&editor, &explorer, &backend, cx);
         Self {
@@ -319,6 +323,10 @@ impl Render for ConsolePanel {
             .key_context(query_history::CONTEXT)
             .on_action(cx.listener(Self::show_history))
             .on_action(cx.listener(Self::reformat))
+            .on_action(cx.listener(Self::toggle_line_comment))
+            .on_action(cx.listener(Self::duplicate))
+            .on_action(cx.listener(Self::join_lines))
+            .on_action(cx.listener(Self::toggle_case))
             .child(self.toolbar(cx))
             .child(
                 div()
