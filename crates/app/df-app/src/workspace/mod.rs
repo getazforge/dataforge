@@ -17,6 +17,7 @@ use crate::console::Script;
 use crate::editor_area::EditorArea;
 use crate::explorer::{DdlAnswered, ExplorerPanel, NewQueryRequested};
 use crate::layouts::Layouts;
+use crate::main_menu::main_menu;
 use crate::output::OutputPanel;
 use crate::palette::{self, OpenCommands, OpenObjects, OpenSettings, PaletteHost};
 use crate::query_history;
@@ -27,7 +28,7 @@ use crate::toolbar::toolbar;
 const EXPLORER_WIDTH: Pixels = px(320.);
 const OUTPUT_HEIGHT: Pixels = px(400.);
 
-/// The window content: a toolbar, the explorer dock on the left, the consoles in the
+/// The window content: a menu bar, a toolbar, the explorer dock on the left, the consoles in the
 /// editor area, the output dock below it and a status bar.
 pub struct Workspace {
     dock_area: Entity<DockArea>,
@@ -253,6 +254,7 @@ impl Render for Workspace {
                 this.editors
                     .update(cx, |editors, cx| editors.open_settings(window, cx));
             }))
+            .child(main_menu(&self.palette, cx))
             .child(toolbar(&self.dock_area, &self.editors, cx))
             .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
             .child(self.status_line.clone())

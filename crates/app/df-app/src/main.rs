@@ -10,6 +10,7 @@ mod editor_area;
 mod explorer;
 mod grid;
 mod layouts;
+mod main_menu;
 mod output;
 mod palette;
 mod query_history;
