@@ -5,11 +5,14 @@ mod console;
 pub(crate) mod log;
 mod plan;
 #[cfg(test)]
+mod result_tabs_tests;
+#[cfg(test)]
 mod tests;
 
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{IconName, Selectable, Sizable, v_flex};
 use gpui_kit::*;
 
 use crate::backend::Backend;
@@ -80,36 +83,45 @@ impl OutputPanel {
 
     /// Messages, each result and the plan of the console, then the table.
     fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut labels = Vec::new();
+        let mut tabs = Vec::new();
         let mut selected = None;
+        let mut new_tabs_toggle = None;
         if let Some((output, _)) = &self.console {
-            let output = output.read(cx);
-            labels.push(SharedString::from("Messages"));
-            labels.extend(
-                output
-                    .results()
-                    .tabs()
-                    .iter()
-                    .map(|tab| SharedString::from(tab.title.clone())),
-            );
-            let results = output.results().tabs().len();
-            labels.extend(output.plan().map(|_| SharedString::from("Plan")));
-            selected = Some(match output.view() {
+            let state = output.read(cx);
+            let titles: Vec<SharedString> = state
+                .results()
+                .tabs()
+                .iter()
+                .map(|tab| SharedString::from(tab.title.clone()))
+                .collect();
+            let results = titles.len();
+            let has_plan = state.plan().is_some();
+            selected = Some(match state.view() {
                 View::Messages => 0,
                 View::Result(ix) => ix + 1,
                 View::Plan => results + 1,
             });
+            new_tabs_toggle = Some(new_tabs_button(output, state.results_in_new_tabs()));
+            tabs.push(Tab::new().label("Messages"));
+            for (ix, title) in titles.into_iter().enumerate() {
+                let close = close_button(output, ix, cx);
+                tabs.push(Tab::new().label(title).suffix(close));
+            }
+            tabs.extend(has_plan.then(|| Tab::new().label("Plan")));
         }
-        let table_index = labels.len();
-        labels.extend(self.table_name.clone());
+        let table_index = tabs.len();
+        tabs.extend(self.table_name.clone().map(|name| Tab::new().label(name)));
         if self.table_selected {
             selected = Some(table_index);
         }
-        let bar = TabBar::new("output-tabs")
+        let mut bar = TabBar::new("output-tabs")
             .underline()
             .px_2()
-            .children(labels.into_iter().map(|label| Tab::new().label(label)))
+            .children(tabs)
             .on_click(cx.listener(move |this, &ix, _, cx| this.select(ix, table_index, cx)));
+        if let Some(toggle) = new_tabs_toggle {
+            bar = bar.suffix(toggle);
+        }
         match selected {
             Some(ix) => bar.selected_index(ix),
             None => bar,
@@ -133,6 +145,37 @@ impl OutputPanel {
         }
         cx.notify();
     }
+}
+
+fn close_button(
+    output: &Entity<ConsoleOutput>,
+    ix: usize,
+    cx: &mut Context<OutputPanel>,
+) -> Button {
+    let output = output.clone();
+    Button::new(("close-result", ix))
+        .icon(IconName::Close)
+        .xsmall()
+        .ghost()
+        .tab_stop(false)
+        .on_click(cx.listener(move |_, _, _, cx| {
+            // The click would otherwise also select the tab being closed.
+            cx.stop_propagation();
+            output.update(cx, |output, cx| output.close_result(ix, cx));
+        }))
+}
+
+fn new_tabs_button(output: &Entity<ConsoleOutput>, on: bool) -> Button {
+    let output = output.clone();
+    Button::new("results-in-new-tabs")
+        .icon(IconName::GalleryVerticalEnd)
+        .tooltip("Open results in new tabs")
+        .xsmall()
+        .ghost()
+        .selected(on)
+        .on_click(move |_, _, cx| {
+            output.update(cx, |output, cx| output.toggle_results_in_new_tabs(cx));
+        })
 }
 
 impl EventEmitter<PanelEvent> for OutputPanel {}

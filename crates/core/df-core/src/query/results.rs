@@ -38,6 +38,13 @@ impl ResultTabs {
         self.tabs.push(ResultTab { title, rows });
     }
 
+    /// Closes the tab at `ix`, if there is one.
+    pub fn close(&mut self, ix: usize) {
+        if ix < self.tabs.len() {
+            self.tabs.remove(ix);
+        }
+    }
+
     /// `name`, or `name 2`, `name 3`... when tabs already have it.
     fn free_title(&self, name: &str) -> String {
         let mut title = name.to_owned();
@@ -133,6 +140,34 @@ mod tests {
             }
             assert_eq!(titles(&tabs), *expected, "{runs:?}");
         }
+    }
+
+    #[test]
+    fn closing_a_tab_leaves_the_others_and_frees_its_title() {
+        let cases: &[(usize, &[&str])] = &[
+            (0, &["s.a 2", "s.b"]),
+            (1, &["s.a", "s.b"]),
+            (2, &["s.a", "s.a 2"]),
+            (3, &["s.a", "s.a 2", "s.b"]),
+        ];
+        for (ix, expected) in cases {
+            let mut tabs = ResultTabs::default();
+            for sql in [
+                "select * from s.a",
+                "select * from s.a",
+                "select * from s.b",
+            ] {
+                tabs.show(rows(sql), true);
+            }
+            tabs.close(*ix);
+            assert_eq!(titles(&tabs), *expected, "{ix}");
+        }
+
+        let mut tabs = ResultTabs::default();
+        tabs.show(rows("select * from s.a"), true);
+        tabs.close(0);
+        tabs.show(rows("select * from s.a"), true);
+        assert_eq!(titles(&tabs), ["s.a"]);
     }
 
     #[test]
