@@ -137,7 +137,7 @@ impl DataSourceEditor {
     }
 
     /// The saved data source whose password the unwritten copy `source` takes.
-    fn original(&self, source: &Source) -> Option<&SavedProfile> {
+    pub(super) fn original(&self, source: &Source) -> Option<&SavedProfile> {
         let id = source.copy_of?;
         self.sources
             .iter()

@@ -232,6 +232,31 @@ fn discard_returns_to_what_is_saved_and_applying_then_writes_nothing() {
 }
 
 #[test]
+fn a_password_taken_back_leaves_the_saved_one() {
+    let fixture = Fixture::new("editor-unset");
+    let store = stored(&fixture, &["a"]);
+    let mut editor = DataSourceEditor::load(&store).unwrap();
+    let a = id(&editor, "a");
+    let copy = editor.duplicate(a).unwrap();
+    let added = editor.create(driver("postgres"));
+    for id in [a, copy, added] {
+        editor.set_password(id, secret("typo")).unwrap();
+        editor.unset_password(id).unwrap();
+    }
+    assert_eq!(editor.get(added).unwrap().profile.password, None);
+
+    editor.apply(&store).unwrap();
+    assert_eq!(
+        on_disk(&fixture),
+        [
+            ("PostgreSQL".into(), None),
+            entry("a", "pw-a"),
+            entry("a [2]", "pw-a"),
+        ]
+    );
+}
+
+#[test]
 fn debug_output_leaves_passwords_out() {
     let fixture = Fixture::new("editor-debug");
     let mut editor = DataSourceEditor::load(&fixture.open()).unwrap();
