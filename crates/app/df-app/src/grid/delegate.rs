@@ -9,11 +9,14 @@ use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::table::{Column, TableDelegate, TableState};
 use gpui_kit::*;
 
+use super::changes::Next;
 use super::column_copy;
 use super::copy;
 use super::editor::Editor;
 use super::pages::Pages;
+use super::rows::Place;
 use crate::backend::{Backend, PAGE_SIZE, Page};
+use df_core::grid::Dml;
 
 /// Shown for a cell whose page is still being read.
 const UNREAD: &str = "…";
@@ -75,8 +78,10 @@ pub struct GridDelegate {
     /// An edit, a submit or a revert waits for its answer; one at a time, so that
     /// they reach the core in order.
     pub(super) writing: bool,
-    /// Submit was asked for while an edit was on its way.
-    pub(super) submit_next: bool,
+    /// What was asked for while a change was on its way.
+    pub(super) next: Option<Next>,
+    /// The statements to show, until the panel has opened them.
+    pub(super) preview: Option<Vec<Dml>>,
     pub title: String,
     pub status: Status,
 }
@@ -102,7 +107,8 @@ impl GridDelegate {
             allowed: Vec::new(),
             editor: None,
             writing: false,
-            submit_next: false,
+            next: None,
+            preview: None,
             title: String::new(),
             status: Status::Idle(String::new()),
         }
@@ -211,7 +217,8 @@ impl GridDelegate {
         self.pending = 0;
         self.editor = None;
         self.writing = false;
-        self.submit_next = false;
+        self.next = None;
+        self.preview = None;
         self.table_name = None;
         self.columns.clear();
         self.schema.clear();
@@ -234,10 +241,9 @@ impl GridDelegate {
     /// The first page of a table, replacing what was held.
     pub(super) fn show_page(&mut self, page: Page) {
         self.columns = columns(&page.window.columns);
-        let (first, len) = (page.window.first_row, page.window.rows.len());
         self.schema = page.window.columns.clone();
-        let mut pages = Pages::new(page.window, PAGE_SIZE);
-        pages.set_edits(first, len, page.edits);
+        let mut pages = Pages::new(page.window.clone(), PAGE_SIZE);
+        pages.set_changes(&page);
         self.source = Source::Table(pages);
         self.pending = page.pending;
         self.allowed = page.allowed;
@@ -246,6 +252,9 @@ impl GridDelegate {
     }
 
     fn cell(&self, row: usize, col: usize) -> SharedString {
+        if let Place::New(new) = self.place(row) {
+            return self.new_cell(new, col);
+        }
         let text = match &self.source {
             Source::Empty => None,
             Source::Table(pages) => match pages.value(row as u64, col) {
@@ -285,7 +294,7 @@ impl TableDelegate for GridDelegate {
     fn rows_count(&self, _: &App) -> usize {
         match &self.source {
             Source::Empty => 0,
-            Source::Table(pages) => pages.known_rows() as usize,
+            Source::Table(pages) => pages.known_rows() as usize + pages.inserted().len(),
             Source::Result(rows) => rows.len(),
         }
     }
@@ -336,7 +345,9 @@ impl TableDelegate for GridDelegate {
     }
 
     fn load_more(&mut self, _: &mut Window, cx: &mut Context<TableState<Self>>) {
+        // With a new row in sight, a page read would push it out of view.
         if let Source::Table(pages) = &self.source
+            && (pages.inserted().is_empty() || self.visible.end <= pages.known_rows())
             && let Some(row) = pages.next_page()
         {
             self.fetch(row, cx);

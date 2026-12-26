@@ -69,6 +69,8 @@ impl Core {
             BrowseCommand::EditCell(edit, reply) => answer(reply, self.edit_cell(edit).await),
             BrowseCommand::Submit(row, reply) => answer(reply, self.submit(row).await),
             BrowseCommand::Revert(reply) => answer(reply, self.revert().await),
+            BrowseCommand::Stage(staging, reply) => answer(reply, self.stage(staging).await),
+            BrowseCommand::Preview(reply) => answer(reply, self.preview().await),
             BrowseCommand::CountRows(reply) => answer(reply, self.count_rows().await),
             BrowseCommand::StopCount => self.stop_grid(),
             BrowseCommand::RunAction(confirmation, reply) => {

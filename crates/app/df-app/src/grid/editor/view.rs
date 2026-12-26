@@ -1,4 +1,5 @@
-//! How a cell looks: its text, marked while a change of it is pending, or its editor.
+//! How a cell looks: its text, marked while a change of it or of its row is pending, or
+//! its editor.
 
 use std::cell::Cell as Flag;
 use std::rc::Rc;
@@ -7,10 +8,12 @@ use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::input::{Enter, Escape, IndentInline, Input};
 use gpui_kit::component::table::TableState;
 use gpui_kit::component::{ActiveTheme, IndexPath, Sizable};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::{Editor, Field, Then};
 use crate::grid::delegate::{GridDelegate, Source};
+use crate::grid::rows::Place;
 
 const LIST_WIDTH: Pixels = px(220.);
 const LIST_HEIGHT: Pixels = px(240.);
@@ -32,18 +35,28 @@ impl GridDelegate {
         let editor = self
             .editor
             .as_ref()
-            .filter(|editor| (editor.cell.row, editor.cell.column) == (row, column));
-        match editor {
-            Some(editor) => editor.render(text, window, cx),
-            None if self.is_edited(row, column) => div()
-                .id(SharedString::from(format!("pending-{row}-{column}")))
-                .test_support()
-                .size_full()
-                .bg(cx.theme().warning.opacity(0.3))
-                .child(text)
-                .into_any_element(),
-            None => text.into_any_element(),
+            .filter(|editor| (editor.cell.row, editor.cell.column) == (self.place(row), column));
+        if let Some(editor) = editor {
+            return editor.render(text, window, cx);
         }
+        let theme = cx.theme();
+        let (mark, color) = if matches!(self.place(row), Place::New(_)) {
+            ("new", theme.success)
+        } else if self.is_deleted(row) {
+            ("deleted", theme.danger)
+        } else if self.is_edited(row, column) {
+            ("pending", theme.warning)
+        } else {
+            return text.into_any_element();
+        };
+        div()
+            .id(SharedString::from(format!("{mark}-{row}-{column}")))
+            .test_support()
+            .size_full()
+            .bg(color.opacity(0.3))
+            .when(mark == "deleted", |cell| cell.line_through())
+            .child(text)
+            .into_any_element()
     }
 }
 

@@ -7,14 +7,23 @@ use gpui_kit::component::table::TableState;
 use gpui_kit::*;
 
 use super::delegate::{Count, GridDelegate, Source, Status};
-use crate::backend::{CellEdit, Edited, Submitted};
+use super::rows::{Place, clear_lost_selection};
+use crate::backend::{CellEdit, Edited, Staging, Submitted};
 
-/// A cell of the open table, with its row as the server holds it.
+/// A cell of the open table, with its row as the server holds it; a new row has none.
 #[derive(Clone, Debug)]
 pub struct Cell {
-    pub row: usize,
+    pub row: Place,
     pub column: usize,
     pub shown: Row,
+}
+
+/// What waits for the change on its way before it can be asked of the core.
+#[derive(Debug)]
+pub enum Next {
+    Submit,
+    Preview,
+    Stage(Staging),
 }
 
 impl GridDelegate {
@@ -26,19 +35,33 @@ impl GridDelegate {
         if self.writing || self.is_applying() || column >= self.columns.len() {
             return None;
         }
-        let shown = pages.row(row as u64)?.clone();
+        let row = self.place(row);
+        let shown = match row {
+            Place::Held(held) if pages.is_deleted(held as u64) => return None,
+            Place::Held(held) => pages.row(held as u64)?.clone(),
+            Place::New(new) => pages.inserted().get(new).map(|_| Row::new())?,
+        };
         Some(Cell { row, column, shown })
     }
 
     /// The value the cell shows.
     pub fn value_of(&self, cell: &Cell) -> Value {
-        let edit = match &self.source {
-            Source::Table(pages) => pages.edit(cell.row as u64, cell.column),
-            _ => None,
-        };
-        edit.or_else(|| cell.shown.get(cell.column))
-            .cloned()
-            .flatten()
+        self.staged(cell).cloned().flatten()
+    }
+
+    /// The value the cell would be submitted or read with; `None` for a column of a
+    /// new row that was left to its default.
+    fn staged<'a>(&'a self, cell: &'a Cell) -> Option<&'a Value> {
+        match cell.row {
+            Place::Held(row) => {
+                let edit = match &self.source {
+                    Source::Table(pages) => pages.edit(row as u64, cell.column),
+                    _ => None,
+                };
+                edit.or_else(|| cell.shown.get(cell.column))
+            }
+            Place::New(row) => self.new_value(row, cell.column),
+        }
     }
 
     /// The only values the column accepts, when it has such a list.
@@ -48,20 +71,32 @@ impl GridDelegate {
 
     /// Stages `value` for the cell, unless it shows it already.
     pub fn edit(&mut self, cell: Cell, value: Value, cx: &mut Context<TableState<Self>>) {
-        if self.writing || self.value_of(&cell) == value {
+        if self.writing || self.staged(&cell) == Some(&value) {
             return;
         }
         let Some(column) = self.columns.get(cell.column) else {
             return;
         };
+        let name = column.name.to_string();
+        let row = match cell.row {
+            Place::Held(row) => row as u64,
+            Place::New(row) => {
+                let set = Staging::SetNew {
+                    row,
+                    column: name,
+                    value,
+                };
+                return self.stage(set, cx);
+            }
+        };
         let edit = CellEdit {
-            row: cell.row as u64,
-            column: column.name.to_string(),
+            row,
+            column: name,
             value: value.clone(),
             shown: cell.shown,
         };
         let answer = self.backend.edit_cell(edit);
-        let (row, column) = (cell.row as u64, cell.column);
+        let column = cell.column;
         let generation = self.start_write("editing", cx);
         cx.spawn(async move |state, cx| {
             let edited = answer.await;
@@ -70,7 +105,7 @@ impl GridDelegate {
                 if !delegate.written(generation) {
                     return;
                 }
-                let submit = std::mem::take(&mut delegate.submit_next);
+                let next = delegate.next.take();
                 match edited {
                     Ok(Edited::Staged(pending)) => {
                         if let Source::Table(pages) = &mut delegate.source {
@@ -79,8 +114,8 @@ impl GridDelegate {
                         delegate.reads += 1;
                         delegate.pending = pending;
                         delegate.status = Status::Idle(String::new());
-                        if submit {
-                            delegate.submit(cx);
+                        if let Some(next) = next {
+                            delegate.run(next, cx);
                         }
                     }
                     Ok(Edited::Moved(page)) => {
@@ -95,19 +130,30 @@ impl GridDelegate {
         .detach();
     }
 
-    /// Sends the pending changes, after the edit on its way if there is one.
-    pub fn submit(&mut self, cx: &mut Context<TableState<Self>>) {
+    /// Does `next`, after the change on its way if there is one.
+    pub fn run(&mut self, next: Next, cx: &mut Context<TableState<Self>>) {
         if self.writing {
-            self.submit_next = true;
+            self.next = Some(next);
             return;
         }
+        match next {
+            Next::Submit => self.submit(cx),
+            Next::Preview => self.read_preview(cx),
+            Next::Stage(staging) => self.stage(staging, cx),
+        }
+    }
+
+    /// Sends the pending changes.
+    fn submit(&mut self, cx: &mut Context<TableState<Self>>) {
         if self.pending == 0 || self.is_applying() {
             return;
         }
         if self.count == Count::Running {
             self.count = Count::Unknown;
         }
-        let first_row = self.visible.start;
+        // New rows may be all there is on screen, and the server has none of them.
+        let last_row = self.known_rows().saturating_sub(1) as u64;
+        let first_row = self.visible.start.min(last_row);
         let answer = self.backend.submit(first_row);
         let generation = self.start_write("submitting", cx);
         cx.spawn(async move |state, cx| {
@@ -117,7 +163,7 @@ impl GridDelegate {
                 if !delegate.written(generation) {
                     return;
                 }
-                delegate.submit_next = false;
+                delegate.next = None;
                 match submitted {
                     Ok(Submitted::Reloaded(page)) => {
                         delegate.reads += 1;
@@ -130,7 +176,7 @@ impl GridDelegate {
                         delegate.reads += 1;
                         delegate.pending = 0;
                         if let Source::Table(pages) = &mut delegate.source {
-                            pages.keep_edits();
+                            pages.keep_changes();
                         }
                         delegate.status = Status::Error(format!(
                             "Submitted, but reading the rows again failed: {err}"
@@ -163,9 +209,10 @@ impl GridDelegate {
                         delegate.reads += 1;
                         delegate.pending = 0;
                         if let Source::Table(pages) = &mut delegate.source {
-                            pages.drop_edits();
+                            pages.drop_changes();
                         }
                         delegate.status = Status::Idle(String::new());
+                        clear_lost_selection(state, cx);
                     }
                     Err(err) => delegate.status = Status::Error(err),
                 }
@@ -176,7 +223,7 @@ impl GridDelegate {
     }
 
     /// Marks a request as on its way; its answer is for the returned generation.
-    fn start_write(&mut self, action: &str, cx: &mut Context<TableState<Self>>) -> u64 {
+    pub(super) fn start_write(&mut self, action: &str, cx: &mut Context<TableState<Self>>) -> u64 {
         self.writing = true;
         self.status = Status::Busy(action.to_owned());
         cx.notify();
@@ -184,7 +231,7 @@ impl GridDelegate {
     }
 
     /// Whether the answer is for the table still shown.
-    fn written(&mut self, generation: u64) -> bool {
+    pub(super) fn written(&mut self, generation: u64) -> bool {
         let current = generation == self.opened;
         if current {
             self.writing = false;
