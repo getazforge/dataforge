@@ -1,6 +1,7 @@
-//! Dropping, truncating and renaming tables, views and schemas.
+//! Dropping tables, views, routines and schemas, truncating tables and renaming.
 
 use super::{qualified, quote};
+use crate::ddl::RoutineKind;
 use crate::ddl::object::drop_statement;
 use crate::quote::mssql_literal;
 
@@ -10,6 +11,12 @@ pub fn drop_table(schema: &str, name: &str, if_exists: bool) -> String {
 
 pub fn drop_view(schema: &str, name: &str, if_exists: bool) -> String {
     drop_statement("view", &qualified(schema, name), if_exists, false)
+}
+
+/// SQL Server has no overloads, so the name alone picks the routine.
+pub fn drop_routine(kind: RoutineKind, schema: &str, name: &str, if_exists: bool) -> String {
+    let name = qualified(schema, name);
+    drop_statement(kind.keyword(), &name, if_exists, false)
 }
 
 /// The server drops a schema only once it is empty.
@@ -47,6 +54,14 @@ mod tests {
             (
                 drop_table("dbo", "a]; b", true),
                 "drop table if exists [dbo].[a]]; b]",
+            ),
+            (
+                drop_routine(RoutineKind::Function, "dbo", "f", false),
+                "drop function [dbo].[f]",
+            ),
+            (
+                drop_routine(RoutineKind::Procedure, "dbo", "a]b", true),
+                "drop procedure if exists [dbo].[a]]b]",
             ),
             (drop_view("s", "v", false), "drop view [s].[v]"),
             (drop_view("s", "v", true), "drop view if exists [s].[v]"),

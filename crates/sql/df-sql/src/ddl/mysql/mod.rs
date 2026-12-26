@@ -19,6 +19,7 @@ use super::alter::{
 };
 use super::create::{Column, Constraint};
 use super::object::drop_statement;
+use super::routine::RoutineKind;
 use crate::quote::{mysql_ident, qualified_with};
 
 pub fn rename_column(schema: &str, table: &str, name: &str, new_name: &str) -> String {
@@ -60,6 +61,12 @@ pub fn drop_view(schema: &str, name: &str, if_exists: bool) -> String {
     drop_statement("view", &name, if_exists, false)
 }
 
+/// MySQL has no overloads, so the name alone picks the routine.
+pub fn drop_routine(kind: RoutineKind, schema: &str, name: &str, if_exists: bool) -> String {
+    let name = qualified_with(quote, schema, name);
+    drop_statement(kind.keyword(), &name, if_exists, false)
+}
+
 /// MySQL's schema is its database. It goes with everything in it: there is no `cascade`
 /// to ask for that, nor to withhold.
 pub fn drop_database(name: &str, if_exists: bool) -> String {
@@ -93,6 +100,23 @@ mod tests {
             name: name.to_owned(),
             data_type: data_type.to_owned(),
             not_null,
+        }
+    }
+
+    #[test]
+    fn drops_a_routine_by_its_name() {
+        let cases = [
+            (
+                drop_routine(RoutineKind::Function, "shop", "f", false),
+                "drop function `shop`.`f`",
+            ),
+            (
+                drop_routine(RoutineKind::Procedure, "my shop", "a`b", true),
+                "drop procedure if exists `my shop`.`a``b`",
+            ),
+        ];
+        for (statement, expected) in cases {
+            assert_eq!(statement, expected);
         }
     }
 

@@ -11,7 +11,7 @@ use std::borrow::Cow;
 pub use column::{
     add_check, add_column, drop_column, rename_column, retype_column, retype_column_keeping_default,
 };
-pub use object::{drop_schema, drop_table, drop_view, rename_object, truncate_table};
+pub use object::{drop_routine, drop_schema, drop_table, drop_view, rename_object, truncate_table};
 pub use table::{create_design_index, create_table};
 
 use crate::quote::{mssql_ident, qualified_with};
