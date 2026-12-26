@@ -14,7 +14,7 @@ mod new_table;
 pub(crate) mod tests;
 
 use df_core::ObjectIndex;
-use df_driver_api::Engine;
+use df_driver_api::{Engine, SchemaObjects};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::tree::{TreeEvent, TreeState, tree};
@@ -137,6 +137,11 @@ impl ExplorerPanel {
     /// What can be searched without asking the server.
     pub fn index(&self) -> &ObjectIndex {
         &self.index
+    }
+
+    /// The schemas whose objects are loaded, each with what it holds.
+    pub fn listed(&self) -> impl Iterator<Item = (&str, &SchemaObjects)> {
+        self.model.listed()
     }
 
     /// The object selected in the tree; `None` also for a group or a placeholder.

@@ -84,6 +84,7 @@ impl Workspace {
                 dock_area.clone(),
                 backend,
                 output.clone(),
+                explorer.clone(),
                 config_dir.clone(),
                 secrets,
                 history,
