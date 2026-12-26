@@ -26,6 +26,7 @@ pub mod keymap;
 pub mod plan;
 pub mod query;
 pub mod schema;
+pub mod settings;
 #[cfg(test)]
 mod test_session;
 pub mod value_panel;
@@ -56,6 +57,7 @@ pub use schema::{
     Column, ConfirmAnswer, Confirmation, Constraint, DbObject, ForeignKey, Index, ObjectAction,
     ScriptConfirmation, TableChange, TableDesign, ViewChange,
 };
+pub use settings::{Setting, Settings, SettingsError, SettingsStore};
 pub use value_panel::ValuePanel;
 pub use workspace::{
     Caret, DiffLine, HistoryEntry, HistoryOutcome, LayoutError, LayoutStore, ListedLayout,
