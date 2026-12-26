@@ -1,9 +1,6 @@
 //! How a schema listing places partitions, against a real server. Runs when
 //! `DF_TEST_PG_PORT` is set; see `postgres.rs` for the variables.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
 use df_driver_api::{ConnectionConfig, Engine, Session, SslMode, TableEntry};
 use df_driver_postgres::{PgSession, connect};
 

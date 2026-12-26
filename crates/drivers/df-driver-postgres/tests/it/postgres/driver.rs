@@ -5,9 +5,6 @@
 //! Variables: `DF_TEST_PG_HOST` (127.0.0.1), `DF_TEST_PG_PORT`, `DF_TEST_PG_USER`,
 //! `DF_TEST_PG_PASSWORD`, `DF_TEST_PG_DB`.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
 use std::time::{Duration, Instant};
 
 use df_driver_api::{

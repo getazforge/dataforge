@@ -8,10 +8,7 @@
 //! `verify-full` checks the name `DF_TEST_PG_TLS_HOST` (`localhost`), which the
 //! certificate has to carry and which need not resolve.
 //!
-//! The other variables are those of `postgres.rs`.
-
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+//! The other variables are those of `driver.rs`.
 
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};

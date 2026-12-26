@@ -1,9 +1,6 @@
 //! The catalog calls behind DDL generation, against a real server. Runs when
 //! `DF_TEST_PG_PORT` is set; see `postgres.rs` for the variables.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
 use df_driver_api::{
     ColumnDefault, ConnectionConfig, Engine, SequenceDefinition, Session, SslMode, TypeDefinition,
     TypeKind,
@@ -58,7 +55,7 @@ async fn defines_a_table_by_what_recreates_it() {
     let Some(mut s) = session().await else { return };
     let schema = schema(
         &mut s,
-        "def",
+        "recreate",
         &[
             "create table {s}.p (id int primary key)",
             "create table {s}.t (id serial primary key, always int generated always as identity, \
