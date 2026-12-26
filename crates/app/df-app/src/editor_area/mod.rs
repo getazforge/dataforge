@@ -1,10 +1,13 @@
 //! The consoles open as tabs in the editor area, the centre of the dock area, and
-//! the tab groups they are split into. The data sources tab sits among them.
+//! the tab groups they are split into. The data sources and settings tabs sit among
+//! them.
 
 mod closing;
 mod data_sources;
+mod panel_tab;
 mod restore;
 mod saved;
+mod settings_tab;
 #[cfg(test)]
 mod tests;
 
@@ -48,6 +51,7 @@ pub struct EditorArea {
     /// Where their passwords are kept.
     secrets: Arc<dyn SecretStore>,
     data_sources: Option<data_sources::Tab>,
+    settings_tab: Option<settings_tab::Tab>,
 }
 
 struct Console {
@@ -87,6 +91,7 @@ impl EditorArea {
             config_dir,
             secrets,
             data_sources: None,
+            settings_tab: None,
         }
     }
 
