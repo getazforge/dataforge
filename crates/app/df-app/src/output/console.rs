@@ -63,6 +63,11 @@ impl ConsoleOutput {
         self.results_in_new_tabs
     }
 
+    pub fn set_results_in_new_tabs(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.results_in_new_tabs = on;
+        cx.notify();
+    }
+
     pub fn toggle_results_in_new_tabs(&mut self, cx: &mut Context<Self>) {
         self.results_in_new_tabs = !self.results_in_new_tabs;
         cx.notify();
