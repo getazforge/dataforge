@@ -1,0 +1,8 @@
+//! PostgreSQL. Each test works in a schema of its own or only reads the seed data.
+
+mod actions;
+mod ddl_tunnel;
+mod dump_tunnel;
+mod partition_ddl;
+mod plan_tree;
+mod view_ddl;
