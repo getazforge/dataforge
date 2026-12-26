@@ -14,7 +14,7 @@ mod pages;
 #[cfg(test)]
 mod tests;
 
-use df_driver_api::RowSet;
+use df_driver_api::{Engine, RowSet};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::table::{DataTable, TableState};
 use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
@@ -34,9 +34,14 @@ pub struct GridPanel {
 }
 
 impl GridPanel {
-    pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        backend: Backend,
+        engine: Engine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         editor::bind_keys(cx);
-        let delegate = GridDelegate::new(backend);
+        let delegate = GridDelegate::new(backend, engine);
         // Cells are selected, to be edited or copied; a row is, from the margin at
         // its start.
         let table = cx.new(|cx| {

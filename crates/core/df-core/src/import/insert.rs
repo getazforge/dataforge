@@ -4,9 +4,9 @@
 use std::borrow::Cow;
 
 use df_driver_api::Engine;
-use df_sql::quote;
 
 use super::reader::Record;
+use crate::grid::quoting::{literal, quote_for};
 
 #[derive(Debug)]
 pub(super) struct Insert {
@@ -62,18 +62,7 @@ impl Insert {
 
 /// `name` as a statement for `engine` writes it.
 pub(super) fn ident(engine: Engine, name: &str) -> Cow<'_, str> {
-    match engine {
-        Engine::SqlServer => quote::mssql_ident(name).into(),
-        _ => quote::ident(name),
-    }
-}
-
-/// `text` as an untyped literal, for the server to convert.
-fn literal(engine: Engine, text: &str) -> String {
-    match engine {
-        Engine::SqlServer => quote::mssql_literal(text),
-        _ => quote::literal(text),
-    }
+    quote_for(engine)(name)
 }
 
 /// Appends `text`, keeping `length` in characters, the unit of server positions.

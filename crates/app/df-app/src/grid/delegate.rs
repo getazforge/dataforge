@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use df_driver_api::{Column as CoreColumn, Row, RowSet};
+use df_driver_api::{Column as CoreColumn, Engine, Row, RowSet};
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::table::{Column, TableDelegate, TableState};
 use gpui_kit::*;
@@ -44,6 +44,9 @@ pub enum Status {
 
 pub struct GridDelegate {
     pub(super) backend: Backend,
+    pub(super) engine: Engine,
+    /// The open table's schema and name; a query's result has none.
+    pub(super) table_name: Option<(String, String)>,
     pub(super) columns: Vec<Column>,
     /// The same columns as the core names and types them.
     pub(super) schema: Vec<CoreColumn>,
@@ -78,9 +81,11 @@ pub struct GridDelegate {
 }
 
 impl GridDelegate {
-    pub fn new(backend: Backend) -> Self {
+    pub fn new(backend: Backend, engine: Engine) -> Self {
         Self {
             backend,
+            engine,
+            table_name: None,
             columns: Vec::new(),
             schema: Vec::new(),
             source: Source::Empty,
@@ -115,6 +120,7 @@ impl GridDelegate {
     pub fn open_table(&mut self, schema: &str, table: &str, cx: &mut Context<TableState<Self>>) {
         let answer = self.backend.open_table(schema, table);
         let generation = self.reset(format!("{schema}.{table}"), "opening");
+        self.table_name = Some((schema.to_owned(), table.to_owned()));
         cx.spawn(async move |state, cx| {
             let window = answer.await;
             state.update(cx, |state, cx| {
@@ -205,6 +211,7 @@ impl GridDelegate {
         self.editor = None;
         self.writing = false;
         self.submit_next = false;
+        self.table_name = None;
         self.columns.clear();
         self.schema.clear();
         self.source = Source::Empty;

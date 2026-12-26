@@ -3,9 +3,13 @@
 //! read, so memory holds one batch whatever the size of the result (IOX-001).
 
 mod delimited;
+mod insert;
 mod json;
+mod markdown;
 mod text;
 
+pub use insert::to_insert;
+pub use markdown::to_markdown;
 pub use text::to_text;
 
 use std::path::Path;
