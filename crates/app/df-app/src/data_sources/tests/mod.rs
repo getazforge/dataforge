@@ -1,11 +1,12 @@
 mod editing;
+mod password;
 mod tab;
 
 use std::sync::Arc;
 
 use df_core::connection::{PasswordStorage, ProfileStore, SavedProfile};
 use df_driver_api::{ConnectionConfig, Engine};
-use forge_secrets::MemoryStore;
+use forge_secrets::{MemoryStore, SecretStore};
 use gpui_kit::component::WindowExt;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{ElementId, Entity, Role, TestAppContext, VisualTestContext};
@@ -19,7 +20,21 @@ pub(super) fn open<'a>(
     folder: &Folder,
     cx: &'a mut TestAppContext,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    open_on(folder, Arc::new(MemoryStore::default()), cx)
+}
+
+/// The tab, keeping passwords in `secrets`.
+pub(super) fn open_on<'a>(
+    folder: &Folder,
+    secrets: Arc<dyn SecretStore>,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let (workspace, cx) = open_in(Backend::disconnected(), Some(folder.0.clone()), cx);
+    workspace.update(cx, |workspace, cx| {
+        workspace
+            .editors()
+            .update(cx, |editors, _| editors.set_secret_store(secrets));
+    });
     click("open-data-sources", cx);
     (workspace, cx)
 }
@@ -88,7 +103,7 @@ pub(super) fn fill(field: Field, text: &str, cx: &mut VisualTestContext) {
 }
 
 /// What the form's inputs hold, in the order of [`Field::ALL`].
-pub(super) fn form(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> [String; 5] {
+pub(super) fn form(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> [String; 6] {
     cx.run_until_parked();
     workspace.read_with(cx, |workspace, cx| {
         let editors = workspace.editors().read(cx);

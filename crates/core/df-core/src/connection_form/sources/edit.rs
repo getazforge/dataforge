@@ -91,6 +91,24 @@ impl DataSourceEditor {
         Ok(())
     }
 
+    /// Takes back a password given and not yet applied: the saved one, if any, stays.
+    pub fn unset_password(&mut self, id: SourceId) -> Result<(), EditError> {
+        let index = self.index(id)?;
+        let source = &self.sources[index];
+        if source.password.is_none() {
+            return Ok(());
+        }
+        let saved = source.stored.as_ref().or_else(|| self.original(source));
+        let used = saved.is_some_and(|saved| saved.profile.password.is_some());
+        let reference = used.then(|| self.reference(index));
+        let source = &mut self.sources[index];
+        if let Some(draft) = &mut source.draft {
+            draft.profile.password = reference;
+            source.password = None;
+        }
+        Ok(())
+    }
+
     /// Adds a copy under a name and a secret reference of its own, with the password.
     pub fn duplicate(&mut self, id: SourceId) -> Result<SourceId, EditError> {
         let source = &self.sources[self.index(id)?];

@@ -13,15 +13,18 @@ pub enum Field {
     Port,
     Database,
     User,
+    /// Shows nothing saved: what is typed replaces the saved password.
+    Password,
 }
 
 impl Field {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Name,
         Self::Host,
         Self::Port,
         Self::Database,
         Self::User,
+        Self::Password,
     ];
 
     pub fn id(self) -> &'static str {
@@ -31,6 +34,7 @@ impl Field {
             Self::Port => "source-port",
             Self::Database => "source-database",
             Self::User => "source-user",
+            Self::Password => "source-password",
         }
     }
 
@@ -44,6 +48,7 @@ impl Field {
             Self::Host => (!file).then_some("Host"),
             Self::Port => (!file).then_some("Port"),
             Self::User => (!file).then_some("User"),
+            Self::Password => (!file).then_some("Password"),
         }
     }
 
@@ -57,22 +62,25 @@ impl Field {
             Self::Port => config.port.to_string(),
             Self::Database => config.database.clone(),
             Self::User => config.user.clone().unwrap_or_default(),
+            Self::Password => String::new(),
         }
     }
 }
 
 /// One input for each of [`Field::ALL`], in that order.
-pub struct Inputs([Entity<InputState>; 5]);
+pub struct Inputs([Entity<InputState>; 6]);
 
 impl Inputs {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         Self(Field::ALL.map(|field| {
             cx.new(|cx| {
                 let input = InputState::new(window, cx);
-                if field == Field::Port {
-                    input.validate(|text, _| text.is_empty() || text.parse::<u16>().is_ok())
-                } else {
-                    input
+                match field {
+                    Field::Port => {
+                        input.validate(|text, _| text.is_empty() || text.parse::<u16>().is_ok())
+                    }
+                    Field::Password => input.masked(true),
+                    _ => input,
                 }
             })
         }))
@@ -93,8 +101,8 @@ impl Inputs {
     }
 }
 
-/// Puts `text`, as typed in `field`, into `config`. The name is not set here: the
-/// editor renames, and refuses a name that is taken.
+/// Puts `text`, as typed in `field`, into `config`. The name and the password are not
+/// set here: the editor renames, refusing a name that is taken, and keeps passwords.
 pub fn set_field(config: &mut ConnectionConfig, field: Field, text: &str) {
     let mut form = ConnectionForm::from_fields(ConnectionFields {
         engine: config.engine,
@@ -105,7 +113,7 @@ pub fn set_field(config: &mut ConnectionConfig, field: Field, text: &str) {
         path: String::new(),
     });
     match field {
-        Field::Name => {}
+        Field::Name | Field::Password => {}
         Field::Host => form.set_host(text),
         // The input takes nothing but a port, so only an empty one does not parse.
         Field::Port => form.set_port(text.parse().unwrap_or(0)),

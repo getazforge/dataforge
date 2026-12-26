@@ -1,6 +1,9 @@
 //! The data sources tab: one at most, among the consoles and never saved with them.
 //! With unsaved changes, closing it first asks what to do with them.
 
+use std::sync::Arc;
+
+use forge_secrets::{KeychainStore, MemoryStore, SecretStore};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{PanelId, panel_handle, register_panel};
 use gpui_kit::component::{Disableable, WindowExt, h_flex};
@@ -8,6 +11,15 @@ use gpui_kit::*;
 
 use super::EditorArea;
 use crate::data_sources::{CloseRequested, DataSourcesPanel, PANEL_NAME};
+
+/// Where the tab keeps passwords. Tests never reach the real keychain.
+pub(super) fn secret_store() -> Arc<dyn SecretStore> {
+    if cfg!(test) {
+        Arc::new(MemoryStore::default())
+    } else {
+        Arc::new(KeychainStore::new("DataForge"))
+    }
+}
 
 pub(super) struct Tab {
     panel: Entity<DataSourcesPanel>,
@@ -22,6 +34,12 @@ impl EditorArea {
             self.dock_tab(panel.clone(), window, cx);
         }
         self.show(&panel, window, cx);
+    }
+
+    /// The store the tab is to be opened on.
+    #[cfg(test)]
+    pub fn set_secret_store(&mut self, secrets: Arc<dyn SecretStore>) {
+        self.secrets = secrets;
     }
 
     #[cfg(test)]
@@ -53,7 +71,8 @@ impl EditorArea {
             return tab.panel.clone();
         }
         let config_dir = self.config_dir.as_deref();
-        let panel = cx.new(|cx| DataSourcesPanel::new(config_dir, window, cx));
+        let secrets = self.secrets.clone();
+        let panel = cx.new(|cx| DataSourcesPanel::new(config_dir, secrets, window, cx));
         let focus_handle = panel.focus_handle(cx);
         let subscriptions = [
             cx.on_focus_in(&focus_handle, window, |this, _, cx| {

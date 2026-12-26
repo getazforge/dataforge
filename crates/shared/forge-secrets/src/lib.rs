@@ -1,14 +1,17 @@
 //! Secrets are stored behind a [`SecretRef`]; configuration files keep only the reference.
 //!
-//! The OS keychain backend arrives with the connection manager (P-06). Until then
-//! [`MemoryStore`] serves session-only secrets and tests, so no test ever touches a
-//! real keychain.
+//! [`KeychainStore`] keeps them in the OS keychain. [`MemoryStore`] serves session-only
+//! secrets and tests, so no test ever touches a real keychain.
+
+mod keychain;
 
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Mutex, PoisonError};
 
 use zeroize::Zeroizing;
+
+pub use keychain::KeychainStore;
 
 /// A secret value; the memory is wiped when dropped.
 pub type Secret = Zeroizing<String>;
@@ -31,6 +34,8 @@ impl SecretRef {
 pub enum SecretError {
     #[error("the secret store is unavailable: {0}")]
     Unavailable(String),
+    #[error("the secret store failed: {0}")]
+    Failed(String),
 }
 
 pub trait SecretStore: Send + Sync + fmt::Debug {
