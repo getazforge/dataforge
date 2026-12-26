@@ -2,19 +2,13 @@
 //! transaction. They run when `DF_TEST_MSSQL_PORT` is set, with the variables of the
 //! driver's tests. Each test works in its own table.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
-#[path = "../../../drivers/df-driver-mssql/tests/support/mod.rs"]
-mod support;
-mod tx_mssql_support;
-
+use super::support::{catalog_turn, run};
+use super::tx_support::{stored, tab, table};
 use df_core::{ScriptMode, TxEnd, TxMode, TxState};
-use support::run;
-use tx_mssql_support::{stored, tab, table};
 
 #[tokio::test]
 async fn a_script_in_one_transaction_stops_where_a_block_ends_it() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("inside_script").await else {
         return;
     };
@@ -31,6 +25,7 @@ async fn a_script_in_one_transaction_stops_where_a_block_ends_it() {
 
 #[tokio::test]
 async fn a_script_in_one_transaction_stops_where_a_batch_ends_its_transaction() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("leading_script").await else {
         return;
     };
@@ -70,6 +65,7 @@ async fn a_script_in_one_transaction_stops_where_a_batch_ends_its_transaction() 
 
 #[tokio::test]
 async fn a_script_in_one_transaction_stops_at_its_own_commit_or_rollback() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("written_end").await else {
         return;
     };
@@ -98,6 +94,7 @@ async fn a_script_in_one_transaction_stops_at_its_own_commit_or_rollback() {
 
 #[tokio::test]
 async fn a_nested_pair_and_a_savepoint_rollback_let_the_script_commit() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("written_kept").await else {
         return;
     };

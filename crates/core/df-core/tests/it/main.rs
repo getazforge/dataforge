@@ -1,0 +1,11 @@
+//! `df-core`'s integration tests in one binary. A module per engine, so that `-- mysql::`
+//! runs one engine's tests; those of more than one engine are at the top.
+
+// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+mod failed_commit;
+mod mssql;
+mod mysql;
+mod postgres;
+mod sqlite;

@@ -1,9 +1,6 @@
 //! Editing a keyless table of a real SQLite file through the grid, as the case
 //! `GRD-007-edit-keyless-sqlite` sets it up.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::unwrap_used)]
-
 use std::fs;
 use std::path::PathBuf;
 

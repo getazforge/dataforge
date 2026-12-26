@@ -1,24 +1,14 @@
 //! Importing files into a real SQL Server. They run when `DF_TEST_MSSQL_PORT` is set, with
 //! the variables of the driver's tests. Each test works in its own table.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
-#[path = "../../../drivers/df-driver-mssql/tests/support/mod.rs"]
-mod support;
-
 use std::path::PathBuf;
 
+use super::support::{DropOnExit, catalog_turn, one, rows, run, session};
 use df_core::import::{self, ImportOptions, ImportReport, OnError};
 use df_core::{CoreError, Format};
 use df_driver_api::{Engine, Row};
 use df_driver_mssql::MssqlSession;
-use support::{DropOnExit, one, rows, run, session};
-use tokio::sync::{Mutex, MutexGuard};
-
-/// One test at a time, as in `schema_mssql.rs`: tables created and dropped in parallel
-/// can deadlock.
-static CATALOG: Mutex<()> = Mutex::const_new(());
+use tokio::sync::MutexGuard;
 
 /// `dbo.{name}` of this process, the session that imports into it and one that looks.
 struct Table {
@@ -34,7 +24,7 @@ struct Table {
 impl Table {
     /// With the columns of `definition`; without one the import creates it.
     async fn new(id: &str, definition: Option<&str>) -> Option<Self> {
-        let turn = CATALOG.lock().await;
+        let turn = catalog_turn().await;
         let mut other = session().await?;
         let name = format!("df_import_{}_{id}", std::process::id());
         let cleanup = DropOnExit::new([format!("table dbo.{name}")]);

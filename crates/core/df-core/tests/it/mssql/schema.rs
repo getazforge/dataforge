@@ -2,22 +2,11 @@
 //! `DF_TEST_MSSQL_PORT` is set, with the variables of the driver's tests. The catalog
 //! states expected are what `sqlcmd` shows. Each test works in its own table.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
-#[path = "../../../drivers/df-driver-mssql/tests/support/mod.rs"]
-mod support;
-
+use super::support::{DropOnExit, catalog_turn, rows, run, session, test_server};
 use df_core::{ConfirmAnswer, QueryTab, ScriptConfirmation, TableChange, TxMode};
 use df_driver_api::Engine;
 use df_driver_mssql::MssqlSession;
-use support::{DropOnExit, rows, run, session, test_server};
-use tokio::sync::{Mutex, MutexGuard};
-
-/// One test at a time: creating, altering and dropping tables locks catalog rows, which
-/// the constraint lookup of another test reads, and SQL Server ends one of the two as a
-/// deadlock victim.
-static CATALOG: Mutex<()> = Mutex::const_new(());
+use tokio::sync::MutexGuard;
 
 /// A tab, a second session and `dbo.{name}` of this process, with the columns of
 /// `definition`.
@@ -32,7 +21,7 @@ struct Table {
 
 impl Table {
     async fn create(id: &str, definition: &str) -> Option<Self> {
-        let turn = CATALOG.lock().await;
+        let turn = catalog_turn().await;
         let mut other = session().await?;
         let name = format!("df_schema_{}_{id}", std::process::id());
         let cleanup = DropOnExit::new([format!("table dbo.{name}")]);

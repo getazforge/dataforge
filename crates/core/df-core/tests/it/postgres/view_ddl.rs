@@ -1,8 +1,5 @@
 //! View scripts run against a real server. Runs when `DF_TEST_PG_PORT` is set; see
-//! `df-driver-postgres/tests/postgres.rs` for the variables.
-
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+//! `df-driver-postgres/tests/it/postgres/driver.rs` for the variables.
 
 use df_core::{CoreError, QueryTab, ScriptMode, TxMode, schema_ddl, view_ddl};
 use df_driver_api::{ConnectionConfig, Engine, Session, SslMode, ViewDefinition};

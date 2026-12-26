@@ -5,16 +5,11 @@
 //! Variables: `DF_TEST_MYSQL_HOST` (127.0.0.1), `DF_TEST_MYSQL_PORT`,
 //! `DF_TEST_MYSQL_USER`, `DF_TEST_MYSQL_PASSWORD`, `DF_TEST_MYSQL_DB`.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
-mod support;
-
 use std::time::{Duration, Instant};
 
+use crate::support::{DropOnExit, connect_test, run, session, test_server, var};
 use df_driver_api::{ErrorKind, ExecOutcome, Param, RoutineKind, RowSet, SchemaObjects, Session};
 use df_driver_mysql::{MySqlSession, connect};
-use support::{DropOnExit, connect_test, run, session, test_server, var};
 
 fn set(outcome: ExecOutcome) -> RowSet {
     match outcome {

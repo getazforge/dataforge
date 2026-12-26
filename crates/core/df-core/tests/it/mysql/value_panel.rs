@@ -2,16 +2,13 @@
 //! `DF_TEST_MYSQL_PORT` is set, with the variables of the driver's tests. Each test works
 //! in its own table.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::unwrap_used)]
-
-mod mysql_table;
-
+use super::support::{run, session, var};
+use super::table::table;
+use super::turn::shared_turn;
 use df_core::ValuePanel;
 use df_core::grid::RowId;
 use df_core::value_panel::{CHUNK_SIZE, Content};
 use df_driver_api::Engine;
-use mysql_table::{run, session, table, var};
 
 async fn open(table: &str, key: &str, column: &str) -> ValuePanel {
     let session = Box::new(session().await.unwrap());
@@ -28,6 +25,7 @@ fn hex(bytes: &[u8]) -> String {
 
 #[tokio::test]
 async fn reads_a_long_blob_in_chunks_byte_for_byte() {
+    let _turn = shared_turn().await;
     let definition = "(id int primary key, data longblob)";
     let Some((table, _cleanup, mut other)) = table("panel_blob", definition).await else {
         return;
@@ -50,6 +48,7 @@ async fn reads_a_long_blob_in_chunks_byte_for_byte() {
 
 #[tokio::test]
 async fn sizes_and_chunks_a_long_text_in_characters() {
+    let _turn = shared_turn().await;
     let definition = "(id int primary key, body longtext character set utf8mb4)";
     let Some((table, _cleanup, mut other)) = table("panel_text", definition).await else {
         return;
@@ -72,6 +71,7 @@ async fn sizes_and_chunks_a_long_text_in_characters() {
 
 #[tokio::test]
 async fn opens_the_cells_of_a_row_keyed_by_bytes() {
+    let _turn = shared_turn().await;
     let definition = "(id binary(16) primary key, data varbinary(8), flags bit(12), \
                       hollow blob, missing longtext, doc json)";
     let Some((table, _cleanup, mut other)) = table("panel_key", definition).await else {
@@ -102,6 +102,7 @@ async fn opens_the_cells_of_a_row_keyed_by_bytes() {
 
 #[tokio::test]
 async fn opens_a_row_keyed_by_bits() {
+    let _turn = shared_turn().await;
     let definition = "(id bit(64) primary key, label varchar(10))";
     let Some((table, _cleanup, mut other)) = table("panel_bit", definition).await else {
         return;

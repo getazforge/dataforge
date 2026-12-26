@@ -5,9 +5,6 @@
 //! `tunnel`, and the private key it accepts); `DF_TEST_PG_HOST` (`pg-a`, as the bastion
 //! sees it), `DF_TEST_PG_USER`, `DF_TEST_PG_PASSWORD`, `DF_TEST_PG_DB`.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
 use std::path::Path;
 
 use df_core::dump::{self, DumpFormat, DumpOptions};

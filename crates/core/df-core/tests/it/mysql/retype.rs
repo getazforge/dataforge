@@ -2,15 +2,12 @@
 //! when `DF_TEST_MYSQL_PORT` is set, with the variables of the driver's tests. Each test
 //! works in its own table.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::unwrap_used)]
-
-mod mysql_table;
-
+use super::support::{connect_test, run, test_server, var};
+use super::table::table;
+use super::turn::shared_turn;
 use df_core::{ConfirmAnswer, QueryTab, ScriptConfirmation, TableChange, TxMode};
 use df_driver_api::{Engine, ExecOutcome, Session};
 use df_driver_mysql::MySqlSession;
-use mysql_table::{connect_test, run, table, test_server, var};
 
 fn retype(name: &str, data_type: &str) -> TableChange {
     TableChange::RetypeColumn {
@@ -48,6 +45,7 @@ async fn created_as(session: &mut MySqlSession, table: &str) -> String {
 
 #[tokio::test]
 async fn keeps_not_null_default_and_comment() {
+    let _turn = shared_turn().await;
     let definition = "(n int not null default 7 comment 'x')";
     let Some((table, _cleanup, mut other)) = table("retype", definition).await else {
         return;
@@ -61,6 +59,7 @@ async fn keeps_not_null_default_and_comment() {
 
 #[tokio::test]
 async fn keeps_auto_increment_on_a_renamed_key() {
+    let _turn = shared_turn().await;
     let definition = "(id int auto_increment primary key)";
     let Some((table, _cleanup, mut other)) = table("retype_key", definition).await else {
         return;
@@ -79,6 +78,7 @@ async fn keeps_auto_increment_on_a_renamed_key() {
 /// Retyping every column to the type it has must leave the table as it was.
 #[tokio::test]
 async fn a_retype_to_the_same_type_changes_nothing() {
+    let _turn = shared_turn().await;
     let definition = "(\
         id int unsigned not null auto_increment primary key, \
         code varchar(20) collate utf8mb4_bin not null default 'it''s \\\\ é' \

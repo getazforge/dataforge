@@ -1,10 +1,5 @@
 //! The test server and the cleanup that the live SQL Server tests share.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-// Each test binary uses its own part of this.
-#![allow(dead_code)]
-
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, RowSet, Session, SslMode};
 use df_driver_mssql::{MssqlSession, connect};
 use tokio::sync::{Mutex, MutexGuard};

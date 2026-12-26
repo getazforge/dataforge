@@ -1,13 +1,8 @@
 //! A table's definition, read from a real server. They run when `DF_TEST_MYSQL_PORT` is
 //! set, with the variables of the driver's tests. Each test works in its own tables.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::unwrap_used)]
-
-mod support;
-
+use crate::support::{DropOnExit, run, session, var};
 use df_driver_api::{ColumnDefault, ColumnDefinition, ErrorKind, Session};
-use support::{DropOnExit, run, session, var};
 
 fn expression(value: &str) -> ColumnDefault {
     ColumnDefault::Expression(value.to_owned())

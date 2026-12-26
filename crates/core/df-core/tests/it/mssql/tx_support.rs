@@ -3,7 +3,7 @@
 use df_core::{QueryTab, TxMode};
 use df_driver_mssql::MssqlSession;
 
-use crate::support::{DropOnExit, rows, run, session, test_server};
+use super::support::{DropOnExit, rows, run, session, test_server};
 
 /// Creates `dbo.{name}` of this process and returns it with a second session.
 pub async fn table(id: &str) -> Option<(String, DropOnExit, MssqlSession)> {

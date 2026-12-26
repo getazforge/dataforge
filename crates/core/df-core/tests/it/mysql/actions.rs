@@ -6,16 +6,13 @@
 //! may create `df_it_*` databases, and dropping a function
 //! `DF_TEST_MYSQL_CREATE_FUNCTION`, set where it may create functions.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::unwrap_used)]
-
-mod mysql_table;
-
+use super::support::{DropOnExit, connect_test, run, session, test_server, var};
+use super::table::table;
+use super::turn::shared_turn;
 use df_core::{ConfirmAnswer, DbObject, ObjectAction, QueryTab, TxMode};
 use df_driver_api::{Engine, ExecOutcome, Row, SchemaObjects, Session};
 use df_driver_mysql::MySqlSession;
 use df_sql::ddl::RoutineKind;
-use mysql_table::{DropOnExit, connect_test, run, session, table, test_server, var};
 
 /// Confirms the action in a query tab and expects the server to accept it.
 async fn act(action: ObjectAction) {
@@ -90,6 +87,7 @@ fn drop_of(object: DbObject) -> ObjectAction {
 
 #[tokio::test]
 async fn drops_a_table_and_a_view() {
+    let _turn = shared_turn().await;
     let Some((table, _cleanup, mut other)) = table("act_drop", "(n int)").await else {
         return;
     };
@@ -106,6 +104,7 @@ async fn drops_a_table_and_a_view() {
 
 #[tokio::test]
 async fn renames_a_table() {
+    let _turn = shared_turn().await;
     let Some((table, _cleanup, mut other)) = table("act_rename", "(n int)").await else {
         return;
     };
@@ -124,6 +123,7 @@ async fn renames_a_table() {
 
 #[tokio::test]
 async fn renames_a_view_that_still_selects() {
+    let _turn = shared_turn().await;
     let Some((table, _cleanup, mut other)) = table("act_view", "(n int)").await else {
         return;
     };
@@ -146,6 +146,7 @@ async fn renames_a_view_that_still_selects() {
 
 #[tokio::test]
 async fn a_truncate_empties_the_table_and_restarts_its_ids() {
+    let _turn = shared_turn().await;
     let definition = "(id int auto_increment primary key, n int)";
     let Some((table, _cleanup, mut other)) = table("act_truncate", definition).await else {
         return;
@@ -187,6 +188,7 @@ async fn routines_named(session: &mut MySqlSession, name: &str) -> Vec<Row> {
 
 #[tokio::test]
 async fn drops_a_procedure() {
+    let _turn = shared_turn().await;
     let Some(mut other) = session().await else {
         return;
     };
@@ -210,6 +212,7 @@ async fn drops_a_procedure() {
 /// `log_bin_trust_function_creators`, so this one is asked for.
 #[tokio::test]
 async fn drops_a_function() {
+    let _turn = shared_turn().await;
     if std::env::var_os("DF_TEST_MYSQL_CREATE_FUNCTION").is_none() {
         eprintln!("DF_TEST_MYSQL_CREATE_FUNCTION is not set; skipping");
         return;
@@ -236,6 +239,7 @@ async fn drops_a_function() {
 
 #[tokio::test]
 async fn if_exists_forgives_a_missing_routine() {
+    let _turn = shared_turn().await;
     if session().await.is_none() {
         return;
     }
@@ -251,6 +255,7 @@ async fn if_exists_forgives_a_missing_routine() {
 
 #[tokio::test]
 async fn drops_a_database_of_its_own() {
+    let _turn = shared_turn().await;
     if std::env::var_os("DF_TEST_MYSQL_CREATE_DATABASE").is_none() {
         eprintln!("DF_TEST_MYSQL_CREATE_DATABASE is not set; skipping");
         return;

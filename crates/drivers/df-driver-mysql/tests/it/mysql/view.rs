@@ -1,14 +1,9 @@
 //! A view's definition, read from a real server. They run when `DF_TEST_MYSQL_PORT` is
 //! set, with the variables of the driver's tests. Each test works in its own objects.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::unwrap_used)]
-
-mod support;
-
+use crate::support::{DropOnExit, run, session, var};
 use df_driver_api::{ErrorKind, ExecOutcome, Session, ViewDefinition};
 use df_driver_mysql::MySqlSession;
-use support::{DropOnExit, run, session, var};
 
 /// The names of one test's table and views, and the guard that drops them.
 fn names(id: &str) -> ([String; 3], DropOnExit) {

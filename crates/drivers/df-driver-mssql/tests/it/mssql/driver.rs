@@ -5,14 +5,9 @@
 //! Variables: `DF_TEST_MSSQL_HOST` (127.0.0.1), `DF_TEST_MSSQL_PORT`,
 //! `DF_TEST_MSSQL_USER` (sa), `DF_TEST_MSSQL_PASSWORD`, `DF_TEST_MSSQL_DB` (shop).
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
-mod support;
-
+use crate::support::{one, rows, run, session, test_server};
 use df_driver_api::{ErrorKind, ExecOutcome, Param, Session, SslMode};
 use df_driver_mssql::connect;
-use support::{one, rows, run, session, test_server};
 
 fn texts(row: &[Option<String>]) -> Vec<Option<&str>> {
     row.iter().map(Option::as_deref).collect()

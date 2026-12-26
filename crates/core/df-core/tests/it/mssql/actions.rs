@@ -2,29 +2,19 @@
 //! run when `DF_TEST_MSSQL_PORT` is set, with the variables of the driver's tests. Each
 //! test works in objects of its own.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
-#[path = "../../../drivers/df-driver-mssql/tests/support/mod.rs"]
-mod support;
-
+use super::support::{DropOnExit, catalog_turn, rows, run, session, test_server};
 use df_core::{ConfirmAnswer, DbObject, ObjectAction, QueryTab, TxMode, TxState};
 use df_driver_api::{Engine, Row, SchemaObjects, Session};
 use df_driver_mssql::MssqlSession;
 use df_sql::ddl::RoutineKind;
 use df_sql::quote::mssql_ident;
-use support::{DropOnExit, rows, run, session, test_server};
-use tokio::sync::{Mutex, MutexGuard};
-
-/// One test at a time: creating, renaming and dropping objects locks catalog rows, which
-/// another test's listing reads, and SQL Server ends one of the two as a deadlock victim.
-static CATALOG: Mutex<()> = Mutex::const_new(());
+use tokio::sync::MutexGuard;
 
 /// The session beside the one under test, and the test's turn at the catalog. `None`
 /// without a server. Declared first by each test, so that the turn is released after its
 /// objects are dropped.
 async fn server() -> Option<(MutexGuard<'static, ()>, MssqlSession)> {
-    let turn = CATALOG.lock().await;
+    let turn = catalog_turn().await;
     Some((turn, session().await?))
 }
 

@@ -1,9 +1,6 @@
 //! A commit refused by a real server, through a query tab and a table grid. The SQLite
 //! tests use a file of their own. The PostgreSQL ones run when `DF_TEST_PG_PORT` is set;
-//! see `df-driver-postgres/tests/postgres.rs` for the variables.
-
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+//! see `df-driver-postgres/tests/it/postgres/driver.rs` for the variables.
 
 use std::fs;
 use std::path::PathBuf;

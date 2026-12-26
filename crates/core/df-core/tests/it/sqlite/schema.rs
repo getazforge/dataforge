@@ -2,9 +2,6 @@
 //! file. The designer's tests set up what the cases `SCH-001-create-table-sqlite` and
 //! `SCH-002-modify-table-sqlite` do.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::unwrap_used)]
-
 use std::fs;
 use std::path::PathBuf;
 

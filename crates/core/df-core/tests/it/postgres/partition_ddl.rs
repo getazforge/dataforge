@@ -1,9 +1,6 @@
 //! Scripts of partitioned tables run against a real server. Runs when `DF_TEST_PG_PORT` is
-//! set; see `df-driver-postgres/tests/postgres.rs` for the variables. The `sales` test
+//! set; see `df-driver-postgres/tests/it/postgres/driver.rs` for the variables. The `sales` test
 //! needs the conformance seed data.
-
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use df_core::{schema_ddl, table_ddl};
 use df_driver_api::{ConnectionConfig, Engine, Session, SslMode};

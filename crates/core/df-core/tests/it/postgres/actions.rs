@@ -1,9 +1,6 @@
 //! Dropping and renaming functions and procedures on a real PostgreSQL server. They run
-//! when `DF_TEST_PG_PORT` is set; see `df-driver-postgres/tests/postgres.rs` for the
+//! when `DF_TEST_PG_PORT` is set; see `df-driver-postgres/tests/it/postgres/driver.rs` for the
 //! variables. Each test works in a schema of its own.
-
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use df_core::{ConfirmAnswer, DbObject, ObjectAction, QueryTab, TxMode};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Session, SslMode};

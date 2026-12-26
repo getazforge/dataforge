@@ -5,21 +5,11 @@
 //! set where the account may create `df_it_*` databases. Without it, one test still runs
 //! the statements of its own objects in the test database.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::unwrap_used)]
-
-#[path = "../../../drivers/df-driver-mysql/tests/support/mod.rs"]
-mod support;
-
+use super::support::{DropOnExit, run, session, var};
+use super::turn::{exclusive_turn, shared_turn};
 use df_core::schema_ddl;
 use df_driver_api::{Engine, SchemaDefaults, Session, TableDefinition, ViewDefinition};
 use df_driver_mysql::MySqlSession;
-use support::{DropOnExit, run, session, var};
-use tokio::sync::Mutex;
-
-/// Held by a test that scripts the test database, so that no other one changes it while
-/// it is read.
-static TEST_DATABASE: Mutex<()> = Mutex::const_new(());
 
 async fn script(session: &mut MySqlSession, database: &str) -> String {
     schema_ddl(Engine::MySql, session, database).await.unwrap()
@@ -87,10 +77,10 @@ async fn found(session: &mut MySqlSession, database: &str, prefix: &str) -> Foun
 
 #[tokio::test]
 async fn the_statements_create_the_objects_again() {
+    let _turn = exclusive_turn().await;
     let Some(mut other) = session().await else {
         return;
     };
-    let _reading = TEST_DATABASE.lock().await;
     let database = var("DF_TEST_MYSQL_DB", "shop");
     let prefix = format!("df_it_sddl_{}_", std::process::id());
     let name = |object: &str| format!("{prefix}{object}");
@@ -129,6 +119,7 @@ async fn the_statements_create_the_objects_again() {
 
 #[tokio::test]
 async fn the_script_creates_a_dropped_database_again() {
+    let _turn = shared_turn().await;
     if std::env::var_os("DF_TEST_MYSQL_CREATE_DATABASE").is_none() {
         eprintln!("DF_TEST_MYSQL_CREATE_DATABASE is not set; skipping");
         return;
@@ -184,10 +175,10 @@ async fn the_script_creates_a_dropped_database_again() {
 
 #[tokio::test]
 async fn a_view_that_reads_something_gone_is_left_out_with_its_readers() {
+    let _turn = exclusive_turn().await;
     let Some(mut other) = session().await else {
         return;
     };
-    let _reading = TEST_DATABASE.lock().await;
     let database = var("DF_TEST_MYSQL_DB", "shop");
     let prefix = format!("df_it_sddl_gone_{}_", std::process::id());
     let (table, first, second) = (

@@ -3,19 +3,12 @@
 //! The states expected are what `sqlcmd` shows for the same statements. Each test works
 //! in its own table.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
-#[path = "../../../drivers/df-driver-mssql/tests/support/mod.rs"]
-mod support;
-mod tx_mssql_support;
-
+use super::support::{DropOnExit, catalog_turn, rows, run, session};
+use super::tx_support::{stored, tab, table};
 use df_core::plan::plan_tree;
 use df_core::{CoreError, ParamValues, QueryTab, TableGrid, TxMode, TxState};
 use df_driver_api::{Engine, ExecOutcome};
 use df_driver_mssql::MssqlSession;
-use support::{DropOnExit, rows, run, session};
-use tx_mssql_support::{stored, tab, table};
 
 async fn manual_tab() -> QueryTab {
     tab(TxMode::Manual).await
@@ -48,6 +41,7 @@ fn rolled_back(outcome: Result<(), CoreError>) {
 
 #[tokio::test]
 async fn after_a_server_rollback_the_next_statement_begins_again() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("abort").await else {
         return;
     };
@@ -67,6 +61,7 @@ async fn after_a_server_rollback_the_next_statement_begins_again() {
 
 #[tokio::test]
 async fn a_failure_the_server_survives_leaves_the_transaction_to_commit() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("unique").await else {
         return;
     };
@@ -87,6 +82,7 @@ async fn a_failure_the_server_survives_leaves_the_transaction_to_commit() {
 /// with error 3998.
 #[tokio::test]
 async fn a_transaction_doomed_in_a_try_block_is_gone_when_the_batch_ends() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("doomed").await else {
         return;
     };
@@ -109,6 +105,7 @@ async fn a_transaction_doomed_in_a_try_block_is_gone_when_the_batch_ends() {
 
 #[tokio::test]
 async fn a_transaction_a_failed_batch_opened_is_shown_and_can_be_rolled_back() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("batch").await else {
         return;
     };
@@ -136,6 +133,7 @@ async fn a_transaction_a_failed_batch_opened_is_shown_and_can_be_rolled_back() {
 
 #[tokio::test]
 async fn a_failed_batch_the_server_rolled_back_leaves_no_transaction() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("batch_abort").await else {
         return;
     };
@@ -151,6 +149,7 @@ async fn a_failed_batch_the_server_rolled_back_leaves_no_transaction() {
 
 #[tokio::test]
 async fn a_rollback_to_a_savepoint_keeps_the_transaction_and_to_its_name_ends_it() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("savepoint").await else {
         return;
     };
@@ -173,6 +172,7 @@ async fn a_rollback_to_a_savepoint_keeps_the_transaction_and_to_its_name_ends_it
 
 #[tokio::test]
 async fn a_commit_of_a_nested_transaction_leaves_it_open() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("nested").await else {
         return;
     };
@@ -203,6 +203,7 @@ async fn a_commit_of_a_nested_transaction_leaves_it_open() {
 
 #[tokio::test]
 async fn a_block_runs_inside_the_manual_transaction() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("block").await else {
         return;
     };
@@ -219,6 +220,7 @@ async fn a_block_runs_inside_the_manual_transaction() {
 
 #[tokio::test]
 async fn a_statement_that_cannot_be_explained_keeps_the_transaction_open() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, _other)) = table("explain").await else {
         return;
     };
@@ -237,6 +239,7 @@ async fn a_statement_that_cannot_be_explained_keeps_the_transaction_open() {
 
 #[tokio::test]
 async fn a_submit_after_a_server_rollback_runs_in_a_new_transaction() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("grid").await else {
         return;
     };
@@ -276,6 +279,7 @@ async fn tab_in_transaction(mode: TxMode, table: &str) -> QueryTab {
 
 #[tokio::test]
 async fn a_block_that_ends_the_transaction_leaves_the_tab_idle() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("inside_end").await else {
         return;
     };
@@ -297,6 +301,7 @@ async fn a_block_that_ends_the_transaction_leaves_the_tab_idle() {
 
 #[tokio::test]
 async fn a_batch_that_opens_a_transaction_from_inside_shows_it() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("inside_open").await else {
         return;
     };
@@ -321,6 +326,7 @@ async fn a_batch_that_opens_a_transaction_from_inside_shows_it() {
 /// SQL Server answers each with error 266: the transaction count changed.
 #[tokio::test]
 async fn procedures_and_dynamic_sql_that_move_the_transaction_are_noticed() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("inside_exec").await else {
         return;
     };
@@ -394,6 +400,7 @@ async fn tab_with_spid(mode: TxMode) -> (QueryTab, String) {
 
 #[tokio::test]
 async fn a_batch_that_starts_with_transaction_control_and_goes_on_shows_what_is_left() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("leading").await else {
         return;
     };

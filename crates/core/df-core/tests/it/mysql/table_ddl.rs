@@ -5,15 +5,12 @@
 //! Copying into another database also needs `DF_TEST_MYSQL_CREATE_DATABASE`, set where
 //! the account may create `df_it_*` databases.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::unwrap_used)]
-
-mod mysql_table;
-
+use super::support::{DropOnExit, run, var};
+use super::table::table;
+use super::turn::shared_turn;
 use df_core::{CoreError, table_ddl};
 use df_driver_api::{Engine, ErrorKind, ExecOutcome, Session, TableDefinition};
 use df_driver_mysql::MySqlSession;
-use mysql_table::{DropOnExit, run, table, var};
 
 fn database() -> String {
     var("DF_TEST_MYSQL_DB", "shop")
@@ -94,6 +91,7 @@ async fn full_table(id: &str) -> Option<(String, [DropOnExit; 2], MySqlSession)>
 
 #[tokio::test]
 async fn the_script_creates_a_dropped_table_again() {
+    let _turn = shared_turn().await;
     let Some((table, _cleanup, mut other)) = full_table("ddl").await else {
         return;
     };
@@ -111,6 +109,7 @@ async fn the_script_creates_a_dropped_table_again() {
 
 #[tokio::test]
 async fn keeps_the_collations_of_a_table_with_its_own() {
+    let _turn = shared_turn().await;
     let columns = "(a varchar(10), b varchar(10) collate utf8mb4_bin, n int) \
                    collate latin1_swedish_ci";
     let Some((table, _cleanup, mut other)) = table("ddl_collated", columns).await else {
@@ -138,6 +137,7 @@ async fn keeps_the_collations_of_a_table_with_its_own() {
 
 #[tokio::test]
 async fn copies_a_table_into_another_database() {
+    let _turn = shared_turn().await;
     if std::env::var_os("DF_TEST_MYSQL_CREATE_DATABASE").is_none() {
         eprintln!("DF_TEST_MYSQL_CREATE_DATABASE is not set; skipping");
         return;
@@ -173,6 +173,7 @@ async fn copies_a_table_into_another_database() {
 
 #[tokio::test]
 async fn refuses_a_table_it_cannot_create_whole() {
+    let _turn = shared_turn().await;
     let partitioned = "(n int) partition by hash (n) partitions 2";
     let Some((table, _cleanup, mut other)) = table("ddl_refused", partitioned).await else {
         return;

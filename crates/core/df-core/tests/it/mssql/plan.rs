@@ -1,15 +1,11 @@
 //! Plan trees from a real SQL Server's `shop` database. Runs when `DF_TEST_MSSQL_PORT` is
 //! set, with the variables of the driver's tests.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
-#[path = "../../../drivers/df-driver-mssql/tests/support/mod.rs"]
-mod support;
-
 use df_core::plan::{PlanNode, plan_tree};
 use df_core::{CoreError, QueryTab, TxMode, TxState};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, SslMode};
+
+use super::support::{self, catalog_turn};
 
 async fn tab(mode: TxMode) -> Option<QueryTab> {
     let session = support::session().await?;
@@ -54,6 +50,7 @@ async fn tree(tab: &mut QueryTab, statement: &str) -> Result<PlanNode, CoreError
 
 #[tokio::test]
 async fn a_top_n_reads_as_a_tree_under_the_select() {
+    let _turn = catalog_turn().await;
     let Some(mut tab) = tab(TxMode::Auto).await else {
         return;
     };
@@ -82,6 +79,7 @@ async fn a_top_n_reads_as_a_tree_under_the_select() {
 
 #[tokio::test]
 async fn explaining_a_write_changes_nothing_and_the_session_runs_again() {
+    let _turn = catalog_turn().await;
     let Some(mut tab) = tab(TxMode::Auto).await else {
         return;
     };
@@ -104,6 +102,7 @@ async fn explaining_a_write_changes_nothing_and_the_session_runs_again() {
 
 #[tokio::test]
 async fn the_session_runs_statements_again_after_a_failed_explain() {
+    let _turn = catalog_turn().await;
     let Some(mut tab) = tab(TxMode::Auto).await else {
         return;
     };
@@ -122,6 +121,7 @@ async fn the_session_runs_statements_again_after_a_failed_explain() {
 
 #[tokio::test]
 async fn in_manual_mode_the_transaction_is_really_open() {
+    let _turn = catalog_turn().await;
     let Some(mut tab) = tab(TxMode::Manual).await else {
         return;
     };
@@ -135,6 +135,7 @@ async fn in_manual_mode_the_transaction_is_really_open() {
 
 #[tokio::test]
 async fn what_cannot_be_explained_is_refused_before_anything_is_sent() {
+    let _turn = catalog_turn().await;
     let Some(mut tab) = tab(TxMode::Auto).await else {
         return;
     };

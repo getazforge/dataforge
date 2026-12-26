@@ -1,14 +1,9 @@
 //! `table_definition` against a real server; see `mssql.rs` for the variables. Each test
 //! creates the tables it reads, named after its process, and drops them.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
-mod support;
-
+use crate::support::{DropOnExit, catalog_turn, run, session};
 use df_driver_api::{ColumnDefault, ErrorKind, Session, TableDefinition};
 use df_driver_mssql::MssqlSession;
-use support::{DropOnExit, catalog_turn, run, session};
 
 fn name(suffix: &str) -> String {
     format!("df_def_{}_{suffix}", std::process::id())

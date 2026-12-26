@@ -5,9 +5,6 @@
 //! Variables: those of `dump_tunnel.rs`, and `DF_TEST_PG_PORT`, the same database's port
 //! on 127.0.0.1, for the direct connection to compare with.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
 use std::path::Path;
 
 use df_core::{

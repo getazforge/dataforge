@@ -1,15 +1,10 @@
 //! Live tests of what a session does beyond running one statement: scans, listing,
 //! cancel and close. They are skipped like those of `mssql.rs`, with its variables.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
-mod support;
-
 use std::time::{Duration, Instant};
 
+use crate::support::{DropOnExit, catalog_turn, one, run, session};
 use df_driver_api::{ErrorKind, RoutineKind, Session};
-use support::{DropOnExit, catalog_turn, one, run, session};
 
 /// 2 500 rows.
 const NUMBERS: &str = "with g(n) as (select 1 union all select n + 1 from g where n < 2500) \

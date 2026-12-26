@@ -2,15 +2,12 @@
 //! when `DF_TEST_MYSQL_PORT` is set, with the variables of the driver's tests. Each test
 //! works in its own table.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::unwrap_used)]
-
-mod mysql_table;
-
+use super::support::{DropOnExit, run, session, var};
+use super::table::table;
+use super::turn::shared_turn;
 use df_core::TableGrid;
 use df_driver_api::{Engine, ExecOutcome, Row};
 use df_driver_mysql::MySqlSession;
-use mysql_table::{DropOnExit, run, session, table, var};
 
 /// Keys that are not UTF-8, so that nothing can pass them on as text.
 const FIRST: &str = "0x00FF0000000000000000000000000001";
@@ -46,6 +43,7 @@ async fn keyed_by_bytes(id: &str) -> Option<(String, DropOnExit, MySqlSession)> 
 
 #[tokio::test]
 async fn edits_exactly_the_row_of_a_binary_key() {
+    let _turn = shared_turn().await;
     let Some((table, _cleanup, mut other)) = keyed_by_bytes("key_edit").await else {
         return;
     };
@@ -63,6 +61,7 @@ async fn edits_exactly_the_row_of_a_binary_key() {
 
 #[tokio::test]
 async fn deletes_exactly_the_row_of_a_binary_key() {
+    let _turn = shared_turn().await;
     let Some((table, _cleanup, mut other)) = keyed_by_bytes("key_delete").await else {
         return;
     };
@@ -77,6 +76,7 @@ async fn deletes_exactly_the_row_of_a_binary_key() {
 
 #[tokio::test]
 async fn stores_the_bytes_written_not_their_text() {
+    let _turn = shared_turn().await;
     let definition = "(id int primary key, short varbinary(8), flags bit(8), \
                       big mediumblob)";
     let Some((table, _cleanup, mut other)) = table("values", definition).await else {
@@ -107,6 +107,7 @@ async fn stores_the_bytes_written_not_their_text() {
 
 #[tokio::test]
 async fn edits_and_deletes_exactly_the_row_of_a_bit_key() {
+    let _turn = shared_turn().await;
     let definition = "(id bit(64) primary key, label varchar(10))";
     let Some((table, _cleanup, mut other)) = table("bit_key", definition).await else {
         return;

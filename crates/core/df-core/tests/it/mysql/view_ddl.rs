@@ -2,15 +2,12 @@
 //! `DF_TEST_MYSQL_PORT` is set, with the variables of the driver's tests. Each test works
 //! in objects of its own.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::unwrap_used)]
-
-mod mysql_table;
-
+use super::support::{DropOnExit, run, var};
+use super::table::table;
+use super::turn::shared_turn;
 use df_core::{CoreError, view_ddl};
 use df_driver_api::{Engine, ErrorKind, ExecOutcome, Session, ViewDefinition};
 use df_driver_mysql::MySqlSession;
-use mysql_table::{DropOnExit, run, table, var};
 
 fn database() -> String {
     var("DF_TEST_MYSQL_DB", "shop")
@@ -69,6 +66,7 @@ async fn two_views(
 
 #[tokio::test]
 async fn the_script_creates_a_dropped_view_again() {
+    let _turn = shared_turn().await;
     let clauses = [
         ("vddl_temp", "algorithm = temptable"),
         ("vddl_plain", "sql security definer"),
@@ -94,6 +92,7 @@ async fn the_script_creates_a_dropped_view_again() {
 
 #[tokio::test]
 async fn refuses_what_it_cannot_script() {
+    let _turn = shared_turn().await;
     let Some(([table, first, _], _cleanup, mut other)) = two_views("vddl_refused", "").await else {
         return;
     };
@@ -115,6 +114,7 @@ async fn refuses_what_it_cannot_script() {
 
 #[tokio::test]
 async fn the_script_keeps_the_name_of_a_system_database() {
+    let _turn = shared_turn().await;
     let Some(([_, first, _], _cleanup, mut other)) = two_views("vddl_system", "").await else {
         return;
     };

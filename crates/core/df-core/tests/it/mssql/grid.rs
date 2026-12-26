@@ -1,16 +1,10 @@
 //! A table tab against a real SQL Server. They run when `DF_TEST_MSSQL_PORT` is set, with
 //! the variables of the driver's tests. Each test works in its own table.
 
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
-#[path = "../../../drivers/df-driver-mssql/tests/support/mod.rs"]
-mod support;
-
+use super::support::{DropOnExit, catalog_turn, rows, run, session};
 use df_core::{CoreError, TableGrid, TxMode, TxState};
 use df_driver_api::{Engine, Row};
 use df_driver_mssql::MssqlSession;
-use support::{DropOnExit, rows, run, session};
 
 /// Creates `dbo.{name}` of this process and returns it with a second session.
 async fn table(id: &str, definition: &str) -> Option<(String, DropOnExit, MssqlSession)> {
@@ -38,6 +32,7 @@ async fn stored(session: &mut MssqlSession, sql: &str) -> Vec<Row> {
 
 #[tokio::test]
 async fn edits_and_deletes_one_of_two_identical_keyless_rows() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("keyless", "(label varchar(20), qty int)").await
     else {
         return;
@@ -55,6 +50,7 @@ async fn edits_and_deletes_one_of_two_identical_keyless_rows() {
 
 #[tokio::test]
 async fn refuses_to_change_a_keyless_row_another_session_changed() {
+    let _turn = catalog_turn().await;
     let definition = "(label varchar(20), qty int)";
     let Some((table, _cleanup, mut other)) = table("changed", definition).await else {
         return;
@@ -84,6 +80,7 @@ async fn refuses_to_change_a_keyless_row_another_session_changed() {
 
 #[tokio::test]
 async fn finds_a_keyless_row_again_whatever_its_types() {
+    let _turn = catalog_turn().await;
     let definition = "(a tinyint, b smallint, c int, d bigint, e bit, f decimal(20,4), \
         g money, h smallmoney, i uniqueidentifier, j date, k time(7), l datetime, \
         m smalldatetime, n datetime2(7), o datetimeoffset(3), p char(4), q varchar(max), \
@@ -114,6 +111,7 @@ async fn finds_a_keyless_row_again_whatever_its_types() {
 
 #[tokio::test]
 async fn pages_a_table_by_its_key_from_both_ends() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("pages", "([Order Id] int primary key)").await
     else {
         return;
@@ -135,6 +133,7 @@ async fn pages_a_table_by_its_key_from_both_ends() {
 
 #[tokio::test]
 async fn stores_bytes_of_a_binary_key_and_column() {
+    let _turn = catalog_turn().await;
     let definition = "(id varbinary(4) primary key, data varbinary(8), label nvarchar(10))";
     let Some((table, _cleanup, mut other)) = table("bytes", definition).await else {
         return;
@@ -170,6 +169,7 @@ async fn stores_bytes_of_a_binary_key_and_column() {
 
 #[tokio::test]
 async fn a_failed_submit_in_an_open_transaction_keeps_the_earlier_one() {
+    let _turn = catalog_turn().await;
     let definition = "(id int primary key, qty int check (qty > 0))";
     let Some((table, _cleanup, mut other)) = table("savepoint", definition).await else {
         return;
@@ -203,6 +203,7 @@ async fn a_failed_submit_in_an_open_transaction_keeps_the_earlier_one() {
 
 #[tokio::test]
 async fn a_rollback_discards_what_was_submitted() {
+    let _turn = catalog_turn().await;
     let Some((table, _cleanup, mut other)) = table("rollback", "(qty int)").await else {
         return;
     };
@@ -219,6 +220,7 @@ async fn a_rollback_discards_what_was_submitted() {
 
 #[tokio::test]
 async fn a_read_that_loses_the_transaction_says_so_at_once() {
+    let _turn = catalog_turn().await;
     let definition = "(id int primary key, qty int)";
     let Some((table, _cleanup, mut other)) = table("read", definition).await else {
         return;

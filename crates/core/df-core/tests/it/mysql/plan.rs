@@ -1,14 +1,13 @@
 //! Raw plans and plan trees from a real MySQL server's `shop` database. Runs when `DF_TEST_MYSQL_PORT`
-//! is set; see `df-driver-mysql/tests/mysql.rs` for the variables.
-
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+//! is set; see `df-driver-mysql/tests/it/mysql/driver.rs` for the variables.
 
 use df_core::plan::{PlanNode, plan_tree, raw_plan};
 use df_core::{CoreError, QueryTab, TxMode};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, SslMode};
 use df_driver_mysql::connect;
 use df_sql::explain::ExplainOptions;
+
+use super::turn::shared_turn;
 
 async fn tab() -> Option<QueryTab> {
     let Ok(port) = std::env::var("DF_TEST_MYSQL_PORT") else {
@@ -75,6 +74,7 @@ async fn json_version(tab: &mut QueryTab) -> String {
 
 #[tokio::test]
 async fn a_join_reads_as_a_tree_and_leaves_the_session_as_it_was() {
+    let _turn = shared_turn().await;
     let Some(mut tab) = tab().await else {
         return;
     };
@@ -100,6 +100,7 @@ async fn a_join_reads_as_a_tree_and_leaves_the_session_as_it_was() {
 
 #[tokio::test]
 async fn the_session_gets_its_json_version_back_when_the_explain_fails() {
+    let _turn = shared_turn().await;
     let Some(mut tab) = tab().await else {
         return;
     };
@@ -124,6 +125,7 @@ async fn the_session_gets_its_json_version_back_when_the_explain_fails() {
 
 #[tokio::test]
 async fn asking_for_the_tree_of_a_delete_changes_nothing() {
+    let _turn = shared_turn().await;
     let Some(mut tab) = tab().await else {
         return;
     };
@@ -147,6 +149,7 @@ async fn asking_for_the_tree_of_a_delete_changes_nothing() {
 
 #[tokio::test]
 async fn a_second_statement_is_refused_before_the_session_is_touched() {
+    let _turn = shared_turn().await;
     let Some(mut tab) = tab().await else {
         return;
     };
@@ -160,6 +163,7 @@ async fn a_second_statement_is_refused_before_the_session_is_touched() {
 
 #[tokio::test]
 async fn a_join_names_its_index_in_the_servers_own_text() {
+    let _turn = shared_turn().await;
     let Some(mut tab) = tab().await else {
         return;
     };
@@ -176,6 +180,7 @@ async fn a_join_names_its_index_in_the_servers_own_text() {
 
 #[tokio::test]
 async fn explaining_a_write_changes_nothing() {
+    let _turn = shared_turn().await;
     let Some(mut tab) = tab().await else {
         return;
     };
@@ -194,6 +199,7 @@ async fn explaining_a_write_changes_nothing() {
 
 #[tokio::test]
 async fn a_selection_starting_with_analyze_is_not_executed() {
+    let _turn = shared_turn().await;
     let Some(mut tab) = tab().await else {
         return;
     };
@@ -213,6 +219,7 @@ async fn a_selection_starting_with_analyze_is_not_executed() {
 
 #[tokio::test]
 async fn a_second_statement_is_refused_and_not_run() {
+    let _turn = shared_turn().await;
     let Some(mut tab) = tab().await else {
         return;
     };
@@ -229,6 +236,7 @@ async fn a_second_statement_is_refused_and_not_run() {
 /// prepares the text, and a prepared statement cannot hold a second one.
 #[tokio::test]
 async fn a_second_statement_the_splitter_cannot_see_is_refused_by_the_server() {
+    let _turn = shared_turn().await;
     let Some(mut tab) = tab().await else {
         return;
     };

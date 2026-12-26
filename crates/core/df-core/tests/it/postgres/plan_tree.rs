@@ -1,8 +1,5 @@
 //! Plan trees of a real server's `sales` schema. Runs when `DF_TEST_PG_PORT` is set;
-//! see `df-driver-postgres/tests/postgres.rs` for the variables.
-
-// Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+//! see `df-driver-postgres/tests/it/postgres/driver.rs` for the variables.
 
 use df_core::plan::{PlanNode, plan_tree};
 use df_core::{CoreError, QueryTab, TxMode};
