@@ -79,6 +79,7 @@ impl Palette {
         let explorer = self.explorer.read(cx);
         let targets = Targets {
             node: explorer.selected_node(cx),
+            engine: explorer.engine(),
             available: self.available,
         };
         self.results = Results::search(&self.query, &self.recent, &targets, explorer.index());

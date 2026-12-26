@@ -8,8 +8,6 @@ const RELATIONS: Kinds = TABLES.and(Kinds::VIEW).and(Kinds::MATERIALIZED_VIEW);
 /// The kinds that live inside a schema, and so have a qualified name.
 const IN_SCHEMA: Kinds = RELATIONS.and(Kinds::ROUTINE);
 const EVERY_KIND: Kinds = IN_SCHEMA.and(Kinds::SCHEMA);
-/// The kinds that can be dropped and renamed. A routine is named with its argument types.
-const DROPPABLE: Kinds = RELATIONS.and(Kinds::SCHEMA);
 
 const fn action(action: Action, title: &'static str, group: Group, kinds: Kinds) -> Command {
     Command::new(Id::Action(action), title, group, kinds)
@@ -47,9 +45,9 @@ static COMMANDS: [Command; 23] = [
     own("export", "Export", Group::Transfer, RELATIONS),
     own("import", "Import", Group::Transfer, TABLES),
     action(Action::Refresh, "Refresh", Group::Change, EVERY_KIND),
-    destructive(Destructive::Rename, "rename", "Rename", Group::Change, DROPPABLE),
+    destructive(Destructive::Rename, "rename", "Rename", Group::Change, EVERY_KIND),
     destructive(Destructive::Truncate, "truncate", "Truncate", Group::Change, TABLES),
-    destructive(Destructive::Drop, "drop", "Drop", Group::Drop, DROPPABLE),
+    destructive(Destructive::Drop, "drop", "Drop", Group::Drop, EVERY_KIND),
     action(Action::Execute, "Execute", Group::App, Kinds::NONE),
     action(Action::ReformatCode, "Reformat code", Group::App, Kinds::NONE),
     action(Action::New, "New", Group::App, Kinds::NONE),

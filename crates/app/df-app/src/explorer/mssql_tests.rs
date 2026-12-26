@@ -5,7 +5,9 @@ use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt;
 
 use super::mysql_tests::open;
-use super::tests::{browse, choose, dialog_open, label, press, schema_id, table_id};
+use super::tests::{
+    SEP, browse, choose, click, dialog_open, label, press, routine_id, schema_id, table_id,
+};
 use crate::backend::BrowseCommand;
 
 #[gpui_kit::test]
@@ -81,5 +83,30 @@ fn a_sql_server_schema_rename_is_refused_and_cannot_run(cx: &mut TestAppContext)
         Some("`rename schema` is not supported on SQL Server")
     );
     press("confirm-run", cx);
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui_kit::test]
+fn a_sql_server_routine_is_dropped_without_cascade_and_not_renamed(cx: &mut TestAppContext) {
+    let (mut commands, cx) = open(Engine::SqlServer, cx);
+    click(format!("g{SEP}s{SEP}routines").into(), cx);
+
+    choose(routine_id(0), "rename", cx);
+    assert!(!dialog_open(cx));
+    cx.simulate_keystrokes("escape");
+
+    choose(routine_id(0), "drop", cx);
+    assert_eq!(
+        label("confirm-statement", cx).as_deref(),
+        Some("drop function [s].[f]")
+    );
+    assert_eq!(label("cascade", cx), None);
+    press("confirm-cancel", cx);
+
+    choose(routine_id(1), "drop", cx);
+    assert_eq!(
+        label("confirm-statement", cx).as_deref(),
+        Some("drop procedure [s].[p]")
+    );
     assert!(commands.try_recv().is_err());
 }

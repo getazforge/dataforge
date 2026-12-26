@@ -4,6 +4,7 @@
 use df_core::commands::{self, Command, Group};
 use df_core::keymap::{Action, Chord, Keymap};
 use df_core::{ObjectIndex, ObjectKind};
+use df_driver_api::Engine;
 use gpui_kit::component::command::CommandItem;
 use gpui_kit::component::{ActiveTheme, Disableable, h_flex};
 use gpui_kit::*;
@@ -42,6 +43,8 @@ impl AppCommand {
 pub struct Targets<'a> {
     /// The explorer's selected object.
     pub node: Option<&'a Node>,
+    /// The engine of the explorer's data source.
+    pub engine: Engine,
     pub available: Available,
 }
 
@@ -62,7 +65,7 @@ impl Targets<'_> {
             })
         } else {
             self.node
-                .is_some_and(|node| explorer::can_run(command, node))
+                .is_some_and(|node| explorer::can_run(command, node, self.engine))
         }
     }
 }
