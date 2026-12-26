@@ -7,6 +7,7 @@
 
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, RowSet, Session, SslMode};
 use df_driver_mssql::{MssqlSession, connect};
+use tokio::sync::{Mutex, MutexGuard};
 
 pub fn var(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.to_owned())
@@ -52,6 +53,15 @@ pub async fn rows(session: &mut MssqlSession, sql: &str) -> RowSet {
 
 pub async fn one(session: &mut MssqlSession, sql: &str) -> Option<String> {
     rows(session, sql).await.rows.remove(0).remove(0)
+}
+
+/// One test of a binary at a time among those that change or read the catalog: creating,
+/// altering and dropping objects locks catalog rows, which another test's catalog reads
+/// need, and SQL Server ends one of the two as a deadlock victim. Declare the guard before
+/// the test's `DropOnExit`, so that it is released after the objects are dropped.
+pub async fn catalog_turn() -> MutexGuard<'static, ()> {
+    static CATALOG: Mutex<()> = Mutex::const_new(());
+    CATALOG.lock().await
 }
 
 /// Drops what a test created when it ends, also when an assertion fails. `objects`
