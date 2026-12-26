@@ -10,7 +10,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use crate::workspace::tests::open;
 
 /// A console whose editor holds `text`, with nothing to undo yet.
-fn console_with<'a>(
+pub(super) fn console_with<'a>(
     text: &str,
     cx: &'a mut TestAppContext,
 ) -> (Entity<EditorState>, &'a mut VisualTestContext) {
@@ -26,20 +26,24 @@ fn console_with<'a>(
     (editor, cx)
 }
 
-fn select(range: Range<usize>, editor: &Entity<EditorState>, cx: &mut VisualTestContext) {
+pub(super) fn select(
+    range: Range<usize>,
+    editor: &Entity<EditorState>,
+    cx: &mut VisualTestContext,
+) {
     editor.update(cx, |editor, cx| editor.set_selected_range(range, cx));
 }
 
-fn press(keys: &str, cx: &mut VisualTestContext) {
+pub(super) fn press(keys: &str, cx: &mut VisualTestContext) {
     cx.simulate_keystrokes(keys);
     cx.run_until_parked();
 }
 
-fn text(editor: &Entity<EditorState>, cx: &mut VisualTestContext) -> String {
+pub(super) fn text(editor: &Entity<EditorState>, cx: &mut VisualTestContext) -> String {
     editor.read_with(cx, |editor, _| editor.value().to_string())
 }
 
-fn selection(editor: &Entity<EditorState>, cx: &mut VisualTestContext) -> Range<usize> {
+pub(super) fn selection(editor: &Entity<EditorState>, cx: &mut VisualTestContext) -> Range<usize> {
     editor.read_with(cx, |editor, _| editor.selected_range())
 }
 
