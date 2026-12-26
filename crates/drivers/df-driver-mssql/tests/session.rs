@@ -8,8 +8,8 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use df_driver_api::{ErrorKind, Session};
-use support::{DropOnExit, one, run, session};
+use df_driver_api::{ErrorKind, RoutineKind, Session};
+use support::{DropOnExit, catalog_turn, one, run, session};
 
 /// 2 500 rows.
 const NUMBERS: &str = "with g(n) as (select 1 union all select n + 1 from g where n < 2500) \
@@ -42,6 +42,7 @@ async fn scans_rows_in_batches() {
 #[tokio::test]
 async fn lists_a_schemas_objects_and_hides_the_servers_schemas() {
     let Some(mut s) = session().await else { return };
+    let _turn = catalog_turn().await;
     // The database may hold anything else: only these names are asserted.
     let schema = format!("df_it_{}", std::process::id());
     let _cleanup = DropOnExit::new([
@@ -88,7 +89,18 @@ async fn lists_a_schemas_objects_and_hides_the_servers_schemas() {
         .collect();
     assert_eq!(tables, [("a_table", false), ("b_table", false)]);
     assert_eq!(objects.views, ["a_view"]);
-    assert_eq!(objects.routines, ["a_function", "b_procedure"]);
+    let routines: Vec<_> = objects
+        .routines
+        .iter()
+        .map(|r| (r.name.as_str(), r.kind, r.arguments.as_str()))
+        .collect();
+    assert_eq!(
+        routines,
+        [
+            ("a_function", RoutineKind::Function, ""),
+            ("b_procedure", RoutineKind::Procedure, ""),
+        ]
+    );
     let none = s.list_schema("df_it_no_such_schema").await.unwrap();
     assert_eq!(none, Default::default());
 }
@@ -102,6 +114,7 @@ const ENDLESS: &str = "select a.object_id, replicate('x', 500) from sys.all_obje
 #[tokio::test]
 async fn cancel_stops_a_statement_and_keeps_the_session() {
     let Some(mut s) = session().await else { return };
+    let _turn = catalog_turn().await;
     run(&mut s, "create table #kept (id int)").await;
     for sql in [WAIT, "select 1; waitfor delay '00:00:30'", ENDLESS] {
         let canceller = s.canceller();
@@ -122,6 +135,7 @@ async fn cancel_stops_a_statement_and_keeps_the_session() {
 #[tokio::test]
 async fn cancel_stops_a_scan() {
     let Some(mut s) = session().await else { return };
+    let _turn = catalog_turn().await;
     run(&mut s, "create table #kept (id int)").await;
     let canceller = s.canceller();
     let mut stream = s.scan(ENDLESS).await.unwrap();

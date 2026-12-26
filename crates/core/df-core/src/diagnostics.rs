@@ -47,7 +47,7 @@ fn has_relation(objects: &SchemaObjects, name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use df_driver_api::TableEntry;
+    use df_driver_api::{RoutineEntry, RoutineKind, TableEntry};
 
     use super::*;
 
@@ -61,7 +61,11 @@ mod tests {
             }],
             views: vec!["recent".into()],
             materialized_views: vec!["totals".into()],
-            routines: vec!["audit".into()],
+            routines: vec![RoutineEntry {
+                name: "audit".into(),
+                kind: RoutineKind::Function,
+                arguments: String::new(),
+            }],
         };
         let cases: &[(&str, &[&str])] = &[
             ("select * from catalog.nope", &["nope"]),

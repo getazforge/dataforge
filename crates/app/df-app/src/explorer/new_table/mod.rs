@@ -9,9 +9,10 @@ use df_core::commands::Command;
 use gpui_kit::*;
 
 use super::ExplorerPanel;
-use super::actions::{OpenConfirmation, open_dialog};
+use super::actions::OpenConfirmation;
 use super::confirm::ConfirmEvent;
 use super::model::Node;
+use crate::dialog::open_dialog;
 use view::NewTableView;
 
 impl ExplorerPanel {
@@ -35,7 +36,7 @@ impl ExplorerPanel {
                 ConfirmEvent::Run => {
                     // The button is disabled while there is no script to run.
                     if let Some(Ok(confirmation)) = view.read(cx).script(cx) {
-                        let answer = this.backend.create_table(confirmation);
+                        let answer = this.backend.run_script(confirmation);
                         let changed = Some(schema.clone());
                         this.await_action(answer, view.clone(), dialog, changed, window, cx);
                     }

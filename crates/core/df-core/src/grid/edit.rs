@@ -3,6 +3,7 @@
 
 use super::TableGrid;
 use super::bytes;
+use super::compared::comparable;
 use super::dml::{self, Dml};
 use crate::CoreError;
 
@@ -14,12 +15,17 @@ pub type Value = Option<String>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RowId(pub Vec<(String, String)>);
 
+/// The values a keyless row showed, which it must still hold for a change to reach it.
+/// Empty for a row with a key, and for one with no value that compares.
+pub type Seen = Vec<(String, Value)>;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     /// New values for some cells of an existing row.
     Update {
         row: RowId,
         set: Vec<(String, Value)>,
+        seen: Seen,
     },
     /// A new row; columns it does not name take their defaults.
     Insert {
@@ -27,6 +33,7 @@ pub enum Change {
     },
     Delete {
         row: RowId,
+        seen: Seen,
     },
 }
 
@@ -45,7 +52,7 @@ impl TableGrid {
         let name = &self.window.columns.get(column)?.name;
         let id = self.row_id(row).ok()?;
         self.pending.iter().find_map(|change| match change {
-            Change::Update { row, set } if *row == id => {
+            Change::Update { row, set, .. } if *row == id => {
                 set.iter().find(|(c, _)| c == name).map(|(_, value)| value)
             }
             _ => None,
@@ -74,7 +81,7 @@ impl TableGrid {
         let id = self.row_id(row)?;
         let edit = (column.to_owned(), value);
         let existing = self.pending.iter_mut().find_map(|change| match change {
-            Change::Update { row, set } if *row == id => Some(set),
+            Change::Update { row, set, .. } if *row == id => Some(set),
             _ => None,
         });
         match existing {
@@ -82,7 +89,9 @@ impl TableGrid {
                 Some(cell) => *cell = edit,
                 None => set.push(edit),
             },
+            // A later edit of the row keeps what it showed at the first one.
             None => self.pending.push(Change::Update {
+                seen: self.seen(row),
                 row: id,
                 set: vec![edit],
             }),
@@ -103,10 +112,11 @@ impl TableGrid {
     pub fn delete_row(&mut self, row: usize) -> Result<(), CoreError> {
         let id = self.row_id(row)?;
         self.pending.retain(|change| match change {
-            Change::Update { row, .. } | Change::Delete { row } => *row != id,
+            Change::Update { row, .. } | Change::Delete { row, .. } => *row != id,
             Change::Insert { .. } => true,
         });
-        self.pending.push(Change::Delete { row: id });
+        let seen = self.seen(row);
+        self.pending.push(Change::Delete { row: id, seen });
         Ok(())
     }
 
@@ -143,6 +153,25 @@ impl TableGrid {
             return Err(CoreError::InvalidHex(column.to_owned()));
         }
         Ok(())
+    }
+
+    /// The values the window's row `row` shows that find it again beside its locator.
+    fn seen(&self, row: usize) -> Seen {
+        let Some(cells) = self.window.rows.get(row).filter(|_| self.key.is_empty()) else {
+            return Seen::new();
+        };
+        self.window
+            .columns
+            .iter()
+            .zip(cells)
+            .filter(|(shown, value)| {
+                let column = self.columns.iter().find(|c| c.name == shown.name);
+                column.is_some_and(|column| {
+                    comparable(self.engine, column, &shown.type_name, value.as_deref())
+                })
+            })
+            .map(|(shown, value)| (shown.name.clone(), value.clone()))
+            .collect()
     }
 
     /// The primary-key values of the window's row `row`, or its row locator.

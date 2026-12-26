@@ -1,7 +1,55 @@
 //! Function and procedure statements. The server writes the statement that recreates a
 //! routine; DataForge only adjusts its spelling.
 
+use super::object::{drop_statement, rename_statement};
 use crate::lexer::{TokenKind, tokenize};
+use crate::quote::{ident, qualified};
+
+/// Which of the two a routine is: each is dropped and renamed by its own keyword.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoutineKind {
+    Function,
+    Procedure,
+}
+
+impl RoutineKind {
+    pub(super) fn keyword(self) -> &'static str {
+        match self {
+            Self::Function => "function",
+            Self::Procedure => "procedure",
+        }
+    }
+}
+
+/// `arguments` are the identity arguments, written as given: they tell one overload from
+/// another.
+pub fn drop_routine(
+    kind: RoutineKind,
+    schema: &str,
+    name: &str,
+    arguments: &str,
+    if_exists: bool,
+    cascade: bool,
+) -> String {
+    let signature = signature(schema, name, arguments);
+    drop_statement(kind.keyword(), &signature, if_exists, cascade)
+}
+
+/// The routine stays in its schema: `new_name` is a bare name.
+pub fn rename_routine(
+    kind: RoutineKind,
+    schema: &str,
+    name: &str,
+    arguments: &str,
+    new_name: &str,
+) -> String {
+    let signature = signature(schema, name, arguments);
+    rename_statement(kind.keyword(), &signature, &ident(new_name))
+}
+
+fn signature(schema: &str, name: &str, arguments: &str) -> String {
+    format!("{}({arguments})", qualified(schema, name))
+}
 
 /// `sql` as the server printed it, with keywords in lower case like the SQL DataForge
 /// generates. Literals, quoted names and dollar-quoted bodies stay as they are; the
@@ -24,6 +72,32 @@ pub fn without_terminator(statement: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drops_and_renames_one_overload() {
+        use RoutineKind::{Function, Procedure};
+        let cases = [
+            (
+                drop_routine(Function, "s", "f", "integer, text", false, false),
+                "drop function s.f(integer, text)",
+            ),
+            (
+                drop_routine(Procedure, "Sales", "order", "", true, true),
+                "drop procedure if exists \"Sales\".\"order\"() cascade",
+            ),
+            (
+                rename_routine(Function, "s", "f", "", "New Name"),
+                "alter function s.f() rename to \"New Name\"",
+            ),
+            (
+                rename_routine(Procedure, "s", "a\"b", "IN x integer", "g"),
+                "alter procedure s.\"a\"\"b\"(IN x integer) rename to g",
+            ),
+        ];
+        for (statement, expected) in cases {
+            assert_eq!(statement, expected);
+        }
+    }
 
     #[test]
     fn lowers_keywords_only() {

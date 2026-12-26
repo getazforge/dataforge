@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use df_core::TableGrid;
+use df_core::{CoreError, TableGrid};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, Session, SslMode};
 use df_driver_sqlite::{SqliteSession, connect};
 
@@ -37,15 +37,28 @@ fn row(cells: &[&str]) -> Row {
     cells.iter().map(|&c| Some(c.to_owned())).collect()
 }
 
-#[tokio::test]
-async fn edits_one_of_two_identical_rows_through_its_rowid() {
+/// An empty database file of this process, and the folder to remove afterwards.
+fn database(test: &str) -> (PathBuf, String) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("grid-sqlite-{}", std::process::id()));
+        .join(format!("grid-sqlite-{test}-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join("test.db");
     fs::write(&file, []).unwrap();
-    let path = file.to_str().unwrap();
-    let mut other = session(path).await;
+    let path = file.to_str().unwrap().to_owned();
+    (dir, path)
+}
+
+async fn open(path: &str, table: &str) -> TableGrid {
+    let session = Box::new(session(path).await);
+    TableGrid::open(session, Engine::Sqlite, "main", table, 500)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn edits_one_of_two_identical_rows_through_its_rowid() {
+    let (dir, path) = database("twins");
+    let mut other = session(&path).await;
     rows(&mut other, "create table cf_keyless (label text, qty int)").await;
     rows(
         &mut other,
@@ -53,17 +66,15 @@ async fn edits_one_of_two_identical_rows_through_its_rowid() {
     )
     .await;
 
-    let session = Box::new(session(path).await);
-    let mut grid = TableGrid::open(session, Engine::Sqlite, "main", "cf_keyless", 500)
-        .await
-        .unwrap();
+    let mut grid = open(&path, "cf_keyless").await;
     assert_eq!(grid.window().columns.len(), 2);
     grid.edit_cell(0, "qty", Some("99".into())).unwrap();
     let preview = grid.preview();
     assert_eq!(preview.len(), 1);
     assert_eq!(
         preview[0].sql,
-        "update main.cf_keyless set qty = ?1 where rowid = ?2"
+        "update main.cf_keyless set qty = ?1 where rowid = ?2 \
+         and cast(label as text) is ?3 and cast(qty as text) is ?4"
     );
     grid.take_sent();
     grid.submit().await.unwrap();
@@ -86,5 +97,52 @@ async fn edits_one_of_two_identical_rows_through_its_rowid() {
     );
     drop((grid, other));
     // Leftovers are in the build directory.
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn refuses_to_change_the_row_that_took_a_deleted_rows_place() {
+    let (dir, path) = database("reused");
+    let mut other = session(&path).await;
+    rows(&mut other, "create table t (label text, qty int)").await;
+    rows(&mut other, "insert into t values ('read', 1), ('other', 2)").await;
+    let mut grid = open(&path, "t").await;
+    rows(&mut other, "delete from t where rowid = 1").await;
+    let insert = "insert into t (rowid, label, qty) values (1, 'new', 1)";
+    rows(&mut other, insert).await;
+
+    grid.edit_cell(0, "qty", Some("99".into())).unwrap();
+    let refused = grid.submit().await.unwrap_err();
+
+    assert!(
+        matches!(refused, CoreError::RowChanged { rows: 0, .. }),
+        "{refused:?}"
+    );
+    assert_eq!(
+        rows(&mut other, "select label, qty from t order by rowid").await,
+        [row(&["new", "1"]), row(&["other", "2"])]
+    );
+    drop((grid, other));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn finds_a_row_again_whatever_each_value_is() {
+    let (dir, path) = database("types");
+    let mut other = session(&path).await;
+    let create = "create table t (label text, n int, untyped, price decimal(10,2), \
+                  ratio real, data blob, quoted text, empty text)";
+    rows(&mut other, create).await;
+    let insert = "insert into t values ('a', 1, 7, 9.99, 0.1, x'00ff', 'X''41''', null)";
+    rows(&mut other, insert).await;
+    let mut grid = open(&path, "t").await;
+
+    grid.edit_cell(0, "label", Some("b".into())).unwrap();
+    grid.submit().await.unwrap();
+    grid.delete_row(0).unwrap();
+    grid.submit().await.unwrap();
+
+    assert!(rows(&mut other, "select * from t").await.is_empty());
+    drop((grid, other));
     let _ = fs::remove_dir_all(&dir);
 }

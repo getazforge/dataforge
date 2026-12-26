@@ -8,7 +8,7 @@ mod support;
 
 use df_driver_api::{ColumnDefault, ErrorKind, Session, TableDefinition};
 use df_driver_mssql::MssqlSession;
-use support::{DropOnExit, run, session};
+use support::{DropOnExit, catalog_turn, run, session};
 
 fn name(suffix: &str) -> String {
     format!("df_def_{}_{suffix}", std::process::id())
@@ -25,6 +25,7 @@ async fn definition(session: &mut MssqlSession, table: &str) -> TableDefinition 
 #[tokio::test]
 async fn reads_columns_keys_checks_and_indexes() {
     let Some(mut s) = session().await else { return };
+    let _turn = catalog_turn().await;
     let (parent, child, alias) = (name("parent"), name("child"), name("code"));
     let _cleanup = DropOnExit::new([
         format!("table dbo.{child}"),
@@ -157,6 +158,7 @@ async fn reads_columns_keys_checks_and_indexes() {
 #[tokio::test]
 async fn a_missing_table_is_none_and_a_masked_column_is_not_left_out() {
     let Some(mut s) = session().await else { return };
+    let _turn = catalog_turn().await;
     assert_eq!(
         s.table_definition("dbo", &name("absent")).await.unwrap(),
         None

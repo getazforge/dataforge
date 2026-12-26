@@ -153,6 +153,6 @@ mod tests {
             .map(|command| command.id())
             .collect();
         disabled.sort_unstable();
-        assert_eq!(disabled, ["edit_table", "export", "import"]);
+        assert_eq!(disabled, ["export", "import"]);
     }
 }

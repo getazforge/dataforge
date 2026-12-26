@@ -1,0 +1,127 @@
+//! Writes rows already held in memory to a string, byte for byte as [`super::to_file`]
+//! writes them to a file (the clipboard, for one).
+
+use df_driver_api::{Column, Row};
+
+use super::{ExportOptions, begin, end, rows};
+
+pub fn to_text(columns: &[Column], batch: &[Row], options: ExportOptions) -> String {
+    let mut out = Vec::new();
+    begin(&mut out, options, columns);
+    rows(&mut out, options.format, columns, batch, true);
+    end(&mut out, options.format, !batch.is_empty());
+    // Nothing is lost: the writers only copy `str` contents and add ASCII.
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use async_trait::async_trait;
+    use df_driver_api::{DriverError, RowStream};
+
+    use super::super::write;
+    use super::*;
+    use crate::Format;
+
+    struct Held {
+        columns: Vec<Column>,
+        rows: Vec<Row>,
+    }
+
+    #[async_trait]
+    impl RowStream for Held {
+        fn columns(&self) -> &[Column] {
+            &self.columns
+        }
+
+        async fn next_batch(&mut self, max_rows: usize) -> Result<Vec<Row>, DriverError> {
+            let len = max_rows.min(self.rows.len());
+            Ok(self.rows.drain(..len).collect())
+        }
+    }
+
+    fn columns() -> Vec<Column> {
+        [("id", "int4"), ("note", "text")]
+            .map(|(name, type_name)| Column {
+                name: name.into(),
+                type_name: type_name.into(),
+            })
+            .into()
+    }
+
+    /// NULL, the empty string, both separators, quotes, a newline and non-ASCII text.
+    fn sample() -> Vec<Row> {
+        [
+            None,
+            Some(""),
+            Some("a,b\tc"),
+            Some("say \"hi\""),
+            Some("one\ntwo"),
+            Some("ñandú 😀"),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(ix, note)| vec![Some(ix.to_string()), note.map(str::to_owned)])
+        .collect()
+    }
+
+    fn text(format: Format, header: bool) -> String {
+        to_text(&columns(), &sample(), ExportOptions { format, header })
+    }
+
+    #[test]
+    fn csv_quotes_what_needs_it() {
+        assert_eq!(
+            text(Format::Csv, true),
+            "id,note\n0,\n1,\"\"\n2,\"a,b\tc\"\n3,\"say \"\"hi\"\"\"\n4,\"one\ntwo\"\n5,ñandú 😀\n"
+        );
+    }
+
+    #[test]
+    fn tsv_without_the_header() {
+        assert_eq!(
+            text(Format::Tsv, false),
+            "0\t\n1\t\"\"\n2\t\"a,b\tc\"\n3\t\"say \"\"hi\"\"\"\n4\t\"one\ntwo\"\n5\tñandú 😀\n"
+        );
+    }
+
+    #[test]
+    fn json_keeps_null_and_escapes() {
+        let values = ["null", r#""""#, r#""a,b\tc""#, r#""say \"hi\"""#];
+        let values = values.into_iter().chain([r#""one\ntwo""#, "\"ñandú 😀\""]);
+        let objects: Vec<String> = values
+            .enumerate()
+            .map(|(ix, note)| format!("  {{\n    \"id\": {ix},\n    \"note\": {note}\n  }}"))
+            .collect();
+        assert_eq!(
+            text(Format::Json, true),
+            format!("[\n{}\n]\n", objects.join(",\n"))
+        );
+    }
+
+    #[tokio::test]
+    async fn matches_the_file_export() {
+        let path = std::env::temp_dir().join(format!("df-to-text-{}", std::process::id()));
+        for format in [Format::Csv, Format::Tsv, Format::Json] {
+            for header in [true, false] {
+                for rows in [sample(), Vec::new()] {
+                    let options = ExportOptions { format, header };
+                    let expected = to_text(&columns(), &rows, options);
+                    let mut stream = Held {
+                        columns: columns(),
+                        rows,
+                    };
+                    let cancel = AtomicBool::new(false);
+                    write(&mut stream, &path, options, &cancel, &mut |_| {})
+                        .await
+                        .expect("the file is written");
+                    let written = std::fs::read_to_string(&path).expect("the file is read");
+                    assert_eq!(written, expected, "{format:?}, header: {header}");
+                }
+            }
+        }
+        std::fs::remove_file(path).expect("the file is removed");
+    }
+}

@@ -54,6 +54,65 @@ async fn edits_and_deletes_one_of_two_identical_keyless_rows() {
 }
 
 #[tokio::test]
+async fn refuses_to_change_a_keyless_row_another_session_changed() {
+    let definition = "(label varchar(20), qty int)";
+    let Some((table, _cleanup, mut other)) = table("changed", definition).await else {
+        return;
+    };
+    run(
+        &mut other,
+        &format!("insert into dbo.{table} values ('a', 1)"),
+    )
+    .await;
+    let mut grid = open(&table, 10).await;
+    let location = format!("select convert(varchar(18), %%physloc%%, 1) from dbo.{table}");
+    let before = stored(&mut other, &location).await;
+    // The same length, so the row stays where it is.
+    run(&mut other, &format!("update dbo.{table} set label = 'b'")).await;
+    assert_eq!(stored(&mut other, &location).await, before);
+
+    grid.edit_cell(0, "qty", Some("99".into())).unwrap();
+    let refused = grid.submit().await.unwrap_err();
+
+    assert!(
+        matches!(refused, CoreError::RowChanged { rows: 0, .. }),
+        "{refused:?}"
+    );
+    let sql = format!("select label, qty from dbo.{table}");
+    assert_eq!(stored(&mut other, &sql).await, [row(&["b", "1"])]);
+}
+
+#[tokio::test]
+async fn finds_a_keyless_row_again_whatever_its_types() {
+    let definition = "(a tinyint, b smallint, c int, d bigint, e bit, f decimal(20,4), \
+        g money, h smallmoney, i uniqueidentifier, j date, k time(7), l datetime, \
+        m smalldatetime, n datetime2(7), o datetimeoffset(3), p char(4), q varchar(max), \
+        r nchar(4), s nvarchar(20), t binary(4), u varbinary(max), v rowversion, \
+        w float, x real, y text, z ntext, aa image, bb xml, cc geography, dd int, \
+        ee datetime, qty int)";
+    let Some((table, _cleanup, mut other)) = table("types", definition).await else {
+        return;
+    };
+    let insert = format!(
+        "insert into dbo.{table} (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, \
+         t, u, w, x, y, z, aa, bb, cc, qty) values (255, -2, 3, 4, 1, -0.05, 12.34, -1.5, \
+         newid(), '2025-01-13', '23:59:59.1234567', '2025-01-13T23:59:59.997', \
+         '2025-01-13T10:30:00', '2025-01-13T23:59:59.1234567', \
+         '2025-01-13T23:59:59.123+05:30', 'ab', 'Abc  ', N'Ñ', N'✓ ok', 0x01, 0x00FF, \
+         0.1, 0.1, 'long', N'long', 0x01, '<a/>', geography::Point(1, 2, 4326), 1)"
+    );
+    run(&mut other, &insert).await;
+    let mut grid = open(&table, 10).await;
+
+    grid.edit_cell(0, "qty", Some("2".into())).unwrap();
+    grid.submit().await.unwrap();
+    grid.delete_row(0).unwrap();
+    grid.submit().await.unwrap();
+
+    assert!(grid.window().rows.is_empty());
+}
+
+#[tokio::test]
 async fn pages_a_table_by_its_key_from_both_ends() {
     let Some((table, _cleanup, mut other)) = table("pages", "([Order Id] int primary key)").await
     else {

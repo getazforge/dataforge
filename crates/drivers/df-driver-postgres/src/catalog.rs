@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use df_driver_api::{
     ColumnInfo, DriverError, ErrorKind, ForeignKey, IndexDefinition, IndexInfo, KeyInfo,
-    SchemaObjects, TableDetails, TableEntry, ViewDefinition,
+    RoutineEntry, RoutineKind, SchemaObjects, TableDetails, TableEntry, ViewDefinition,
 };
 use tokio_postgres::Row;
 use tokio_postgres::types::ToSql;
@@ -49,11 +49,11 @@ select relname, relkind::text, coalesce(top, '') from tree
 order by relname";
 
 const LIST_ROUTINES: &str = "\
-select p.proname
+select p.proname, p.prokind::text, pg_catalog.pg_get_function_identity_arguments(p.oid)
 from pg_catalog.pg_proc p
 join pg_catalog.pg_namespace n on n.oid = p.pronamespace
 where n.nspname = $1 and p.prokind in ('f', 'p')
-order by p.proname";
+order by p.proname, 3";
 
 /// Resolves the table once; every detail query starts from it.
 pub(crate) const TABLE_OID: &str = "\
@@ -186,9 +186,27 @@ pub(crate) async fn list_schema(
     }
     objects.tables = tables.into_values().collect();
     for row in query(session, LIST_ROUTINES, &[&schema]).await? {
-        objects.routines.push(get(&row, 0)?);
+        objects.routines.push(routine(&row)?);
     }
     Ok(objects)
+}
+
+fn routine(row: &Row) -> Result<RoutineEntry, DriverError> {
+    let kind = match get::<&str>(row, 1)? {
+        "f" => RoutineKind::Function,
+        "p" => RoutineKind::Procedure,
+        other => {
+            return Err(DriverError::new(
+                ErrorKind::Server,
+                format!("unknown routine kind `{other}`"),
+            ));
+        }
+    };
+    Ok(RoutineEntry {
+        name: get(row, 0)?,
+        kind,
+        arguments: get(row, 2)?,
+    })
 }
 
 fn table_entry(tables: &mut BTreeMap<String, TableEntry>, name: String) -> &mut TableEntry {

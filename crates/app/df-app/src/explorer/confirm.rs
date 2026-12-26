@@ -9,6 +9,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Disableable, WindowExt, h_flex, v_flex};
 use gpui_kit::*;
 
+use crate::dialog::message;
+
 pub enum ConfirmEvent {
     /// Run [`ConfirmView::statement`].
     Run,
@@ -30,7 +32,7 @@ fn fit(engine: Engine, action: &mut ObjectAction) -> EngineFit {
         offers_option: !matches!(action, ObjectAction::Rename { .. }),
         warning: None,
     };
-    if engine != Engine::MySql {
+    if !matches!(engine, Engine::MySql | Engine::SqlServer) {
         return fit;
     }
     match action {
@@ -40,11 +42,12 @@ fn fit(engine: Engine, action: &mut ObjectAction) -> EngineFit {
             *cascade = false;
             fit.offers_option = false;
             // Unlike a PostgreSQL schema, a database that is not empty drops too.
-            if matches!(object, DbObject::Schema { .. }) {
+            // SQL Server refuses to drop a schema that still has objects.
+            if engine == Engine::MySql && matches!(object, DbObject::Schema { .. }) {
                 fit.warning = Some("Drops all its tables, views and data.");
             }
         }
-        // `truncate` always restarts `auto_increment`.
+        // `truncate` always restarts `auto_increment` and reseeds `identity`.
         ObjectAction::Truncate {
             restart_identity, ..
         } => {
@@ -202,17 +205,6 @@ impl ConfirmView {
                     .on_click(cx.listener(|this, _, _, cx| this.run(cx))),
             )
     }
-}
-
-/// Why the dialog's statement cannot run, or why it failed.
-pub(super) fn message(id: &'static str, text: SharedString, color: Hsla) -> impl IntoElement {
-    div()
-        .id(id)
-        .test_support()
-        .role(Role::Label)
-        .aria_label(text.clone())
-        .text_color(color)
-        .child(text)
 }
 
 impl EventEmitter<ConfirmEvent> for ConfirmView {}

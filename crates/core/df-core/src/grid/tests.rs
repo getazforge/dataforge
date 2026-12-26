@@ -285,8 +285,12 @@ async fn a_keyless_table_edits_by_its_row_locator_or_not_at_all() {
     assert_eq!(grid.window().columns.len(), 1);
     grid.edit_cell(1, "label", Some("one".into())).unwrap();
     let preview = grid.preview();
-    assert_eq!(preview[0].sql, "update s.t set label = $1 where ctid = $2");
-    assert_eq!(preview[0].params[1], Some(Param::Text("(0,2)".into())));
+    assert_eq!(
+        preview[0].sql,
+        "update s.t set label = $1 where ctid = $2 and label is not distinct from $3"
+    );
+    let param = |value: &str| Some(Param::Text(value.into()));
+    assert_eq!(preview[0].params[1..], [param("(0,2)"), param("dup")]);
 
     let session = Scripted {
         details: TableDetails {

@@ -228,11 +228,12 @@ fn describe_schema(objects: &SchemaObjects) -> String {
             ),
         })
         .collect();
+    let routines: Vec<&str> = objects.routines.iter().map(|r| r.name.as_str()).collect();
     format!(
         "tables: {}; views: {}; routines: {}",
         tables.join(", "),
         objects.views.join(", "),
-        objects.routines.join(", ")
+        routines.join(", ")
     )
 }
 

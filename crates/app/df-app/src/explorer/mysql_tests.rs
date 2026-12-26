@@ -14,7 +14,7 @@ use crate::output::OutputPanel;
 
 /// A window with only an explorer of `engine`, which lists the schema `s` and its table.
 /// The app has no MySQL data source, so the workspace cannot make one.
-fn open(engine: Engine, cx: &mut TestAppContext) -> (Commands, &mut VisualTestContext) {
+pub(super) fn open(engine: Engine, cx: &mut TestAppContext) -> (Commands, &mut VisualTestContext) {
     let (backend, mut commands) = Backend::fake();
     cx.update(gpui_kit::init);
     let (_, cx) = cx.add_window_view(|window, cx| {

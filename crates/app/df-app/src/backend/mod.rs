@@ -19,7 +19,7 @@ use df_core::{
     Confirmation, ConnectionProfile, CoreError, Explorer, QueryTab, ScriptConfirmation, TableGrid,
     open_session,
 };
-use df_driver_api::{Engine, SchemaObjects, Session};
+use df_driver_api::{Engine, SchemaObjects, Session, TableDefinition};
 use forge_secrets::MemoryStore;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
@@ -56,12 +56,14 @@ pub enum BrowseCommand {
     StopCount,
     /// Runs the statement the user confirmed.
     RunAction(Confirmation, Reply<()>),
-    /// Runs a new table's script on the same session.
-    CreateTable(ScriptConfirmation, Reply<()>),
+    /// Runs a confirmed script, such as a new table's, on the same session.
+    RunScript(ScriptConfirmation, Reply<()>),
     /// Cancels either on the server.
     StopAction,
     /// Reads a DDL script, in the syntax of the engine.
     GenerateDdl(Engine, DdlRequest, Reply<String>),
+    /// Reads what the server has of one table.
+    TableDefinition(String, String, Reply<TableDefinition>),
 }
 
 /// The UI's handle on the core thread; cheap to clone into each panel.
@@ -121,12 +123,12 @@ impl Backend {
         self.browse(move |reply| BrowseCommand::RunAction(confirmation, reply))
     }
 
-    /// Creates a table with the script shown to the user, on the same session.
-    pub fn create_table(
+    /// Runs the script shown to the user, on the same session.
+    pub fn run_script(
         &self,
         confirmation: ScriptConfirmation,
     ) -> impl Future<Output = Result<(), String>> + use<> {
-        self.browse(move |reply| BrowseCommand::CreateTable(confirmation, reply))
+        self.browse(move |reply| BrowseCommand::RunScript(confirmation, reply))
     }
 
     /// Cancels the action that is running; its result reports the cancel.
@@ -141,6 +143,16 @@ impl Backend {
         request: DdlRequest,
     ) -> impl Future<Output = Result<String, String>> + use<> {
         self.browse(move |reply| BrowseCommand::GenerateDdl(engine, request, reply))
+    }
+
+    /// Reads a table's definition from the server's catalog.
+    pub fn table_definition(
+        &self,
+        schema: &str,
+        table: &str,
+    ) -> impl Future<Output = Result<TableDefinition, String>> + use<> {
+        let (schema, table) = (schema.to_owned(), table.to_owned());
+        self.browse(move |reply| BrowseCommand::TableDefinition(schema, table, reply))
     }
 
     /// Runs `sql` on the console's own session, stopping at the first failure.
@@ -258,7 +270,7 @@ struct Core {
     /// Never a console's session, which may be in the middle of a run.
     action_tab: Mutex<Option<QueryTab>>,
     action_canceller: query::CancellerSlot,
-    /// For DDL, so that reading a large schema never holds up browsing.
+    /// For DDL and table definitions, so that reading a large schema never holds up browsing.
     ddl_session: Mutex<Option<Box<dyn Session>>>,
 }
 
@@ -295,12 +307,15 @@ impl Core {
             BrowseCommand::RunAction(confirmation, reply) => {
                 answer(reply, self.run_action(confirmation).await)
             }
-            BrowseCommand::CreateTable(confirmation, reply) => {
-                answer(reply, self.create_table(confirmation).await)
+            BrowseCommand::RunScript(confirmation, reply) => {
+                answer(reply, self.run_script(confirmation).await)
             }
             BrowseCommand::StopAction => query::cancel(&self.action_canceller),
             BrowseCommand::GenerateDdl(engine, request, reply) => {
                 answer(reply, self.generate_ddl(engine, request).await)
+            }
+            BrowseCommand::TableDefinition(schema, table, reply) => {
+                answer(reply, self.table_definition(&schema, &table).await)
             }
         }
     }

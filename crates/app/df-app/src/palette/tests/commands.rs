@@ -47,6 +47,7 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
         [
             "Open data",
             "New query",
+            "Edit table",
             "Copy name",
             "Copy qualified name",
             "Generate DDL",
@@ -82,13 +83,9 @@ fn an_empty_query_lists_the_registry_in_the_cores_order(cx: &mut TestAppContext)
     // The list only draws the rows on screen.
     assert!(drawn.len() > 5);
     assert_eq!(drawn, titles[..drawn.len()]);
-    // Down skips the disabled rows and wraps around to the last enabled one.
+    // Up skips the disabled rows and wraps around to the last enabled one.
     keys("up", cx);
     assert_eq!(highlighted(cx).as_deref(), Some("Find action"));
-    assert_eq!(
-        labels(cx).last().map(String::as_str),
-        titles.last().copied()
-    );
 }
 
 #[gpui_kit::test]

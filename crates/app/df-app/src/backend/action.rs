@@ -1,5 +1,5 @@
 //! What the explorer runs on its session for actions: the statements it confirms,
-//! such as a drop, and the script of a new table.
+//! such as a drop, and the scripts that create or alter a table.
 
 use df_core::{
     ConfirmAnswer, Confirmation, CoreError, QueryTab, ScriptConfirmation, TxEnd, TxMode,
@@ -17,7 +17,7 @@ impl Core {
         drop_if_failed(&mut slot, outcome)
     }
 
-    pub(super) async fn create_table(
+    pub(super) async fn run_script(
         &self,
         confirmation: ScriptConfirmation,
     ) -> Result<(), CoreError> {

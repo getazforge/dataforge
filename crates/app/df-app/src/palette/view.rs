@@ -6,7 +6,7 @@ use gpui_kit::component::command::{Command, CommandGroup, CommandState};
 use gpui_kit::component::input::{Enter, Escape};
 use gpui_kit::*;
 
-use super::results::{OBJECTS_PREFIX, Results, Targets};
+use super::results::{Available, OBJECTS_PREFIX, Results, Targets};
 use crate::explorer::{ExplorerPanel, Node};
 
 const LIST_HEIGHT: Pixels = px(400.);
@@ -34,7 +34,7 @@ pub struct Palette {
     state: Entity<CommandState>,
     /// Command ids, the latest used first.
     recent: Vec<&'static str>,
-    has_console: bool,
+    available: Available,
     query: SharedString,
     results: Results,
     /// Queries searched so far.
@@ -47,7 +47,7 @@ impl Palette {
         query: &'static str,
         explorer: Entity<ExplorerPanel>,
         recent: Vec<&'static str>,
-        has_console: bool,
+        available: Available,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -59,7 +59,7 @@ impl Palette {
             explorer,
             state,
             recent,
-            has_console,
+            available,
             query: query.into(),
             results: Results::Commands(Vec::new()),
             searches: 0,
@@ -79,7 +79,7 @@ impl Palette {
         let explorer = self.explorer.read(cx);
         let targets = Targets {
             node: explorer.selected_node(cx),
-            has_console: self.has_console,
+            available: self.available,
         };
         self.results = Results::search(&self.query, &self.recent, &targets, explorer.index());
         cx.notify();

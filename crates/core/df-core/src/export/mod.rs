@@ -1,9 +1,16 @@
-//! Writes a query result to a file. Rows stream from the server in batches and each
-//! batch is written before the next is read, so memory holds one batch whatever the
-//! size of the result (IOX-001).
+//! Writes a query result to a file, or rows held in memory to a string. To a file,
+//! rows stream from the server in batches and each batch is written before the next is
+//! read, so memory holds one batch whatever the size of the result (IOX-001).
 
 mod delimited;
+mod insert;
 mod json;
+mod markdown;
+mod text;
+
+pub use insert::to_insert;
+pub use markdown::to_markdown;
+pub use text::to_text;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -76,9 +83,7 @@ async fn write(
         total += batch.len() as u64;
         progress(total);
     }
-    if options.format == Format::Json {
-        json::end(&mut buffer, total > 0);
-    }
+    end(&mut buffer, options.format, total > 0);
     file.write_all(&buffer).await?;
     file.flush().await?;
     Ok(total)
@@ -96,5 +101,11 @@ fn rows(out: &mut Vec<u8>, format: Format, columns: &[Column], batch: &[Row], fi
     match format.separator() {
         Some(separator) => delimited::rows(out, separator, batch),
         None => json::rows(out, columns, batch, first),
+    }
+}
+
+fn end(out: &mut Vec<u8>, format: Format, wrote_rows: bool) {
+    if format == Format::Json {
+        json::end(out, wrote_rows);
     }
 }

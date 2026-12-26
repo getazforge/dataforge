@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use df_driver_api::{Engine, Session};
+use df_driver_api::{Engine, Session, TableDefinition};
 use df_sql::Dialect;
 use df_sql::ddl::mysql::{ColumnAttributes, ColumnValue};
 use df_sql::ddl::{self, Column};
@@ -53,8 +53,8 @@ impl ScriptConfirmation {
     /// new name. A change the engine cannot make to an existing table refuses the whole
     /// script, so nothing of it is sent.
     ///
-    /// A MySQL or SQL Server retype is refused here: it needs the column as it is, which
-    /// [`Self::modify_table_on`] reads.
+    /// A MySQL or SQL Server retype is refused here: it needs the column as it is. See
+    /// [`Self::modify_table_with`] and [`Self::modify_table_on`].
     pub fn modify_table(
         engine: Engine,
         schema: &str,
@@ -68,9 +68,26 @@ impl ScriptConfirmation {
         Ok(script(dialect, schema, table, changes, &[]))
     }
 
-    /// [`Self::modify_table`] for a table on the server of `session`. MySQL and SQL Server
-    /// define a column anew to retype it, so its definition is read first, once, and what
-    /// the column has is repeated.
+    /// [`Self::modify_table`] for a table already read. MySQL and SQL Server define a
+    /// column anew to retype it, so what the column has in `definition` is repeated.
+    pub fn modify_table_with(
+        engine: Engine,
+        definition: &TableDefinition,
+        schema: &str,
+        table: &str,
+        changes: &[TableChange],
+    ) -> Result<Self, CoreError> {
+        let dialect = accepted(engine, changes)?;
+        let attributes = if needs_definition(dialect, changes) {
+            attributes_by_change(definition, changes)?
+        } else {
+            Vec::new()
+        };
+        Ok(script(dialect, schema, table, changes, &attributes))
+    }
+
+    /// [`Self::modify_table_with`] for a table on the server of `session`, whose definition
+    /// is read once, and only when the script needs it.
     pub async fn modify_table_on(
         engine: Engine,
         session: &mut dyn Session,
@@ -86,8 +103,7 @@ impl ScriptConfirmation {
             .table_definition(schema, table)
             .await?
             .ok_or_else(|| CoreError::TableNotFound(format!("{schema}.{table}")))?;
-        let attributes = attributes_by_change(&definition, changes)?;
-        Ok(script(dialect, schema, table, changes, &attributes))
+        Self::modify_table_with(engine, &definition, schema, table, changes)
     }
 }
 

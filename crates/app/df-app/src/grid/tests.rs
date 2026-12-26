@@ -1,6 +1,6 @@
 use df_core::CoreError;
 use df_core::grid::Window as RowWindow;
-use df_driver_api::{Column, RowSet};
+use df_driver_api::{Column, Engine, RowSet};
 use gpui_kit::component::Root;
 use gpui_kit::component::table::TableDelegate;
 use gpui_kit::test::TestWindowExt;
@@ -56,7 +56,7 @@ fn open(cx: &mut TestAppContext) -> (Entity<GridPanel>, Commands, &mut VisualTes
     cx.update(gpui_kit::init);
     let mut panel = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| GridPanel::new(backend, window, cx));
+        let view = cx.new(|cx| GridPanel::new(backend, Engine::Postgres, window, cx));
         panel = Some(view.clone());
         Root::new(view, window, cx)
     });

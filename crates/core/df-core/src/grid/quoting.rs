@@ -1,4 +1,4 @@
-//! How the engine of a table tab writes names in the statements the tab builds.
+//! How an engine writes names and values in the statements DataForge builds for it.
 
 use std::borrow::Cow;
 
@@ -25,4 +25,13 @@ fn mysql(name: &str) -> Cow<'_, str> {
 
 fn mssql(name: &str) -> Cow<'_, str> {
     Cow::Owned(quote::mssql_ident(name))
+}
+
+/// `text` as a string literal, which the server converts to its column's type.
+pub(crate) fn literal(engine: Engine, text: &str) -> String {
+    match engine {
+        Engine::MySql => df_sql::ddl::mysql::literal(text),
+        Engine::SqlServer => quote::mssql_literal(text),
+        _ => quote::literal(text),
+    }
 }
