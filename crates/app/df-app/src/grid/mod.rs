@@ -119,6 +119,8 @@ impl GridPanel {
             });
         let title = delegate.title.clone();
         h_flex()
+            // A server's error is long: it goes below the buttons rather than off screen.
+            .flex_wrap()
             .gap_3()
             .px_2()
             .py_1()
