@@ -4,6 +4,7 @@
 
 mod aggregate;
 pub(crate) mod bytes;
+mod compared;
 mod dml;
 mod edit;
 pub mod find;

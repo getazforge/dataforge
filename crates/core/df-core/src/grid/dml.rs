@@ -4,7 +4,7 @@
 use df_driver_api::{ColumnInfo, Engine, Param};
 
 use super::bytes;
-use super::edit::{Change, RowId, Value};
+use super::edit::{Change, RowId, Seen, Value};
 use super::quoting::{PHYSLOC, Quote, quote_for};
 use crate::CoreError;
 
@@ -51,9 +51,9 @@ pub(super) fn statement(
 ) -> Dml {
     let mut binder = Binder::new(engine, columns);
     let sql = match change {
-        Change::Update { row, set } => {
+        Change::Update { row, set, seen } => {
             let set = binder.assignments(set);
-            let filter = binder.row_filter(row);
+            let filter = binder.change_filter(row, seen);
             format!("update {table} set {set} where {filter}")
         }
         Change::Insert { values } if values.is_empty() => match engine {
@@ -70,8 +70,8 @@ pub(super) fn statement(
                 placeholders.join(", ")
             )
         }
-        Change::Delete { row } => {
-            let filter = binder.row_filter(row);
+        Change::Delete { row, seen } => {
+            let filter = binder.change_filter(row, seen);
             format!("delete from {table} where {filter}")
         }
     };
@@ -152,6 +152,50 @@ impl<'c> Binder<'c> {
             .join(" and ")
     }
 
+    /// [`Self::row_filter`], and for a keyless row the values it showed, NULL included.
+    fn change_filter(&mut self, row: &RowId, seen: &Seen) -> String {
+        let mut filter = self.row_filter(row);
+        for (column, value) in seen {
+            filter.push_str(" and ");
+            filter.push_str(&self.still_holds(column, value));
+        }
+        filter
+    }
+
+    /// The null-safe test that `column` holds `value`.
+    fn still_holds(&mut self, column: &str, value: &Value) -> String {
+        let name = (self.quote)(column).into_owned();
+        match self.engine {
+            Engine::SqlServer => {
+                // `is not distinct from` needs SQL Server 2022; this runs on any.
+                let mut equal = self.bind(column, value);
+                // Its text for `datetime` depends on the login's language unless a
+                // style says how to read it.
+                if matches!(self.type_of(column), Some("datetime" | "smalldatetime")) {
+                    equal = format!("convert(datetime, {equal}, 121)");
+                }
+                let null = self.bind(column, value);
+                format!("({name} = {equal} or ({name} is null and {null} is null))")
+            }
+            Engine::Sqlite => {
+                let placeholder = self.bind(column, value);
+                // Values are typed one by one and shown as text, so they are compared as
+                // text; a blob is shown as its literal, which `quote` writes.
+                if value.as_deref().is_some_and(|v| v.starts_with("X'")) {
+                    format!("(quote({name}) is {placeholder} or {name} is {placeholder})")
+                } else {
+                    format!("cast({name} as text) is {placeholder}")
+                }
+            }
+            _ => format!("{name} is not distinct from {}", self.bind(column, value)),
+        }
+    }
+
+    fn type_of(&self, column: &str) -> Option<&str> {
+        let info = self.columns.iter().find(|c| c.name == column)?;
+        Some(info.type_name.as_str())
+    }
+
     /// The assignments of an update.
     fn assignments(&mut self, set: &[(String, Value)]) -> String {
         set.iter()
@@ -164,196 +208,4 @@ impl<'c> Binder<'c> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::grid::edit::RowId;
-
-    fn text(value: &str) -> Value {
-        Some(value.to_owned())
-    }
-
-    fn param(value: &str) -> Option<Param> {
-        Some(Param::Text(value.to_owned()))
-    }
-
-    fn columns(declared: &[(&str, &str)]) -> Vec<ColumnInfo> {
-        declared
-            .iter()
-            .map(|&(name, type_name)| ColumnInfo {
-                name: name.into(),
-                type_name: type_name.into(),
-                nullable: true,
-                enum_labels: Vec::new(),
-            })
-            .collect()
-    }
-
-    fn row(pairs: &[(&str, &str)]) -> RowId {
-        RowId(
-            pairs
-                .iter()
-                .map(|(c, v)| ((*c).to_owned(), (*v).to_owned()))
-                .collect(),
-        )
-    }
-
-    #[test]
-    fn an_update_sets_values_and_finds_the_row_by_its_id() {
-        let change = Change::Update {
-            row: row(&[("id", "1"), ("Part", "x")]),
-            set: vec![("label".into(), text("it's")), ("qty".into(), None)],
-        };
-        let dml = statement(Engine::Postgres, "catalog.t", &[], &change);
-        assert_eq!(
-            dml.sql,
-            "update catalog.t set label = $1, qty = $2 where id = $3 and \"Part\" = $4"
-        );
-        assert_eq!(dml.params, [param("it's"), None, param("1"), param("x")]);
-    }
-
-    #[test]
-    fn inserts_and_deletes_bind_every_value() {
-        let insert = Change::Insert {
-            values: vec![("id".into(), text("4")), ("label".into(), text("four"))],
-        };
-        let dml = statement(Engine::Postgres, "t", &[], &insert);
-        assert_eq!(dml.sql, "insert into t (id, label) values ($1, $2)");
-        assert_eq!(dml.params, [param("4"), param("four")]);
-
-        let delete = Change::Delete {
-            row: row(&[("ctid", "(0,1)")]),
-        };
-        let dml = statement(Engine::Postgres, "t", &[], &delete);
-        assert_eq!(dml.sql, "delete from t where ctid = $1");
-        assert_eq!(dml.params, [param("(0,1)")]);
-    }
-
-    #[test]
-    fn a_row_without_values_takes_the_defaults() {
-        let dml = statement(
-            Engine::Postgres,
-            "t",
-            &[],
-            &Change::Insert { values: Vec::new() },
-        );
-        assert_eq!(dml.sql, "insert into t default values");
-    }
-
-    #[test]
-    fn mysql_quotes_in_backticks_and_leaves_placeholders_unnumbered() {
-        let id = row(&[("id", "7"), ("Part", "x")]);
-        let update = Change::Update {
-            row: id.clone(),
-            set: vec![("order".into(), text("a")), ("qty".into(), None)],
-        };
-        let dml = statement(Engine::MySql, "`shop`.`t`", &[], &update);
-        assert_eq!(
-            dml.sql,
-            "update `shop`.`t` set `order` = ?, `qty` = ? where `id` = ? and `Part` = ?"
-        );
-        assert_eq!(dml.params, [param("a"), None, param("7"), param("x")]);
-
-        let dml = statement(
-            Engine::MySql,
-            "`shop`.`t`",
-            &[],
-            &Change::Delete { row: id },
-        );
-        assert_eq!(
-            dml.sql,
-            "delete from `shop`.`t` where `id` = ? and `Part` = ?"
-        );
-        assert_eq!(dml.params, [param("7"), param("x")]);
-    }
-
-    #[test]
-    fn mysql_inserts_bind_every_value_or_take_the_defaults() {
-        let insert = Change::Insert {
-            values: vec![("id".into(), text("4")), ("label".into(), text("four"))],
-        };
-        let dml = statement(Engine::MySql, "`t`", &[], &insert);
-        assert_eq!(dml.sql, "insert into `t` (`id`, `label`) values (?, ?)");
-
-        let empty = Change::Insert { values: Vec::new() };
-        let dml = statement(Engine::MySql, "`t`", &[], &empty);
-        assert_eq!(dml.sql, "insert into `t` () values ()");
-    }
-
-    #[test]
-    fn sql_server_quotes_in_brackets_and_leaves_numbering_to_the_driver() {
-        let update = Change::Update {
-            row: row(&[("id", "7"), ("a]b", "x")]),
-            set: vec![("order".into(), text("a")), ("qty".into(), None)],
-        };
-        let dml = statement(Engine::SqlServer, "[dbo].[t]", &[], &update);
-        assert_eq!(
-            dml.sql,
-            "update [dbo].[t] set [order] = ?, [qty] = ? where [id] = ? and [a]]b] = ?"
-        );
-        assert_eq!(dml.params, [param("a"), None, param("7"), param("x")]);
-
-        let empty = Change::Insert { values: Vec::new() };
-        let dml = statement(Engine::SqlServer, "[t]", &[], &empty);
-        assert_eq!(dml.sql, "insert into [t] default values");
-    }
-
-    #[test]
-    fn sql_server_finds_a_keyless_row_by_its_location_as_bytes() {
-        let delete = Change::Delete {
-            row: row(&[(PHYSLOC, "0x2001000001000000")]),
-        };
-        let dml = statement(Engine::SqlServer, "[t]", &[], &delete);
-        assert_eq!(
-            dml.sql,
-            "delete from [t] where %%physloc%% = convert(binary(8), ?, 1)"
-        );
-        assert_eq!(dml.params, [param("0x2001000001000000")]);
-    }
-
-    #[test]
-    fn sqlite_numbers_its_placeholders_with_a_question_mark() {
-        let change = Change::Update {
-            row: row(&[("rowid", "1")]),
-            set: vec![("qty".into(), text("99"))],
-        };
-        let dml = statement(Engine::Sqlite, "main.t", &[], &change);
-        assert_eq!(dml.sql, "update main.t set qty = ?1 where rowid = ?2");
-    }
-
-    #[test]
-    fn byte_columns_bind_the_bytes_of_their_hex_and_the_rest_bind_text() {
-        let change = Change::Update {
-            row: row(&[("id", "0x00FF")]),
-            set: vec![
-                ("data".into(), text("0x41")),
-                ("empty".into(), text("0x")),
-                ("cleared".into(), None),
-                ("label".into(), text("0x41")),
-            ],
-        };
-        let columns = columns(&[
-            ("id", "bit(16)"),
-            ("data", "varbinary(8)"),
-            ("empty", "blob"),
-            ("cleared", "binary(4)"),
-            ("label", "text"),
-        ]);
-        let dml = statement(Engine::MySql, "`t`", &columns, &change);
-        assert_eq!(
-            dml.sql,
-            "update `t` set `data` = ?, `empty` = ?, `cleared` = ?, `label` = ? \
-             where `id` = cast(conv(hex(?), 16, 10) as unsigned)"
-        );
-        let bytes = |b: &[u8]| Some(Param::Bytes(b.to_vec()));
-        assert_eq!(
-            dml.params,
-            [
-                bytes(&[0x41]),
-                bytes(&[]),
-                None,
-                param("0x41"),
-                bytes(&[0x00, 0xFF]),
-            ]
-        );
-    }
-}
+mod tests;
