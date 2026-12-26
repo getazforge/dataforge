@@ -1,4 +1,7 @@
 mod completions;
+mod reformat;
+#[cfg(test)]
+mod reformat_tests;
 #[cfg(test)]
 mod tests;
 mod transaction;
@@ -85,6 +88,7 @@ impl ConsolePanel {
             state.lsp_mut().completion_provider = Some(Rc::new(SqlCompletions));
         });
         let output = cx.new(|cx| ConsoleOutput::new(backend.clone(), window, cx));
+        reformat::bind_keys(cx);
         Self {
             number,
             title,
@@ -305,6 +309,7 @@ impl Render for ConsolePanel {
             .size_full()
             .key_context(query_history::CONTEXT)
             .on_action(cx.listener(Self::show_history))
+            .on_action(cx.listener(Self::reformat))
             .child(self.toolbar(cx))
             .child(
                 div()
