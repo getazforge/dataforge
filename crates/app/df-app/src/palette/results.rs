@@ -9,6 +9,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, h_flex};
 use gpui_kit::*;
 
 use crate::explorer::{self, Node};
+use crate::layouts::{self, LayoutCommand};
 
 /// Starts a query that searches database objects instead of commands.
 pub const OBJECTS_PREFIX: char = '@';
@@ -21,6 +22,7 @@ pub enum AppCommand {
     Execute,
     FindObject,
     FindAction,
+    Layout(LayoutCommand),
 }
 
 impl AppCommand {
@@ -32,6 +34,7 @@ impl AppCommand {
         ]
         .into_iter()
         .find_map(|(action, app)| (command.id() == action.id()).then_some(app))
+        .or_else(|| LayoutCommand::of(command).map(Self::Layout))
     }
 }
 
@@ -39,14 +42,24 @@ impl AppCommand {
 pub struct Targets<'a> {
     /// The explorer's selected object.
     pub node: Option<&'a Node>,
-    pub has_console: bool,
+    pub available: Available,
+}
+
+/// What the application's own commands can run on, as it was when the palette opened.
+#[derive(Clone, Copy)]
+pub struct Available {
+    pub console: bool,
+    pub layouts: layouts::Available,
 }
 
 impl Targets<'_> {
     fn accept(&self, command: &Command) -> bool {
         if command.group() == Group::App {
-            AppCommand::of(command)
-                .is_some_and(|app| app != AppCommand::Execute || self.has_console)
+            AppCommand::of(command).is_some_and(|app| match app {
+                AppCommand::Execute => self.available.console,
+                AppCommand::Layout(command) => self.available.layouts.accepts(command),
+                AppCommand::FindObject | AppCommand::FindAction => true,
+            })
         } else {
             self.node
                 .is_some_and(|node| explorer::can_run(command, node))

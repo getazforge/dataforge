@@ -1,4 +1,5 @@
-//! The explorer and output docks, between the dock area and their saved form.
+//! The explorer and output docks, between the dock area and their saved form: the
+//! project's, and each named layout's.
 
 use df_core::workspace::{SavedDock, SavedDocks};
 use gpui_kit::base::PANEL_MIN_SIZE;

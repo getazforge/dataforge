@@ -1,7 +1,7 @@
 //! The query tabs and the dock layout kept from one run of the app to the next:
 //! restored when the window is built, saved when it closes or the app quits.
 
-mod docks;
+pub(crate) mod docks;
 #[cfg(test)]
 mod tests;
 

@@ -13,6 +13,7 @@ use crate::console::Script;
 use crate::dev_source;
 use crate::editor_area::EditorArea;
 use crate::explorer::{DdlAnswered, ExplorerPanel, NewQueryRequested};
+use crate::layouts::Layouts;
 use crate::output::OutputPanel;
 use crate::palette::{self, OpenCommands, OpenObjects, PaletteHost};
 use crate::saved_tabs;
@@ -42,8 +43,8 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    /// Without a `config_dir`, no tabs or dock layout are restored or saved, and the
-    /// data sources are read-only.
+    /// Without a `config_dir`, no tabs or dock layout are restored or saved, there are
+    /// no named layouts, and the data sources are read-only.
     pub fn new(
         backend: Backend,
         config_dir: Option<PathBuf>,
@@ -80,7 +81,8 @@ impl Workspace {
                 config_dir.clone(),
             )
         });
-        let save_on_quit = saved_tabs::restore(config_dir, &dock_area, &editors, window, cx);
+        let save_on_quit =
+            saved_tabs::restore(config_dir.clone(), &dock_area, &editors, window, cx);
         let status_line = cx.new(|cx| StatusLine::new(data_source.name, editors.clone(), cx));
         let new_query = cx.subscribe_in(
             &explorer,
@@ -98,8 +100,15 @@ impl Workspace {
         ];
 
         palette::bind_keys(cx);
-        let palette =
-            cx.new(|_| PaletteHost::new(dock_area.clone(), explorer.clone(), editors.clone()));
+        let layouts = cx.new(|_| Layouts::new(config_dir, dock_area.clone(), editors.clone()));
+        let palette = cx.new(|_| {
+            PaletteHost::new(
+                dock_area.clone(),
+                explorer.clone(),
+                editors.clone(),
+                layouts,
+            )
+        });
 
         let focus_lost = cx.on_focus_lost(window, Self::keep_focus);
 

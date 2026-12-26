@@ -29,6 +29,13 @@ objects of the schemas the explorer has listed, never the server: Enter shows th
 the tree and Ctrl+Enter opens a table's or view's data. Recently used commands are kept
 only while the window lives.
 
+The palette also saves the two docks' sizes and which of them are open as named layouts.
+"Save layout as…" asks for a name and makes that layout the current one, "Save layout
+changes" writes the docks into the current one, and "Restore current layout" brings it back.
+"Layouts…" lists them, the current one marked, to apply, rename or delete. Applying one
+does not make it current. They are shared by every project, in `layouts.json` in the
+configuration folder below; a file that cannot be loaded is reported and never written over.
+
 `Workspace::layout` captures the dock sizes, which docks are open, and the editor
 area's tabs and splits, and `Workspace::restore` applies them. The layout is not written
 to disk yet, and it carries neither a console's text nor its output.

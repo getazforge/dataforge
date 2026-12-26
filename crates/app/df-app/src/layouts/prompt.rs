@@ -1,0 +1,125 @@
+//! The dialog that asks for a layout's name, or to confirm a deletion, and shows why
+//! the store refused. It changes nothing itself.
+
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme, WindowExt, h_flex, v_flex};
+use gpui_kit::*;
+
+use crate::dialog::{DialogBody, message};
+
+/// The dialog was submitted, with the name typed; empty where none is asked.
+pub struct Submitted(pub SharedString);
+
+pub struct PromptView {
+    /// Or a question to confirm.
+    name: Option<Entity<InputState>>,
+    question: Option<SharedString>,
+    action: &'static str,
+    error: Option<SharedString>,
+    _name_events: Option<Subscription>,
+}
+
+impl PromptView {
+    /// Asks for a name, starting from `current`.
+    pub fn name(
+        current: &str,
+        action: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let current = current.to_owned();
+        let input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx).default_value(current);
+            // Typing replaces the old name.
+            input.select_all(window, cx);
+            input
+        });
+        let events = cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
+            InputEvent::Change => {
+                this.error = None;
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } => this.submit(cx),
+            _ => {}
+        });
+        Self {
+            name: Some(input),
+            question: None,
+            action,
+            error: None,
+            _name_events: Some(events),
+        }
+    }
+
+    /// Asks to confirm a deletion.
+    pub fn confirm(question: String, action: &'static str) -> Self {
+        Self {
+            name: None,
+            question: Some(question.into()),
+            action,
+            error: None,
+            _name_events: None,
+        }
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        let name = self.name.as_ref().map(|input| input.read(cx).value());
+        cx.emit(Submitted(name.unwrap_or_default()));
+    }
+}
+
+impl EventEmitter<Submitted> for PromptView {}
+
+impl DialogBody for PromptView {
+    fn first_input(&self) -> Option<&Entity<InputState>> {
+        self.name.as_ref()
+    }
+
+    fn is_running(&self) -> bool {
+        false
+    }
+
+    fn failed(&mut self, error: String, cx: &mut Context<Self>) {
+        self.error = Some(error.into());
+        cx.notify();
+    }
+}
+
+impl Render for PromptView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let danger = cx.theme().danger;
+        let submit = Button::new("layout-submit")
+            .label(self.action)
+            .on_click(cx.listener(|this, _, _, cx| this.submit(cx)));
+        let submit = if self.name.is_some() {
+            submit.primary()
+        } else {
+            submit.danger()
+        };
+        v_flex()
+            .gap_3()
+            .children(
+                self.name
+                    .as_ref()
+                    .map(|input| Input::new(input).aria_label("Name")),
+            )
+            .children(self.question.clone())
+            .children(
+                self.error
+                    .clone()
+                    .map(|error| message("layout-error", error, danger)),
+            )
+            .child(
+                h_flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("layout-cancel")
+                            .label("Cancel")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(submit),
+            )
+    }
+}

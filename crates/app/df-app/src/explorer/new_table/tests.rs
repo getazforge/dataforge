@@ -51,7 +51,7 @@ fn fill(cx: &mut VisualTestContext) {
 
 /// The script sent to run, and the sender of its result.
 fn create_request(commands: &mut Commands) -> (String, Reply) {
-    let BrowseCommand::CreateTable(confirmation, reply) = browse(commands) else {
+    let BrowseCommand::RunScript(confirmation, reply) = browse(commands) else {
         panic!("expected a table to create");
     };
     (confirmation.script().to_owned(), reply)

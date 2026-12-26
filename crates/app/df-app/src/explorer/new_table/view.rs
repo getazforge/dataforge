@@ -9,12 +9,9 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Disableable, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::super::actions::DialogBody;
-use super::super::confirm::{ConfirmEvent, message};
-
-/// The widths of the two column headings and of the inputs under them.
-const NAME_WIDTH: Pixels = px(180.);
-const TYPE_WIDTH: Pixels = px(200.);
+use super::super::column_form::{ColumnInputs, add_column_button, column_list, script_block};
+use super::super::confirm::ConfirmEvent;
+use crate::dialog::{DialogBody, message};
 
 pub(super) struct NewTableView {
     schema: String,
@@ -31,9 +28,7 @@ pub(super) struct NewTableView {
 }
 
 struct ColumnRow {
-    id: usize,
-    name: Entity<InputState>,
-    data_type: Entity<InputState>,
+    inputs: ColumnInputs,
     not_null: bool,
     primary_key: bool,
     _events: [Subscription; 2],
@@ -79,13 +74,13 @@ impl NewTableView {
     }
 
     fn add_column(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = cx.new(|cx| InputState::new(window, cx));
-        let data_type = cx.new(|cx| InputState::new(window, cx));
-        let events = [Self::follow(&name, cx), Self::follow(&data_type, cx)];
+        let inputs = ColumnInputs::new(self.next_row, "", "", window, cx);
+        let events = [
+            Self::follow(&inputs.name, cx),
+            Self::follow(&inputs.data_type, cx),
+        ];
         self.columns.push(ColumnRow {
-            id: self.next_row,
-            name,
-            data_type,
+            inputs,
             not_null: false,
             primary_key: false,
             _events: events,
@@ -107,13 +102,13 @@ impl NewTableView {
             ..TableDesign::default()
         };
         for row in &self.columns {
-            let name = text(&row.name)?;
+            let name = text(&row.inputs.name)?;
             if row.primary_key {
                 design.primary_key.push(name.clone());
             }
             design.columns.push(Column {
                 name,
-                data_type: text(&row.data_type)?,
+                data_type: text(&row.inputs.data_type)?,
                 not_null: row.not_null,
             });
         }
@@ -149,7 +144,7 @@ impl NewTableView {
             .checked(checked)
             .disabled(self.running)
             .on_click(cx.listener(move |this, &checked, _, cx| {
-                if let Some(row) = this.columns.iter_mut().find(|row| row.id == row_id) {
+                if let Some(row) = this.columns.iter_mut().find(|row| row.inputs.id == row_id) {
                     set(row, checked);
                     this.changed(cx);
                 }
@@ -157,18 +152,9 @@ impl NewTableView {
     }
 
     fn row(&self, row: &ColumnRow, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let id = row.id;
-        let input = |key: &'static str, label: &'static str, state, width| {
-            div()
-                .id((key, id))
-                .test_support()
-                .w(width)
-                .child(Input::new(state).aria_label(label).disabled(self.running))
-        };
-        h_flex()
-            .gap_2()
-            .child(input("column-name", "Column name", &row.name, NAME_WIDTH))
-            .child(input("column-type", "Type", &row.data_type, TYPE_WIDTH))
+        let id = row.inputs.id;
+        row.inputs
+            .row(self.running)
             .child(self.flag(
                 ("not-null", id),
                 "Not null",
@@ -191,7 +177,7 @@ impl NewTableView {
                     .tooltip("Remove column")
                     .disabled(self.running)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.columns.retain(|row| row.id != id);
+                        this.columns.retain(|row| row.inputs.id != id);
                         this.changed(cx);
                     })),
             )
@@ -255,23 +241,8 @@ impl Render for NewTableView {
         };
         let runnable = script.is_some() && !self.running;
         let rows: Vec<_> = self.columns.iter().map(|row| self.row(row, cx)).collect();
-        let theme = cx.theme();
-        let (muted, danger) = (theme.muted, theme.danger);
-        let mono = theme.mono_font_family.clone();
-        let script = script.map(|script| {
-            div()
-                .id("new-table-script")
-                .test_support()
-                .role(Role::Label)
-                .aria_label(script.clone())
-                .max_h(px(200.))
-                .overflow_y_scroll()
-                .p_2()
-                .rounded_md()
-                .bg(muted)
-                .font_family(mono)
-                .child(script)
-        });
+        let danger = cx.theme().danger;
+        let script = script.map(|script| script_block("new-table-script", script, cx));
         v_flex()
             .gap_3()
             .child(
@@ -282,39 +253,16 @@ impl Render for NewTableView {
                         .child(Input::new(&self.name).disabled(self.running)),
                 ),
             )
+            .child(column_list("new-table-columns", &self.scroll, rows))
             .child(
-                v_flex()
-                    .gap_1()
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(div().w(NAME_WIDTH).child("Column"))
-                            .child(div().w(TYPE_WIDTH).child("Type")),
-                    )
-                    .child(
-                        v_flex()
-                            .id("new-table-columns")
-                            .max_h(px(240.))
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .gap_2()
-                            .children(rows),
-                    ),
-            )
-            .child(
-                h_flex().child(
-                    Button::new("add-column")
-                        .small()
-                        .icon(IconName::Plus)
-                        .label("Add column")
-                        .disabled(self.running)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.add_column(window, cx);
-                            if let Some(row) = this.columns.last() {
-                                row.name.focus_handle(cx).focus(window, cx);
-                            }
-                        })),
-                ),
+                h_flex().child(add_column_button(self.running).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.add_column(window, cx);
+                        if let Some(row) = this.columns.last() {
+                            row.inputs.name.focus_handle(cx).focus(window, cx);
+                        }
+                    },
+                ))),
             )
             .children(script)
             .children(refusal.map(|refusal| message("new-table-refusal", refusal, danger)))

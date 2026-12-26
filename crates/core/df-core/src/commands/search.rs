@@ -127,6 +127,8 @@ mod tests {
                     "find_object",
                     "find_usages",
                     "find_action",
+                    "save_layout_changes",
+                    "restore_layout",
                 ],
             ),
             // Recency orders equal matches and does not lift a worse one.
