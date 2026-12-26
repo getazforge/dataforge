@@ -66,21 +66,10 @@ mod tests {
     }
 
     #[test]
-    fn sql_server_creates_and_modifies_tables_and_refuses_object_actions() {
+    fn sql_server_creates_and_modifies_tables() {
         let engine = Engine::SqlServer;
         assert!(ScriptConfirmation::create_table(engine, &TableDesign::default()).is_ok());
         assert!(ScriptConfirmation::modify_table(engine, "s", "t", &[]).is_ok());
-        let refusals = [
-            drop(table("t"), false, false).preview(engine).err(),
-            truncate("t", true).preview(engine).err(),
-            rename(table("t"), "u").preview(engine).err(),
-        ];
-        for refusal in refusals {
-            assert_eq!(
-                refusal.expect("refused").to_string(),
-                "DataForge cannot change the structure of SQL Server databases yet"
-            );
-        }
     }
 
     fn mysql(action: &ObjectAction) -> Result<String, String> {

@@ -48,7 +48,7 @@ impl ObjectAction {
             Dialect::Postgres => Ok(self.postgres_statement()),
             Dialect::Sqlite => self.sqlite_statement(),
             Dialect::MySql => self.mysql_statement(),
-            Dialect::SqlServer => return Err(CoreError::UnsupportedDdl(engine)),
+            Dialect::SqlServer => self.sqlserver_statement(),
         }
         .map_err(|option| CoreError::UnsupportedOption { engine, option })?;
         Ok(Confirmation { statement })
@@ -119,6 +119,38 @@ impl ObjectAction {
                 DbObject::MaterializedView { .. } => return Err("rename materialized view"),
                 DbObject::Table { schema, name } | DbObject::View { schema, name } => {
                     ddl::mysql::rename_table(schema, name, new_name)
+                }
+            },
+        })
+    }
+
+    /// `Err` is what SQL Server lacks.
+    fn sqlserver_statement(&self) -> Result<String, &'static str> {
+        Ok(match self {
+            Self::Drop {
+                object,
+                if_exists,
+                cascade,
+            } => match object {
+                DbObject::MaterializedView { .. } => return Err("drop materialized view"),
+                _ if *cascade => return Err("cascade"),
+                DbObject::Schema { name } => ddl::mssql::drop_schema(name, *if_exists),
+                DbObject::Table { schema, name } => {
+                    ddl::mssql::drop_table(schema, name, *if_exists)
+                }
+                DbObject::View { schema, name } => ddl::mssql::drop_view(schema, name, *if_exists),
+            },
+            // `truncate` always reseeds the identity, so keeping it cannot be done.
+            Self::Truncate {
+                restart_identity: false,
+                ..
+            } => return Err("keep identity"),
+            Self::Truncate { schema, table, .. } => ddl::mssql::truncate_table(schema, table),
+            Self::Rename { object, new_name } => match object {
+                DbObject::Schema { .. } => return Err("rename schema"),
+                DbObject::MaterializedView { .. } => return Err("rename materialized view"),
+                DbObject::Table { schema, name } | DbObject::View { schema, name } => {
+                    ddl::mssql::rename_object(schema, name, new_name)
                 }
             },
         })
@@ -236,7 +268,8 @@ mod tests {
         }
     }
 
-    /// Each action with what PostgreSQL and SQLite are asked to run, or why not.
+    /// Each action with what PostgreSQL, SQLite and SQL Server are asked to run, or why
+    /// not.
     #[test]
     fn writes_each_action_in_the_engine_syntax() {
         let cases = [
@@ -244,77 +277,98 @@ mod tests {
                 drop(table("t"), false, false),
                 "drop table main.t",
                 Ok(r#"drop table "main"."t""#),
+                Ok("drop table [main].[t]"),
             ),
             (
                 drop(table("My \"T\""), true, false),
                 r#"drop table if exists main."My ""T""""#,
                 Ok(r#"drop table if exists "main"."My ""T""""#),
+                Ok(r#"drop table if exists [main].[My "T"]"#),
             ),
             (
                 drop(table("t"), false, true),
                 "drop table main.t cascade",
                 Err("`cascade` is not supported on SQLite"),
+                Err("`cascade` is not supported on SQL Server"),
             ),
             (
                 truncate("t", false),
                 "truncate table main.t",
                 Ok(r#"delete from "main"."t""#),
+                Err("`keep identity` is not supported on SQL Server"),
             ),
             // Reserved by SQLite only.
             (
                 truncate("index", false),
                 "truncate table main.index",
                 Ok(r#"delete from "main"."index""#),
+                Err("`keep identity` is not supported on SQL Server"),
             ),
             (
                 truncate("t", true),
                 "truncate table main.t restart identity",
                 Err("`restart identity` is not supported on SQLite"),
+                Ok("truncate table [main].[t]"),
             ),
             (
                 rename(table("t"), "u"),
                 "alter table main.t rename to u",
                 Ok(r#"alter table "main"."t" rename to "u""#),
+                Ok("exec sp_rename N'[main].[t]', N'u', 'OBJECT'"),
             ),
             (
                 rename(table("order"), "New Name"),
                 r#"alter table main."order" rename to "New Name""#,
                 Ok(r#"alter table "main"."order" rename to "New Name""#),
+                Ok("exec sp_rename N'[main].[order]', N'New Name', 'OBJECT'"),
             ),
             (
                 drop(view("My View"), true, false),
                 r#"drop view if exists main."My View""#,
                 Ok(r#"drop view if exists "main"."My View""#),
+                Ok("drop view if exists [main].[My View]"),
             ),
             (
                 drop(view("v"), false, true),
                 "drop view main.v cascade",
                 Err("`cascade` is not supported on SQLite"),
+                Err("`cascade` is not supported on SQL Server"),
             ),
             (
                 rename(view("v"), "w"),
                 "alter view main.v rename to w",
                 Err("`rename view` is not supported on SQLite"),
+                Ok("exec sp_rename N'[main].[v]', N'w', 'OBJECT'"),
             ),
             (
                 drop(materialized_view("m"), false, false),
                 "drop materialized view main.m",
                 Err("`drop materialized view` is not supported on SQLite"),
+                Err("`drop materialized view` is not supported on SQL Server"),
             ),
             (
                 rename(materialized_view("m"), "n"),
                 "alter materialized view main.m rename to n",
                 Err("`rename materialized view` is not supported on SQLite"),
+                Err("`rename materialized view` is not supported on SQL Server"),
+            ),
+            (
+                drop(schema("Sales"), true, false),
+                r#"drop schema if exists "Sales""#,
+                Err("`drop schema` is not supported on SQLite"),
+                Ok("drop schema if exists [Sales]"),
             ),
             (
                 drop(schema("Sales"), false, true),
                 r#"drop schema "Sales" cascade"#,
                 Err("`drop schema` is not supported on SQLite"),
+                Err("`cascade` is not supported on SQL Server"),
             ),
             (
                 rename(schema("s"), "New Name"),
                 r#"alter schema s rename to "New Name""#,
                 Err("`rename schema` is not supported on SQLite"),
+                Err("`rename schema` is not supported on SQL Server"),
             ),
         ];
         let preview = |action: &ObjectAction, engine| {
@@ -323,11 +377,15 @@ mod tests {
                 .map(|confirmation| confirmation.statement)
                 .map_err(|error| error.to_string())
         };
-        for (action, postgres, sqlite) in cases {
+        for (action, postgres, sqlite, sql_server) in cases {
             assert_eq!(preview(&action, Engine::Postgres), Ok(postgres.to_owned()));
             assert_eq!(
                 preview(&action, Engine::Sqlite),
                 sqlite.map(str::to_owned).map_err(str::to_owned)
+            );
+            assert_eq!(
+                preview(&action, Engine::SqlServer),
+                sql_server.map(str::to_owned).map_err(str::to_owned)
             );
         }
     }
