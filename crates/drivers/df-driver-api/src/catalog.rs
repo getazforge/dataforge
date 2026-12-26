@@ -8,7 +8,24 @@ pub struct SchemaObjects {
     pub views: Vec<String>,
     pub materialized_views: Vec<String>,
     /// Functions and procedures.
-    pub routines: Vec<String>,
+    pub routines: Vec<RoutineEntry>,
+}
+
+/// One routine; each overload has an entry of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoutineEntry {
+    pub name: String,
+    pub kind: RoutineKind,
+    /// The identity arguments exactly as PostgreSQL's `pg_get_function_identity_arguments`
+    /// prints them (`integer, text`), argument names included when the routine has them.
+    /// Empty on engines without overloads.
+    pub arguments: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoutineKind {
+    Function,
+    Procedure,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

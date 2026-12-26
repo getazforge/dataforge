@@ -10,7 +10,9 @@
 
 use std::time::{Duration, Instant};
 
-use df_driver_api::{ConnectionConfig, Engine, ErrorKind, ExecOutcome, Param, Session, SslMode};
+use df_driver_api::{
+    ConnectionConfig, Engine, ErrorKind, ExecOutcome, Param, RoutineKind, Session, SslMode,
+};
 use df_driver_postgres::{PgSession, connect};
 
 async fn session() -> Option<PgSession> {
@@ -237,7 +239,10 @@ async fn lists_names_then_describes_a_table() {
         "create table {s}.events_2025 partition of {s}.events for values from ('2025-01-01') to ('2026-01-01')",
         "create view {s}.v_parent as select id from {s}.parent",
         "create materialized view {s}.mv_parent as select id from {s}.parent",
-        "create function {s}.answer() returns int language sql return 42",
+        // Two overloads, created against the order their arguments sort in.
+        "create function {s}.answer(text, int) returns int language sql return 42",
+        "create function {s}.answer(n int) returns int language sql return n",
+        "create procedure {s}.tidy(n int) language sql as 'select n'",
     ] {
         run(&mut s, &ddl.replace("{s}", &schema)).await;
     }
@@ -249,7 +254,19 @@ async fn lists_names_then_describes_a_table() {
     assert_eq!(objects.tables[1].partitions, ["events_2025"]);
     assert_eq!(objects.views, ["v_parent"]);
     assert_eq!(objects.materialized_views, ["mv_parent"]);
-    assert_eq!(objects.routines, ["answer"]);
+    let routines: Vec<_> = objects
+        .routines
+        .iter()
+        .map(|r| (r.name.as_str(), r.kind, r.arguments.as_str()))
+        .collect();
+    assert_eq!(
+        routines,
+        [
+            ("answer", RoutineKind::Function, "n integer"),
+            ("answer", RoutineKind::Function, "text, integer"),
+            ("tidy", RoutineKind::Procedure, "IN n integer"),
+        ]
+    );
     assert!(listing.iter().all(|sql| !sql.contains("pg_attribute")));
 
     let child = s.describe_table(&schema, "child").await.unwrap();

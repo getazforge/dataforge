@@ -3,7 +3,7 @@ mod objects;
 mod opening;
 
 use df_core::keymap::{Action, Keymap};
-use df_driver_api::{SchemaObjects, TableEntry};
+use df_driver_api::{RoutineEntry, RoutineKind, SchemaObjects, TableEntry};
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{Entity, Role, TestAppContext, VisualTestContext};
 
@@ -43,7 +43,11 @@ pub(super) fn open(
     let objects = SchemaObjects {
         tables: vec![table("customers"), table("orders")],
         views: vec!["open_orders".into()],
-        routines: vec!["order_total".into()],
+        routines: vec![RoutineEntry {
+            name: "order_total".into(),
+            kind: RoutineKind::Function,
+            arguments: String::new(),
+        }],
         ..SchemaObjects::default()
     };
     open_listing(objects, cx)

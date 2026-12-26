@@ -242,7 +242,7 @@ fn schema_children(schema: &Schema, nodes: &mut HashMap<SharedString, Node>) -> 
             item(
                 format!("r{SEP}{name}{SEP}{ix}"),
                 ObjectKind::Routine,
-                routine,
+                &routine.name,
             )
         })
         .collect();
@@ -273,7 +273,7 @@ fn schema_children(schema: &Schema, nodes: &mut HashMap<SharedString, Node>) -> 
 #[cfg(test)]
 mod tests {
     use df_core::ObjectKind;
-    use df_driver_api::{SchemaObjects, TableEntry};
+    use df_driver_api::{RoutineEntry, RoutineKind, SchemaObjects, TableEntry};
 
     use gpui_kit::component::tree::TreeItem;
 
@@ -328,7 +328,13 @@ mod tests {
             "sales",
             Ok(SchemaObjects {
                 materialized_views: vec!["totals".into()],
-                routines: vec!["add".into(), "add".into()],
+                routines: ["integer", "text"]
+                    .map(|arguments| RoutineEntry {
+                        name: "add".into(),
+                        kind: RoutineKind::Function,
+                        arguments: arguments.into(),
+                    })
+                    .into(),
                 ..objects()
             }),
         );

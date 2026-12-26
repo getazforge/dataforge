@@ -8,7 +8,7 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use df_driver_api::{ErrorKind, Session};
+use df_driver_api::{ErrorKind, RoutineKind, Session};
 use support::{DropOnExit, one, run, session};
 
 /// 2 500 rows.
@@ -88,7 +88,18 @@ async fn lists_a_schemas_objects_and_hides_the_servers_schemas() {
         .collect();
     assert_eq!(tables, [("a_table", false), ("b_table", false)]);
     assert_eq!(objects.views, ["a_view"]);
-    assert_eq!(objects.routines, ["a_function", "b_procedure"]);
+    let routines: Vec<_> = objects
+        .routines
+        .iter()
+        .map(|r| (r.name.as_str(), r.kind, r.arguments.as_str()))
+        .collect();
+    assert_eq!(
+        routines,
+        [
+            ("a_function", RoutineKind::Function, ""),
+            ("b_procedure", RoutineKind::Procedure, ""),
+        ]
+    );
     let none = s.list_schema("df_it_no_such_schema").await.unwrap();
     assert_eq!(none, Default::default());
 }
