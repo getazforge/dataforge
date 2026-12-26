@@ -4,6 +4,7 @@
 use df_core::ObjectKind;
 use df_core::commands::{self, Command};
 use df_core::keymap::Keymap;
+use df_driver_api::Engine;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::*;
@@ -42,15 +43,19 @@ pub fn build(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
+    // The explorer is gone only while the window closes.
+    let Some(engine) = panel.upgrade().map(|panel| panel.read(cx).engine()) else {
+        return menu;
+    };
     for entry in entries(&node.kind) {
         menu = match entry {
             Entry::Separator => menu.separator(),
-            Entry::Item(command) => menu.item(item(command, node, panel)),
+            Entry::Item(command) => menu.item(item(command, node, engine, panel)),
             Entry::Submenu(title, commands) => {
                 let (node, panel) = (node.clone(), panel.clone());
                 menu.submenu(title, window, cx, move |submenu, _, _| {
                     commands.iter().fold(submenu, |submenu, command| {
-                        submenu.item(item(command, &node, &panel))
+                        submenu.item(item(command, &node, engine, &panel))
                     })
                 })
             }
@@ -62,12 +67,13 @@ pub fn build(
 fn item(
     command: &'static Command,
     node: &Node,
+    engine: Engine,
     panel: &WeakEntity<ExplorerPanel>,
 ) -> PopupMenuItem {
     let chord = command
         .chord(&Keymap::base())
         .map(|chord| SharedString::from(chord.to_string()));
-    let runnable = can_run(command, node);
+    let runnable = can_run(command, node, engine);
     let (node, panel) = (node.clone(), panel.clone());
     PopupMenuItem::element(move |_, cx| {
         h_flex()
