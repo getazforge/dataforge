@@ -63,6 +63,7 @@ impl EditorArea {
         backend: Backend,
         output: Entity<OutputPanel>,
         config_dir: Option<PathBuf>,
+        secrets: Arc<dyn SecretStore>,
         history: Entity<QueryHistory>,
     ) -> Self {
         Self {
@@ -75,7 +76,7 @@ impl EditorArea {
             next_number: 1,
             closing: None,
             config_dir,
-            secrets: data_sources::secret_store(),
+            secrets,
             data_sources: None,
         }
     }

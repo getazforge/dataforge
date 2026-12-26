@@ -16,6 +16,7 @@ use forge_secrets::{Secret, SecretStore};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
+use crate::backend::profile_store;
 use form::{Field, Inputs, set_field};
 use picker::{EnginePicker, PickerEvent};
 pub use view::PANEL_NAME;
@@ -31,7 +32,7 @@ struct Session {
 
 impl Session {
     fn load(config_dir: &Path, secrets: Arc<dyn SecretStore>) -> Result<Self, SharedString> {
-        let store = ProfileStore::new(config_dir.join("profiles"), secrets);
+        let store = profile_store(config_dir, secrets);
         let editor = DataSourceEditor::load(&store).map_err(|error| error.to_string())?;
         Ok(Self { store, editor })
     }

@@ -10,7 +10,6 @@ use gpui_kit::*;
 use super::EditorArea;
 use crate::backend::TxRequest;
 use crate::console::ConsolePanel;
-use crate::dev_source;
 
 enum CloseEvent {
     /// Commit or roll back, then close.
@@ -30,11 +29,11 @@ struct CloseView {
 }
 
 impl CloseView {
-    fn new(console: Entity<ConsolePanel>, cx: &mut Context<Self>) -> Self {
+    fn new(console: Entity<ConsolePanel>, connection: String, cx: &mut Context<Self>) -> Self {
         let observe_console = cx.observe(&console, |_, _, cx| cx.notify());
         Self {
             console,
-            connection: dev_source::profile().config.name.into(),
+            connection: connection.into(),
             sent: None,
             error: None,
             _observe_console: observe_console,
@@ -137,7 +136,8 @@ impl EditorArea {
             return;
         }
         let title = SharedString::from(format!("Close {}", panel.read(cx).name()));
-        let view = cx.new(|cx| CloseView::new(panel, cx));
+        let connection = self.backend.source_name();
+        let view = cx.new(|cx| CloseView::new(panel, connection, cx));
         let dialog = open_dialog(title, &view, window, cx);
         self.closing = Some(cx.subscribe_in(
             &view,

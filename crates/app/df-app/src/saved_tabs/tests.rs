@@ -8,11 +8,12 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext, px};
 
 use super::{PROJECT, docks};
 use crate::backend::{Backend, BrowseCommand, Command};
-use crate::dev_source;
 use crate::output::log::Outcome;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{Folder, click, open, open_in, shown};
 
+/// The name of the fake backend's data source.
+const SOURCE: &str = "fixture";
 const DAMAGED: &str = "{\"tabs\": [";
 
 impl Folder {
@@ -116,12 +117,11 @@ fn closing_the_window_saves_the_open_tabs_in_order(cx: &mut TestAppContext) {
 
     close_window(cx);
 
-    let source = dev_source::profile().config.name;
     assert_eq!(
         folder.store().load(PROJECT).unwrap(),
         [
-            tab(&source, dev_source::SCRIPT, 1, 1),
-            tab(&source, "select 'second';\n-- ñ", 2, 4),
+            tab(SOURCE, "", 1, 1),
+            tab(SOURCE, "select 'second';\n-- ñ", 2, 4),
         ]
     );
 }
@@ -144,8 +144,7 @@ fn a_saved_list_without_tabs_opens_one_empty_console(cx: &mut TestAppContext) {
 
     let (workspace, cx) = folder.open(cx);
 
-    let source = dev_source::profile().config.name;
-    assert_eq!(open_tabs(&workspace, cx), [tab(&source, "", 1, 1)]);
+    assert_eq!(open_tabs(&workspace, cx), [tab(SOURCE, "", 1, 1)]);
 }
 
 /// The errors among the messages of the console on screen.
@@ -172,11 +171,7 @@ fn assert_opens_the_default_console_and_names(
 ) {
     let (workspace, cx) = folder.open(cx);
 
-    let source = dev_source::profile().config.name;
-    assert_eq!(
-        open_tabs(&workspace, cx),
-        [tab(&source, dev_source::SCRIPT, 1, 1)]
-    );
+    assert_eq!(open_tabs(&workspace, cx), [tab(SOURCE, "", 1, 1)]);
     let logged = failures(&workspace, cx);
     let [error] = logged.as_slice() else {
         panic!("{logged:?}");
@@ -350,4 +345,17 @@ fn without_a_config_folder_nothing_is_saved_on_the_way_out(cx: &mut TestAppConte
         !cx.simulate_close(),
         "nothing waits for the window to close"
     );
+}
+
+#[gpui_kit::test]
+fn a_tab_saved_without_a_data_source_takes_the_active_one(cx: &mut TestAppContext) {
+    let folder = Folder::new("unbound");
+    folder
+        .store()
+        .save(PROJECT, &[tab("", "select 1", 1, 1)])
+        .unwrap();
+
+    let (workspace, cx) = folder.open(cx);
+
+    assert_eq!(open_tabs(&workspace, cx), [tab(SOURCE, "select 1", 1, 1)]);
 }

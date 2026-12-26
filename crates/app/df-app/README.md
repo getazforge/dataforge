@@ -45,11 +45,15 @@ order. They are saved when the window closes or the app quits, not while you typ
 opening them runs nothing. Splits and console titles are not kept. The file is
 `projects/default.json` in `$XDG_CONFIG_HOME/dataforge` (or `~/.config/dataforge`) on
 Linux, `~/Library/Application Support/DataForge` on macOS and `%APPDATA%\DataForge` on
-Windows. A file that cannot be loaded is reported and never written over. Every console
-still runs on the development data source, even one saved under another name.
+Windows. A file that cannot be loaded is reported and never written over.
 
-It connects to one fixed development data source, the `dfaudit-pg-a` container
-(`src/dev_source.rs`).
+The app connects to one data source: the first by name of those saved in the data sources
+tab, read at startup from `profiles/` in that folder. Every console runs on it, even one
+saved under another name. Its password is read from the OS keychain each time a session
+opens; one stored for the session only, or never stored, cannot be asked for yet and the
+connection fails. With no saved data source the explorer says so and Run is refused. A
+data source added or changed in the tab is used after a restart, except a new keychain
+password, which the next session reads.
 
 ```sh
 cargo run --release -p df-app

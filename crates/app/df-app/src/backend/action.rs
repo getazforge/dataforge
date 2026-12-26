@@ -36,7 +36,7 @@ impl Core {
     }
 
     async fn open_action_tab(&self) -> Result<QueryTab, CoreError> {
-        let tab = QueryTab::new(self.session().await?, &self.profile.config, TxMode::Auto);
+        let tab = QueryTab::new(self.session().await?, self.config(), TxMode::Auto);
         *query::lock(&self.action_canceller) = Some(tab.canceller());
         Ok(tab)
     }

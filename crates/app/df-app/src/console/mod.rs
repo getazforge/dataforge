@@ -1,4 +1,7 @@
 mod completions;
+mod reformat;
+#[cfg(test)]
+mod reformat_tests;
 #[cfg(test)]
 mod tests;
 mod transaction;
@@ -15,7 +18,6 @@ use df_core::workspace::{HistoryEntry, QueryHistory};
 use df_core::{TxMode, TxState};
 
 use crate::backend::{Backend, RunReport};
-use crate::dev_source;
 use crate::output::ConsoleOutput;
 use crate::query_history::{self, HistoryDialog, ShowQueryHistory};
 use completions::SqlCompletions;
@@ -47,7 +49,7 @@ pub struct ConsolePanel {
     /// `None` for a console named after its number.
     title: Option<SharedString>,
     /// The name of the data source the tab is bound to, as it is saved. Runs go to the
-    /// development source, the only one there is, whatever it says.
+    /// active source, whatever it says.
     data_source: String,
     editor: Entity<EditorState>,
     backend: Backend,
@@ -62,7 +64,7 @@ pub struct ConsolePanel {
 }
 
 impl ConsolePanel {
-    /// Without a `script`, the console starts with the development statements.
+    /// Without a `script`, the console starts empty.
     pub fn new(
         number: u64,
         script: Option<Script>,
@@ -73,7 +75,7 @@ impl ConsolePanel {
     ) -> Self {
         let (title, text) = match script {
             Some(script) => (script.title, script.text),
-            None => (None, dev_source::SCRIPT.to_owned()),
+            None => (None, String::new()),
         };
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
@@ -85,10 +87,12 @@ impl ConsolePanel {
             state.lsp_mut().completion_provider = Some(Rc::new(SqlCompletions));
         });
         let output = cx.new(|cx| ConsoleOutput::new(backend.clone(), window, cx));
+        reformat::bind_keys(cx);
+        let data_source = backend.source_name();
         Self {
             number,
             title,
-            data_source: dev_source::profile().config.name,
+            data_source,
             editor,
             backend,
             output,
@@ -305,6 +309,7 @@ impl Render for ConsolePanel {
             .size_full()
             .key_context(query_history::CONTEXT)
             .on_action(cx.listener(Self::show_history))
+            .on_action(cx.listener(Self::reformat))
             .child(self.toolbar(cx))
             .child(
                 div()

@@ -6,12 +6,10 @@ use gpui_kit::*;
 
 use super::EditorArea;
 use crate::console::Script;
-use crate::dev_source;
 
 impl EditorArea {
     /// Opens a console per saved tab, in order, and shows the first; nothing runs. No
-    /// saved tabs at all (`None`) is one console with the development statements, and
-    /// an empty list one empty console.
+    /// saved tabs at all (`None`), like an empty list, is one empty console.
     pub fn open_saved(
         &mut self,
         tabs: Option<Vec<SavedTab>>,
@@ -24,7 +22,7 @@ impl EditorArea {
         };
         if tabs.is_empty() {
             tabs.push(SavedTab {
-                data_source: dev_source::profile().config.name,
+                data_source: self.backend.source_name(),
                 text: String::new(),
                 caret: Caret { line: 1, column: 1 },
             });
@@ -56,7 +54,10 @@ impl EditorArea {
         let index = |from_one: usize| u32::try_from(from_one.saturating_sub(1)).unwrap_or(u32::MAX);
         let caret = Position::new(index(tab.caret.line), index(tab.caret.column));
         console.panel.update(cx, |panel, cx| {
-            panel.bind(tab.data_source);
+            // A tab saved while there was no data source takes the active one.
+            if !tab.data_source.is_empty() {
+                panel.bind(tab.data_source);
+            }
             panel.editor().update(cx, |editor, cx| {
                 editor.set_cursor_position(caret, window, cx);
             });

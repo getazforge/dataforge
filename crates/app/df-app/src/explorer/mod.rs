@@ -57,7 +57,10 @@ impl ExplorerPanel {
         output: Entity<OutputPanel>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut model = TreeModel::default();
+        let mut model = match backend.source() {
+            Ok(_) => TreeModel::default(),
+            Err(why) => TreeModel::unavailable(why),
+        };
         let tree = cx.new(|cx| TreeState::new(cx).items(model.items()));
         let tree_events = cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| match event {
             TreeEvent::Expanded(id) => this.expanded(id, cx),
@@ -74,7 +77,9 @@ impl ExplorerPanel {
             confirmation: None,
             _tree_events: tree_events,
         };
-        this.list_schemas(cx);
+        if this.backend.source().is_ok() {
+            this.list_schemas(cx);
+        }
         this
     }
 

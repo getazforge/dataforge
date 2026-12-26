@@ -9,19 +9,29 @@ use crate::editor_area::EditorArea;
 /// The bar under the docks: the data source, and the active console with its
 /// transaction and caret.
 pub struct StatusLine {
-    data_source: SharedString,
+    /// `None` without a data source.
+    data_source: Option<SharedString>,
     editors: Entity<EditorArea>,
     _observe_editors: Subscription,
 }
 
 impl StatusLine {
-    pub fn new(data_source: String, editors: Entity<EditorArea>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        data_source: Option<String>,
+        editors: Entity<EditorArea>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let observe_editors = cx.observe(&editors, |_, _, cx| cx.notify());
         Self {
-            data_source: data_source.into(),
+            data_source: data_source.map(SharedString::from),
             editors,
             _observe_editors: observe_editors,
         }
+    }
+
+    #[cfg(test)]
+    pub fn data_source(&self) -> Option<SharedString> {
+        self.data_source.clone()
     }
 
     /// The active console's name, when one is open.
@@ -51,10 +61,10 @@ impl Render for StatusLine {
             .children(tx_badge(self.tx_state(cx)))
             .children(self.console(cx))
             .children(self.caret(cx));
-        div().id("status-bar").test_support().child(
-            StatusBar::new()
-                .left(self.data_source.clone())
-                .right(position),
-        )
+        let mut bar = StatusBar::new().right(position);
+        if let Some(data_source) = &self.data_source {
+            bar = bar.left(data_source.clone());
+        }
+        div().id("status-bar").test_support().child(bar)
     }
 }

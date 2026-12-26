@@ -223,7 +223,7 @@ fn commit_and_roll_back_in_the_dialog_end_the_transaction_then_close(cx: &mut Te
         close_console(cx);
         assert_eq!(
             label("close-question", cx).as_deref(),
-            Some("Open transaction on dfaudit-pg-a")
+            Some("Open transaction on fixture")
         );
         assert!(sent(&mut commands, cx).is_none(), "closed before an answer");
         press(button, cx);

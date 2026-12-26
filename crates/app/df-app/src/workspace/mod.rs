@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use df_core::workspace::QueryHistory;
+use forge_secrets::SecretStore;
 use gpui_kit::component::dock::{
     DockArea, DockAreaState, DockLayout, DockPlacement, DockSkin, Panel, panel_handle,
     register_panel,
@@ -11,7 +13,6 @@ use gpui_kit::*;
 
 use crate::backend::Backend;
 use crate::console::Script;
-use crate::dev_source;
 use crate::editor_area::EditorArea;
 use crate::explorer::{DdlAnswered, ExplorerPanel, NewQueryRequested};
 use crate::layouts::Layouts;
@@ -46,10 +47,12 @@ pub struct Workspace {
 
 impl Workspace {
     /// Without a `config_dir`, no tabs or dock layout are restored or saved, there are
-    /// no named layouts, and the data sources are read-only.
+    /// no named layouts, and the data sources are read-only. `secrets` is where the data
+    /// sources' passwords are kept.
     pub fn new(
         backend: Backend,
         config_dir: Option<PathBuf>,
+        secrets: Arc<dyn SecretStore>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -58,9 +61,9 @@ impl Workspace {
         dock_skin.set_toggle_button_visible(false, cx);
         dock_skin.set_collapsed_tab_bar_visible(false, cx);
         let output = cx.new(|cx| OutputPanel::new(backend.clone(), window, cx));
-        let data_source = dev_source::profile().config;
-        let explorer = cx
-            .new(|cx| ExplorerPanel::new(backend.clone(), data_source.engine, output.clone(), cx));
+        let data_source = backend.source().ok().map(|source| source.name.clone());
+        let explorer =
+            cx.new(|cx| ExplorerPanel::new(backend.clone(), backend.engine(), output.clone(), cx));
 
         dock_area.update(cx, |area, cx| {
             let left = DockLayout::tabs().panel_view(panel_handle(explorer.clone()), cx);
@@ -82,12 +85,13 @@ impl Workspace {
                 backend,
                 output.clone(),
                 config_dir.clone(),
+                secrets,
                 history,
             )
         });
         let save_on_quit =
             saved_tabs::restore(config_dir.clone(), &dock_area, &editors, window, cx);
-        let status_line = cx.new(|cx| StatusLine::new(data_source.name, editors.clone(), cx));
+        let status_line = cx.new(|cx| StatusLine::new(data_source, editors.clone(), cx));
         let new_query = cx.subscribe_in(
             &explorer,
             window,
