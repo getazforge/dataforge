@@ -67,6 +67,21 @@ fn unknown_keys_are_ignored_and_missing_ones_take_their_default() {
 }
 
 #[test]
+fn saving_keeps_the_keys_it_does_not_know() {
+    let folder = Folder::new("unknown-kept");
+    let store = SettingsStore::new(&folder.0);
+    folder.write(r#"{"open_results_in_new_tab": false, "from_a_newer_version": [1]}"#);
+
+    store.save(&ON).unwrap();
+
+    let file: Value = serde_json::from_slice(&fs::read(folder.file()).unwrap()).unwrap();
+    assert_eq!(
+        file,
+        serde_json::json!({"open_results_in_new_tab": true, "from_a_newer_version": [1]})
+    );
+}
+
+#[test]
 fn a_damaged_file_is_reported_and_never_replaced() {
     let folder = Folder::new("damaged");
     let store = SettingsStore::new(&folder.0);
@@ -96,5 +111,9 @@ fn the_table_describes_what_the_file_holds() {
     assert_eq!(settings().len(), held.len());
     for setting in settings() {
         assert_eq!(held[setting.key], setting.default, "{}", setting.key);
+
+        let mut changed = Settings::default();
+        changed.set(setting.key, !setting.default);
+        assert_eq!(changed.is_on(setting.key), Some(!setting.default));
     }
 }
