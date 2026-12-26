@@ -1,3 +1,4 @@
+mod closing_window;
 mod editing;
 mod password;
 mod tab;
