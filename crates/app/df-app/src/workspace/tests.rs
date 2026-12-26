@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use forge_secrets::MemoryStore;
 use gpui_kit::component::Root;
 use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::component::input::Position;
@@ -31,11 +33,35 @@ pub(crate) fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTe
     open_with(Backend::disconnected(), cx)
 }
 
+/// The statements [`open_with`] gives the first console to run.
+pub(crate) const SCRIPT: &str = "select 1;\nselect 2;\n";
+
 pub(crate) fn open_with(
     backend: Backend,
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, &mut VisualTestContext) {
-    open_in(backend, None, cx)
+    let (workspace, cx) = open_in(backend, None, cx);
+    write(&workspace, SCRIPT, cx);
+    (workspace, cx)
+}
+
+/// Replaces the active console's text, leaving the caret at its start.
+pub(crate) fn write(workspace: &Entity<Workspace>, text: &str, cx: &mut VisualTestContext) {
+    let editor = workspace.read_with(cx, |workspace, cx| {
+        let console = workspace.editors.read(cx).active_console();
+        console
+            .expect("a console is open")
+            .read(cx)
+            .editor()
+            .clone()
+    });
+    cx.update(|window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.set_value(text.to_owned(), window, cx);
+            editor.set_cursor_position(Position::default(), window, cx);
+        });
+    });
+    cx.run_until_parked();
 }
 
 pub(crate) fn open_in(
@@ -46,7 +72,8 @@ pub(crate) fn open_in(
     cx.update(gpui_kit::init);
     let mut workspace = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| Workspace::new(backend, config_dir, window, cx));
+        let secrets = Arc::new(MemoryStore::default());
+        let view = cx.new(|cx| Workspace::new(backend, config_dir, secrets, window, cx));
         workspace = Some(view.clone());
         Root::new(view, window, cx)
     });
@@ -196,4 +223,25 @@ fn run_logs_the_backends_error(cx: &mut TestAppContext) {
         logged(&workspace, cx),
         [r#"Failed("the core thread has stopped")"#]
     );
+}
+
+#[gpui_kit::test]
+fn without_a_data_source_run_is_refused_in_the_output(cx: &mut TestAppContext) {
+    let backend = Backend::start(Err("No data sources".to_owned())).expect("it needs no core");
+    let (workspace, cx) = open_with(backend, cx);
+
+    assert_eq!(shown(cx), [true, true, true]);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("unavailable").visible());
+    });
+    let status_line = workspace.read_with(cx, |workspace, _| workspace.status_line.clone());
+    assert_eq!(
+        status_line.read_with(cx, |line, _| line.data_source()),
+        None
+    );
+
+    click("run", cx);
+
+    assert_eq!(logged(&workspace, cx), [r#"Failed("No data sources")"#]);
 }

@@ -13,6 +13,8 @@ const SEP: char = '\u{1f}';
 
 #[derive(Debug, Default)]
 pub struct TreeModel {
+    /// Why there is nothing to list, when there is no data source.
+    unavailable: Option<SharedString>,
     /// `None` until the server answers.
     schemas: Option<Result<Vec<Schema>, String>>,
     expanded: HashSet<SharedString>,
@@ -59,6 +61,14 @@ struct Schema {
 }
 
 impl TreeModel {
+    /// A tree that only says why it lists nothing.
+    pub fn unavailable(why: &str) -> Self {
+        Self {
+            unavailable: Some(why.to_owned().into()),
+            ..Self::default()
+        }
+    }
+
     /// Replaces the schema list; a schema that is still there keeps its objects.
     pub fn set_schemas(&mut self, schemas: Result<Vec<String>, String>) {
         let mut listed = match self.schemas.take() {
@@ -132,6 +142,9 @@ impl TreeModel {
 
     pub fn items(&mut self) -> Vec<TreeItem> {
         self.nodes.clear();
+        if let Some(why) = &self.unavailable {
+            return vec![TreeItem::new("unavailable", why.clone())];
+        }
         let schemas = match &self.schemas {
             None => return vec![TreeItem::new("loading", "connecting…")],
             Some(Err(err)) => return vec![TreeItem::new("error", format!("error: {err}"))],

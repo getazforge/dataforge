@@ -232,7 +232,7 @@ async fn explain(
 ) -> Result<PlanReport, CoreError> {
     let tab = console_tab(core, slot, mode, canceller).await?;
     // Two explains: PostgreSQL writes one format at a time. Neither executes `sql`.
-    let engine = core.profile.config.engine;
+    let engine = core.config().engine;
     let plan = match raw_plan(engine, tab, sql, ExplainOptions::default()).await {
         Ok(text) => Ok(Plan {
             tree: plan_tree(engine, tab, sql).await,
@@ -256,7 +256,7 @@ async fn console_tab<'a>(
     match slot {
         Some(tab) => Ok(tab),
         None => {
-            let tab = QueryTab::new(core.session().await?, &core.profile.config, mode);
+            let tab = QueryTab::new(core.session().await?, core.config(), mode);
             *lock(canceller) = Some(tab.canceller());
             Ok(slot.insert(tab))
         }

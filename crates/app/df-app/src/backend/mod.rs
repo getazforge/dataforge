@@ -11,22 +11,23 @@ mod action;
 mod ddl;
 mod grid;
 mod query;
+mod source;
+#[cfg(test)]
+mod tests;
+mod worker;
 
 use std::future::Future;
 use std::sync::Arc;
 
-use df_core::{
-    Confirmation, ConnectionProfile, CoreError, Explorer, QueryTab, ScriptConfirmation, TableGrid,
-    open_session,
-};
-use df_driver_api::{Engine, SchemaObjects, Session, TableDefinition};
-use forge_secrets::MemoryStore;
-use tokio::sync::{Mutex, mpsc, oneshot};
+use df_core::{Confirmation, CoreError, ScriptConfirmation};
+use df_driver_api::{Engine, SchemaObjects, TableDefinition};
+use tokio::sync::{mpsc, oneshot};
 
-use crate::dev_source;
 pub use ddl::DdlRequest;
 pub use grid::{CellEdit, Edited, Page, Submitted};
 pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
+pub use source::{ActiveSource, DataSource, profile_store};
+use worker::{Core, answer, get_or_open};
 
 /// Rows the table grid reads per page.
 pub const PAGE_SIZE: usize = 200;
@@ -70,23 +71,50 @@ pub enum BrowseCommand {
 #[derive(Clone, Debug)]
 pub struct Backend {
     commands: mpsc::UnboundedSender<Command>,
+    /// The source every session opens on, or why there is none.
+    source: Result<DataSource, Arc<str>>,
 }
 
 impl Backend {
-    /// Starts the core thread. Sessions open on first use, so a server that is down
-    /// shows up as an error in the panel that needed it.
-    pub fn start() -> anyhow::Result<Self> {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_name("df-core")
-            .enable_all()
-            .build()?;
+    /// Starts the core thread on the active source. Sessions open on first use, so a
+    /// server that is down shows up as an error in the panel that needed it. Without a
+    /// source there is no core, and every request is refused with the reason.
+    pub fn start(active: Result<ActiveSource, String>) -> anyhow::Result<Self> {
         let (commands, receiver) = mpsc::unbounded_channel();
-        let core = Arc::new(Core::new()?);
-        std::thread::Builder::new()
-            .name("df-core".into())
-            .spawn(move || runtime.block_on(serve(core, receiver)))?;
-        Ok(Self { commands })
+        let source = match active {
+            Ok(active) => {
+                let source = DataSource::from(&active);
+                let runtime = tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .thread_name("df-core")
+                    .enable_all()
+                    .build()?;
+                let core = Arc::new(Core::new(active));
+                std::thread::Builder::new()
+                    .name("df-core".into())
+                    .spawn(move || runtime.block_on(worker::serve(core, receiver)))?;
+                Ok(source)
+            }
+            Err(why) => Err(why.into()),
+        };
+        Ok(Self { commands, source })
+    }
+
+    pub fn source(&self) -> Result<&DataSource, &str> {
+        self.source.as_ref().map_err(|why| why.as_ref())
+    }
+
+    /// The active source's name; empty without one.
+    pub fn source_name(&self) -> String {
+        self.source()
+            .map_or_else(|_| String::new(), |source| source.name.clone())
+    }
+
+    /// The active source's engine. Without a source nothing is ever read, so the engine
+    /// given then is never used.
+    pub fn engine(&self) -> Engine {
+        self.source()
+            .map_or(Engine::Postgres, |source| source.engine)
     }
 
     /// A backend with no core behind it: every request fails, and nothing connects.
@@ -99,7 +127,11 @@ impl Backend {
     #[cfg(test)]
     pub fn fake() -> (Self, mpsc::UnboundedReceiver<Command>) {
         let (commands, receiver) = mpsc::unbounded_channel();
-        (Self { commands }, receiver)
+        let source = Ok(DataSource {
+            name: "fixture".to_owned(),
+            engine: Engine::Postgres,
+        });
+        (Self { commands, source }, receiver)
     }
 
     pub fn schemas(&self) -> impl Future<Output = Result<Vec<String>, String>> + use<> {
@@ -230,129 +262,17 @@ impl Backend {
         F: FnOnce(Reply<T>) -> Command,
     {
         let (reply, answer) = oneshot::channel();
-        let sent = self.commands.send(command(reply)).is_ok();
+        let stopped = || "the core thread has stopped".to_owned();
+        let sent = match self.source() {
+            Ok(_) => self.commands.send(command(reply)).map_err(|_| stopped()),
+            Err(why) => Err(why.to_owned()),
+        };
         async move {
-            let stopped = || "the core thread has stopped".to_owned();
-            if !sent {
-                return Err(stopped());
-            }
+            sent?;
             answer
                 .await
                 .map_err(|_| stopped())?
                 .map_err(|err| err.to_string())
         }
-    }
-}
-
-async fn serve(core: Arc<Core>, mut commands: mpsc::UnboundedReceiver<Command>) {
-    let mut queries = query::QuerySessions::new(core.clone());
-    while let Some(command) = commands.recv().await {
-        match command {
-            // Taken in order, so that a run never reopens a session closed after it.
-            Command::Query(command) => queries.handle(command),
-            Command::Browse(command) => {
-                let core = core.clone();
-                tokio::spawn(async move { core.handle(command).await });
-            }
-        }
-    }
-}
-
-/// The core objects behind the UI, one session each.
-#[derive(Debug)]
-struct Core {
-    profile: ConnectionProfile,
-    secrets: MemoryStore,
-    explorer: Mutex<Option<Explorer>>,
-    grid: Mutex<Option<TableGrid>>,
-    /// Set while the grid counts or filters, the two statements that can take long.
-    grid_running: query::CancellerSlot,
-    /// Never a console's session, which may be in the middle of a run.
-    action_tab: Mutex<Option<QueryTab>>,
-    action_canceller: query::CancellerSlot,
-    /// For DDL and table definitions, so that reading a large schema never holds up browsing.
-    ddl_session: Mutex<Option<Box<dyn Session>>>,
-}
-
-impl Core {
-    fn new() -> anyhow::Result<Self> {
-        Ok(Self {
-            profile: dev_source::profile(),
-            secrets: dev_source::secrets()?,
-            explorer: Mutex::default(),
-            grid: Mutex::default(),
-            grid_running: Default::default(),
-            action_tab: Mutex::default(),
-            action_canceller: Default::default(),
-            ddl_session: Mutex::default(),
-        })
-    }
-
-    async fn handle(&self, command: BrowseCommand) {
-        match command {
-            BrowseCommand::Schemas(reply) => answer(reply, self.schemas().await),
-            BrowseCommand::Schema(schema, reply) => answer(reply, self.schema(&schema).await),
-            BrowseCommand::OpenTable(schema, table, reply) => {
-                answer(reply, self.open_table(&schema, &table).await)
-            }
-            BrowseCommand::GotoRow(row, reply) => answer(reply, self.goto_row(row).await),
-            BrowseCommand::ApplyFilter(filter, order, reply) => {
-                answer(reply, self.apply_filter(&filter, &order).await)
-            }
-            BrowseCommand::EditCell(edit, reply) => answer(reply, self.edit_cell(edit).await),
-            BrowseCommand::Submit(row, reply) => answer(reply, self.submit(row).await),
-            BrowseCommand::Revert(reply) => answer(reply, self.revert().await),
-            BrowseCommand::CountRows(reply) => answer(reply, self.count_rows().await),
-            BrowseCommand::StopCount => self.stop_grid(),
-            BrowseCommand::RunAction(confirmation, reply) => {
-                answer(reply, self.run_action(confirmation).await)
-            }
-            BrowseCommand::RunScript(confirmation, reply) => {
-                answer(reply, self.run_script(confirmation).await)
-            }
-            BrowseCommand::StopAction => query::cancel(&self.action_canceller),
-            BrowseCommand::GenerateDdl(engine, request, reply) => {
-                answer(reply, self.generate_ddl(engine, request).await)
-            }
-            BrowseCommand::TableDefinition(schema, table, reply) => {
-                answer(reply, self.table_definition(&schema, &table).await)
-            }
-        }
-    }
-
-    async fn session(&self) -> Result<Box<dyn Session>, CoreError> {
-        open_session(&self.profile, &self.secrets).await
-    }
-
-    async fn explorer_session(&self) -> Result<Explorer, CoreError> {
-        Ok(Explorer::new(self.session().await?))
-    }
-
-    async fn schemas(&self) -> Result<Vec<String>, CoreError> {
-        let mut explorer = self.explorer.lock().await;
-        let explorer = get_or_open(&mut explorer, self.explorer_session()).await?;
-        explorer.schemas().await
-    }
-
-    async fn schema(&self, schema: &str) -> Result<SchemaObjects, CoreError> {
-        let mut explorer = self.explorer.lock().await;
-        let explorer = get_or_open(&mut explorer, self.explorer_session()).await?;
-        explorer.refresh(schema).await.cloned()
-    }
-}
-
-fn answer<T>(reply: Reply<T>, result: Result<T, CoreError>) {
-    // A closed channel means the UI no longer waits for the answer.
-    let _ = reply.send(result);
-}
-
-/// The object in `slot`, opened by `open` the first time.
-async fn get_or_open<T>(
-    slot: &mut Option<T>,
-    open: impl Future<Output = Result<T, CoreError>>,
-) -> Result<&mut T, CoreError> {
-    match slot {
-        Some(value) => Ok(value),
-        None => Ok(slot.insert(open.await?)),
     }
 }

@@ -1,9 +1,11 @@
 //! The data sources tab: one at most, among the consoles and never saved with them.
 //! With unsaved changes, closing it first asks what to do with them.
 
+#[cfg(test)]
 use std::sync::Arc;
 
-use forge_secrets::{KeychainStore, MemoryStore, SecretStore};
+#[cfg(test)]
+use forge_secrets::SecretStore;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{PanelId, panel_handle, register_panel};
 use gpui_kit::component::{Disableable, WindowExt, h_flex};
@@ -11,15 +13,6 @@ use gpui_kit::*;
 
 use super::EditorArea;
 use crate::data_sources::{CloseRequested, DataSourcesPanel, PANEL_NAME};
-
-/// Where the tab keeps passwords. Tests never reach the real keychain.
-pub(super) fn secret_store() -> Arc<dyn SecretStore> {
-    if cfg!(test) {
-        Arc::new(MemoryStore::default())
-    } else {
-        Arc::new(KeychainStore::new("DataForge"))
-    }
-}
 
 pub(super) struct Tab {
     panel: Entity<DataSourcesPanel>,
