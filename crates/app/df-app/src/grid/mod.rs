@@ -11,6 +11,7 @@ mod edit_tests;
 mod editor;
 mod filter;
 mod pages;
+mod paging;
 #[cfg(test)]
 mod tests;
 
