@@ -132,6 +132,7 @@ mod tests {
                     "join_lines",
                     "save_layout_changes",
                     "restore_layout",
+                    "settings",
                 ],
             ),
             // Recency orders equal matches and does not lift a worse one.
