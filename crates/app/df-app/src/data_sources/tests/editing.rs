@@ -33,7 +33,7 @@ fn a_new_data_source_has_the_engines_defaults_and_apply_writes_the_edits(cx: &mu
     assert_eq!(label("source-engine", cx).as_deref(), Some("PostgreSQL"));
     assert_eq!(
         form(&workspace, cx),
-        ["PostgreSQL", "localhost", "5432", "", ""]
+        ["PostgreSQL", "localhost", "5432", "", "", ""]
     );
     assert_eq!(names_on_disk(&folder), [""; 0]);
 
@@ -65,7 +65,10 @@ fn an_edit_keeps_what_the_form_does_not_show(cx: &mut TestAppContext) {
     let folder = Folder::new("sources-keeps");
     save(&folder, &["a"]);
     let (workspace, cx) = open(&folder, cx);
-    assert_eq!(form(&workspace, cx), ["a", "db", "5432", "shop", "audit"]);
+    assert_eq!(
+        form(&workspace, cx),
+        ["a", "db", "5432", "shop", "audit", ""]
+    );
 
     fill(Field::Host, "other", cx);
     click("source-apply", cx);
@@ -84,7 +87,7 @@ fn a_sqlite_data_source_has_a_name_and_a_file(cx: &mut TestAppContext) {
     add("sqlite", cx);
 
     assert!(shows(Field::Database.id(), cx));
-    for field in [Field::Host, Field::Port, Field::User] {
+    for field in [Field::Host, Field::Port, Field::User, Field::Password] {
         assert!(!shows(field.id(), cx), "{field:?}");
     }
 }

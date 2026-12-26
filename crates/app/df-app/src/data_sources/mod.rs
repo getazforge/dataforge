@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use df_core::connection::{BundledDriver, ProfileStore};
 use df_core::connection_form::{DataSourceEditor, SourceId};
-use forge_secrets::MemoryStore;
+use forge_secrets::{Secret, SecretStore};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
@@ -30,11 +30,8 @@ struct Session {
 }
 
 impl Session {
-    fn load(config_dir: &Path) -> Result<Self, SharedString> {
-        // An OS keychain backend replaces the memory store (open owner question). The
-        // tab takes no password yet, and the app never touches the real keychain.
-        let keychain = Arc::new(MemoryStore::default());
-        let store = ProfileStore::new(config_dir.join("profiles"), keychain);
+    fn load(config_dir: &Path, secrets: Arc<dyn SecretStore>) -> Result<Self, SharedString> {
+        let store = ProfileStore::new(config_dir.join("profiles"), secrets);
         let editor = DataSourceEditor::load(&store).map_err(|error| error.to_string())?;
         Ok(Self { store, editor })
     }
@@ -57,9 +54,14 @@ pub struct DataSourcesPanel {
 }
 
 impl DataSourcesPanel {
-    pub fn new(config_dir: Option<&Path>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        config_dir: Option<&Path>,
+        secrets: Arc<dyn SecretStore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let session = match config_dir {
-            Some(config_dir) => Session::load(config_dir),
+            Some(config_dir) => Session::load(config_dir, secrets),
             None => Err("No configuration folder: can't save".into()),
         };
         let inputs = Inputs::new(window, cx);
@@ -109,7 +111,19 @@ impl DataSourcesPanel {
             return false;
         };
         let applied = session.editor.apply(&session.store);
+        // A password that is still to write stays in its field.
+        let unwritten = self.selected.filter(|selected| {
+            let changes = session.editor.changes();
+            changes.iter().any(|change| change.id == *selected)
+        });
+        let password = self.inputs.get(Field::Password);
+        let typed = unwritten.map(|_| password.read(cx).value());
         self.select(self.selected, window, cx);
+        if let Some(typed) = typed {
+            self.inputs
+                .get(Field::Password)
+                .update(cx, |input, cx| input.set_value(typed, window, cx));
+        }
         self.apply_error = applied.err().map(|error| error.to_string().into());
         self.apply_error.is_none()
     }
@@ -168,6 +182,14 @@ impl DataSourcesPanel {
                 // source has this one, so it is not refused.
                 let _ = editor.rename(id, &self.name_before);
             }
+        } else if field == Field::Password {
+            // The data source is in the list, so neither is refused. An empty field
+            // leaves the saved password as it is.
+            let _ = if text.is_empty() {
+                editor.unset_password(id)
+            } else {
+                editor.set_password(id, Secret::new(text.to_owned()))
+            };
         } else {
             set_field(&mut saved.profile.config, field, text);
             // The name is the one it already has, so the edit is not refused.

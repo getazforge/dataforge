@@ -10,8 +10,10 @@ mod tests;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use df_core::workspace::QueryHistory;
+use forge_secrets::SecretStore;
 use gpui_kit::component::dock::{
     DockArea, DockPlacement, InsertTarget, NodeId, PaneRef, Panel, PanelId, panel_handle,
 };
@@ -37,6 +39,8 @@ pub struct EditorArea {
     closing: Option<Subscription>,
     /// Where the data sources are saved; without it they are read-only.
     config_dir: Option<PathBuf>,
+    /// Where their passwords are kept.
+    secrets: Arc<dyn SecretStore>,
     data_sources: Option<data_sources::Tab>,
 }
 
@@ -71,6 +75,7 @@ impl EditorArea {
             next_number: 1,
             closing: None,
             config_dir,
+            secrets: data_sources::secret_store(),
             data_sources: None,
         }
     }
