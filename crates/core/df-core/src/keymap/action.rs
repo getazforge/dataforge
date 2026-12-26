@@ -10,10 +10,14 @@ pub enum Action {
     New,
     FindUsages,
     FindAction,
+    ToggleLineComment,
+    DuplicateLine,
+    JoinLines,
+    ToggleCase,
 }
 
 impl Action {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 13] = [
         Self::Execute,
         Self::Refresh,
         Self::OpenData,
@@ -23,6 +27,10 @@ impl Action {
         Self::New,
         Self::FindUsages,
         Self::FindAction,
+        Self::ToggleLineComment,
+        Self::DuplicateLine,
+        Self::JoinLines,
+        Self::ToggleCase,
     ];
 
     /// The stable name of the action.
@@ -37,6 +45,10 @@ impl Action {
             Self::New => "new",
             Self::FindUsages => "find_usages",
             Self::FindAction => "find_action",
+            Self::ToggleLineComment => "toggle_line_comment",
+            Self::DuplicateLine => "duplicate_line",
+            Self::JoinLines => "join_lines",
+            Self::ToggleCase => "toggle_case",
         }
     }
 
