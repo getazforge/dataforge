@@ -66,7 +66,7 @@ pub struct Available {
 }
 
 impl Targets<'_> {
-    fn accept(&self, command: &Command) -> bool {
+    pub fn accept(&self, command: &Command) -> bool {
         if command.group() == Group::App {
             AppCommand::of(command).is_some_and(|app| match app {
                 AppCommand::Execute
@@ -135,18 +135,24 @@ fn command_item(found: &FoundCommand) -> CommandItem {
     CommandItem::new()
         .label(title)
         .disabled(!found.enabled)
-        .child(move |_, cx| {
-            h_flex()
-                .flex_1()
-                .gap_6()
-                .justify_between()
-                .child(title)
-                .children(
-                    chord
-                        .clone()
-                        .map(|chord| div().text_color(cx.theme().muted_foreground).child(chord)),
-                )
-        })
+        .child(move |_, cx| command_row(title, chord.clone(), cx))
+}
+
+/// A command's title, with its shortcut at the far side.
+pub fn command_row(title: &'static str, chord: Option<SharedString>, cx: &App) -> Div {
+    h_flex()
+        .flex_1()
+        .gap_6()
+        .justify_between()
+        .child(title)
+        .children(chord.map(|chord| {
+            div()
+                .id("chord")
+                .aria_label(chord.clone())
+                .test_support()
+                .text_color(cx.theme().muted_foreground)
+                .child(chord)
+        }))
 }
 
 fn object_item(node: &Node) -> CommandItem {
