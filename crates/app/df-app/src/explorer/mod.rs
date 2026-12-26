@@ -6,6 +6,8 @@ mod edit_table;
 mod menu;
 mod model;
 #[cfg(test)]
+mod mssql_tests;
+#[cfg(test)]
 mod mysql_tests;
 mod new_table;
 #[cfg(test)]
