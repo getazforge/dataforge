@@ -9,26 +9,44 @@ use df_sql::references::table_references;
 
 use crate::Explorer;
 
-/// The byte ranges of the table names that do not exist. Only `schema.table` with a
-/// loaded schema is judged: a bare name depends on the search path.
-pub fn unknown_tables(text: &str, explorer: &Explorer) -> Vec<Range<usize>> {
-    unknown_in(text, |schema| explorer.cached_schema(schema))
+/// A table name that its schema does not have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnknownTable {
+    /// Both names as the catalog would store them.
+    pub schema: String,
+    pub name: String,
+    /// Byte range of the table's name in the text, without the schema.
+    pub span: Range<usize>,
 }
 
-fn unknown_in<'a>(
+/// The byte ranges of the table names that do not exist, as [`unknown_tables_in`]
+/// finds them in the schemas the explorer has cached.
+pub fn unknown_tables(text: &str, explorer: &Explorer) -> Vec<Range<usize>> {
+    unknown_tables_in(text, |schema| explorer.cached_schema(schema))
+        .into_iter()
+        .map(|unknown| unknown.span)
+        .collect()
+}
+
+/// The table names that do not exist, in the order written; `objects_of` gives what a
+/// loaded schema holds. Only `schema.table` with a loaded schema is judged: a bare
+/// name depends on the search path.
+pub fn unknown_tables_in<'a>(
     text: &str,
     objects_of: impl Fn(&str) -> Option<&'a SchemaObjects>,
-) -> Vec<Range<usize>> {
+) -> Vec<UnknownTable> {
     table_references(text)
         .into_iter()
-        .filter(|reference| {
-            reference
-                .schema
-                .as_ref()
-                .and_then(|schema| objects_of(&schema.name))
-                .is_some_and(|objects| !has_relation(objects, &reference.table.name))
+        .filter_map(|reference| {
+            let schema = reference.schema?.name;
+            let table = reference.table;
+            let missing = !has_relation(objects_of(&schema)?, &table.name);
+            missing.then_some(UnknownTable {
+                schema,
+                name: table.name,
+                span: table.span,
+            })
         })
-        .map(|reference| reference.table.span)
         .collect()
 }
 
@@ -86,11 +104,22 @@ mod tests {
         ];
         for (text, expected) in cases {
             let marked: Vec<&str> =
-                unknown_in(text, |schema| (schema == "catalog").then_some(&catalog))
+                unknown_tables_in(text, |schema| (schema == "catalog").then_some(&catalog))
                     .into_iter()
-                    .map(|range| &text[range])
+                    .map(|unknown| &text[unknown.span])
                     .collect();
             assert_eq!(marked, *expected, "{text}");
         }
+
+        // The names are the catalog's, whatever was typed; the range is the table's.
+        let unknown = unknown_tables_in("select * from CATALOG.Nope", |_| Some(&catalog));
+        assert_eq!(
+            unknown,
+            [UnknownTable {
+                schema: "catalog".into(),
+                name: "nope".into(),
+                span: 22..26,
+            }]
+        );
     }
 }
