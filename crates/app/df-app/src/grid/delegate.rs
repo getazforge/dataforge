@@ -9,6 +9,7 @@ use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::table::{Column, TableDelegate, TableState};
 use gpui_kit::*;
 
+use super::column_copy;
 use super::copy;
 use super::editor::Editor;
 use super::pages::Pages;
@@ -291,6 +292,15 @@ impl TableDelegate for GridDelegate {
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
         self.columns[col_ix].clone()
+    }
+
+    fn render_th(
+        &mut self,
+        col_ix: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        column_copy::header(col_ix, self.column(col_ix, cx).name, cx)
     }
 
     fn render_td(
