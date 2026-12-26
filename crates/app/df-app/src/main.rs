@@ -13,6 +13,7 @@ mod grid;
 mod layouts;
 mod output;
 mod palette;
+mod query_history;
 mod saved_tabs;
 mod status_bar;
 mod toolbar;

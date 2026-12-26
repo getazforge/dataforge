@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use df_core::workspace::QueryHistory;
 use gpui_kit::component::dock::{
     DockArea, DockAreaState, DockLayout, DockPlacement, DockSkin, Panel, panel_handle,
     register_panel,
@@ -16,6 +17,7 @@ use crate::explorer::{DdlAnswered, ExplorerPanel, NewQueryRequested};
 use crate::layouts::Layouts;
 use crate::output::OutputPanel;
 use crate::palette::{self, OpenCommands, OpenObjects, PaletteHost};
+use crate::query_history;
 use crate::saved_tabs;
 use crate::status_bar::StatusLine;
 use crate::toolbar::toolbar;
@@ -73,12 +75,14 @@ impl Workspace {
             area.set_locked(true, window, cx);
         });
 
+        let history = cx.new(|_| QueryHistory::default());
         let editors = cx.new(|_| {
             EditorArea::new(
                 dock_area.clone(),
                 backend,
                 output.clone(),
                 config_dir.clone(),
+                history,
             )
         });
         let save_on_quit =
@@ -100,6 +104,7 @@ impl Workspace {
         ];
 
         palette::bind_keys(cx);
+        query_history::bind_keys(cx);
         let layouts = cx.new(|_| Layouts::new(config_dir, dock_area.clone(), editors.clone()));
         let palette = cx.new(|_| {
             PaletteHost::new(

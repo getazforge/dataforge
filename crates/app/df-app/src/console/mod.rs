@@ -11,11 +11,13 @@ use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::{IconName, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
+use df_core::workspace::{HistoryEntry, QueryHistory};
 use df_core::{TxMode, TxState};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, RunReport};
 use crate::dev_source;
 use crate::output::ConsoleOutput;
+use crate::query_history::{self, HistoryDialog, ShowQueryHistory};
 use completions::SqlCompletions;
 pub use transaction::tx_badge;
 
@@ -53,6 +55,10 @@ pub struct ConsolePanel {
     /// As the console's session last reported them.
     mode: TxMode,
     tx_state: TxState,
+    /// The app's one history.
+    history: Entity<QueryHistory>,
+    /// The last history popup opened from this console.
+    history_dialog: Option<HistoryDialog>,
 }
 
 impl ConsolePanel {
@@ -61,6 +67,7 @@ impl ConsolePanel {
         number: u64,
         script: Option<Script>,
         backend: Backend,
+        history: Entity<QueryHistory>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -87,6 +94,8 @@ impl ConsolePanel {
             output,
             mode: TxMode::Auto,
             tx_state: TxState::Idle,
+            history,
+            history_dialog: None,
         }
     }
 
@@ -150,9 +159,51 @@ impl ConsolePanel {
     fn run(&mut self, sql: String, cx: &mut Context<Self>) {
         let answer = self.backend.run(self.number, &sql);
         let answer = self.learning_tx_state(answer, |report| report.tx_state, cx);
+        let answer = self.recording(answer, cx);
         self.output
             .update(cx, |output, cx| output.await_run(sql, answer, cx));
         cx.emit(ShowOutput);
+    }
+
+    /// `answer`, once the history has each statement it has a result for.
+    fn recording(
+        &self,
+        answer: impl Future<Output = Result<RunReport, String>> + 'static,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = Result<RunReport, String>> + 'static {
+        let history = self.history.downgrade();
+        // The source the run was sent to, whatever the tab is bound to by the end.
+        let data_source = self.data_source().to_owned();
+        let mut cx = cx.to_async();
+        async move {
+            let answer = answer.await;
+            if let Ok(report) = &answer {
+                // The history outlives every console, and goes only with the window.
+                let _ = history.update(&mut cx, |history, cx| {
+                    for result in &report.run.statements {
+                        history.push(HistoryEntry::new(&data_source, result));
+                    }
+                    cx.notify();
+                });
+            }
+            answer
+        }
+    }
+
+    fn show_history(&mut self, _: &ShowQueryHistory, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = query_history::open(
+            self.history.clone(),
+            self.data_source.clone(),
+            self.editor.clone(),
+            window,
+            cx,
+        );
+        self.history_dialog = Some(dialog);
+    }
+
+    #[cfg(test)]
+    pub fn history_dialog(&self) -> Option<&HistoryDialog> {
+        self.history_dialog.as_ref()
     }
 
     fn explain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -250,11 +301,16 @@ impl Panel for ConsolePanel {
 
 impl Render for ConsolePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex().size_full().child(self.toolbar(cx)).child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(Editor::new(&self.editor).size_full()),
-        )
+        v_flex()
+            .size_full()
+            .key_context(query_history::CONTEXT)
+            .on_action(cx.listener(Self::show_history))
+            .child(self.toolbar(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(Editor::new(&self.editor).size_full()),
+            )
     }
 }

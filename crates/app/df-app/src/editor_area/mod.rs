@@ -11,6 +11,7 @@ mod tests;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use df_core::workspace::QueryHistory;
 use gpui_kit::component::dock::{
     DockArea, DockPlacement, InsertTarget, NodeId, PaneRef, Panel, PanelId, panel_handle,
 };
@@ -27,6 +28,8 @@ pub struct EditorArea {
     dock_area: Entity<DockArea>,
     backend: Backend,
     output: Entity<OutputPanel>,
+    /// What every console records its runs into.
+    history: Entity<QueryHistory>,
     consoles: BTreeMap<u64, Console>,
     active: Option<u64>,
     next_number: u64,
@@ -56,11 +59,13 @@ impl EditorArea {
         backend: Backend,
         output: Entity<OutputPanel>,
         config_dir: Option<PathBuf>,
+        history: Entity<QueryHistory>,
     ) -> Self {
         Self {
             dock_area,
             backend,
             output,
+            history,
             consoles: BTreeMap::new(),
             active: None,
             next_number: 1,
@@ -68,6 +73,10 @@ impl EditorArea {
             config_dir,
             data_sources: None,
         }
+    }
+
+    pub fn history(&self) -> &Entity<QueryHistory> {
+        &self.history
     }
 
     pub fn active_console(&self) -> Option<&Entity<ConsolePanel>> {
@@ -217,7 +226,8 @@ impl EditorArea {
         cx: &mut Context<Self>,
     ) -> Entity<ConsolePanel> {
         let backend = self.backend.clone();
-        let panel = cx.new(|cx| ConsolePanel::new(number, script, backend, window, cx));
+        let history = self.history.clone();
+        let panel = cx.new(|cx| ConsolePanel::new(number, script, backend, history, window, cx));
         let editor = panel.read(cx).editor().clone();
         let focus_handle = panel.focus_handle(cx);
         let subscriptions = [
