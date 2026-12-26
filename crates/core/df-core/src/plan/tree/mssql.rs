@@ -92,8 +92,8 @@ fn parse(xml: &str) -> Result<PlanNode, CoreError> {
         let value = attribute.value();
         match attribute.name() {
             "StatementType" => root.node_type = value.to_owned(),
-            "StatementEstRows" => root.estimated_rows = number(attribute.name(), value)?,
-            "StatementSubTreeCost" => root.total_cost = number(attribute.name(), value)?,
+            "StatementEstRows" => root.estimated_rows = Some(number(attribute.name(), value)?),
+            "StatementSubTreeCost" => root.total_cost = Some(number(attribute.name(), value)?),
             name => root.extra.push((name.to_owned(), value.to_owned())),
         }
     }
@@ -144,8 +144,8 @@ fn operator(element: Node) -> Result<PlanNode, CoreError> {
         let value = attribute.value();
         match attribute.name() {
             "PhysicalOp" => node.node_type = value.to_owned(),
-            "EstimateRows" => node.estimated_rows = number(attribute.name(), value)?,
-            "EstimatedTotalSubtreeCost" => node.total_cost = number(attribute.name(), value)?,
+            "EstimateRows" => node.estimated_rows = Some(number(attribute.name(), value)?),
+            "EstimatedTotalSubtreeCost" => node.total_cost = Some(number(attribute.name(), value)?),
             name => node.extra.push((name.to_owned(), value.to_owned())),
         }
     }

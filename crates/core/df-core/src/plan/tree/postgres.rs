@@ -36,9 +36,9 @@ fn node(value: Value) -> Result<PlanNode, CoreError> {
             "Index Name" => node.index = Some(text(value)),
             "Alias" => node.alias = Some(text(value)),
             "Sort Key" => node.sort_keys = list(value)?.into_iter().map(text).collect(),
-            "Plan Rows" => node.estimated_rows = number(&name, &value)?,
-            "Startup Cost" => node.startup_cost = number(&name, &value)?,
-            "Total Cost" => node.total_cost = number(&name, &value)?,
+            "Plan Rows" => node.estimated_rows = Some(number(&name, &value)?),
+            "Startup Cost" => node.startup_cost = Some(number(&name, &value)?),
+            "Total Cost" => node.total_cost = Some(number(&name, &value)?),
             "Plans" => {
                 node.children = list(value)?
                     .into_iter()
