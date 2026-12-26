@@ -1,6 +1,6 @@
 //! The query tabs, the dock layout and the query history kept from one run of the app
 //! to the next: restored when the window is built, saved when it closes or the app
-//! quits.
+//! quits. The window does not close over unsaved data source changes without asking.
 
 pub(crate) mod docks;
 #[cfg(test)]
@@ -59,6 +59,7 @@ pub fn restore<T: 'static>(
     });
 
     let editors = editors.downgrade();
+    let closing_editors = editors.clone();
     let dock_area = dock_area.downgrade();
     let save = Rc::new(move |cx: &App| {
         // A file that did not load stays untouched, even if it can be read by now:
@@ -83,9 +84,24 @@ pub fn restore<T: 'static>(
         }
     });
     let save_on_close = save.clone();
-    window.on_window_should_close(cx, move |_, cx| {
-        save_on_close(cx);
-        true
+    window.on_window_should_close(cx, move |window, cx| {
+        let save = save_on_close.clone();
+        let close = {
+            let save = save.clone();
+            move |window: &mut Window, cx: &mut App| {
+                save(cx);
+                window.remove_window();
+            }
+        };
+        let may_close = closing_editors.upgrade().is_none_or(|editors| {
+            editors.update(cx, |editors, cx| {
+                editors.may_close_window(close, window, cx)
+            })
+        });
+        if may_close {
+            save(cx);
+        }
+        may_close
     });
     Some(cx.on_app_quit(move |_, cx| {
         save(cx);

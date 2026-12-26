@@ -70,9 +70,9 @@ fn a_node_reads_as_in_the_text_plan() {
         relation: Some("orders".into()),
         index: Some("orders_pkey".into()),
         alias: Some("o".into()),
-        estimated_rows: 12.0,
-        startup_cost: 0.15,
-        total_cost: 8.1,
+        estimated_rows: Some(12.0),
+        startup_cost: Some(0.15),
+        total_cost: Some(8.1),
         ..PlanNode::default()
     });
 
@@ -109,4 +109,14 @@ fn a_node_reads_as_in_the_text_plan() {
     };
     assert_eq!(named(Some("orders"), "orders"), "on orders");
     assert_eq!(named(None, "recent"), "on recent");
+}
+
+#[test]
+fn a_figure_the_server_did_not_send_is_an_empty_cell() {
+    let step = steps(node("Sort", vec![])).remove(0);
+
+    assert_eq!(
+        (step.rows, step.startup_cost, step.total_cost),
+        (String::new(), String::new(), String::new())
+    );
 }

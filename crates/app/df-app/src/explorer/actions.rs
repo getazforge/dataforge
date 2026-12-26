@@ -1,9 +1,9 @@
 //! What the commands on an object do, chosen from its menu or from the palette.
 
-use df_core::DbObject;
-use df_core::ObjectAction;
 use df_core::commands::Command;
 use df_core::keymap::Action;
+use df_core::{DbObject, ObjectAction, ObjectKind};
+use df_driver_api::Engine;
 use df_sql::quote;
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::dialog::DialogId;
@@ -74,17 +74,38 @@ impl Run {
     }
 }
 
-/// Whether [`ExplorerPanel::run_command`] does anything with `command` on `node`.
-pub fn can_run(command: &Command, node: &Node) -> bool {
+/// Whether [`ExplorerPanel::run_command`] does anything with `command` on `node` of an
+/// `engine` data source.
+pub fn can_run(command: &Command, node: &Node, engine: Engine) -> bool {
     command.applies_to(&node.kind)
         && match Run::of(command) {
             // The command is offered for every kind, the scripts only for some.
             Some(Run::GenerateDdl) => ddl::request(node).is_some(),
+            // A routine's statement takes its signature, and not every engine writes it.
+            Some(Run::Confirm) if node.kind == ObjectKind::Routine => {
+                object_action(command, node).is_some_and(|action| action.preview(engine).is_ok())
+            }
             run => run.is_some(),
         }
 }
 
+/// The action of a destructive command on `node`, renaming it to its own name.
+fn object_action(command: &Command, node: &Node) -> Option<ObjectAction> {
+    command.object_action(
+        &node.kind,
+        &node.schema,
+        &node.name,
+        node.routine.as_ref(),
+        &node.name,
+    )
+}
+
 impl ExplorerPanel {
+    /// The engine [`can_run`] takes.
+    pub fn engine(&self) -> Engine {
+        self.engine
+    }
+
     /// Runs a command on an object. Does nothing unless [`can_run`].
     pub fn run_command(
         &mut self,
@@ -93,7 +114,8 @@ impl ExplorerPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(run) = Run::of(command).filter(|_| can_run(command, node)) else {
+        let run = Run::of(command).filter(|_| can_run(command, node, self.engine));
+        let Some(run) = run else {
             return;
         };
         match run {
@@ -117,8 +139,7 @@ impl ExplorerPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let action = command.object_action(&node.kind, &node.schema, &node.name, &node.name);
-        let Some(action) = action else {
+        let Some(action) = object_action(command, node) else {
             return;
         };
         let engine = self.engine;

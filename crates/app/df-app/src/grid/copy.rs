@@ -1,4 +1,5 @@
 //! Copying the selection to the clipboard: the copy chord, and a row's copy menu.
+//! What a column copies is in `column_copy`.
 
 use df_core::Format;
 use df_core::export::{ExportOptions, to_insert, to_markdown, to_text};
@@ -8,6 +9,7 @@ use gpui_kit::component::table::{TableDelegate, TableSelection, TableState};
 use gpui_kit::*;
 
 use super::GridPanel;
+use super::column_copy::lines;
 use super::delegate::{GridDelegate, Source};
 
 actions!(grid, [CopySelection]);
@@ -47,7 +49,8 @@ impl GridPanel {
 }
 
 impl GridDelegate {
-    /// The selection as clipboard text: a cell's value alone, or a row as `kind`.
+    /// The selection as clipboard text: a cell's value alone, a row as `kind`, or a
+    /// column's values one per line.
     fn copied(&self, selection: TableSelection, kind: CopyAs) -> Option<String> {
         match selection {
             TableSelection::Cell(row, column) => Some(
@@ -57,7 +60,8 @@ impl GridDelegate {
                     .unwrap_or_default(),
             ),
             TableSelection::Row(row) => Some(self.row_text(&[self.shown_row(row)?], kind)),
-            TableSelection::Column(_) | TableSelection::None => None,
+            TableSelection::Column(column) => self.column_values(column).map(|v| lines(&v)),
+            TableSelection::None => None,
         }
     }
 
@@ -81,7 +85,7 @@ impl GridDelegate {
 
     /// The row's values as the grid shows them, pending changes included; `None`
     /// while its page is not held.
-    fn shown_row(&self, row: usize) -> Option<Row> {
+    pub(super) fn shown_row(&self, row: usize) -> Option<Row> {
         match &self.source {
             Source::Empty => None,
             Source::Table(pages) => {

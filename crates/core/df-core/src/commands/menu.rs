@@ -57,7 +57,7 @@ mod tests {
             ),
             (
                 ObjectKind::Routine,
-                "new_query | copy_name copy_qualified_name | generate_ddl | refresh",
+                "new_query | copy_name copy_qualified_name | generate_ddl | refresh rename | drop",
             ),
             (
                 ObjectKind::Schema,

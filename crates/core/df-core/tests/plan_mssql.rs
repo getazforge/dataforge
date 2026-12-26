@@ -64,6 +64,8 @@ async fn a_top_n_reads_as_a_tree_under_the_select() {
 
     assert_eq!(plan.node_type, "SELECT");
     assert_eq!(plan.children[0].node_type, "Sort");
+    assert!(plan.children[0].total_cost.is_some(), "{plan:#?}");
+    assert_eq!(plan.children[0].startup_cost, None);
     let sent = tab.take_sent();
     assert_eq!(
         sent,

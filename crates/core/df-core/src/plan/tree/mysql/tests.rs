@@ -30,6 +30,11 @@ fn names(node: &PlanNode) -> (Option<&str>, Option<&str>, Option<&str>) {
     )
 }
 
+/// Estimated rows, startup cost and total cost.
+fn figures(node: &PlanNode) -> (Option<f64>, Option<f64>, Option<f64>) {
+    (node.estimated_rows, node.startup_cost, node.total_cost)
+}
+
 #[test]
 fn a_join_names_the_index_that_reaches_each_table() {
     let join = parse(JOIN).unwrap();
@@ -49,10 +54,13 @@ fn a_join_names_the_index_that_reaches_each_table() {
         (Some("orders"), Some("fk_ord_cust"), Some("o"))
     );
     assert_eq!(
-        (lookup.estimated_rows.round(), lookup.join_type.as_deref()),
-        (2.0, None)
+        (
+            lookup.estimated_rows.map(f64::round),
+            lookup.join_type.as_deref()
+        ),
+        (Some(2.0), None)
     );
-    assert!(lookup.total_cost > 0.0);
+    assert!(lookup.total_cost > Some(0.0));
 }
 
 #[test]
@@ -83,10 +91,10 @@ fn a_sort_has_its_keys_and_the_first_row_cost_the_server_gave() {
     let sort = &limit.children[0];
 
     assert_eq!(sort.sort_keys, ["order_items.quantity DESC"]);
-    assert_eq!((sort.startup_cost, sort.total_cost), (0.0, 449.35));
+    assert_eq!((sort.startup_cost, sort.total_cost), (None, Some(449.35)));
 
     let union = parse(UNION).unwrap();
-    assert!(union.startup_cost > 0.0);
+    assert!(union.startup_cost > Some(0.0));
 }
 
 #[test]
@@ -124,17 +132,19 @@ fn a_union_has_its_selects_under_the_materialization() {
 }
 
 #[test]
-fn a_node_without_figures_reads_as_zero() {
+fn a_node_without_figures_has_none() {
     let sort = parse(UNMEASURED_SORT).unwrap();
 
     assert_eq!(sort.node_type, "Sort: o.total");
-    assert_eq!((sort.estimated_rows, sort.total_cost), (0.0, 0.0));
-    assert!(sort.children[0].total_cost > 0.0);
+    assert_eq!(figures(&sort), (None, None, None));
+    let child = &sort.children[0];
+    assert!(child.estimated_rows.is_some(), "{child:?}");
+    assert!(child.total_cost.is_some(), "{child:?}");
 
     let insert = parse(INSERT).unwrap();
 
     assert_eq!(insert.node_type, "Insert into categories");
-    assert_eq!((insert.estimated_rows, insert.total_cost), (0.0, 0.0));
+    assert_eq!(figures(&insert), (None, None, None));
     assert_eq!(insert.children.len(), 1);
 }
 

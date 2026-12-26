@@ -20,14 +20,21 @@ fn the_statement_is_the_root_over_a_top_n_sort() {
     let root = parse(TOP).unwrap();
 
     assert_eq!(root.node_type, "SELECT");
-    assert_eq!((root.estimated_rows, root.total_cost), (1.0, 0.0789985));
+    assert_eq!(
+        (root.estimated_rows, root.total_cost),
+        (Some(1.0), Some(0.0789985))
+    );
+    assert_eq!(root.startup_cost, None);
     let [sort] = root.children.as_slice() else {
         panic!("{root:#?}");
     };
     assert_eq!(sort.node_type, "Sort");
     assert_eq!(value(sort, "LogicalOp"), Some("TopN Sort"));
-    assert_eq!((sort.estimated_rows, sort.total_cost), (1.0, 0.0789985));
-    assert_eq!(sort.startup_cost, 0.0);
+    assert_eq!(
+        (sort.estimated_rows, sort.total_cost),
+        (Some(1.0), Some(0.0789985))
+    );
+    assert_eq!(sort.startup_cost, None);
     assert_eq!(sort.sort_keys, ["name"]);
     // The sort reads nothing itself: the objects are those of the operators under it.
     assert_eq!((&sort.relation, &sort.index), (&None, &None));

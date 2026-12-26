@@ -11,6 +11,8 @@ use crate::backend::{Backend, BrowseCommand, Command};
 use crate::workspace::Workspace;
 use crate::workspace::tests::open_with;
 
+mod routines;
+
 pub(crate) type Commands = UnboundedReceiver<Command>;
 
 pub(crate) const SEP: char = '\u{1f}';
@@ -51,12 +53,23 @@ pub(super) fn objects() -> SchemaObjects {
         }],
         views: vec!["My View".into()],
         materialized_views: vec!["m".into()],
-        routines: vec![RoutineEntry {
-            name: "f".into(),
-            kind: RoutineKind::Function,
-            arguments: String::new(),
-        }],
+        routines: vec![
+            routine("f", RoutineKind::Function, ""),
+            routine("p", RoutineKind::Procedure, ""),
+        ],
     }
+}
+
+fn routine(name: &str, kind: RoutineKind, arguments: &str) -> RoutineEntry {
+    RoutineEntry {
+        name: name.into(),
+        kind,
+        arguments: arguments.into(),
+    }
+}
+
+pub(super) fn routine_id(position: usize) -> SharedString {
+    format!("r{SEP}s{SEP}{position}").into()
 }
 
 pub(super) fn schema_id() -> SharedString {
@@ -146,7 +159,7 @@ fn each_nodes_menu_draws_its_kinds_commands_in_order(cx: &mut TestAppContext) {
             format!("t{SEP}s{SEP}m").into(),
             ObjectKind::MaterializedView,
         ),
-        (format!("r{SEP}s{SEP}0").into(), ObjectKind::Routine),
+        (routine_id(0), ObjectKind::Routine),
     ];
     for (node, kind) in cases {
         open_menu(node, cx);

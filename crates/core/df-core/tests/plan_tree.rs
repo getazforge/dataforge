@@ -67,7 +67,7 @@ async fn a_join_reads_both_tables_through_their_indexes() {
     .unwrap();
 
     assert_eq!(root.join_type.as_deref(), Some("Inner"));
-    assert!(root.total_cost > root.startup_cost);
+    assert!(root.total_cost.unwrap() > root.startup_cost.unwrap());
     let scans: Vec<_> = root
         .children
         .iter()
@@ -76,8 +76,8 @@ async fn a_join_reads_both_tables_through_their_indexes() {
     assert_eq!(
         scans,
         [
-            (Some("o"), Some("orders_pkey"), 1.0),
-            (Some("c"), Some("customers_pkey"), 1.0)
+            (Some("o"), Some("orders_pkey"), Some(1.0)),
+            (Some("c"), Some("customers_pkey"), Some(1.0))
         ]
     );
 }

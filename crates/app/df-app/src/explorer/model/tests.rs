@@ -1,0 +1,149 @@
+use df_core::ObjectKind;
+use df_driver_api::{RoutineEntry, RoutineKind, SchemaObjects, TableEntry};
+
+use gpui_kit::component::tree::TreeItem;
+
+use super::{Node, TreeModel};
+
+fn node(kind: ObjectKind, name: &str) -> Node {
+    Node {
+        kind,
+        schema: "sales".into(),
+        name: name.into(),
+        routine: None,
+    }
+}
+
+fn labels(items: &[TreeItem]) -> Vec<&str> {
+    items.iter().map(|item| item.label.as_ref()).collect()
+}
+
+fn objects() -> SchemaObjects {
+    SchemaObjects {
+        tables: vec![TableEntry {
+            name: "orders".into(),
+            partitions: vec!["orders_2026".into()],
+            partitioned: true,
+        }],
+        views: vec!["open_orders".into()],
+        materialized_views: Vec::new(),
+        routines: Vec::new(),
+    }
+}
+
+#[test]
+fn lists_a_schema_once_when_it_is_first_expanded() {
+    let mut model = TreeModel::default();
+    assert_eq!(labels(&model.items()), ["connecting…"]);
+    model.set_schemas(Ok(vec!["sales".into()]));
+    let id = model.items()[0].id.clone();
+    assert_eq!(model.expand(&id).as_deref(), Some("sales"));
+    model.set_objects("sales", Ok(objects()));
+    assert_eq!(model.expand(&id), None);
+
+    let items = model.items();
+    assert!(items[0].is_expanded());
+    let groups = &items[0].children;
+    assert_eq!(labels(groups), ["tables (1)", "views (1)"]);
+}
+
+#[test]
+fn knows_the_object_behind_each_node() {
+    let mut model = TreeModel::default();
+    model.set_schemas(Ok(vec!["sales".into()]));
+    model.set_objects(
+        "sales",
+        Ok(SchemaObjects {
+            materialized_views: vec!["totals".into()],
+            routines: ["integer", "text"]
+                .map(|arguments| RoutineEntry {
+                    name: "add".into(),
+                    kind: RoutineKind::Function,
+                    arguments: arguments.into(),
+                })
+                .into(),
+            ..objects()
+        }),
+    );
+
+    let items = model.items();
+    let schema = &items[0];
+    let groups = &schema.children;
+    let table = &groups[0].children[0];
+    let object = |item: &TreeItem| model.node(&item.id).cloned();
+
+    assert_eq!(object(schema), Some(node(ObjectKind::Schema, "sales")));
+    assert_eq!(object(table), Some(node(ObjectKind::Table, "orders")));
+    let partition = ObjectKind::Partition {
+        parent: "orders".into(),
+    };
+    assert_eq!(
+        object(&table.children[0]),
+        Some(node(partition, "orders_2026"))
+    );
+    assert_eq!(
+        object(&groups[1].children[0]),
+        Some(node(ObjectKind::View, "open_orders"))
+    );
+    assert_eq!(
+        object(&groups[2].children[0]),
+        Some(node(ObjectKind::MaterializedView, "totals"))
+    );
+    // Both overloads are there, each as its own node with its own signature.
+    let routines = &groups[3].children;
+    assert_ne!(routines[0].id, routines[1].id);
+    for (routine, arguments) in routines.iter().zip(["integer", "text"]) {
+        let found = object(routine).expect("a routine");
+        assert_eq!(
+            (found.kind, found.name.as_str()),
+            (ObjectKind::Routine, "add")
+        );
+        let entry = found.routine.expect("its catalog entry");
+        assert_eq!(entry.arguments, arguments);
+    }
+    // A group is not an object.
+    assert_eq!(object(&groups[0]), None);
+}
+
+#[test]
+fn reveals_the_first_overload_of_a_routine_known_by_name() {
+    let mut model = TreeModel::default();
+    model.set_schemas(Ok(vec!["sales".into()]));
+    let routines = ["integer", "text"].map(|arguments| RoutineEntry {
+        name: "add".into(),
+        kind: RoutineKind::Function,
+        arguments: arguments.into(),
+    });
+    let objects = SchemaObjects {
+        routines: routines.into(),
+        ..objects()
+    };
+    model.set_objects("sales", Ok(objects));
+
+    let id = model.reveal(&node(ObjectKind::Routine, "add"));
+
+    let found = id.and_then(|id| model.node(&id).cloned());
+    let entry = found.and_then(|node| node.routine).expect("a routine");
+    assert_eq!(entry.arguments, "integer");
+}
+
+#[test]
+fn a_new_schema_list_keeps_what_was_listed() {
+    let mut model = TreeModel::default();
+    model.set_schemas(Ok(vec!["sales".into(), "old".into()]));
+    model.set_objects("sales", Ok(objects()));
+
+    model.set_schemas(Ok(vec!["new".into(), "sales".into()]));
+
+    let items = model.items();
+    assert_eq!(labels(&items), ["new", "sales"]);
+    assert_eq!(labels(&items[0].children), ["loading…"]);
+    assert_eq!(labels(&items[1].children), ["tables (1)", "views (1)"]);
+}
+
+#[test]
+fn shows_the_server_error() {
+    let mut model = TreeModel::default();
+    model.set_schemas(Err("refused".into()));
+    assert_eq!(labels(&model.items()), ["error: refused"]);
+}

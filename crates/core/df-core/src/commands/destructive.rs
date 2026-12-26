@@ -1,3 +1,6 @@
+use df_driver_api::{RoutineEntry, RoutineKind};
+use df_sql::ddl;
+
 use super::Command;
 use crate::goto::ObjectKind;
 use crate::schema::{DbObject, ObjectAction};
@@ -14,12 +17,15 @@ impl Command {
     /// The action of a destructive command on an object, whose
     /// [`preview`](ObjectAction::preview) is the SQL to confirm. `None` for the other
     /// commands and for the kinds whose menu lacks this one. A schema is named by `name`
-    /// alone. Only Rename reads `new_name`. No option, such as cascade, is set.
+    /// alone. A routine also takes its catalog entry, whose kind and arguments tell which
+    /// one is meant: without it there is no action. Only Rename reads `new_name`. No
+    /// option, such as cascade, is set.
     pub fn object_action(
         &self,
         kind: &ObjectKind,
         schema: &str,
         name: &str,
+        routine: Option<&RoutineEntry>,
         new_name: &str,
     ) -> Option<ObjectAction> {
         let operation = self.destructive.filter(|_| self.applies_to(kind))?;
@@ -29,8 +35,15 @@ impl Command {
             ObjectKind::Table | ObjectKind::Partition { .. } => DbObject::Table { schema, name },
             ObjectKind::View => DbObject::View { schema, name },
             ObjectKind::MaterializedView => DbObject::MaterializedView { schema, name },
-            // Dropping one takes its argument types, which the kind does not carry.
-            ObjectKind::Routine => return None,
+            ObjectKind::Routine => {
+                let routine = routine?;
+                DbObject::Routine {
+                    schema,
+                    name,
+                    kind: ddl_kind(routine.kind),
+                    arguments: routine.arguments.clone(),
+                }
+            }
         };
         Some(match operation {
             Destructive::Drop => ObjectAction::Drop {
@@ -57,9 +70,16 @@ impl Command {
     }
 }
 
+fn ddl_kind(kind: RoutineKind) -> ddl::RoutineKind {
+    match kind {
+        RoutineKind::Function => ddl::RoutineKind::Function,
+        RoutineKind::Procedure => ddl::RoutineKind::Procedure,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use df_driver_api::Engine;
+    use df_driver_api::{Engine, RoutineEntry, RoutineKind};
 
     use crate::commands::{commands, menu};
     use crate::goto::ObjectKind;
@@ -77,14 +97,22 @@ mod tests {
         ]
     }
 
+    fn routine(kind: RoutineKind, arguments: &str) -> RoutineEntry {
+        RoutineEntry {
+            name: "orders".to_owned(),
+            kind,
+            arguments: arguments.to_owned(),
+        }
+    }
+
     /// The destructive commands of the kind's menu, each with the statement it confirms.
-    fn confirmed(kind: &ObjectKind) -> Vec<String> {
+    fn confirmed(kind: &ObjectKind, entry: Option<&RoutineEntry>) -> Vec<String> {
         menu(kind)
             .concat()
             .into_iter()
             .filter(|command| command.is_destructive())
             .map(|command| {
-                let action = command.object_action(kind, "sales", "orders", "old_orders");
+                let action = command.object_action(kind, "sales", "orders", entry, "old_orders");
                 let confirmation = action.map(|action| action.preview(Engine::Postgres));
                 match confirmation {
                     Some(Ok(confirmation)) => {
@@ -118,17 +146,41 @@ mod tests {
                     "rename: alter schema orders rename to old_orders",
                     "drop: drop schema orders",
                 ],
-                ObjectKind::Routine => &[],
+                // Each signature has its own statements, checked below.
+                ObjectKind::Routine => continue,
             };
-            assert_eq!(confirmed(&kind), expected, "{kind:?}");
+            assert_eq!(confirmed(&kind, None), expected, "{kind:?}");
+        }
+        let routines = [
+            (RoutineKind::Function, "integer", "function"),
+            (RoutineKind::Function, "integer, text", "function"),
+            (RoutineKind::Procedure, "IN n integer", "procedure"),
+        ];
+        for (kind, arguments, word) in routines {
+            assert_eq!(
+                confirmed(&ObjectKind::Routine, Some(&routine(kind, arguments))),
+                [
+                    format!("rename: alter {word} sales.orders({arguments}) rename to old_orders"),
+                    format!("drop: drop {word} sales.orders({arguments})"),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn a_routine_without_its_signature_has_no_action() {
+        for command in commands() {
+            let action = command.object_action(&ObjectKind::Routine, "s", "f", None, "g");
+            assert!(action.is_none(), "{}", command.id());
         }
     }
 
     #[test]
     fn only_the_destructive_commands_of_a_kind_have_an_action() {
+        let entry = routine(RoutineKind::Function, "");
         for kind in kinds() {
             for command in commands() {
-                let action = command.object_action(&kind, "s", "t", "u");
+                let action = command.object_action(&kind, "s", "t", Some(&entry), "u");
                 assert_eq!(
                     action.is_some(),
                     command.is_destructive() && command.applies_to(&kind),

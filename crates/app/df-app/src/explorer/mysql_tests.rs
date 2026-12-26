@@ -7,7 +7,8 @@ use gpui_kit::{AppContext, TestAppContext, VisualTestContext};
 
 use super::ExplorerPanel;
 use super::tests::{
-    Commands, SEP, browse, choose, click, dialog_open, label, objects, press, schema_id, table_id,
+    Commands, SEP, browse, choose, click, dialog_open, label, objects, press, routine_id,
+    schema_id, table_id,
 };
 use crate::backend::{Backend, BrowseCommand};
 use crate::output::OutputPanel;
@@ -102,4 +103,29 @@ fn a_postgres_schema_drop_offers_cascade_and_warns_of_nothing(cx: &mut TestAppCo
 
     assert!(drawn("cascade", cx));
     assert!(!drawn("confirm-warning", cx));
+}
+
+#[gpui_kit::test]
+fn a_mysql_routine_is_dropped_without_cascade_and_not_renamed(cx: &mut TestAppContext) {
+    let (mut commands, cx) = open(Engine::MySql, cx);
+    click(format!("g{SEP}s{SEP}routines").into(), cx);
+
+    choose(routine_id(0), "rename", cx);
+    assert!(!dialog_open(cx));
+    cx.simulate_keystrokes("escape");
+
+    choose(routine_id(0), "drop", cx);
+    assert_eq!(
+        label("confirm-statement", cx).as_deref(),
+        Some("drop function `s`.`f`")
+    );
+    assert!(!drawn("cascade", cx));
+    press("confirm-cancel", cx);
+
+    choose(routine_id(1), "drop", cx);
+    assert_eq!(
+        label("confirm-statement", cx).as_deref(),
+        Some("drop procedure `s`.`p`")
+    );
+    assert!(commands.try_recv().is_err());
 }

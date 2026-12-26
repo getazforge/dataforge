@@ -13,7 +13,7 @@ use super::GridPanel;
 use super::tests::{click, enter};
 use crate::backend::{Backend, BrowseCommand, Command, Edited, Page};
 
-fn rows() -> RowSet {
+pub(super) fn rows() -> RowSet {
     let column = |name: &str, type_name: &str| Column {
         name: name.into(),
         type_name: type_name.into(),
@@ -37,7 +37,7 @@ fn page() -> Page {
     .into()
 }
 
-fn build(
+pub(super) fn build(
     backend: Backend,
     engine: Engine,
     cx: &mut TestAppContext,
@@ -54,7 +54,7 @@ fn build(
 }
 
 /// A table grid holding [`rows`].
-fn table(
+pub(super) fn table(
     cx: &mut TestAppContext,
 ) -> (
     Entity<GridPanel>,
@@ -64,7 +64,7 @@ fn table(
     table_of(Engine::Postgres, cx)
 }
 
-fn table_of(
+pub(super) fn table_of(
     engine: Engine,
     cx: &mut TestAppContext,
 ) -> (
@@ -84,7 +84,11 @@ fn table_of(
 }
 
 /// Selects in the grid and focuses it, with something else on the clipboard.
-fn select(panel: &Entity<GridPanel>, selection: TableSelection, cx: &mut VisualTestContext) {
+pub(super) fn select(
+    panel: &Entity<GridPanel>,
+    selection: TableSelection,
+    cx: &mut VisualTestContext,
+) {
     cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
     cx.update(|window, cx| {
         let table = panel.read(cx).table.clone();
@@ -98,19 +102,19 @@ fn select(panel: &Entity<GridPanel>, selection: TableSelection, cx: &mut VisualT
 }
 
 /// The clipboard's text; an item holding an empty string reports none.
-fn clipboard(cx: &mut VisualTestContext) -> String {
+pub(super) fn clipboard(cx: &mut VisualTestContext) -> String {
     let item = cx.read_from_clipboard().expect("an item on the clipboard");
     item.text().unwrap_or_default()
 }
 
-fn copy(cx: &mut VisualTestContext) -> String {
+pub(super) fn copy(cx: &mut VisualTestContext) -> String {
     cx.simulate_keystrokes("secondary-c");
     cx.run_until_parked();
     clipboard(cx)
 }
 
 /// Right-clicks the element and picks the menu's `item`th entry.
-fn pick(element: &'static str, item: usize, cx: &mut VisualTestContext) -> String {
+pub(super) fn pick(element: &'static str, item: usize, cx: &mut VisualTestContext) -> String {
     cx.update(|window, cx| {
         window.render_frame(cx);
         window.right_click(element, cx);
@@ -143,11 +147,9 @@ fn a_row_copies_as_tsv_with_the_header(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_column_or_nothing_copies_nothing(cx: &mut TestAppContext) {
+fn nothing_selected_copies_nothing(cx: &mut TestAppContext) {
     let (panel, _commands, cx) = table(cx);
 
-    select(&panel, TableSelection::Column(1), cx);
-    assert_eq!(copy(cx), "before");
     select(&panel, TableSelection::None, cx);
     assert_eq!(copy(cx), "before");
 }

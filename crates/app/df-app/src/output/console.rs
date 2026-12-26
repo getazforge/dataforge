@@ -24,6 +24,8 @@ pub enum View {
 pub struct ConsoleOutput {
     log: MessagesLog,
     results: ResultTabs,
+    /// A run's results are added after the tabs there are, instead of replacing them.
+    results_in_new_tabs: bool,
     view: View,
     /// The last plan; `None` until one arrives.
     plan: Option<Entity<PlanView>>,
@@ -39,6 +41,7 @@ impl ConsoleOutput {
         Self {
             log: MessagesLog::default(),
             results: ResultTabs::default(),
+            results_in_new_tabs: false,
             view: View::default(),
             plan: None,
             running: 0,
@@ -56,6 +59,15 @@ impl ConsoleOutput {
         &self.results
     }
 
+    pub fn results_in_new_tabs(&self) -> bool {
+        self.results_in_new_tabs
+    }
+
+    pub fn toggle_results_in_new_tabs(&mut self, cx: &mut Context<Self>) {
+        self.results_in_new_tabs = !self.results_in_new_tabs;
+        cx.notify();
+    }
+
     pub fn plan(&self) -> Option<&Entity<PlanView>> {
         self.plan.as_ref()
     }
@@ -71,6 +83,23 @@ impl ConsoleOutput {
         {
             self.grid
                 .update(cx, |grid, cx| grid.show_result(&tab.rows, cx));
+        }
+        cx.notify();
+    }
+
+    /// Closing the result on screen shows the one that takes its place, the one before
+    /// when it was the last, or the messages when none is left.
+    pub fn close_result(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.results.close(ix);
+        match self.view {
+            View::Result(shown) if shown == ix => {
+                let last = self.results.tabs().len().checked_sub(1);
+                let view = last.map_or(View::Messages, |last| View::Result(ix.min(last)));
+                self.select(view, cx);
+            }
+            // The same result, one place to the left: the grid already has it.
+            View::Result(shown) if shown > ix => self.view = View::Result(shown - 1),
+            _ => {}
         }
         cx.notify();
     }
@@ -169,7 +198,8 @@ impl ConsoleOutput {
         }
     }
 
-    /// A run's rows replace the result tabs; one without rows leaves them.
+    /// A run's rows replace the result tabs, or add to them when the console asks for
+    /// new ones; a run without rows leaves them.
     fn finish(&mut self, sql: &str, answer: Result<RunReport, String>, cx: &mut Context<Self>) {
         self.running -= 1;
         let logged = self.log.entries().len();
@@ -184,7 +214,10 @@ impl ConsoleOutput {
                     .iter()
                     .any(|result| matches!(result.outcome, Ok(ExecOutcome::Rows(_))));
                 if has_rows {
-                    self.results = ResultTabs::default();
+                    if !self.results_in_new_tabs {
+                        self.results = ResultTabs::default();
+                    }
+                    // Each result set of one run has its own tab in both cases.
                     for result in report.run.statements {
                         self.results.show(result, true);
                     }

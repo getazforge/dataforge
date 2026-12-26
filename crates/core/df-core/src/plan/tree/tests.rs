@@ -113,8 +113,11 @@ fn a_join_has_its_scans_as_children() {
 
     assert_eq!(join.node_type, "Nested Loop");
     assert_eq!(join.join_type.as_deref(), Some("Inner"));
-    assert_eq!(join.estimated_rows, 1.0);
-    assert_eq!((join.startup_cost, join.total_cost), (0.70, 16.74));
+    assert_eq!(join.estimated_rows, Some(1.0));
+    assert_eq!(
+        (join.startup_cost, join.total_cost),
+        (Some(0.70), Some(16.74))
+    );
     let scans: Vec<_> = join
         .children
         .iter()
@@ -136,14 +139,14 @@ fn a_join_has_its_scans_as_children() {
                 Some("orders"),
                 Some("orders_pkey"),
                 Some("o"),
-                8.44
+                Some(8.44)
             ),
             (
                 "Index Scan",
                 Some("customers"),
                 Some("customers_pkey"),
                 Some("c"),
-                8.30
+                Some(8.30)
             ),
         ]
     );
