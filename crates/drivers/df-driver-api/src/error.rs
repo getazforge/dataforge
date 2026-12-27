@@ -47,3 +47,34 @@ impl fmt::Display for DriverError {
         }
     }
 }
+
+/// The byte offset and the text, line break included, of the 1-based `line` of `sql`.
+/// Lines end at `\n`, as servers count them, so CRLF is one break.
+pub fn line(sql: &str, line: u32) -> Option<(usize, &str)> {
+    let index = usize::try_from(line).ok()?.checked_sub(1)?;
+    let start = sql.split_inclusive('\n').take(index).map(str::len).sum();
+    let text = sql.split_inclusive('\n').nth(index)?;
+    Some((start, text))
+}
+
+/// The [`DriverError::position`] of byte `at` of `sql`, which may be its end.
+pub fn character_position(sql: &str, at: usize) -> Option<u32> {
+    u32::try_from(sql.get(..at)?.chars().count() + 1).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_a_line_and_counts_characters() {
+        let sql = "a\r\nñ\nc";
+        assert_eq!(line(sql, 2), Some((3, "ñ\n")));
+        assert_eq!(line(sql, 3), Some((6, "c")));
+        assert_eq!(line(sql, 0), None);
+        assert_eq!(line(sql, 4), None);
+        assert_eq!(character_position(sql, 6), Some(6));
+        assert_eq!(character_position(sql, sql.len()), Some(7));
+        assert_eq!(character_position(sql, 4), None);
+    }
+}

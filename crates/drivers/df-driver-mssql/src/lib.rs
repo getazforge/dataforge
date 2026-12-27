@@ -64,7 +64,7 @@ impl Session for MssqlSession {
         self.sent.push(sql.to_owned());
         let work = execute::run(client, link, statement, max_rows, &mut self.sent);
         match link.unless_cancelled(work).await {
-            Some(outcome) => link.settle(outcome),
+            Some(outcome) => link.settle(outcome).map_err(|e| error::locate(e, sql)),
             None => {
                 cancel::stop(client, link, &mut self.sent).await;
                 Err(error::cancelled())

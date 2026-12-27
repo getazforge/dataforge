@@ -33,12 +33,12 @@ pub(crate) async fn run(
             return read(result, max_rows).await;
         }
         Err(mysql_async::Error::Server(e)) if e.code == NOT_PREPARABLE && params.is_empty() => sql,
-        Err(e) => return Err(error::from_mysql(e)),
+        Err(e) => return Err(error::from_statement(e, sql)),
     };
     let result = conn
         .query_iter(unprepared)
         .await
-        .map_err(error::from_mysql)?;
+        .map_err(|e| error::from_statement(e, sql))?;
     read(result, max_rows).await
 }
 
