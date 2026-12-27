@@ -9,11 +9,14 @@ use df_driver_api::{
     TypeDefinition, ViewDefinition,
 };
 
-/// Has the schemas `a` and `b`, empty unless a test fills the catalog, and records what
+/// Has the schemas `a`, `b` and `more_schemas`, empty unless a test fills the catalog, and records what
 /// reaches it. Whatever the schema asked about, the catalog is the same.
 #[derive(Debug, Default)]
 pub(crate) struct Scripted {
     pub(crate) sent: Vec<String>,
+    pub(crate) more_schemas: Vec<String>,
+    /// The columns and keys of any table; without them describing one fails.
+    pub(crate) details: Option<TableDetails>,
     pub(crate) objects: SchemaObjects,
     pub(crate) defaults: Option<SchemaDefaults>,
     /// Views whose definition the driver refuses.
@@ -43,7 +46,9 @@ impl Session for Scripted {
 
     async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError> {
         self.sent.push("list schemas".to_owned());
-        Ok(vec!["a".to_owned(), "b".to_owned()])
+        let mut names = vec!["a".to_owned(), "b".to_owned()];
+        names.extend(self.more_schemas.iter().cloned());
+        Ok(names)
     }
 
     async fn list_schema(&mut self, schema: &str) -> Result<SchemaObjects, DriverError> {
@@ -88,7 +93,7 @@ impl Session for Scripted {
     }
 
     async fn describe_table(&mut self, _: &str, _: &str) -> Result<TableDetails, DriverError> {
-        Err(not_scripted())
+        self.details.clone().ok_or_else(not_scripted)
     }
 
     fn canceller(&self) -> Arc<dyn Canceller> {
