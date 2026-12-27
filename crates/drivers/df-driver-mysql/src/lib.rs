@@ -7,6 +7,7 @@ mod connect;
 mod decode;
 mod definition;
 mod describe;
+mod diagnostics;
 mod error;
 mod execute;
 mod link;
