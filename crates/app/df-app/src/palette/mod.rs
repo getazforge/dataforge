@@ -18,6 +18,7 @@ use crate::console::{
 };
 use crate::editor_area::EditorArea;
 use crate::explorer::{ExplorerPanel, Node};
+use crate::grid;
 use crate::layouts::Layouts;
 pub use keys::{CONTEXT, OpenCommands, OpenObjects, OpenSettings, bind_keys};
 pub(crate) use results::command_row;
@@ -71,7 +72,9 @@ impl PaletteHost {
         }
         let explorer = self.explorer.clone();
         let recent = self.recent.clone();
-        let available = self.available(cx);
+        let focus = window.focused(cx);
+        let rows = focus.is_some_and(|focus| grid::takes_row_commands(&focus, window, cx));
+        let available = self.available(rows, cx);
         let palette = cx.new(|cx| Palette::new(query, explorer, recent, available, window, cx));
         let events = cx.subscribe_in(&palette, window, Self::chosen);
         let view = palette.clone();
@@ -87,21 +90,23 @@ impl PaletteHost {
         self.open = Some((dialog, events));
     }
 
-    fn available(&self, cx: &App) -> Available {
+    fn available(&self, rows: bool, cx: &App) -> Available {
         Available {
+            rows,
             console: self.editors.read(cx).active_console().is_some(),
             layouts: self.layouts.read(cx).available(),
             project: self.can_close_project,
         }
     }
 
-    /// Whether the palette would offer `command` as enabled now.
-    pub fn can_run(&self, command: &Command, cx: &App) -> bool {
+    /// Whether the palette would offer `command` as enabled now; `rows` says whether
+    /// the focus is in the grid of an open table.
+    pub fn can_run(&self, command: &Command, rows: bool, cx: &App) -> bool {
         let explorer = self.explorer.read(cx);
         Targets {
             node: explorer.selected_node(cx),
             engine: explorer.engine(),
-            available: self.available(cx),
+            available: self.available(rows, cx),
         }
         .accept(command)
     }
@@ -161,6 +166,8 @@ impl PaletteHost {
             Some(AppCommand::Layout(command)) => self
                 .layouts
                 .update(cx, |layouts, cx| layouts.run(command, window, cx)),
+            // The focus is back in the grid, whose handlers take it from there.
+            Some(AppCommand::Rows(rows)) => window.dispatch_action(rows.action(), cx),
             None => self.explorer.update(cx, |explorer, cx| {
                 if let Some(node) = explorer.selected_node(cx).cloned() {
                     explorer.run_command(command, &node, window, cx);

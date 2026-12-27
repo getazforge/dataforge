@@ -15,6 +15,7 @@ use super::copy;
 use super::editor::Editor;
 use super::pages::Pages;
 use super::rows::Place;
+use super::switch::Switch;
 use crate::backend::{Backend, PAGE_SIZE, Page};
 use df_core::grid::Dml;
 
@@ -82,6 +83,8 @@ pub struct GridDelegate {
     pub(super) next: Option<Next>,
     /// The statements to show, until the panel has opened them.
     pub(super) preview: Option<Vec<Dml>>,
+    /// Another table to ask about or to show, until the panel has done so.
+    pub(super) switch: Option<Switch>,
     pub title: String,
     pub status: Status,
 }
@@ -109,6 +112,7 @@ impl GridDelegate {
             writing: false,
             next: None,
             preview: None,
+            switch: None,
             title: String::new(),
             status: Status::Idle(String::new()),
         }
@@ -219,6 +223,7 @@ impl GridDelegate {
         self.writing = false;
         self.next = None;
         self.preview = None;
+        self.switch = None;
         self.table_name = None;
         self.columns.clear();
         self.schema.clear();
