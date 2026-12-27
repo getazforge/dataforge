@@ -5,7 +5,7 @@ use df_driver_api::{Column, Engine, Row};
 use crate::grid::quoting::{literal, quote_for};
 
 /// Stands for the table of rows that come from none that is known, as a query's do.
-const UNKNOWN_TABLE: &str = "my_table";
+pub(super) const UNKNOWN_TABLE: &str = "my_table";
 
 /// One `insert` per row into `table`, a schema and a name, as `engine` writes it.
 /// NULL is `null`; every other value is a string literal, as an import sends it.
@@ -15,23 +15,36 @@ pub fn to_insert(
     columns: &[Column],
     batch: &[Row],
 ) -> String {
-    let quote = quote_for(engine);
     let table = match table {
-        Some((schema, name)) => format!("{}.{}", quote(schema), quote(name)),
+        Some(table) => qualified(engine, table),
         None => UNKNOWN_TABLE.to_owned(),
     };
+    statements(engine, &table, columns, batch)
+}
+
+/// A schema and a name, as a statement writes them.
+pub(super) fn qualified(engine: Engine, (schema, name): (&str, &str)) -> String {
+    let quote = quote_for(engine);
+    format!("{}.{}", quote(schema), quote(name))
+}
+
+/// `value` as a statement writes it: `null`, or a string literal.
+pub(super) fn value(engine: Engine, value: Option<&str>) -> String {
+    match value {
+        Some(text) => literal(engine, text),
+        None => "null".to_owned(),
+    }
+}
+
+/// [`to_insert`] into a table named as the statement is to write it.
+pub(super) fn statements(engine: Engine, table: &str, columns: &[Column], batch: &[Row]) -> String {
+    let quote = quote_for(engine);
     let names: Vec<_> = columns.iter().map(|column| quote(&column.name)).collect();
     let into = format!("insert into {table} ({}) values", names.join(", "));
     batch
         .iter()
         .map(|row| {
-            let values: Vec<_> = row
-                .iter()
-                .map(|value| match value {
-                    Some(text) => literal(engine, text),
-                    None => "null".to_owned(),
-                })
-                .collect();
+            let values: Vec<_> = row.iter().map(|v| value(engine, v.as_deref())).collect();
             format!("{into} ({});\n", values.join(", "))
         })
         .collect()

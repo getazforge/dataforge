@@ -336,7 +336,7 @@ impl Render for Workspace {
                 this.editors
                     .update(cx, |editors, cx| editors.open_settings(window, cx));
             }))
-            .child(main_menu(&self.palette, cx))
+            .child(main_menu(&self.palette))
             .child(toolbar(&self.dock_area, &self.editors, cx))
             .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
             .child(self.status_line.clone())

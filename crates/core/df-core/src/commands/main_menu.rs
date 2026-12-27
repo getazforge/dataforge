@@ -19,6 +19,7 @@ type Layout = (&'static str, &'static [&'static [&'static str]]);
 const APP_MENUS: [Layout; 5] = [
     ("File", &[&["new"], &["settings", "close_project"]]),
     ("Edit", &[
+        &["find", "replace"],
         &["toggle_line_comment", "duplicate_line", "join_lines", "toggle_case"],
         &["reformat_code"],
     ]),

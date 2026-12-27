@@ -45,7 +45,7 @@ fn answer_schemas(commands: &mut Commands, cx: &mut VisualTestContext) {
 }
 
 /// Expands `catalog` in the explorer and answers with its objects.
-fn load_catalog(commands: &mut Commands, cx: &mut VisualTestContext) {
+pub(super) fn load_catalog(commands: &mut Commands, cx: &mut VisualTestContext) {
     click(format!("s{SEP}catalog").into(), cx);
     let BrowseCommand::Schema(_, reply) = browse(commands) else {
         panic!("expected the schema's objects");
@@ -55,7 +55,9 @@ fn load_catalog(commands: &mut Commands, cx: &mut VisualTestContext) {
 }
 
 /// The app's window, with the active console's editor and `catalog` still unread.
-fn open(cx: &mut TestAppContext) -> (Entity<EditorState>, Commands, &mut VisualTestContext) {
+pub(super) fn open(
+    cx: &mut TestAppContext,
+) -> (Entity<EditorState>, Commands, &mut VisualTestContext) {
     let (backend, mut commands) = Backend::fake();
     let (workspace, cx) = open_with(backend, cx);
     answer_schemas(&mut commands, cx);
@@ -75,7 +77,10 @@ fn type_text(text: &str, cx: &mut VisualTestContext) {
 }
 
 /// The byte ranges marked, each with its message.
-fn marks(editor: &Entity<EditorState>, cx: &mut VisualTestContext) -> Vec<(Range<usize>, String)> {
+pub(super) fn marks(
+    editor: &Entity<EditorState>,
+    cx: &mut VisualTestContext,
+) -> Vec<(Range<usize>, String)> {
     cx.run_until_parked();
     editor.read_with(cx, |editor, _| {
         let diagnostics = editor.diagnostics().expect("a code editor");

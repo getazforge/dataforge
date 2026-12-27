@@ -23,6 +23,9 @@ pub enum CoreError {
     /// Refused before anything is sent.
     #[error("DataForge cannot import files into {0} databases yet")]
     UnsupportedImport(Engine),
+    /// Refused before anything is read or sent.
+    #[error("DataForge cannot import .{0} files")]
+    UnsupportedImportFormat(&'static str),
     #[error("table {0} was not found")]
     TableNotFound(String),
     #[error("schema {0} was not found")]
@@ -43,6 +46,9 @@ pub enum CoreError {
     UnexpectedResult(String),
     #[error("the export was cancelled")]
     ExportCancelled,
+    /// Refused before anything is sent.
+    #[error("SQL updates need a table with a primary key and at least one column outside it")]
+    NoUpdateKey,
     /// Refused before any tool starts.
     #[error("choose the database to dump: DataForge never dumps every database on its own")]
     NoDatabaseChosen,

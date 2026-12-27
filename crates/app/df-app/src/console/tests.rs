@@ -27,7 +27,7 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &mut VisualTes
 }
 
 /// The next command a console sent, if any, skipping the explorer's.
-fn sent(commands: &mut Commands, cx: &mut VisualTestContext) -> Option<QueryCommand> {
+pub(super) fn sent(commands: &mut Commands, cx: &mut VisualTestContext) -> Option<QueryCommand> {
     cx.run_until_parked();
     std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
         Command::Query(command) => Some(command),

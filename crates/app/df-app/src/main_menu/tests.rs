@@ -8,20 +8,22 @@ use crate::palette::tests::{chord, keys, open as open_listing, select_orders};
 use crate::workspace::Workspace;
 use crate::workspace::tests::{open, write};
 
-const CONSOLE_ITEMS: [&str; 5] = [
+const CONSOLE_ITEMS: [&str; 7] = [
     "Execute",
+    "Find",
+    "Replace",
     "Comment with line comment",
     "Duplicate line or selection",
     "Join lines",
     "Toggle case",
 ];
 
-fn open_menu(title: &str, cx: &mut VisualTestContext) {
+pub(super) fn open_menu(title: &str, cx: &mut VisualTestContext) {
     click(format!("menu-{title}").into(), cx);
     cx.update(|window, cx| window.render_frame(cx));
 }
 
-fn choose(menu: &str, command: &'static str, cx: &mut VisualTestContext) {
+pub(super) fn choose(menu: &str, command: &'static str, cx: &mut VisualTestContext) {
     open_menu(menu, cx);
     click(command.into(), cx);
 }

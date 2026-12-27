@@ -38,13 +38,20 @@ impl Reader {
         format: Format,
         header: bool,
     ) -> Result<(Self, Option<Vec<String>>), CoreError> {
-        let Some(separator) = format.separator() else {
-            let (names, records) = json_records(&tokio::fs::read(path).await?)?;
-            return Ok((Self::Json(records.into()), Some(names)));
+        let separator = match format {
+            Format::Csv => ',',
+            Format::Tsv => '\t',
+            Format::Json => {
+                let (names, records) = json_records(&tokio::fs::read(path).await?)?;
+                return Ok((Self::Json(records.into()), Some(names)));
+            }
+            Format::Markdown | Format::Insert(_) | Format::Update(_) | Format::Where(_) => {
+                return Err(CoreError::UnsupportedImportFormat(format.extension()));
+            }
         };
         let mut reader = Self::Delimited {
             lines: BufReader::new(File::open(path).await?),
-            separator: char::from(separator),
+            separator,
             lines_read: 0,
         };
         let names = match header {

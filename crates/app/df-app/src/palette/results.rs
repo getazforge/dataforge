@@ -25,6 +25,8 @@ pub enum AppCommand {
     DuplicateLine,
     JoinLines,
     ToggleCase,
+    Find,
+    Replace,
     Settings,
     CloseProject,
     FindObject,
@@ -40,6 +42,8 @@ impl AppCommand {
             (Action::DuplicateLine, Self::DuplicateLine),
             (Action::JoinLines, Self::JoinLines),
             (Action::ToggleCase, Self::ToggleCase),
+            (Action::Find, Self::Find),
+            (Action::Replace, Self::Replace),
             (Action::Settings, Self::Settings),
             (Action::FindObject, Self::FindObject),
             (Action::FindAction, Self::FindAction),
@@ -77,7 +81,9 @@ impl Targets<'_> {
                 | AppCommand::ToggleLineComment
                 | AppCommand::DuplicateLine
                 | AppCommand::JoinLines
-                | AppCommand::ToggleCase => self.available.console,
+                | AppCommand::ToggleCase
+                | AppCommand::Find
+                | AppCommand::Replace => self.available.console,
                 AppCommand::Layout(command) => self.available.layouts.accepts(command),
                 AppCommand::CloseProject => self.available.project,
                 AppCommand::Settings | AppCommand::FindObject | AppCommand::FindAction => true,
