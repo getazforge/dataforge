@@ -21,6 +21,17 @@ impl Statement<'_> {
             .map(|t| t.text(self.text).to_ascii_lowercase())
     }
 
+    /// The first `count` words and symbols, lower-cased and without comments, for what
+    /// takes more than the first keyword to tell.
+    pub fn leading_tokens(&self, count: usize) -> Vec<String> {
+        tokenize(self.text)
+            .iter()
+            .filter(|t| !t.kind.is_trivia())
+            .take(count)
+            .map(|t| t.text(self.text).to_ascii_lowercase())
+            .collect()
+    }
+
     /// Whether the statement changes data, schema or permissions, judged from its first
     /// keyword. A read-only connection blocks these before sending them; the server's
     /// own read-only setting catches what this misses (a function that writes, a
@@ -199,6 +210,16 @@ mod tests {
     fn first_keyword_skips_comments() {
         let statements = split("/* x */ -- y\n  WITH a as (select 1) select * from a");
         assert_eq!(statements[0].first_keyword().as_deref(), Some("with"));
+    }
+
+    #[test]
+    fn leading_tokens_are_lower_cased_words_and_symbols() {
+        let statement = &split("/* a */ SHOW Count(*) -- b\n warnings")[0];
+        assert_eq!(
+            statement.leading_tokens(6),
+            ["show", "count", "(", "*", ")", "warnings"]
+        );
+        assert_eq!(statement.leading_tokens(1), ["show"]);
     }
 
     #[test]
