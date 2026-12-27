@@ -2,12 +2,17 @@
 //! the tab groups they are split into. The data sources and settings tabs sit among
 //! them.
 
+mod batch;
 mod closing;
 mod data_sources;
 mod panel_tab;
+mod reopen;
 mod restore;
 mod saved;
 mod settings_tab;
+mod tab_menu;
+#[cfg(test)]
+mod tab_menu_tests;
 #[cfg(test)]
 mod tests;
 
@@ -28,6 +33,8 @@ use crate::backend::Backend;
 use crate::console::{CloseRequested, ConsolePanel, Script, ShowOutput};
 use crate::explorer::ExplorerPanel;
 use crate::output::{ConsoleOutput, OutputPanel};
+
+pub(crate) use tab_menu::tab_row;
 
 /// Opens, closes and splits consoles, and knows which one is active: the one that
 /// had focus last. The output dock shows the active console's output.
@@ -52,6 +59,9 @@ pub struct EditorArea {
     secrets: Arc<dyn SecretStore>,
     data_sources: Option<data_sources::Tab>,
     settings_tab: Option<settings_tab::Tab>,
+    /// The tabs being closed together.
+    batch: batch::Batch,
+    closed: Vec<reopen::ClosedTab>,
 }
 
 struct Console {
@@ -92,6 +102,8 @@ impl EditorArea {
             secrets,
             data_sources: None,
             settings_tab: None,
+            batch: Default::default(),
+            closed: Vec::new(),
         }
     }
 
@@ -178,6 +190,7 @@ impl EditorArea {
         let active_group = self.active_group(cx).map(|group| group.node);
         let first_group = self.groups(cx).into_iter().next();
         let id = PanelId::from(panel.entity_id());
+        self.offer_tab_menu(cx);
 
         self.dock_area.update(cx, |area, cx| {
             area.set_zoomed_out(window, cx);
@@ -240,6 +253,7 @@ impl EditorArea {
             return;
         };
         let group = self.groups(cx).into_iter().find(|g| g.tabs.contains(&id));
+        self.remember_console(number, cx);
         let Some(console) = self.consoles.remove(&number) else {
             return;
         };
