@@ -11,11 +11,12 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
 
 use crate::backend::{ActiveSource, Backend};
-use crate::data_sources::tests::{click, label, listed, name_is_focused, save};
+use crate::data_sources::tests::{click, label, listed, name_is_focused};
 use crate::workspace::Workspace;
 use crate::workspace::tests::{Folder, open_in};
 
-/// The app as `main` starts it on `config_dir`.
+/// The app as `main` starts it on a `config_dir` it gets no data source from. With one,
+/// `main` also starts the core, whose late answers would outlive the test.
 fn open(
     config_dir: Option<PathBuf>,
     cx: &mut TestAppContext,
@@ -62,10 +63,9 @@ fn with_no_profiles_each_bundled_engine_has_a_tile(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn with_a_saved_profile_there_are_no_tiles(cx: &mut TestAppContext) {
-    let folder = Folder::new("tiles-saved");
-    save(&folder, &["a"]);
-    let (_, cx) = open(Some(folder.0.clone()), cx);
+fn with_a_data_source_there_are_no_tiles(cx: &mut TestAppContext) {
+    let folder = Folder::new("tiles-source");
+    let (_, cx) = open_in(Backend::disconnected(), Some(folder.0.clone()), cx);
 
     assert_eq!(tiles(cx), [""; 0]);
 }

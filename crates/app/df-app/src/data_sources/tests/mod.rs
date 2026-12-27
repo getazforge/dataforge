@@ -167,7 +167,7 @@ pub(super) fn dialog_open(cx: &mut VisualTestContext) -> bool {
 }
 
 /// A saved PostgreSQL profile for each name.
-pub(crate) fn save(folder: &Folder, names: &[&str]) {
+pub(super) fn save(folder: &Folder, names: &[&str]) {
     let store = store(folder);
     for name in names {
         let saved = SavedProfile {
