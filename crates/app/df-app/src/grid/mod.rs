@@ -4,6 +4,7 @@ mod changes;
 mod column_copy;
 #[cfg(test)]
 mod column_copy_tests;
+mod controls;
 mod copy;
 #[cfg(test)]
 mod copy_tests;
@@ -15,6 +16,10 @@ mod editor;
 mod filter;
 mod pages;
 mod paging;
+mod preview;
+#[cfg(test)]
+mod row_tests;
+mod rows;
 #[cfg(test)]
 mod tests;
 
@@ -61,6 +66,10 @@ impl GridPanel {
             if this.fields_for != opened {
                 this.fields_for = opened;
                 this.fields.clear(window, cx);
+            }
+            let preview = table.update(cx, |state, _| state.delegate_mut().preview.take());
+            if let Some(statements) = preview {
+                this.show_preview(&statements, window, cx);
             }
             cx.notify();
         });
@@ -110,35 +119,17 @@ impl GridPanel {
             });
         let title = delegate.title.clone();
         h_flex()
+            // A server's error is long: it goes below the buttons rather than off screen.
+            .flex_wrap()
             .gap_3()
             .px_2()
             .py_1()
             .child(title)
             .children(rows.map(|rows| label("grid-rows", rows)))
             .children(self.count_control(cx))
+            .children(self.row_controls(cx))
             .children(self.pending_controls(cx))
             .child(label("grid-status", text).text_color(color))
-    }
-
-    /// How many changes wait, and the buttons that send or drop them.
-    fn pending_controls(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let pending = self.table.read(cx).delegate().pending;
-        if pending == 0 {
-            return None;
-        }
-        let submit = Button::new("submit-changes")
-            .label("Submit")
-            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)));
-        let revert = Button::new("revert-changes")
-            .label("Revert")
-            .on_click(cx.listener(|this, _, window, cx| this.revert(window, cx)));
-        Some(
-            h_flex()
-                .gap_1()
-                .child(label("grid-pending", format!("{pending} pending")))
-                .child(submit.ghost().xsmall())
-                .child(revert.ghost().xsmall()),
-        )
     }
 
     /// Counts the rows while their total is unknown, and stops the count that runs.

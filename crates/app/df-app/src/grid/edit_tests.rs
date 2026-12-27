@@ -34,6 +34,8 @@ fn page(edits: &[(usize, usize, &str)], pending: usize) -> Page {
             .iter()
             .map(|(row, column, value)| (*row, *column, Some((*value).to_owned())))
             .collect(),
+        deleted: Vec::new(),
+        inserted: Vec::new(),
         allowed: vec![None, Some(vec!["sad".into(), "ok".into()])],
     }
 }

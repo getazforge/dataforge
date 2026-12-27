@@ -12,6 +12,9 @@ mod ddl;
 mod grid;
 mod query;
 mod source;
+mod staging;
+#[cfg(test)]
+mod staging_tests;
 #[cfg(test)]
 mod tests;
 mod worker;
@@ -19,6 +22,7 @@ mod worker;
 use std::future::Future;
 use std::sync::Arc;
 
+use df_core::grid::Dml;
 use df_core::{Confirmation, CoreError, ScriptConfirmation};
 use df_driver_api::{Engine, SchemaObjects, TableDefinition};
 use tokio::sync::{mpsc, oneshot};
@@ -27,6 +31,7 @@ pub use ddl::DdlRequest;
 pub use grid::{CellEdit, Edited, Page, Submitted};
 pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
 pub use source::{ActiveSource, DataSource, NO_SOURCE, profile_store};
+pub use staging::{Changed, NewRow, RowAt, Staging};
 use worker::{Core, answer, get_or_open};
 
 /// Rows the table grid reads per page.
@@ -52,6 +57,9 @@ pub enum BrowseCommand {
     /// Sends the pending changes; the number is the first row on screen.
     Submit(u64, Reply<Submitted>),
     Revert(Reply<()>),
+    /// Changes what is pending: a new or deleted row, or one change reverted.
+    Stage(Staging, Reply<Changed>),
+    Preview(Reply<Vec<Dml>>),
     CountRows(Reply<u64>),
     /// Cancels the count on the server.
     StopCount,

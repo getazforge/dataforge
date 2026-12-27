@@ -3,10 +3,11 @@
 
 use std::future::Future;
 
-use df_core::grid::{Value, Window};
+use df_core::grid::{Change, Value, Window};
 use df_core::{CoreError, TableGrid};
 use df_driver_api::Row;
 
+use super::staging::{NewRow, new_rows};
 use super::{Backend, BrowseCommand, Command, Core, PAGE_SIZE, query};
 
 /// A window of the open table, with what the grid needs to edit it.
@@ -17,6 +18,10 @@ pub struct Page {
     pub pending: usize,
     /// The pending cells of the window, as (row in the window, column, new value).
     pub edits: Vec<(usize, usize, Value)>,
+    /// The window's rows waiting to be deleted.
+    pub deleted: Vec<usize>,
+    /// The new rows waiting to be inserted, wherever the window is.
+    pub inserted: Vec<NewRow>,
     /// Per column, the only values it accepts; `None` for any value of its type.
     pub allowed: Vec<Option<Vec<String>>>,
 }
@@ -159,13 +164,7 @@ impl Core {
     pub(super) async fn edit_cell(&self, edit: CellEdit) -> Result<Edited, CoreError> {
         let mut grid = self.grid.lock().await;
         let grid = grid.as_mut().ok_or_else(no_table)?;
-        // The core edits the rows of its window, which paging may have left elsewhere.
-        if index_in(grid.window(), edit.row).is_none() {
-            grid.goto_row(edit.row + 1).await?;
-        }
-        let window = grid.window();
-        let index = index_in(window, edit.row).filter(|&ix| window.rows[ix] == edit.shown);
-        let Some(index) = index else {
+        let Some(index) = locate(grid, edit.row, &edit.shown).await? else {
             return Ok(Edited::Moved(page(grid)));
         };
         grid.edit_cell(index, &edit.column, edit.value)?;
@@ -200,13 +199,28 @@ impl Core {
     }
 }
 
+/// Brings the table's 0-based `row` into the core's window and returns its place
+/// there, unless it no longer is the row `shown`. The core changes only rows of its
+/// window, which paging may have left elsewhere.
+pub(super) async fn locate(
+    grid: &mut TableGrid,
+    row: u64,
+    shown: &Row,
+) -> Result<Option<usize>, CoreError> {
+    if index_in(grid.window(), row).is_none() {
+        grid.goto_row(row + 1).await?;
+    }
+    let window = grid.window();
+    Ok(index_in(window, row).filter(|&ix| window.rows[ix] == *shown))
+}
+
 /// Where the table's 0-based `row` is in `window`, if it is there.
 fn index_in(window: &Window, row: u64) -> Option<usize> {
     let index = usize::try_from(row.checked_sub(window.first_row)?).ok()?;
     (index < window.rows.len()).then_some(index)
 }
 
-fn page(grid: &TableGrid) -> Page {
+pub(super) fn page(grid: &TableGrid) -> Page {
     let window = grid.window().clone();
     let columns = 0..window.columns.len();
     let edits = (0..window.rows.len())
@@ -216,6 +230,13 @@ fn page(grid: &TableGrid) -> Page {
             Some((row, column, value.clone()))
         })
         .collect();
+    let deleted = (0..window.rows.len())
+        .filter(|&row| {
+            let change = grid.pending_index(row).map(|index| &grid.pending()[index]);
+            matches!(change, Some(Change::Delete { .. }))
+        })
+        .collect();
+    let inserted = new_rows(grid).map(|(_, values)| values.clone()).collect();
     let allowed = window
         .columns
         .iter()
@@ -225,6 +246,8 @@ fn page(grid: &TableGrid) -> Page {
         pending: grid.pending().len(),
         window,
         edits,
+        deleted,
+        inserted,
         allowed,
     }
 }
@@ -236,12 +259,14 @@ impl From<Window> for Page {
         Self {
             pending: 0,
             edits: Vec::new(),
+            deleted: Vec::new(),
+            inserted: Vec::new(),
             allowed: vec![None; window.columns.len()],
             window,
         }
     }
 }
 
-fn no_table() -> CoreError {
+pub(super) fn no_table() -> CoreError {
     CoreError::UnexpectedResult("no table is open".into())
 }
