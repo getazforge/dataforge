@@ -1,9 +1,9 @@
-use df_driver_api::{DriverError, ErrorKind, ExecOutcome, ServerInfo, Session};
+use df_driver_api::{DriverError, ErrorKind, ExecOutcome, ServerInfo};
 
 use crate::MySqlSession;
 
 pub(crate) async fn read(session: &mut MySqlSession) -> Result<ServerInfo, DriverError> {
-    let version = match session.execute("select version()", 1).await? {
+    let version = match session.run_statement("select version()", &[], 1).await? {
         ExecOutcome::Rows(set) => set.rows.into_iter().flatten().next().flatten(),
         ExecOutcome::Command { .. } => None,
     };

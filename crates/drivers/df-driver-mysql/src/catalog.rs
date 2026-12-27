@@ -4,7 +4,7 @@
 
 use df_driver_api::{
     DriverError, ErrorKind, ExecOutcome, Param, RoutineEntry, RoutineKind, Row, SchemaDefaults,
-    SchemaObjects, Session, TableEntry,
+    SchemaObjects, TableEntry,
 };
 
 use crate::MySqlSession;
@@ -98,7 +98,7 @@ pub(crate) async fn query(
     sql: &str,
     params: &[Option<Param>],
 ) -> Result<Vec<Row>, DriverError> {
-    match session.execute_with_params(sql, params, usize::MAX).await? {
+    match session.run_statement(sql, params, usize::MAX).await? {
         ExecOutcome::Rows(set) => Ok(set.rows),
         ExecOutcome::Command { .. } => Ok(Vec::new()),
     }

@@ -52,6 +52,7 @@ pub async fn connect(
         conn: Some(conn),
         link,
         sent,
+        notices: Vec::new(),
     })
 }
 

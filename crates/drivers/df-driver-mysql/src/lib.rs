@@ -12,6 +12,7 @@ mod execute;
 mod link;
 mod server_info;
 mod view;
+mod warnings;
 
 use std::sync::Arc;
 
@@ -36,6 +37,7 @@ pub struct MySqlSession {
     /// What the canceller and the closer share with the session.
     link: Arc<Link>,
     sent: Vec<String>,
+    notices: Vec<String>,
 }
 
 // `Conn`'s own `Debug` prints its options, password included.
@@ -51,9 +53,9 @@ impl Drop for MySqlSession {
     }
 }
 
-#[async_trait]
-impl Session for MySqlSession {
-    async fn execute_with_params(
+impl MySqlSession {
+    /// Runs one statement without queueing its warnings, as the driver's own queries do.
+    pub(crate) async fn run_statement(
         &mut self,
         sql: &str,
         params: &[Option<Param>],
@@ -71,6 +73,25 @@ impl Session for MySqlSession {
             ExecOutcome::Rows(_) if link.cancel_requested() => Err(error::cancelled()),
             outcome => Ok(outcome),
         }
+    }
+}
+
+#[async_trait]
+impl Session for MySqlSession {
+    async fn execute_with_params(
+        &mut self,
+        sql: &str,
+        params: &[Option<Param>],
+        max_rows: usize,
+    ) -> Result<ExecOutcome, DriverError> {
+        let outcome = self.run_statement(sql, params, max_rows).await?;
+        // Asked now, as the next statement clears them. A statement that succeeded stays
+        // so when they cannot be read.
+        if let Ok(warnings) = warnings::read(self).await {
+            self.notices
+                .extend(warnings.iter().map(ToString::to_string));
+        }
+        Ok(outcome)
     }
 
     async fn scan(&mut self, sql: &str) -> Result<Box<dyn RowStream + '_>, DriverError> {
@@ -132,9 +153,11 @@ impl Session for MySqlSession {
         std::mem::take(&mut self.sent)
     }
 
-    /// MySQL does not push messages: warnings have to be asked for with `show warnings`.
+    /// The warnings and notes of the statements run through [`Session::execute_with_params`],
+    /// each as `Level Code: Message`. MySQL does not push them, so they are asked for after
+    /// each statement that has some; [`Session::scan`] does not ask.
     fn take_notices(&mut self) -> Vec<String> {
-        Vec::new()
+        std::mem::take(&mut self.notices)
     }
 
     async fn server_info(&mut self) -> Result<ServerInfo, DriverError> {
