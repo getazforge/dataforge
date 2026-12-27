@@ -8,7 +8,7 @@ use mysql_async::{
 };
 
 use crate::link::Link;
-use crate::{decode, error};
+use crate::{decode, diagnostics, error};
 
 /// The server cannot prepare this statement (`begin`, `use`, ...).
 const NOT_PREPARABLE: u16 = 1295;
@@ -16,27 +16,40 @@ const NOT_PREPARABLE: u16 = 1295;
 /// Runs one statement with `params` bound to its `?` placeholders.
 ///
 /// Statements are prepared, so that the server refuses a second statement in the same
-/// text; only one it cannot prepare is sent as plain text, and never with parameters.
+/// text; only one it cannot prepare is sent as plain text, and never with parameters. One
+/// that reads the diagnostics is not even tried, as the refusal would replace them.
 pub(crate) async fn run(
     conn: &mut Conn,
     sql: &str,
     params: &[Option<Param>],
     max_rows: usize,
 ) -> Result<ExecOutcome, DriverError> {
-    let unprepared = match conn.prep(sql).await {
+    if params.is_empty() && diagnostics::is_read(sql) {
+        return run_plain(conn, sql, max_rows).await;
+    }
+    match conn.prep(sql).await {
         Ok(statement) => {
             check_params(&statement, params.len())?;
             let result = conn
                 .exec_iter(statement, bound(params))
                 .await
                 .map_err(error::from_mysql)?;
-            return read(result, max_rows).await;
+            read(result, max_rows).await
         }
-        Err(mysql_async::Error::Server(e)) if e.code == NOT_PREPARABLE && params.is_empty() => sql,
-        Err(e) => return Err(error::from_statement(e, sql)),
-    };
+        Err(mysql_async::Error::Server(e)) if e.code == NOT_PREPARABLE && params.is_empty() => {
+            run_plain(conn, sql, max_rows).await
+        }
+        Err(e) => Err(error::from_statement(e, sql)),
+    }
+}
+
+async fn run_plain(
+    conn: &mut Conn,
+    sql: &str,
+    max_rows: usize,
+) -> Result<ExecOutcome, DriverError> {
     let result = conn
-        .query_iter(unprepared)
+        .query_iter(sql)
         .await
         .map_err(|e| error::from_statement(e, sql))?;
     read(result, max_rows).await

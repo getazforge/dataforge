@@ -4,8 +4,8 @@
 use crate::support::{run, session};
 use df_driver_api::{ExecOutcome, Session};
 
-const CAST: &str = "select cast('abc' as signed)";
-const TRUNCATED: &str = "Warning 1292: Truncated incorrect INTEGER value: 'abc'";
+pub(super) const CAST: &str = "select cast('abc' as signed)";
+pub(super) const TRUNCATED: &str = "Warning 1292: Truncated incorrect INTEGER value: 'abc'";
 
 #[tokio::test]
 async fn a_warning_is_a_notice_once() {
