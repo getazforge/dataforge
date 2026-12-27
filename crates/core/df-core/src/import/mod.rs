@@ -252,7 +252,12 @@ mod tests {
 
     #[tokio::test]
     async fn refuses_the_export_only_formats_before_sending_anything() {
-        for format in [Format::Markdown, Format::Insert(Engine::Postgres)] {
+        for format in [
+            Format::Markdown,
+            Format::Insert(Engine::Postgres),
+            Format::Update(Engine::Postgres),
+            Format::Where(Engine::Postgres),
+        ] {
             let mut session = Scripted::default();
             let options = ImportOptions {
                 format,

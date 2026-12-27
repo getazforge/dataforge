@@ -46,6 +46,9 @@ pub enum CoreError {
     UnexpectedResult(String),
     #[error("the export was cancelled")]
     ExportCancelled,
+    /// Refused before anything is sent.
+    #[error("SQL updates need a table with a primary key and at least one column outside it")]
+    NoUpdateKey,
     /// Refused before any tool starts.
     #[error("choose the database to dump: DataForge never dumps every database on its own")]
     NoDatabaseChosen,

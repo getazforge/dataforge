@@ -8,11 +8,14 @@ mod insert;
 mod json;
 mod markdown;
 mod text;
+mod update;
+mod where_clause;
 
 pub use in_list::to_in_list;
 pub use insert::to_insert;
 pub use markdown::to_markdown;
 pub use text::to_text;
+pub use update::to_update;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,10 +36,28 @@ pub struct ExportOptions {
     pub header: bool,
 }
 
+/// The table an export's rows come from.
+pub(crate) struct Table<'a> {
+    /// Already quoted: the name statements write.
+    pub name: &'a str,
+    /// Primary-key column names.
+    pub key: &'a [String],
+    /// How many columns it has.
+    pub columns: usize,
+}
+
+impl Table<'_> {
+    /// UPDATE statements need a key to find each row by and a column left to set.
+    fn can_update(&self) -> bool {
+        !self.key.is_empty() && self.columns > self.key.len()
+    }
+}
+
 /// Exports the rows of `sql` to `path` and returns how many were written. `progress`
 /// hears the running total after each batch. Setting `cancel` stops the export on
-/// the server; a cancelled or failed export removes its file. INSERT statements go
-/// into a placeholder table, as the query's rows come from none that is known.
+/// the server; a cancelled or failed export removes its file. The query's rows come
+/// from no known table, so INSERT statements go into a placeholder and UPDATE
+/// statements are refused.
 pub async fn to_file(
     session: &mut dyn Session,
     sql: &str,
@@ -45,21 +66,24 @@ pub async fn to_file(
     cancel: &AtomicBool,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<u64, CoreError> {
-    let table = insert::UNKNOWN_TABLE;
-    table_to_file(session, sql, table, path, options, cancel, progress).await
+    table_to_file(session, sql, None, path, options, cancel, progress).await
 }
 
-/// [`to_file`] for the rows of `table`, a name already quoted, which INSERT
-/// statements write into.
+/// [`to_file`] for the rows of `table`, which INSERT statements write into and UPDATE
+/// statements change.
 pub(crate) async fn table_to_file(
     session: &mut dyn Session,
     sql: &str,
-    table: &str,
+    table: Option<&Table<'_>>,
     path: &Path,
     options: ExportOptions,
     cancel: &AtomicBool,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<u64, CoreError> {
+    // Before the query is sent, and before a file that may exist is touched.
+    if matches!(options.format, Format::Update(_)) && !table.is_some_and(Table::can_update) {
+        return Err(CoreError::NoUpdateKey);
+    }
     let canceller = session.canceller();
     let mut stream = session.scan(sql).await?;
     let written = write(stream.as_mut(), table, path, options, cancel, progress).await;
@@ -77,7 +101,7 @@ pub(crate) async fn table_to_file(
 
 async fn write(
     stream: &mut dyn RowStream,
-    table: &str,
+    table: Option<&Table<'_>>,
     path: &Path,
     options: ExportOptions,
     cancel: &AtomicBool,
@@ -103,7 +127,7 @@ async fn write(
             &columns,
             &batch,
             total == 0,
-        );
+        )?;
         file.write_all(&buffer).await?;
         buffer.clear();
         total += batch.len() as u64;
@@ -125,18 +149,18 @@ fn begin(out: &mut Vec<u8>, options: ExportOptions, columns: &[Column]) {
             markdown::header(&mut text, columns);
             out.extend_from_slice(text.as_bytes());
         }
-        Format::Csv | Format::Tsv | Format::Insert(_) => {}
+        Format::Csv | Format::Tsv | Format::Insert(_) | Format::Update(_) | Format::Where(_) => {}
     }
 }
 
 fn rows(
     out: &mut Vec<u8>,
     format: Format,
-    table: &str,
+    table: Option<&Table>,
     columns: &[Column],
     batch: &[Row],
     first: bool,
-) {
+) -> Result<(), CoreError> {
     match format {
         Format::Csv => delimited::rows(out, b',', batch),
         Format::Tsv => delimited::rows(out, b'\t', batch),
@@ -147,15 +171,29 @@ fn rows(
             out.extend_from_slice(text.as_bytes());
         }
         Format::Insert(engine) => {
-            let text = insert::statements(engine, table, columns, batch);
+            let name = table.map_or(insert::UNKNOWN_TABLE, |table| table.name);
+            let text = insert::statements(engine, name, columns, batch);
+            out.extend_from_slice(text.as_bytes());
+        }
+        Format::Update(engine) => {
+            let table = table.ok_or(CoreError::NoUpdateKey)?;
+            let text = update::statements(engine, table, columns, batch)?;
+            out.extend_from_slice(text.as_bytes());
+        }
+        Format::Where(engine) => {
+            let mut text = String::new();
+            where_clause::rows(&mut text, engine, columns, batch, first);
             out.extend_from_slice(text.as_bytes());
         }
     }
+    Ok(())
 }
 
 fn end(out: &mut Vec<u8>, format: Format, wrote_rows: bool) {
-    if format == Format::Json {
-        json::end(out, wrote_rows);
+    match format {
+        Format::Json => json::end(out, wrote_rows),
+        Format::Where(_) => where_clause::end(out, wrote_rows),
+        _ => {}
     }
 }
 

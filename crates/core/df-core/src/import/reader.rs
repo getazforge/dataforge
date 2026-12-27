@@ -45,7 +45,7 @@ impl Reader {
                 let (names, records) = json_records(&tokio::fs::read(path).await?)?;
                 return Ok((Self::Json(records.into()), Some(names)));
             }
-            Format::Markdown | Format::Insert(_) => {
+            Format::Markdown | Format::Insert(_) | Format::Update(_) | Format::Where(_) => {
                 return Err(CoreError::UnsupportedImportFormat(format.extension()));
             }
         };

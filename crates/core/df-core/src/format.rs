@@ -14,6 +14,10 @@ pub enum Format {
     Markdown,
     /// One SQL `insert` per row, written as the engine reads them. Export only.
     Insert(Engine),
+    /// One SQL `update` per row, which finds it by its primary key. Export only.
+    Update(Engine),
+    /// The condition of each row, joined with `or`. Export only.
+    Where(Engine),
 }
 
 impl Format {
@@ -23,7 +27,7 @@ impl Format {
             Self::Tsv => "tsv",
             Self::Json => "json",
             Self::Markdown => "md",
-            Self::Insert(_) => "sql",
+            Self::Insert(_) | Self::Update(_) | Self::Where(_) => "sql",
         }
     }
 
