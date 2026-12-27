@@ -12,7 +12,7 @@ use gpui_kit::component::dock::{
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
-use crate::backend::{ActiveSource, Backend};
+use crate::backend::{Backend, NO_SOURCE};
 use crate::console::Script;
 use crate::editor_area::EditorArea;
 use crate::explorer::{AddDataSourceRequested, DdlAnswered, ExplorerPanel, NewQueryRequested};
@@ -84,7 +84,7 @@ impl Workspace {
         let data_source = backend.source().ok().map(|source| source.name.clone());
         let explorer =
             cx.new(|cx| ExplorerPanel::new(backend.clone(), backend.engine(), output.clone(), cx));
-        if config_dir.is_some() && nothing_saved(&backend, secrets.clone()) {
+        if config_dir.is_some() && nothing_saved(&backend) {
             explorer.update(cx, |explorer, cx| explorer.offer_engines(cx));
         }
 
@@ -305,10 +305,8 @@ impl Workspace {
 
 /// Whether the app has no data source because none is saved, and not because the saved
 /// ones cannot be read.
-fn nothing_saved(backend: &Backend, secrets: Arc<dyn SecretStore>) -> bool {
-    // Without a folder that is always the reason given, so it need not be repeated here.
-    let none_saved = ActiveSource::first_saved(None, secrets).err();
-    backend.source().err() == none_saved.as_deref()
+fn nothing_saved(backend: &Backend) -> bool {
+    backend.source().err() == Some(NO_SOURCE)
 }
 
 #[cfg_attr(not(test), expect(dead_code))]

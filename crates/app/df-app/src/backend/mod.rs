@@ -26,7 +26,7 @@ use tokio::sync::{mpsc, oneshot};
 pub use ddl::DdlRequest;
 pub use grid::{CellEdit, Edited, Page, Submitted};
 pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
-pub use source::{ActiveSource, DataSource, profile_store};
+pub use source::{ActiveSource, DataSource, NO_SOURCE, profile_store};
 use worker::{Core, answer, get_or_open};
 
 /// Rows the table grid reads per page.
