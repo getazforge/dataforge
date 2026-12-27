@@ -26,12 +26,16 @@ use view::{Palette, PaletteEvent};
 const WIDTH: Pixels = px(640.);
 const TOP: Pixels = px(96.);
 
+/// Close project was chosen; the window does it.
+pub struct CloseProjectRequested;
+
 /// Opens the palette and does what is chosen in it.
 pub struct PaletteHost {
     dock_area: Entity<DockArea>,
     explorer: Entity<ExplorerPanel>,
     editors: Entity<EditorArea>,
     layouts: Entity<Layouts>,
+    can_close_project: bool,
     /// Command ids, the latest used first. Kept only while the window lives: where
     /// the app's local store is, is undecided.
     recent: Vec<&'static str>,
@@ -44,12 +48,14 @@ impl PaletteHost {
         explorer: Entity<ExplorerPanel>,
         editors: Entity<EditorArea>,
         layouts: Entity<Layouts>,
+        can_close_project: bool,
     ) -> Self {
         Self {
             dock_area,
             explorer,
             editors,
             layouts,
+            can_close_project,
             recent: Vec::new(),
             open: None,
         }
@@ -83,6 +89,7 @@ impl PaletteHost {
         Available {
             console: self.editors.read(cx).active_console().is_some(),
             layouts: self.layouts.read(cx).available(),
+            project: self.can_close_project,
         }
     }
 
@@ -140,6 +147,7 @@ impl PaletteHost {
             Some(AppCommand::Settings) => self
                 .editors
                 .update(cx, |editors, cx| editors.open_settings(window, cx)),
+            Some(AppCommand::CloseProject) => cx.emit(CloseProjectRequested),
             Some(AppCommand::FindObject) => self.open("@", window, cx),
             Some(AppCommand::FindAction) => self.open("", window, cx),
             Some(AppCommand::Layout(command)) => self
@@ -180,3 +188,5 @@ impl PaletteHost {
             .update(cx, |explorer, cx| explorer.reveal(node, window, cx));
     }
 }
+
+impl EventEmitter<CloseProjectRequested> for PaletteHost {}

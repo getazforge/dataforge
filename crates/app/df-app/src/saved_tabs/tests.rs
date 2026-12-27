@@ -6,7 +6,7 @@ use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::component::input::Position;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, px};
 
-use super::{PROJECT, docks};
+use super::{DEFAULT_PROJECT as PROJECT, docks};
 use crate::backend::{Backend, BrowseCommand, Command};
 use crate::output::log::Outcome;
 use crate::workspace::Workspace;

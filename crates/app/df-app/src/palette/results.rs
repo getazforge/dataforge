@@ -26,6 +26,7 @@ pub enum AppCommand {
     JoinLines,
     ToggleCase,
     Settings,
+    CloseProject,
     FindObject,
     FindAction,
     Layout(LayoutCommand),
@@ -45,6 +46,7 @@ impl AppCommand {
         ]
         .into_iter()
         .find_map(|(action, app)| (command.id() == action.id()).then_some(app))
+        .or_else(|| (command.id() == "close_project").then_some(Self::CloseProject))
         .or_else(|| LayoutCommand::of(command).map(Self::Layout))
     }
 }
@@ -63,6 +65,8 @@ pub struct Targets<'a> {
 pub struct Available {
     pub console: bool,
     pub layouts: layouts::Available,
+    /// Whether the project can be saved and listed again, which closing it needs.
+    pub project: bool,
 }
 
 impl Targets<'_> {
@@ -75,6 +79,7 @@ impl Targets<'_> {
                 | AppCommand::JoinLines
                 | AppCommand::ToggleCase => self.available.console,
                 AppCommand::Layout(command) => self.available.layouts.accepts(command),
+                AppCommand::CloseProject => self.available.project,
                 AppCommand::Settings | AppCommand::FindObject | AppCommand::FindAction => true,
             })
         } else {

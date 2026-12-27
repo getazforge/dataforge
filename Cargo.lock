@@ -1762,6 +1762,7 @@ dependencies = [
  "df-sql",
  "forge-secrets",
  "gpui-kit",
+ "jiff 1.1.1",
  "lsp-types",
  "tokio",
 ]

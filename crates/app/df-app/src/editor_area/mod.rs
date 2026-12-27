@@ -225,6 +225,14 @@ impl EditorArea {
         self.focus(number, window, cx);
     }
 
+    /// Ends every console's session, rolling back what is open on it, before the
+    /// area is dropped: the backend outlives it, and numbers the next consoles alike.
+    pub fn end_sessions(&self) {
+        for number in self.consoles.keys() {
+            self.backend.close(*number);
+        }
+    }
+
     /// Removes a console and ends its session; a group left without tabs goes, and
     /// its split with it.
     fn remove(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
