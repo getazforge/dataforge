@@ -36,8 +36,15 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
             "Rename",
             "Drop",
             "Execute",
+            "Find",
+            "Replace",
             "Find object",
-            "Find action"
+            "Find action",
+            "Comment with line comment",
+            "Duplicate line or selection",
+            "Join lines",
+            "Toggle case",
+            "Settings"
         ]
     );
 
@@ -56,8 +63,15 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
             "Truncate",
             "Drop",
             "Execute",
+            "Find",
+            "Replace",
             "Find object",
-            "Find action"
+            "Find action",
+            "Comment with line comment",
+            "Duplicate line or selection",
+            "Join lines",
+            "Toggle case",
+            "Settings"
         ]
     );
 
@@ -65,7 +79,18 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
     click(format!("g{SEP}sales{SEP}tables").into(), cx);
     assert_eq!(
         enabled_commands(cx),
-        ["Execute", "Find object", "Find action"]
+        [
+            "Execute",
+            "Find",
+            "Replace",
+            "Find object",
+            "Find action",
+            "Comment with line comment",
+            "Duplicate line or selection",
+            "Join lines",
+            "Toggle case",
+            "Settings"
+        ]
     );
 }
 
@@ -85,7 +110,7 @@ fn an_empty_query_lists_the_registry_in_the_cores_order(cx: &mut TestAppContext)
     assert_eq!(drawn, titles[..drawn.len()]);
     // Up skips the disabled rows and wraps around to the last enabled one.
     keys("up", cx);
-    assert_eq!(highlighted(cx).as_deref(), Some("Find action"));
+    assert_eq!(highlighted(cx).as_deref(), Some("Settings"));
 }
 
 #[gpui_kit::test]
@@ -146,7 +171,10 @@ fn a_used_command_moves_up_among_equal_matches(cx: &mut TestAppContext) {
         keys("escape", cx);
         found
     };
-    assert_eq!(find(cx), ["Find object", "Find usages", "Find action"]);
+    assert_eq!(
+        find(cx),
+        ["Find", "Find object", "Find usages", "Find action"]
+    );
 
     keys(&chord(Action::FindAction), cx);
     type_in("find action", cx);
@@ -155,7 +183,10 @@ fn a_used_command_moves_up_among_equal_matches(cx: &mut TestAppContext) {
     assert!(dialog_open(cx));
     keys("escape", cx);
 
-    assert_eq!(find(cx), ["Find action", "Find object", "Find usages"]);
+    assert_eq!(
+        find(cx),
+        ["Find", "Find action", "Find object", "Find usages"]
+    );
 }
 
 #[gpui_kit::test]

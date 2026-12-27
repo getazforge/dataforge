@@ -4,6 +4,7 @@ mod actions;
 mod completion;
 mod ddl_tunnel;
 mod dump_tunnel;
+mod export_formats;
 mod partition_ddl;
 mod plan_tree;
 mod view_ddl;

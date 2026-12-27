@@ -1,3 +1,4 @@
+mod app_commands;
 mod commands;
 mod objects;
 mod opening;
@@ -37,7 +38,7 @@ pub(super) fn open_listing(
     (workspace, commands, cx)
 }
 
-pub(super) fn open(
+pub(crate) fn open(
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, Commands, &mut VisualTestContext) {
     let objects = SchemaObjects {
@@ -61,13 +62,13 @@ pub(super) fn table(name: &str) -> TableEntry {
 }
 
 /// Expands the tables folder and selects `orders`, which also opens its data.
-pub(super) fn select_orders(commands: &mut Commands, cx: &mut VisualTestContext) {
+pub(crate) fn select_orders(commands: &mut Commands, cx: &mut VisualTestContext) {
     click(format!("g{SEP}sales{SEP}tables").into(), cx);
     click(format!("t{SEP}sales{SEP}orders").into(), cx);
     assert!(matches!(browse(commands), BrowseCommand::OpenTable(..)));
 }
 
-pub(super) fn chord(action: Action) -> String {
+pub(crate) fn chord(action: Action) -> String {
     keystroke(
         Keymap::base()
             .chord(action)
@@ -75,7 +76,7 @@ pub(super) fn chord(action: Action) -> String {
     )
 }
 
-pub(super) fn keys(keystrokes: &str, cx: &mut VisualTestContext) {
+pub(crate) fn keys(keystrokes: &str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.simulate_keystrokes(keystrokes);
     cx.run_until_parked();

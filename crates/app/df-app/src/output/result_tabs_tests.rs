@@ -127,6 +127,48 @@ fn closing_a_result_from_the_messages_stays_there(cx: &mut TestAppContext) {
     assert_eq!(view(&output, cx), View::Messages);
 }
 
+fn pins(output: &Entity<ConsoleOutput>, cx: &mut VisualTestContext) -> Vec<bool> {
+    output.read_with(cx, |output, _| {
+        let results = output.results();
+        (0..results.tabs().len())
+            .map(|ix| results.is_pinned(ix))
+            .collect()
+    })
+}
+
+#[gpui_kit::test]
+fn a_pinned_tab_stays_until_unpinned(cx: &mut TestAppContext) {
+    let (workspace, mut commands, cx) = open(cx);
+    run(&mut commands, &[A], cx);
+    let output = on_screen(&workspace, cx);
+    let kept = output.read_with(cx, |output, _| output.results().tabs()[0].clone());
+
+    press(("pin-result", 0_usize), cx);
+    run(&mut commands, &[A], cx);
+    assert_eq!(titles(&output, cx), ["s.a", "s.a 2"]);
+    assert_eq!(pins(&output, cx), [true, false]);
+    assert_eq!(view(&output, cx), View::Result(1));
+    output.read_with(cx, |output, _| assert_eq!(output.results().tabs()[0], kept));
+
+    press(("pin-result", 0_usize), cx);
+    run(&mut commands, &[B], cx);
+    assert_eq!(titles(&output, cx), ["s.b"]);
+}
+
+#[gpui_kit::test]
+fn a_pinned_tab_can_be_closed(cx: &mut TestAppContext) {
+    let (workspace, mut commands, cx) = open(cx);
+    run(&mut commands, &[A, B], cx);
+    let output = on_screen(&workspace, cx);
+    press(("pin-result", 0_usize), cx);
+    // Pinning leaves the result on screen as it was.
+    assert_eq!(view(&output, cx), View::Result(1));
+
+    press(("close-result", 0_usize), cx);
+    assert_eq!(titles(&output, cx), ["s.b"]);
+    assert_eq!(pins(&output, cx), [false]);
+}
+
 #[gpui_kit::test]
 fn a_run_without_rows_leaves_the_tabs(cx: &mut TestAppContext) {
     for new_tabs in [false, true] {

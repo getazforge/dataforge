@@ -8,6 +8,7 @@ use gpui_kit::component::input::{EditorState, InputEvent, RopeExt};
 use gpui_kit::*;
 
 use super::ConsolePanel;
+use super::error_mark::replace_marks;
 use crate::backend::Backend;
 use crate::explorer::ExplorerPanel;
 
@@ -41,7 +42,7 @@ pub(super) fn watch(
     Some([typed, listed])
 }
 
-/// Replaces the editor's marks with those of its current text.
+/// Replaces the marks of unknown tables with those of the editor's current text.
 fn mark(editor: &Entity<EditorState>, explorer: &Entity<ExplorerPanel>, cx: &mut App) {
     let text = editor.read(cx).value();
     let explorer = explorer.read(cx);
@@ -54,12 +55,12 @@ fn mark(editor: &Entity<EditorState>, explorer: &Entity<ExplorerPanel>, cx: &mut
         let Some(diagnostics) = editor.diagnostics_mut() else {
             return;
         };
-        diagnostics.clear();
-        diagnostics.extend(unknown.into_iter().map(|table| {
+        let marks = unknown.into_iter().map(|table| {
             let range =
                 rope.offset_to_position(table.span.start)..rope.offset_to_position(table.span.end);
             Diagnostic::new(range, message(&table)).with_severity(DiagnosticSeverity::Error)
-        }));
+        });
+        replace_marks(diagnostics, false, marks);
         cx.notify();
     });
 }
@@ -73,7 +74,7 @@ fn message(table: &UnknownTable) -> String {
     )
 }
 
-fn escape(name: &str) -> String {
+pub(super) fn escape(name: &str) -> String {
     name.chars()
         .flat_map(|c| {
             let special = matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '~' | '&');

@@ -92,6 +92,15 @@ impl ConsoleOutput {
         cx.notify();
     }
 
+    pub fn toggle_pin(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if self.results.is_pinned(ix) {
+            self.results.unpin(ix);
+        } else {
+            self.results.pin(ix);
+        }
+        cx.notify();
+    }
+
     /// Closing the result on screen shows the one that takes its place, the one before
     /// when it was the last, or the messages when none is left.
     pub fn close_result(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -203,8 +212,8 @@ impl ConsoleOutput {
         }
     }
 
-    /// A run's rows replace the result tabs, or add to them when the console asks for
-    /// new ones; a run without rows leaves them.
+    /// A run's rows replace the unpinned result tabs, or add to all of them when the
+    /// console asks for new ones; a run without rows leaves them.
     fn finish(&mut self, sql: &str, answer: Result<RunReport, String>, cx: &mut Context<Self>) {
         self.running -= 1;
         let logged = self.log.entries().len();
@@ -220,7 +229,7 @@ impl ConsoleOutput {
                     .any(|result| matches!(result.outcome, Ok(ExecOutcome::Rows(_))));
                 if has_rows {
                     if !self.results_in_new_tabs {
-                        self.results = ResultTabs::default();
+                        self.results.close_unpinned();
                     }
                     // Each result set of one run has its own tab in both cases.
                     for result in report.run.statements {

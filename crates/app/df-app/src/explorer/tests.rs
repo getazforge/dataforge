@@ -1,4 +1,4 @@
-use df_core::commands;
+use df_core::commands::{self, Group};
 use df_core::{CoreError, ObjectKind};
 use df_driver_api::{Engine, RoutineEntry, RoutineKind, SchemaObjects, TableEntry};
 use gpui_kit::component::WindowExt;
@@ -171,7 +171,12 @@ fn each_nodes_menu_draws_its_kinds_commands_in_order(cx: &mut TestAppContext) {
                 _ => None,
             })
             .collect();
-        let titles: Vec<&str> = commands::commands().iter().map(|c| c.title()).collect();
+        // Not the application's own: the toolbar draws a button by one of their titles.
+        let titles: Vec<&str> = commands::commands()
+            .iter()
+            .filter(|c| c.group() != Group::App)
+            .map(|c| c.title())
+            .collect();
         let drawn: Vec<String> = cx.update(|window, _| {
             window
                 .elements()

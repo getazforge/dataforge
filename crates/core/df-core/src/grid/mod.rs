@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use crate::export::{self, ExportOptions};
-use crate::{CoreError, TxMode, TxState};
+use crate::{CoreError, Format, TxMode, TxState};
 pub use aggregate::{Aggregate, aggregate};
 use df_driver_api::{
     Canceller, Column, ColumnInfo, Engine, ExecOutcome, ForeignKey, Row, RowSet, Session,
@@ -224,18 +224,34 @@ impl TableGrid {
     }
 
     /// Writes every row the tab's filter selects, in its order, to a file; see
-    /// [`export::to_file`]. The window shown is not touched.
+    /// [`export::to_file`]; SQL statements name the tab's table, and UPDATE statements
+    /// find its rows by the primary key. The window shown is not touched.
     pub async fn export(
         &mut self,
         path: &Path,
-        options: ExportOptions,
+        mut options: ExportOptions,
         cancel: &AtomicBool,
         progress: &mut (dyn FnMut(u64) + Send),
     ) -> Result<u64, CoreError> {
+        // The statements name this table, so its engine also writes their values.
+        if let Format::Insert(engine) | Format::Update(engine) | Format::Where(engine) =
+            &mut options.format
+        {
+            *engine = self.engine;
+        }
         let sql = self.query().all();
         let session = self.session.as_mut();
-        let written = export::to_file(session, &sql, path, options, cancel, progress).await;
+        let table = export::Table {
+            name: &self.table,
+            key: &self.key,
+            columns: self.columns.len(),
+        };
+        let table = Some(&table);
+        let written =
+            export::table_to_file(session, &sql, table, path, options, cancel, progress).await;
         let written = match written {
+            // Nothing was sent, so the transaction has nothing to answer for.
+            Err(err @ CoreError::NoUpdateKey) => Err(err),
             Err(err) => Err(self.read_failed(err).await),
             written => written,
         };

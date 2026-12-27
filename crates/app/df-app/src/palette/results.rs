@@ -21,6 +21,14 @@ const MAX_OBJECTS: usize = 50;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppCommand {
     Execute,
+    ToggleLineComment,
+    DuplicateLine,
+    JoinLines,
+    ToggleCase,
+    Find,
+    Replace,
+    Settings,
+    CloseProject,
     FindObject,
     FindAction,
     Layout(LayoutCommand),
@@ -30,11 +38,19 @@ impl AppCommand {
     pub fn of(command: &Command) -> Option<Self> {
         [
             (Action::Execute, Self::Execute),
+            (Action::ToggleLineComment, Self::ToggleLineComment),
+            (Action::DuplicateLine, Self::DuplicateLine),
+            (Action::JoinLines, Self::JoinLines),
+            (Action::ToggleCase, Self::ToggleCase),
+            (Action::Find, Self::Find),
+            (Action::Replace, Self::Replace),
+            (Action::Settings, Self::Settings),
             (Action::FindObject, Self::FindObject),
             (Action::FindAction, Self::FindAction),
         ]
         .into_iter()
         .find_map(|(action, app)| (command.id() == action.id()).then_some(app))
+        .or_else(|| (command.id() == "close_project").then_some(Self::CloseProject))
         .or_else(|| LayoutCommand::of(command).map(Self::Layout))
     }
 }
@@ -53,15 +69,24 @@ pub struct Targets<'a> {
 pub struct Available {
     pub console: bool,
     pub layouts: layouts::Available,
+    /// Whether the project can be saved and listed again, which closing it needs.
+    pub project: bool,
 }
 
 impl Targets<'_> {
-    fn accept(&self, command: &Command) -> bool {
+    pub fn accept(&self, command: &Command) -> bool {
         if command.group() == Group::App {
             AppCommand::of(command).is_some_and(|app| match app {
-                AppCommand::Execute => self.available.console,
+                AppCommand::Execute
+                | AppCommand::ToggleLineComment
+                | AppCommand::DuplicateLine
+                | AppCommand::JoinLines
+                | AppCommand::ToggleCase
+                | AppCommand::Find
+                | AppCommand::Replace => self.available.console,
                 AppCommand::Layout(command) => self.available.layouts.accepts(command),
-                AppCommand::FindObject | AppCommand::FindAction => true,
+                AppCommand::CloseProject => self.available.project,
+                AppCommand::Settings | AppCommand::FindObject | AppCommand::FindAction => true,
             })
         } else {
             self.node
@@ -121,18 +146,24 @@ fn command_item(found: &FoundCommand) -> CommandItem {
     CommandItem::new()
         .label(title)
         .disabled(!found.enabled)
-        .child(move |_, cx| {
-            h_flex()
-                .flex_1()
-                .gap_6()
-                .justify_between()
-                .child(title)
-                .children(
-                    chord
-                        .clone()
-                        .map(|chord| div().text_color(cx.theme().muted_foreground).child(chord)),
-                )
-        })
+        .child(move |_, cx| command_row(title, chord.clone(), cx))
+}
+
+/// A command's title, with its shortcut at the far side.
+pub fn command_row(title: &'static str, chord: Option<SharedString>, cx: &App) -> Div {
+    h_flex()
+        .flex_1()
+        .gap_6()
+        .justify_between()
+        .child(title)
+        .children(chord.map(|chord| {
+            div()
+                .id("chord")
+                .aria_label(chord.clone())
+                .test_support()
+                .text_color(cx.theme().muted_foreground)
+                .child(chord)
+        }))
 }
 
 fn object_item(node: &Node) -> CommandItem {

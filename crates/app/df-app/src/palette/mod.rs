@@ -13,16 +13,23 @@ use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::dock::{DockArea, DockPlacement};
 use gpui_kit::*;
 
+use crate::console::{
+    ConsolePanel, DuplicateLine, Find, JoinLines, Replace, ToggleCase, ToggleLineComment,
+};
 use crate::editor_area::EditorArea;
 use crate::explorer::{ExplorerPanel, Node};
 use crate::layouts::Layouts;
-pub use keys::{CONTEXT, OpenCommands, OpenObjects, bind_keys};
-use results::{AppCommand, Available};
+pub use keys::{CONTEXT, OpenCommands, OpenObjects, OpenSettings, bind_keys};
+pub(crate) use results::command_row;
+use results::{AppCommand, Available, Targets};
 pub(crate) use view::restart_highlight;
 use view::{Palette, PaletteEvent};
 
 const WIDTH: Pixels = px(640.);
 const TOP: Pixels = px(96.);
+
+/// Close project was chosen; the window does it.
+pub struct CloseProjectRequested;
 
 /// Opens the palette and does what is chosen in it.
 pub struct PaletteHost {
@@ -30,6 +37,7 @@ pub struct PaletteHost {
     explorer: Entity<ExplorerPanel>,
     editors: Entity<EditorArea>,
     layouts: Entity<Layouts>,
+    can_close_project: bool,
     /// Command ids, the latest used first. Kept only while the window lives: where
     /// the app's local store is, is undecided.
     recent: Vec<&'static str>,
@@ -42,12 +50,14 @@ impl PaletteHost {
         explorer: Entity<ExplorerPanel>,
         editors: Entity<EditorArea>,
         layouts: Entity<Layouts>,
+        can_close_project: bool,
     ) -> Self {
         Self {
             dock_area,
             explorer,
             editors,
             layouts,
+            can_close_project,
             recent: Vec::new(),
             open: None,
         }
@@ -61,10 +71,7 @@ impl PaletteHost {
         }
         let explorer = self.explorer.clone();
         let recent = self.recent.clone();
-        let available = Available {
-            console: self.editors.read(cx).active_console().is_some(),
-            layouts: self.layouts.read(cx).available(),
-        };
+        let available = self.available(cx);
         let palette = cx.new(|cx| Palette::new(query, explorer, recent, available, window, cx));
         let events = cx.subscribe_in(&palette, window, Self::chosen);
         let view = palette.clone();
@@ -78,6 +85,25 @@ impl PaletteHost {
         });
         palette.focus_handle(cx).focus(window, cx);
         self.open = Some((dialog, events));
+    }
+
+    fn available(&self, cx: &App) -> Available {
+        Available {
+            console: self.editors.read(cx).active_console().is_some(),
+            layouts: self.layouts.read(cx).available(),
+            project: self.can_close_project,
+        }
+    }
+
+    /// Whether the palette would offer `command` as enabled now.
+    pub fn can_run(&self, command: &Command, cx: &App) -> bool {
+        let explorer = self.explorer.read(cx);
+        Targets {
+            node: explorer.selected_node(cx),
+            engine: explorer.engine(),
+            available: self.available(cx),
+        }
+        .accept(command)
     }
 
     fn chosen(
@@ -102,15 +128,34 @@ impl PaletteHost {
         }
     }
 
-    fn run(&mut self, command: &'static Command, window: &mut Window, cx: &mut Context<Self>) {
+    /// Does what choosing `command` does, here and in the main menu.
+    pub fn run(&mut self, command: &'static Command, window: &mut Window, cx: &mut Context<Self>) {
         self.recent.retain(|id| *id != command.id());
         self.recent.insert(0, command.id());
         match AppCommand::of(command) {
-            Some(AppCommand::Execute) => {
-                if let Some(console) = self.editors.read(cx).active_console().cloned() {
-                    console.update(cx, |console, cx| console.execute(window, cx));
-                }
+            Some(AppCommand::Execute) => self.in_console(window, cx, ConsolePanel::execute),
+            Some(AppCommand::ToggleLineComment) => self.in_console(window, cx, |console, w, cx| {
+                console.toggle_line_comment(&ToggleLineComment, w, cx)
+            }),
+            Some(AppCommand::DuplicateLine) => self.in_console(window, cx, |console, w, cx| {
+                console.duplicate(&DuplicateLine, w, cx)
+            }),
+            Some(AppCommand::JoinLines) => self.in_console(window, cx, |console, w, cx| {
+                console.join_lines(&JoinLines, w, cx)
+            }),
+            Some(AppCommand::ToggleCase) => self.in_console(window, cx, |console, w, cx| {
+                console.toggle_case(&ToggleCase, w, cx)
+            }),
+            Some(AppCommand::Find) => {
+                self.in_console(window, cx, |console, w, cx| console.find(&Find, w, cx))
             }
+            Some(AppCommand::Replace) => self.in_console(window, cx, |console, w, cx| {
+                console.replace(&Replace, w, cx)
+            }),
+            Some(AppCommand::Settings) => self
+                .editors
+                .update(cx, |editors, cx| editors.open_settings(window, cx)),
+            Some(AppCommand::CloseProject) => cx.emit(CloseProjectRequested),
             Some(AppCommand::FindObject) => self.open("@", window, cx),
             Some(AppCommand::FindAction) => self.open("", window, cx),
             Some(AppCommand::Layout(command)) => self
@@ -122,6 +167,21 @@ impl PaletteHost {
                 }
             }),
         }
+    }
+
+    /// Runs `does` on the active console, which takes the focus: the keys that follow,
+    /// such as undo, are meant for it.
+    fn in_console(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        does: impl FnOnce(&mut ConsolePanel, &mut Window, &mut Context<ConsolePanel>),
+    ) {
+        let Some(console) = self.editors.read(cx).active_console().cloned() else {
+            return;
+        };
+        console.focus_handle(cx).focus(window, cx);
+        console.update(cx, |console, cx| does(console, window, cx));
     }
 
     fn reveal(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) {
@@ -136,3 +196,5 @@ impl PaletteHost {
             .update(cx, |explorer, cx| explorer.reveal(node, window, cx));
     }
 }
+
+impl EventEmitter<CloseProjectRequested> for PaletteHost {}
