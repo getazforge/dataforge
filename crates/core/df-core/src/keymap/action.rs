@@ -15,10 +15,12 @@ pub enum Action {
     JoinLines,
     ToggleCase,
     Settings,
+    Find,
+    Replace,
 }
 
 impl Action {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::Execute,
         Self::Refresh,
         Self::OpenData,
@@ -33,6 +35,8 @@ impl Action {
         Self::JoinLines,
         Self::ToggleCase,
         Self::Settings,
+        Self::Find,
+        Self::Replace,
     ];
 
     /// The stable name of the action.
@@ -52,6 +56,8 @@ impl Action {
             Self::JoinLines => "join_lines",
             Self::ToggleCase => "toggle_case",
             Self::Settings => "settings",
+            Self::Find => "find",
+            Self::Replace => "replace",
         }
     }
 
