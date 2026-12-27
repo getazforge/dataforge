@@ -63,10 +63,13 @@ struct TabShape {
     column: usize,
 }
 
+/// The folder that holds one file per project.
+pub(super) fn projects(directory: &Path) -> PathBuf {
+    directory.join("projects")
+}
+
 pub(super) fn path(directory: &Path, project: &str) -> PathBuf {
-    directory
-        .join("projects")
-        .join(format!("{}.json", json_file::escape(project)))
+    projects(directory).join(format!("{}.json", json_file::escape(project)))
 }
 
 /// What the file holds; a file not there yet holds the default.

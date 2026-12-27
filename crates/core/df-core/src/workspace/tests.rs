@@ -8,6 +8,7 @@ use super::*;
 use crate::{CoreError, StatementResult};
 
 mod local_history;
+mod recent;
 
 /// A configuration directory that removes itself.
 pub(super) struct Folder(pub(super) PathBuf);
