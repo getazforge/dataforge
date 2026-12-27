@@ -36,6 +36,8 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
             "Rename",
             "Drop",
             "Execute",
+            "Find",
+            "Replace",
             "Find object",
             "Find action",
             "Comment with line comment",
@@ -61,6 +63,8 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
             "Truncate",
             "Drop",
             "Execute",
+            "Find",
+            "Replace",
             "Find object",
             "Find action",
             "Comment with line comment",
@@ -77,6 +81,8 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
         enabled_commands(cx),
         [
             "Execute",
+            "Find",
+            "Replace",
             "Find object",
             "Find action",
             "Comment with line comment",
@@ -165,7 +171,10 @@ fn a_used_command_moves_up_among_equal_matches(cx: &mut TestAppContext) {
         keys("escape", cx);
         found
     };
-    assert_eq!(find(cx), ["Find object", "Find usages", "Find action"]);
+    assert_eq!(
+        find(cx),
+        ["Find", "Find object", "Find usages", "Find action"]
+    );
 
     keys(&chord(Action::FindAction), cx);
     type_in("find action", cx);
@@ -174,7 +183,10 @@ fn a_used_command_moves_up_among_equal_matches(cx: &mut TestAppContext) {
     assert!(dialog_open(cx));
     keys("escape", cx);
 
-    assert_eq!(find(cx), ["Find action", "Find object", "Find usages"]);
+    assert_eq!(
+        find(cx),
+        ["Find", "Find action", "Find object", "Find usages"]
+    );
 }
 
 #[gpui_kit::test]

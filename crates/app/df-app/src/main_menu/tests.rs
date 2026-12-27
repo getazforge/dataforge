@@ -8,8 +8,10 @@ use crate::palette::tests::{chord, keys, open as open_listing, select_orders};
 use crate::workspace::Workspace;
 use crate::workspace::tests::{open, write};
 
-const CONSOLE_ITEMS: [&str; 5] = [
+const CONSOLE_ITEMS: [&str; 7] = [
     "Execute",
+    "Find",
+    "Replace",
     "Comment with line comment",
     "Duplicate line or selection",
     "Join lines",

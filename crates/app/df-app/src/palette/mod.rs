@@ -13,7 +13,9 @@ use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::dock::{DockArea, DockPlacement};
 use gpui_kit::*;
 
-use crate::console::{ConsolePanel, DuplicateLine, JoinLines, ToggleCase, ToggleLineComment};
+use crate::console::{
+    ConsolePanel, DuplicateLine, Find, JoinLines, Replace, ToggleCase, ToggleLineComment,
+};
 use crate::editor_area::EditorArea;
 use crate::explorer::{ExplorerPanel, Node};
 use crate::layouts::Layouts;
@@ -143,6 +145,12 @@ impl PaletteHost {
             }),
             Some(AppCommand::ToggleCase) => self.in_console(window, cx, |console, w, cx| {
                 console.toggle_case(&ToggleCase, w, cx)
+            }),
+            Some(AppCommand::Find) => {
+                self.in_console(window, cx, |console, w, cx| console.find(&Find, w, cx))
+            }
+            Some(AppCommand::Replace) => self.in_console(window, cx, |console, w, cx| {
+                console.replace(&Replace, w, cx)
             }),
             Some(AppCommand::Settings) => self
                 .editors
