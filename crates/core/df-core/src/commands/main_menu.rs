@@ -22,6 +22,8 @@ const APP_MENUS: [Layout; 5] = [
         &["find", "replace"],
         &["toggle_line_comment", "duplicate_line", "join_lines", "toggle_case"],
         &["reformat_code"],
+        &["add_row", "clone_row", "delete_rows"],
+        &["revert_selected", "preview_changes", "submit"],
     ]),
     ("View", &[&["save_layout_as", "save_layout_changes", "restore_layout", "layouts"]]),
     ("Navigate", &[&["find_action", "find_object", "find_usages"]]),

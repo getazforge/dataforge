@@ -135,6 +135,11 @@ impl TableGrid {
         &self.window
     }
 
+    /// The primary-key columns; none for a table without a key.
+    pub fn key_columns(&self) -> &[String] {
+        &self.key
+    }
+
     /// The WHERE the window was read with, as typed.
     pub fn filter(&self) -> &str {
         &self.filter
