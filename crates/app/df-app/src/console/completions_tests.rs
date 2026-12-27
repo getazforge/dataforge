@@ -1,0 +1,204 @@
+//! What the console's completion offers, against the fake backend.
+
+use df_core::CoreError;
+use df_core::completion::{Suggestion, SuggestionKind};
+use df_driver_api::Engine;
+use gpui_kit::component::input::{EditorState, Enter};
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{Entity, Focusable, TestAppContext, VisualTestContext};
+use tokio::sync::oneshot;
+
+use super::unknown_tables_tests::{open, saved_backend};
+use crate::backend::{BrowseCommand, Command};
+use crate::explorer::tests::Commands;
+use crate::workspace::tests::{open_with, write};
+
+type Reply = oneshot::Sender<Result<Vec<Suggestion>, CoreError>>;
+
+fn type_text(text: &str, cx: &mut VisualTestContext) {
+    cx.simulate_input(text);
+    cx.run_until_parked();
+}
+
+/// The last completion the console asked for, the one the editor still waits for: its
+/// text with `|` at the caret.
+fn asked(commands: &mut Commands, cx: &mut VisualTestContext) -> (String, Reply) {
+    cx.run_until_parked();
+    let sent = std::iter::from_fn(|| commands.try_recv().ok());
+    let request = sent.filter_map(|command| match command {
+        Command::Browse(BrowseCommand::Complete(request)) => Some(request),
+        _ => None,
+    });
+    let request = request.last().expect("a completion was asked for");
+    let mut text = request.text;
+    text.insert(request.caret, '|');
+    (text, request.reply)
+}
+
+fn answer(reply: Reply, suggestions: Vec<Suggestion>, cx: &mut VisualTestContext) {
+    reply.send(Ok(suggestions)).expect("the editor still waits");
+    cx.run_until_parked();
+}
+
+/// What the open menu lists, as `label` or `label: detail`; nothing when it is closed.
+fn offered(editor: &Entity<EditorState>, cx: &mut VisualTestContext) -> Vec<String> {
+    cx.run_until_parked();
+    editor.read_with(cx, |editor, _| {
+        let menu = editor.completion_menu_state();
+        let items = menu.items.iter().filter(|_| menu.open);
+        items
+            .map(|item| match &item.detail {
+                Some(detail) => format!("{}: {detail}", item.label),
+                None => item.label.clone(),
+            })
+            .collect()
+    })
+}
+
+/// Accepts the menu's first item and returns the editor's text.
+fn accept(editor: &Entity<EditorState>, cx: &mut VisualTestContext) -> String {
+    cx.update(|window, cx| window.render_frame(cx));
+    // The action alone: the test platform also types the key's newline.
+    cx.dispatch_action(Enter {
+        secondary: false,
+        shift: false,
+    });
+    cx.run_until_parked();
+    editor.read_with(cx, |editor, _| editor.value().to_string())
+}
+
+fn column(name: &str, type_name: &str) -> Suggestion {
+    Suggestion {
+        name: name.to_owned(),
+        kind: SuggestionKind::Column {
+            type_name: type_name.to_owned(),
+        },
+        insert: name.to_owned(),
+    }
+}
+
+fn named(kind: SuggestionKind, name: &str, insert: &str) -> Suggestion {
+    Suggestion {
+        name: name.to_owned(),
+        kind,
+        insert: insert.to_owned(),
+    }
+}
+
+fn table(name: &str, insert: &str) -> Suggestion {
+    named(SuggestionKind::Table, name, insert)
+}
+
+#[gpui_kit::test]
+fn an_alias_and_a_dot_offer_its_columns_with_their_types(cx: &mut TestAppContext) {
+    let (editor, mut commands, cx) = open(cx);
+    type_text("select * from catalog.categories c where c.", cx);
+    let (text, reply) = asked(&mut commands, cx);
+    assert_eq!(text, "select * from catalog.categories c where c.|");
+    let columns = vec![column("id", "integer"), column("name", "text")];
+    answer(reply, columns.clone(), cx);
+    assert_eq!(offered(&editor, cx), ["id: integer", "name: text"]);
+
+    // The core is asked without the letter typed, which narrows the answer here.
+    type_text("n", cx);
+    let (text, reply) = asked(&mut commands, cx);
+    assert_eq!(text, "select * from catalog.categories c where c.|");
+    answer(reply, columns, cx);
+    assert_eq!(offered(&editor, cx), ["name: text"]);
+    assert_eq!(
+        accept(&editor, cx),
+        "select * from catalog.categories c where c.name"
+    );
+}
+
+#[gpui_kit::test]
+fn after_join_the_suggestion_brings_its_on_condition(cx: &mut TestAppContext) {
+    let (editor, mut commands, cx) = open(cx);
+    let join = "sales.customers c on o.customer_id = c.id";
+    type_text("select * from sales.orders o join ", cx);
+    let (text, reply) = asked(&mut commands, cx);
+    assert_eq!(text, "select * from sales.orders o join |");
+    let suggestions = vec![
+        named(SuggestionKind::Join, "customers", join),
+        table("items", "sales.items"),
+    ];
+    answer(reply, suggestions.clone(), cx);
+    assert_eq!(offered(&editor, cx), [join, "sales.items"]);
+
+    // `c` would be taken as an alias in use if the core saw it.
+    type_text("c", cx);
+    let (text, reply) = asked(&mut commands, cx);
+    assert_eq!(text, "select * from sales.orders o join |");
+    answer(reply, suggestions, cx);
+    assert_eq!(offered(&editor, cx), [join, "commit"]);
+    assert_eq!(
+        accept(&editor, cx),
+        format!("select * from sales.orders o join {join}")
+    );
+}
+
+#[gpui_kit::test]
+fn after_from_the_tables_come_before_the_keywords(cx: &mut TestAppContext) {
+    let (editor, mut commands, cx) = open(cx);
+    let tables = vec![
+        table("orders", "sales.orders"),
+        table("customers", "sales.customers"),
+    ];
+    type_text("select * from ", cx);
+    let (_, reply) = asked(&mut commands, cx);
+    answer(reply, tables.clone(), cx);
+    assert_eq!(offered(&editor, cx), ["sales.orders", "sales.customers"]);
+
+    type_text("o", cx);
+    let (text, reply) = asked(&mut commands, cx);
+    assert_eq!(text, "select * from |");
+    answer(reply, tables, cx);
+    assert_eq!(offered(&editor, cx), ["sales.orders", "order"]);
+}
+
+#[gpui_kit::test]
+fn an_error_from_the_core_leaves_the_keywords(cx: &mut TestAppContext) {
+    let (editor, mut commands, cx) = open(cx);
+    type_text("select * from o", cx);
+    let (_, reply) = asked(&mut commands, cx);
+    let error = CoreError::UnknownSchema("gone".into());
+    reply.send(Err(error)).expect("the editor still waits");
+
+    assert_eq!(offered(&editor, cx), ["order"]);
+}
+
+#[gpui_kit::test]
+fn typing_goes_on_while_the_core_has_not_answered(cx: &mut TestAppContext) {
+    let (editor, mut commands, cx) = open(cx);
+    type_text("select * from ", cx);
+    let (_, slow) = asked(&mut commands, cx);
+
+    type_text("x;", cx);
+
+    assert_eq!(
+        editor.read_with(cx, |editor, _| editor.value().to_string()),
+        "select * from x;"
+    );
+    // Nobody waits for the first answer any more.
+    assert!(slow.is_closed());
+    assert!(offered(&editor, cx).is_empty());
+}
+
+#[gpui_kit::test]
+fn a_mysql_source_offers_keywords_only(cx: &mut TestAppContext) {
+    let backend = saved_backend(Engine::MySql, "completions");
+    let (workspace, cx) = open_with(backend, cx);
+    write(&workspace, "", cx);
+    let editor = workspace.read_with(cx, |workspace, cx| {
+        let console = workspace.editors().read(cx).active_console();
+        console.expect("a console").read(cx).editor().clone()
+    });
+    cx.update(|window, cx| editor.focus_handle(cx).focus(window, cx));
+
+    // Answered at once: nothing is asked of the server.
+    type_text("select * from o", cx);
+    assert_eq!(offered(&editor, cx), ["order"]);
+
+    type_text("rder by x.", cx);
+    assert!(offered(&editor, cx).is_empty());
+}
