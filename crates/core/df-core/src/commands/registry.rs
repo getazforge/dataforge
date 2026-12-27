@@ -32,7 +32,7 @@ const fn destructive(
 
 /// In menu order, with the commands of a group next to each other.
 #[rustfmt::skip]
-static COMMANDS: [Command; 27] = [
+static COMMANDS: [Command; 28] = [
     action(Action::OpenData, "Open data", Group::Open, RELATIONS),
     own("new_query", "New query", Group::Open, EVERY_KIND),
     own("new_table", "New table", Group::Open, Kinds::SCHEMA),
@@ -62,6 +62,7 @@ static COMMANDS: [Command; 27] = [
     own("save_layout_changes", "Save layout changes", Group::App, Kinds::NONE),
     own("restore_layout", "Restore current layout", Group::App, Kinds::NONE),
     own("layouts", "Layouts…", Group::App, Kinds::NONE),
+    action(Action::Settings, "Settings", Group::App, Kinds::NONE),
 ];
 
 /// Every registered command.

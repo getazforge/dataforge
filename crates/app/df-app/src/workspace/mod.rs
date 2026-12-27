@@ -18,7 +18,7 @@ use crate::editor_area::EditorArea;
 use crate::explorer::{DdlAnswered, ExplorerPanel, NewQueryRequested};
 use crate::layouts::Layouts;
 use crate::output::OutputPanel;
-use crate::palette::{self, OpenCommands, OpenObjects, PaletteHost};
+use crate::palette::{self, OpenCommands, OpenObjects, OpenSettings, PaletteHost};
 use crate::query_history;
 use crate::saved_tabs;
 use crate::status_bar::StatusLine;
@@ -248,6 +248,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &OpenObjects, window, cx| {
                 this.palette
                     .update(cx, |palette, cx| palette.open("@", window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+                this.editors
+                    .update(cx, |editors, cx| editors.open_settings(window, cx));
             }))
             .child(toolbar(&self.dock_area, &self.editors, cx))
             .child(div().flex_1().min_h_0().child(self.dock_area.clone()))

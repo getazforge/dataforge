@@ -21,6 +21,11 @@ const MAX_OBJECTS: usize = 50;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppCommand {
     Execute,
+    ToggleLineComment,
+    DuplicateLine,
+    JoinLines,
+    ToggleCase,
+    Settings,
     FindObject,
     FindAction,
     Layout(LayoutCommand),
@@ -30,6 +35,11 @@ impl AppCommand {
     pub fn of(command: &Command) -> Option<Self> {
         [
             (Action::Execute, Self::Execute),
+            (Action::ToggleLineComment, Self::ToggleLineComment),
+            (Action::DuplicateLine, Self::DuplicateLine),
+            (Action::JoinLines, Self::JoinLines),
+            (Action::ToggleCase, Self::ToggleCase),
+            (Action::Settings, Self::Settings),
             (Action::FindObject, Self::FindObject),
             (Action::FindAction, Self::FindAction),
         ]
@@ -59,9 +69,13 @@ impl Targets<'_> {
     fn accept(&self, command: &Command) -> bool {
         if command.group() == Group::App {
             AppCommand::of(command).is_some_and(|app| match app {
-                AppCommand::Execute => self.available.console,
+                AppCommand::Execute
+                | AppCommand::ToggleLineComment
+                | AppCommand::DuplicateLine
+                | AppCommand::JoinLines
+                | AppCommand::ToggleCase => self.available.console,
                 AppCommand::Layout(command) => self.available.layouts.accepts(command),
-                AppCommand::FindObject | AppCommand::FindAction => true,
+                AppCommand::Settings | AppCommand::FindObject | AppCommand::FindAction => true,
             })
         } else {
             self.node
