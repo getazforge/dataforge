@@ -2,8 +2,12 @@
 //! itself, as gpui-kit's dropdown does not let another control say which menu is
 //! open.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use df_core::commands::{self, Menu};
 use gpui_kit::base::POPUP_PRIORITY;
+use gpui_kit::base::actions::{SelectLeft, SelectRight};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::{ActiveTheme, Selectable, Sizable, h_flex};
@@ -31,6 +35,8 @@ struct Bar {
 struct OpenMenu {
     index: usize,
     popup: Entity<PopupMenu>,
+    /// The focus handles of its submenus, drawn or not.
+    submenus: Vec<FocusHandle>,
     /// What had the focus before the bar opened its first menu.
     return_to: Option<FocusHandle>,
     _dismissed: Subscription,
@@ -54,8 +60,9 @@ impl Bar {
             None => window.focused(cx),
         };
         let menu: Menu = commands::main_menu().swap_remove(index);
+        let submenus = Rc::new(RefCell::new(Vec::new()));
         let popup = PopupMenu::build(window, cx, |popup, window, cx| {
-            items::fill(popup, &menu, palette, window, cx)
+            items::fill(popup, &menu, palette, &submenus, window, cx)
         });
         // Escape, a press outside and a chosen item all dismiss the menu.
         let dismissed = cx.subscribe_in(&popup, window, |bar, _, _: &DismissEvent, window, cx| {
@@ -65,6 +72,7 @@ impl Bar {
         self.open = Some(OpenMenu {
             index,
             popup,
+            submenus: submenus.take(),
             return_to,
             _dismissed: dismissed,
         });
@@ -99,12 +107,48 @@ impl Bar {
             self.show(index, palette, window, cx);
         }
     }
+
+    /// Opens the menu `by` places to the right of the open one, wrapping around.
+    fn step(
+        &mut self,
+        by: usize,
+        count: usize,
+        palette: &Entity<PaletteHost>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(open) = &self.open {
+            self.show((open.index + by) % count, palette, window, cx);
+        }
+    }
+
+    /// Closes the submenu on screen, leaving its menu open. gpui-kit's own Left only
+    /// takes the focus out of a submenu, and keeps drawing it.
+    fn close_submenu(
+        &mut self,
+        palette: &Entity<PaletteHost>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let menu = open.popup.focus_handle(cx);
+        // Only a submenu that is drawn is inside its menu.
+        if open.submenus.iter().any(|sub| menu.contains(sub, window)) {
+            cx.stop_propagation();
+            // A menu's selection, which draws the submenu, cannot be cleared from
+            // outside: a new menu in the same place has none.
+            self.show(open.index, palette, window, cx);
+        }
+    }
 }
 
 impl RenderOnce for MainMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let bar = window.use_keyed_state("main-menu-bar", cx, |_, _| Bar::default());
         let menus = commands::main_menu();
+        let count = menus.len();
         let open = bar
             .read(cx)
             .open
@@ -120,6 +164,22 @@ impl RenderOnce for MainMenu {
             .px_1()
             .border_b_1()
             .border_color(cx.theme().border)
+            // Before the open menu handles it.
+            .capture_action(window.listener_for(&bar, {
+                let palette = palette.clone();
+                move |bar, _: &SelectLeft, window, cx| bar.close_submenu(&palette, window, cx)
+            }))
+            // What the open menu had no use for moves along the bar.
+            .on_action(window.listener_for(&bar, {
+                let palette = palette.clone();
+                move |bar, _: &SelectLeft, window, cx| {
+                    bar.step(count - 1, count, &palette, window, cx)
+                }
+            }))
+            .on_action(window.listener_for(&bar, {
+                let palette = palette.clone();
+                move |bar, _: &SelectRight, window, cx| bar.step(1, count, &palette, window, cx)
+            }))
             .children(menus.into_iter().enumerate().map(|(index, menu)| {
                 let popup = open
                     .as_ref()
@@ -140,6 +200,15 @@ fn title(
     window: &Window,
 ) -> impl IntoElement {
     div()
+        .id(("menu-title", index))
+        .on_hover(window.listener_for(bar, {
+            let palette = palette.clone();
+            move |bar, hovered: &bool, window, cx| {
+                if *hovered && bar.open.is_some() && !bar.is_open(index) {
+                    bar.show(index, &palette, window, cx);
+                }
+            }
+        }))
         .child(
             Button::new(SharedString::from(format!("menu-{title}")))
                 .label(title)

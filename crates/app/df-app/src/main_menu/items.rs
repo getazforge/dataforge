@@ -1,5 +1,8 @@
 //! What a menu contains: a section of commands each, one of them in a submenu.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use df_core::commands::{Command, Menu};
 use df_core::keymap::Keymap;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
@@ -7,11 +10,13 @@ use gpui_kit::*;
 
 use crate::palette::{PaletteHost, command_row};
 
-/// Fills `popup` with the sections of `menu`, as they can run when it opens.
+/// Fills `popup` with the sections of `menu`, as they can run when it opens, and
+/// puts the focus handles of its submenus in `submenus`.
 pub(super) fn fill(
     mut popup: PopupMenu,
     menu: &Menu,
     palette: &Entity<PaletteHost>,
+    submenus: &Rc<RefCell<Vec<FocusHandle>>>,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
@@ -25,7 +30,9 @@ pub(super) fn fill(
         {
             Some(title) => {
                 let (section, palette) = (section.clone(), palette.clone());
+                let submenus = submenus.clone();
                 popup = popup.submenu(title, window, cx, move |submenu, _, cx| {
+                    submenus.borrow_mut().push(submenu.focus_handle(cx));
                     section.iter().fold(submenu, |submenu, command| {
                         submenu.item(item(command, &palette, cx))
                     })

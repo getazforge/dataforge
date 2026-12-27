@@ -5,5 +5,7 @@ mod bar;
 mod items;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_navigation;
 
 pub use bar::main_menu;
