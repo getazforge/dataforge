@@ -3,13 +3,15 @@
 
 use df_driver_api::{Column, Row};
 
-use super::{ExportOptions, begin, end, insert, rows};
+use super::{ExportOptions, begin, end, rows};
 
+/// UPDATE statements need the rows' table, which this is not told: it writes none,
+/// and [`super::to_update`] does.
 pub fn to_text(columns: &[Column], batch: &[Row], options: ExportOptions) -> String {
     let mut out = Vec::new();
     begin(&mut out, options, columns);
-    let table = insert::UNKNOWN_TABLE;
-    rows(&mut out, options.format, table, columns, batch, true);
+    // Only UPDATE statements can fail, for want of a table, and then write nothing.
+    let _ = rows(&mut out, options.format, None, columns, batch, true);
     end(&mut out, options.format, !batch.is_empty());
     // Nothing is lost: the writers only copy `str` contents and add ASCII.
     String::from_utf8_lossy(&out).into_owned()
@@ -111,6 +113,7 @@ mod tests {
             Format::Json,
             Format::Markdown,
             Format::Insert(Engine::Postgres),
+            Format::Where(Engine::Postgres),
         ];
         for format in formats {
             for header in [true, false] {
@@ -122,16 +125,9 @@ mod tests {
                         rows,
                     };
                     let cancel = AtomicBool::new(false);
-                    write(
-                        &mut stream,
-                        "my_table",
-                        &path,
-                        options,
-                        &cancel,
-                        &mut |_| {},
-                    )
-                    .await
-                    .expect("the file is written");
+                    write(&mut stream, None, &path, options, &cancel, &mut |_| {})
+                        .await
+                        .expect("the file is written");
                     let written = std::fs::read_to_string(&path).expect("the file is read");
                     assert_eq!(written, expected, "{format:?}, header: {header}");
                 }
