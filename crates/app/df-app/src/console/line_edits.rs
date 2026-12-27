@@ -58,7 +58,7 @@ impl ConsolePanel {
         self.edit_buffer(Buffer::toggle_case, window, cx);
     }
 
-    fn edit_buffer(
+    pub(super) fn edit_buffer(
         &mut self,
         edit: impl FnOnce(&mut Buffer),
         window: &mut Window,

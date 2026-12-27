@@ -2,6 +2,9 @@ mod completions;
 mod error_mark;
 #[cfg(test)]
 mod error_mark_tests;
+mod find;
+#[cfg(test)]
+mod find_tests;
 mod line_edits;
 #[cfg(test)]
 mod line_edits_tests;
@@ -31,6 +34,7 @@ use crate::explorer::ExplorerPanel;
 use crate::output::ConsoleOutput;
 use crate::query_history::{self, HistoryDialog, ShowQueryHistory};
 use completions::SqlCompletions;
+pub use find::{Find, Replace};
 pub use line_edits::{DuplicateLine, JoinLines, ToggleCase, ToggleLineComment};
 pub use transaction::tx_badge;
 
@@ -74,6 +78,8 @@ pub struct ConsolePanel {
     history_dialog: Option<HistoryDialog>,
     /// How many runs were sent, so only the last one marks its failure.
     runs: u64,
+    /// The Find and Replace bar, while it is open.
+    find: Option<find::FindBar>,
     /// Keeps the unknown tables marked; `None` where none are judged.
     _unknown_tables: Option<[Subscription; 2]>,
 }
@@ -96,6 +102,8 @@ impl ConsolePanel {
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language("sql")
+                // The console has its own Find bar.
+                .searchable(false)
                 .line_number(true)
                 .default_value(text)
         });
@@ -105,6 +113,7 @@ impl ConsolePanel {
         let output = cx.new(|cx| ConsoleOutput::new(backend.clone(), window, cx));
         reformat::bind_keys(cx);
         line_edits::bind_keys(cx);
+        find::bind_keys(cx);
         let data_source = backend.source_name();
         let unknown_tables = unknown_tables::watch(&editor, &explorer, &backend, cx);
         Self {
@@ -119,6 +128,7 @@ impl ConsolePanel {
             history,
             history_dialog: None,
             runs: 0,
+            find: None,
             _unknown_tables: unknown_tables,
         }
     }
@@ -337,7 +347,11 @@ impl Render for ConsolePanel {
             .on_action(cx.listener(Self::duplicate))
             .on_action(cx.listener(Self::join_lines))
             .on_action(cx.listener(Self::toggle_case))
+            .on_action(cx.listener(Self::find))
+            .on_action(cx.listener(Self::replace))
+            .on_action(cx.listener(Self::close_find))
             .child(self.toolbar(cx))
+            .children(self.find.as_ref().map(|bar| bar.render(cx)))
             .child(
                 div()
                     .flex_1()
