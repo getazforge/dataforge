@@ -68,6 +68,7 @@ impl EditorArea {
         });
         self.dock_area
             .update(cx, |area, cx| area.load(layout, window, cx))?;
+        self.offer_tab_menu(cx);
 
         let displayed: Vec<_> = self
             .groups(cx)

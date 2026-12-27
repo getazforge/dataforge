@@ -5,7 +5,7 @@ use gpui_kit::component::input::Position;
 use gpui_kit::*;
 
 use super::EditorArea;
-use crate::console::Script;
+use crate::console::{ConsolePanel, Script};
 
 impl EditorArea {
     /// Opens a console per saved tab, in order, and shows the first; nothing runs. No
@@ -29,7 +29,7 @@ impl EditorArea {
         }
         let numbers: Vec<_> = tabs
             .into_iter()
-            .map(|tab| self.open_tab(tab, window, cx))
+            .map(|tab| self.open_tab(None, tab, window, cx))
             .collect();
         let Some(&first) = numbers.first() else {
             return;
@@ -41,9 +41,16 @@ impl EditorArea {
         self.focus(first, window, cx);
     }
 
-    fn open_tab(&mut self, tab: SavedTab, window: &mut Window, cx: &mut Context<Self>) -> u64 {
+    /// Adds a console holding what `tab` saved, under `title` when it is given one.
+    pub(super) fn open_tab(
+        &mut self,
+        title: Option<SharedString>,
+        tab: SavedTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> u64 {
         let script = Script {
-            title: None,
+            title,
             text: tab.text,
         };
         let number = self.add(Some(script), window, cx);
@@ -71,19 +78,20 @@ impl EditorArea {
             .into_iter()
             .flat_map(|group| group.tabs)
             .filter_map(|id| self.consoles.get(&self.number_of(id)?))
-            .map(|console| {
-                let panel = console.panel.read(cx);
-                let editor = panel.editor().read(cx);
-                let position = editor.cursor_position();
-                SavedTab {
-                    data_source: panel.data_source().to_owned(),
-                    text: editor.value().to_string(),
-                    caret: Caret {
-                        line: position.line as usize + 1,
-                        column: position.character as usize + 1,
-                    },
-                }
-            })
+            .map(|console| saved_tab(console.panel.read(cx), cx))
             .collect()
+    }
+}
+
+pub(super) fn saved_tab(panel: &ConsolePanel, cx: &App) -> SavedTab {
+    let editor = panel.editor().read(cx);
+    let position = editor.cursor_position();
+    SavedTab {
+        data_source: panel.data_source().to_owned(),
+        text: editor.value().to_string(),
+        caret: Caret {
+            line: position.line as usize + 1,
+            column: position.character as usize + 1,
+        },
     }
 }
