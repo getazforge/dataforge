@@ -12,7 +12,7 @@ mod tests;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{IconName, Selectable, Sizable, v_flex};
+use gpui_kit::component::{IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::backend::Backend;
@@ -88,13 +88,14 @@ impl OutputPanel {
         let mut new_tabs_toggle = None;
         if let Some((output, _)) = &self.console {
             let state = output.read(cx);
-            let titles: Vec<SharedString> = state
+            let result_tabs: Vec<(SharedString, bool)> = state
                 .results()
                 .tabs()
                 .iter()
-                .map(|tab| SharedString::from(tab.title.clone()))
+                .enumerate()
+                .map(|(ix, tab)| (tab.title.clone().into(), state.results().is_pinned(ix)))
                 .collect();
-            let results = titles.len();
+            let results = result_tabs.len();
             let has_plan = state.plan().is_some();
             selected = Some(match state.view() {
                 View::Messages => 0,
@@ -103,9 +104,11 @@ impl OutputPanel {
             });
             new_tabs_toggle = Some(new_tabs_button(output, state.results_in_new_tabs()));
             tabs.push(Tab::new().label("Messages"));
-            for (ix, title) in titles.into_iter().enumerate() {
+            for (ix, (title, pinned)) in result_tabs.into_iter().enumerate() {
+                let pin = pin_button(output, ix, pinned, cx);
                 let close = close_button(output, ix, cx);
-                tabs.push(Tab::new().label(title).suffix(close));
+                let buttons = h_flex().child(pin).child(close);
+                tabs.push(Tab::new().label(title).suffix(buttons));
             }
             tabs.extend(has_plan.then(|| Tab::new().label("Plan")));
         }
@@ -162,6 +165,33 @@ fn close_button(
             // The click would otherwise also select the tab being closed.
             cx.stop_propagation();
             output.update(cx, |output, cx| output.close_result(ix, cx));
+        }))
+}
+
+/// Filled while the tab is pinned.
+fn pin_button(
+    output: &Entity<ConsoleOutput>,
+    ix: usize,
+    pinned: bool,
+    cx: &mut Context<OutputPanel>,
+) -> Button {
+    let output = output.clone();
+    // gpui-kit's default asset bundle has no pin icon.
+    let (icon, tooltip) = if pinned {
+        (IconName::StarFill, "Unpin tab")
+    } else {
+        (IconName::Star, "Pin tab")
+    };
+    Button::new(("pin-result", ix))
+        .icon(icon)
+        .tooltip(tooltip)
+        .xsmall()
+        .ghost()
+        .tab_stop(false)
+        .on_click(cx.listener(move |_, _, _, cx| {
+            // The click would otherwise also select the tab.
+            cx.stop_propagation();
+            output.update(cx, |output, cx| output.toggle_pin(ix, cx));
         }))
 }
 
