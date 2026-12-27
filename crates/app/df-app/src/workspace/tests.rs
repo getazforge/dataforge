@@ -10,8 +10,9 @@ use gpui_kit::component::input::Position;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext, px};
 
-use super::{EXPLORER_WIDTH, OUTPUT_HEIGHT, Workspace};
+use super::{EXPLORER_WIDTH, OUTPUT_HEIGHT, Setup, Workspace};
 use crate::backend::Backend;
+use crate::saved_tabs::DEFAULT_PROJECT;
 
 /// A configuration folder that removes itself.
 pub(crate) struct Folder(pub(crate) PathBuf);
@@ -83,7 +84,13 @@ pub(crate) fn open_set(
     let mut workspace = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
         let secrets = Arc::new(MemoryStore::default());
-        let view = cx.new(|cx| Workspace::new(backend, config_dir, settings, secrets, window, cx));
+        let setup = Setup {
+            backend,
+            config_dir,
+            settings,
+            secrets,
+        };
+        let view = cx.new(|cx| Workspace::new(setup, DEFAULT_PROJECT.to_owned(), window, cx));
         workspace = Some(view.clone());
         Root::new(view, window, cx)
     });

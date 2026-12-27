@@ -15,27 +15,51 @@ use gpui_kit::*;
 
 use crate::editor_area::EditorArea;
 
-/// The one project there is, until the projects slice replaces it.
-const PROJECT: &str = "default";
+/// The project the app starts on.
+pub const DEFAULT_PROJECT: &str = "default";
 
 type Saved = (Option<Vec<SavedTab>>, Option<SavedDocks>, QueryHistory);
 
-/// Lays out the docks as saved, opens the saved tabs, or the first console, and fills
-/// the history; saves all three on the way out for as long as the returned
-/// subscription lives.
+/// Saves the open project: on demand, and on the way out for as long as it lives.
+pub struct Saving {
+    save: Rc<dyn Fn(&App)>,
+    _on_quit: Subscription,
+}
+
+impl Saving {
+    pub fn now(&self, cx: &App) {
+        (self.save)(cx);
+    }
+}
+
+/// Why the project's file cannot be loaded, as it is shown.
+pub fn check(store: &WorkspaceStore, project: &str) -> Result<(), String> {
+    load(store, project).map(drop).map_err(unreadable_message)
+}
+
+fn unreadable_message(error: WorkspaceError) -> String {
+    format!(
+        "{error}. It is left as it is: open tabs, dock sizes and query history will not be saved."
+    )
+}
+
+/// Lays out the docks as saved for `project`, opens its saved tabs, or the first
+/// console, and fills the history; the returned [`Saving`] saves all three, as does
+/// closing the window.
 pub fn restore<T: 'static>(
     config_dir: Option<PathBuf>,
+    project: String,
     dock_area: &Entity<DockArea>,
     editors: &Entity<EditorArea>,
     window: &mut Window,
     cx: &mut Context<T>,
-) -> Option<Subscription> {
+) -> Option<Saving> {
     let Some(config_dir) = config_dir else {
         editors.update(cx, |editors, cx| editors.open_saved(None, window, cx));
         return None;
     };
     let store = WorkspaceStore::new(config_dir);
-    let (tabs, unreadable) = match load(&store) {
+    let (tabs, unreadable) = match load(&store, &project) {
         Ok((tabs, saved_docks, saved_history)) => {
             let history = editors.read(cx).history().clone();
             history.update(cx, |history, _| *history = saved_history);
@@ -44,12 +68,7 @@ pub fn restore<T: 'static>(
             }
             (tabs, None)
         }
-        Err(error) => {
-            let error = format!(
-                "{error}. It is left as it is: open tabs, dock sizes and query history will not be saved."
-            );
-            (None, Some(error))
-        }
+        Err(error) => (None, Some(unreadable_message(error))),
     };
     editors.update(cx, |editors, cx| {
         editors.open_saved(tabs, window, cx);
@@ -71,14 +90,14 @@ pub fn restore<T: 'static>(
         let (Some(editors), Some(dock_area)) = (editors.upgrade(), dock_area.upgrade()) else {
             return;
         };
-        if let Err(error) = store.save(PROJECT, &editors.read(cx).saved_tabs(cx)) {
+        if let Err(error) = store.save(&project, &editors.read(cx).saved_tabs(cx)) {
             eprintln!("open tabs not saved: {error}");
         }
-        if let Err(error) = store.save_history(PROJECT, editors.read(cx).history().read(cx)) {
+        if let Err(error) = store.save_history(&project, editors.read(cx).history().read(cx)) {
             eprintln!("query history not saved: {error}");
         }
         if let Some(docks) = docks::read(dock_area.read(cx))
-            && let Err(error) = store.save_docks(PROJECT, docks)
+            && let Err(error) = store.save_docks(&project, docks)
         {
             eprintln!("dock sizes not saved: {error}");
         }
@@ -103,16 +122,20 @@ pub fn restore<T: 'static>(
         }
         may_close
     });
-    Some(cx.on_app_quit(move |_, cx| {
-        save(cx);
-        std::future::ready(())
-    }))
+    let save_on_quit = save.clone();
+    Some(Saving {
+        save,
+        _on_quit: cx.on_app_quit(move |_, cx| {
+            save_on_quit(cx);
+            std::future::ready(())
+        }),
+    })
 }
 
 /// The tabs and the docks, each `None` when it was never saved, and the history.
-fn load(store: &WorkspaceStore) -> Result<Saved, WorkspaceError> {
-    let tabs = store.load(PROJECT)?;
-    let tabs = (!tabs.is_empty() || store.is_saved(PROJECT)).then_some(tabs);
-    let docks = store.load_docks(PROJECT)?;
-    Ok((tabs, docks, store.load_history(PROJECT)?))
+fn load(store: &WorkspaceStore, project: &str) -> Result<Saved, WorkspaceError> {
+    let tabs = store.load(project)?;
+    let tabs = (!tabs.is_empty() || store.is_saved(project)).then_some(tabs);
+    let docks = store.load_docks(project)?;
+    Ok((tabs, docks, store.load_history(project)?))
 }
