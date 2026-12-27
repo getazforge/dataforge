@@ -3,11 +3,15 @@ use crate::goto::ObjectKind;
 
 /// The commands of an object's context menu in menu order, one list per group.
 pub fn menu(kind: &ObjectKind) -> Vec<Vec<&'static Command>> {
-    let applicable: Vec<_> = commands()
-        .iter()
-        .filter(|command| command.applies_to(kind))
-        .collect();
-    applicable
+    by_group(commands().iter().filter(|command| command.applies_to(kind)))
+}
+
+/// One list for each run of commands of the same group.
+pub(super) fn by_group(
+    commands: impl Iterator<Item = &'static Command>,
+) -> Vec<Vec<&'static Command>> {
+    let commands: Vec<_> = commands.collect();
+    commands
         .chunk_by(|a, b| a.group() == b.group())
         .map(<[_]>::to_vec)
         .collect()
