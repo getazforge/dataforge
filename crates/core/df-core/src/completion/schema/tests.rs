@@ -1,0 +1,124 @@
+use df_driver_api::{ColumnInfo, SchemaObjects, TableDetails, TableEntry};
+
+use crate::Explorer;
+use crate::completion::{Suggestion, SuggestionKind, complete};
+use crate::test_session::Scripted;
+
+/// An explorer of the schemas `a`, `b` and `Mixed Case`, each with the same objects,
+/// where any table has the column `id`.
+fn explorer() -> Explorer {
+    let table = |name: &str| TableEntry {
+        name: name.to_owned(),
+        ..TableEntry::default()
+    };
+    Explorer::new(Box::new(Scripted {
+        more_schemas: vec!["Mixed Case".to_owned()],
+        objects: SchemaObjects {
+            tables: vec![table("orders"), table("Order Lines")],
+            views: vec!["totals".to_owned()],
+            materialized_views: vec!["daily".to_owned()],
+            ..SchemaObjects::default()
+        },
+        details: Some(TableDetails {
+            columns: vec![ColumnInfo {
+                name: "id".to_owned(),
+                type_name: "integer".to_owned(),
+                nullable: false,
+                enum_labels: Vec::new(),
+            }],
+            ..TableDetails::default()
+        }),
+        ..Scripted::default()
+    }))
+}
+
+/// Completes at the `|` of `marked`.
+async fn at(
+    marked: &str,
+    current_schema: Option<&str>,
+    explorer: &mut Explorer,
+) -> Vec<Suggestion> {
+    let caret = marked.find('|').expect("every case marks its caret");
+    let text = marked.replacen('|', "", 1);
+    complete(&text, caret, current_schema, explorer)
+        .await
+        .expect("completes")
+}
+
+fn inserts(suggestions: &[Suggestion]) -> Vec<&str> {
+    suggestions.iter().map(|s| s.insert.as_str()).collect()
+}
+
+const OBJECTS: [&str; 4] = ["orders", "\"Order Lines\"", "totals", "daily"];
+
+#[tokio::test]
+async fn lists_a_schemas_tables_then_views_then_materialized_views() {
+    let offered = at("select * from a.|", None, &mut explorer()).await;
+    assert_eq!(inserts(&offered), OBJECTS);
+    let kinds: Vec<_> = offered.into_iter().map(|s| s.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            SuggestionKind::Table,
+            SuggestionKind::Table,
+            SuggestionKind::View,
+            SuggestionKind::MaterializedView,
+        ]
+    );
+}
+
+#[tokio::test]
+async fn reaches_the_schema_wherever_its_name_is_typed() {
+    let cases = [
+        "select * from a.|",
+        "select * from a.| where true",
+        "select * from b.t join a.|",
+        "select a.|",
+        "select a.| from b.t",
+        "select * from b.t where a.|",
+        "insert into a.|",
+        "update a.|",
+        // Unquoted words fold to lower case, quoted ones are exact.
+        "select * from A.|",
+        "select * from \"a\".|",
+        "select * from \"Mixed Case\".|",
+    ];
+    for marked in cases {
+        for current in [None, Some("b")] {
+            let offered = at(marked, current, &mut explorer()).await;
+            assert_eq!(inserts(&offered), OBJECTS, "{marked} {current:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_alias_or_table_of_the_statement_wins_over_a_schema() {
+    let cases = [
+        ("select a.| from b.t a", None),
+        ("select A.| from b.t \"a\"", None),
+        ("select a.| from b.a", None),
+        ("select a.| from a", Some("b")),
+    ];
+    for (marked, current) in cases {
+        // The current schema has no table `a`, so the last case resolves to nothing.
+        let expected: &[&str] = if current.is_some() { &[] } else { &["id"] };
+        let offered = at(marked, current, &mut explorer()).await;
+        assert_eq!(inserts(&offered), expected, "{marked}");
+    }
+    // Without a current schema the table's own is unknown, yet its name is taken.
+    assert_eq!(at("select a.| from a", None, &mut explorer()).await, []);
+}
+
+#[tokio::test]
+async fn a_word_that_names_nothing_asks_for_no_schemas_objects() {
+    let mut explorer = explorer();
+    for marked in [
+        "select * from z.|",
+        "select z.|",
+        "select * from \"A\".|",
+        "select * from mixed.|",
+    ] {
+        assert_eq!(at(marked, None, &mut explorer).await, [], "{marked}");
+    }
+    assert_eq!(explorer.take_sent(), ["list schemas"]);
+}
