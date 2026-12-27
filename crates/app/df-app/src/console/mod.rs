@@ -1,4 +1,7 @@
 mod completions;
+mod error_mark;
+#[cfg(test)]
+mod error_mark_tests;
 mod line_edits;
 #[cfg(test)]
 mod line_edits_tests;
@@ -69,6 +72,8 @@ pub struct ConsolePanel {
     history: Entity<QueryHistory>,
     /// The last history popup opened from this console.
     history_dialog: Option<HistoryDialog>,
+    /// How many runs were sent, so only the last one marks its failure.
+    runs: u64,
     /// Keeps the unknown tables marked; `None` where none are judged.
     _unknown_tables: Option<[Subscription; 2]>,
 }
@@ -113,6 +118,7 @@ impl ConsolePanel {
             tx_state: TxState::Idle,
             history,
             history_dialog: None,
+            runs: 0,
             _unknown_tables: unknown_tables,
         }
     }
@@ -149,35 +155,38 @@ impl ConsolePanel {
     }
 
     fn run_at_caret(&mut self, cx: &mut Context<Self>) {
-        if let Some(sql) = self.statement_at_caret(cx) {
-            self.run(sql, cx);
+        if let Some((offset, sql)) = self.statement_at_caret(cx) {
+            self.run(sql, offset, cx);
         }
     }
 
-    /// The selection, or else the statement under the caret.
-    fn statement_at_caret(&self, cx: &App) -> Option<String> {
+    /// The selection, or else the statement under the caret, and the byte of the text
+    /// where it starts.
+    fn statement_at_caret(&self, cx: &App) -> Option<(usize, String)> {
         let editor = self.editor.read(cx);
         let selection = editor.selected_range();
         if selection.is_empty() {
             let script = editor.value();
             df_sql::statement_at(&script, editor.cursor())
-                .map(|statement| statement.text.to_owned())
+                .map(|statement| (statement.span.start, statement.text.to_owned()))
         } else {
-            Some(editor.selected_value().to_string())
+            Some((selection.start, editor.selected_value().to_string()))
         }
     }
 
     fn run_script(&mut self, cx: &mut Context<Self>) {
         let script = self.editor.read(cx).value();
         if !script.trim().is_empty() {
-            self.run(script.to_string(), cx);
+            self.run(script.to_string(), 0, cx);
         }
     }
 
-    fn run(&mut self, sql: String, cx: &mut Context<Self>) {
+    /// `offset` is the byte of the editor's text where `sql` starts.
+    fn run(&mut self, sql: String, offset: usize, cx: &mut Context<Self>) {
         let answer = self.backend.run(self.number, &sql);
         let answer = self.learning_tx_state(answer, |report| report.tx_state, cx);
         let answer = self.recording(answer, cx);
+        let answer = self.marking(&sql, offset, answer, cx);
         self.output
             .update(cx, |output, cx| output.await_run(sql, answer, cx));
         cx.emit(ShowOutput);
@@ -227,7 +236,7 @@ impl ConsolePanel {
     fn explain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.focus_handle(cx).focus(window, cx);
         // A selection may hold nothing but blanks and comments.
-        let statement = self.statement_at_caret(cx);
+        let statement = self.statement_at_caret(cx).map(|(_, sql)| sql);
         let Some(sql) = statement.filter(|sql| !df_sql::split(sql).is_empty()) else {
             return;
         };
