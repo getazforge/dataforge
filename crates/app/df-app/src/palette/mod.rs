@@ -18,12 +18,16 @@ use crate::editor_area::EditorArea;
 use crate::explorer::{ExplorerPanel, Node};
 use crate::layouts::Layouts;
 pub use keys::{CONTEXT, OpenCommands, OpenObjects, OpenSettings, bind_keys};
-use results::{AppCommand, Available};
+pub(crate) use results::command_row;
+use results::{AppCommand, Available, Targets};
 pub(crate) use view::restart_highlight;
 use view::{Palette, PaletteEvent};
 
 const WIDTH: Pixels = px(640.);
 const TOP: Pixels = px(96.);
+
+/// Close project was chosen; the window does it.
+pub struct CloseProjectRequested;
 
 /// Opens the palette and does what is chosen in it.
 pub struct PaletteHost {
@@ -31,6 +35,7 @@ pub struct PaletteHost {
     explorer: Entity<ExplorerPanel>,
     editors: Entity<EditorArea>,
     layouts: Entity<Layouts>,
+    can_close_project: bool,
     /// Command ids, the latest used first. Kept only while the window lives: where
     /// the app's local store is, is undecided.
     recent: Vec<&'static str>,
@@ -43,12 +48,14 @@ impl PaletteHost {
         explorer: Entity<ExplorerPanel>,
         editors: Entity<EditorArea>,
         layouts: Entity<Layouts>,
+        can_close_project: bool,
     ) -> Self {
         Self {
             dock_area,
             explorer,
             editors,
             layouts,
+            can_close_project,
             recent: Vec::new(),
             open: None,
         }
@@ -62,10 +69,7 @@ impl PaletteHost {
         }
         let explorer = self.explorer.clone();
         let recent = self.recent.clone();
-        let available = Available {
-            console: self.editors.read(cx).active_console().is_some(),
-            layouts: self.layouts.read(cx).available(),
-        };
+        let available = self.available(cx);
         let palette = cx.new(|cx| Palette::new(query, explorer, recent, available, window, cx));
         let events = cx.subscribe_in(&palette, window, Self::chosen);
         let view = palette.clone();
@@ -79,6 +83,25 @@ impl PaletteHost {
         });
         palette.focus_handle(cx).focus(window, cx);
         self.open = Some((dialog, events));
+    }
+
+    fn available(&self, cx: &App) -> Available {
+        Available {
+            console: self.editors.read(cx).active_console().is_some(),
+            layouts: self.layouts.read(cx).available(),
+            project: self.can_close_project,
+        }
+    }
+
+    /// Whether the palette would offer `command` as enabled now.
+    pub fn can_run(&self, command: &Command, cx: &App) -> bool {
+        let explorer = self.explorer.read(cx);
+        Targets {
+            node: explorer.selected_node(cx),
+            engine: explorer.engine(),
+            available: self.available(cx),
+        }
+        .accept(command)
     }
 
     fn chosen(
@@ -103,7 +126,8 @@ impl PaletteHost {
         }
     }
 
-    fn run(&mut self, command: &'static Command, window: &mut Window, cx: &mut Context<Self>) {
+    /// Does what choosing `command` does, here and in the main menu.
+    pub fn run(&mut self, command: &'static Command, window: &mut Window, cx: &mut Context<Self>) {
         self.recent.retain(|id| *id != command.id());
         self.recent.insert(0, command.id());
         match AppCommand::of(command) {
@@ -123,6 +147,7 @@ impl PaletteHost {
             Some(AppCommand::Settings) => self
                 .editors
                 .update(cx, |editors, cx| editors.open_settings(window, cx)),
+            Some(AppCommand::CloseProject) => cx.emit(CloseProjectRequested),
             Some(AppCommand::FindObject) => self.open("@", window, cx),
             Some(AppCommand::FindAction) => self.open("", window, cx),
             Some(AppCommand::Layout(command)) => self
@@ -163,3 +188,5 @@ impl PaletteHost {
             .update(cx, |explorer, cx| explorer.reveal(node, window, cx));
     }
 }
+
+impl EventEmitter<CloseProjectRequested> for PaletteHost {}

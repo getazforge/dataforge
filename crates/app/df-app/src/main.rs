@@ -10,12 +10,14 @@ mod editor_area;
 mod explorer;
 mod grid;
 mod layouts;
+mod main_menu;
 mod output;
 mod palette;
 mod query_history;
 mod saved_tabs;
 mod settings_page;
 mod shortcuts;
+mod start_window;
 mod status_bar;
 mod toolbar;
 mod workspace;
@@ -49,10 +51,15 @@ fn main() -> anyhow::Result<()> {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             };
+            let setup = workspace::Setup {
+                backend,
+                config_dir,
+                settings,
+                secrets,
+            };
             gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| {
-                    workspace::Workspace::new(backend, config_dir, settings, secrets, window, cx)
-                })
+                let project = saved_tabs::DEFAULT_PROJECT.to_owned();
+                cx.new(|cx| workspace::Workspace::new(setup, project, window, cx))
             })
             .detach_and_log_err(cx);
         });

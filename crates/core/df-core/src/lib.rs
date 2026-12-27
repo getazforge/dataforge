@@ -60,6 +60,7 @@ pub use schema::{
 pub use settings::{Setting, Settings, SettingsError, SettingsStore};
 pub use value_panel::ValuePanel;
 pub use workspace::{
-    Caret, DiffLine, HistoryEntry, HistoryOutcome, LayoutError, LayoutStore, ListedLayout,
-    LocalHistory, QueryHistory, Revision, SavedTab, WorkspaceError, WorkspaceStore,
+    AfterClose, Caret, DiffLine, HistoryEntry, HistoryOutcome, LayoutError, LayoutStore,
+    ListedLayout, LocalHistory, QueryHistory, RecentProject, Revision, SavedTab, WorkspaceError,
+    WorkspaceStore, after_close,
 };
