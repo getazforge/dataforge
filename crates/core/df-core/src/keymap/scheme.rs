@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use super::{Action, Chord, Desktop, Key};
 
 /// DataForge's keymap before any desktop has its say.
-const DEFAULT: [(Action, Chord); 16] = [
+const DEFAULT: [(Action, Chord); 21] = [
     (Action::Execute, Chord::ctrl(Key::Enter)),
     (Action::Refresh, Chord::ctrl(Key::Function(5))),
     (Action::OpenData, Chord::plain(Key::Function(4))),
@@ -20,6 +20,11 @@ const DEFAULT: [(Action, Chord); 16] = [
     (Action::Settings, Chord::ctrl_alt(Key::Char('S'))),
     (Action::Find, Chord::ctrl(Key::Char('F'))),
     (Action::Replace, Chord::ctrl(Key::Char('R'))),
+    (Action::AddRow, Chord::alt(Key::Insert)),
+    (Action::CloneRow, Chord::ctrl(Key::Char('D'))),
+    (Action::DeleteRows, Chord::ctrl(Key::Char('Y'))),
+    (Action::RevertSelected, Chord::ctrl_alt(Key::Char('Z'))),
+    (Action::Submit, Chord::ctrl(Key::Enter)),
 ];
 
 /// What an action moves to where a desktop reserves its default chord.
@@ -79,7 +84,7 @@ impl Keymap {
     }
 
     /// Every action without a shortcut, every reserved chord in use and every chord
-    /// given to two actions.
+    /// given to two actions of the same place: the grid's may repeat another's.
     pub fn problems(&self, reserved: &[Chord]) -> Vec<Problem> {
         let mut problems = Vec::new();
         let mut taken: Vec<(Action, Chord)> = Vec::new();
@@ -91,7 +96,10 @@ impl Keymap {
             if reserved.contains(&chord) {
                 problems.push(Problem::Reserved { action, chord });
             }
-            if let Some((first, _)) = taken.iter().find(|(_, c)| *c == chord) {
+            let same = |(other, c): &&(Action, Chord)| {
+                *c == chord && other.in_table_grid() == action.in_table_grid()
+            };
+            if let Some((first, _)) = taken.iter().find(same) {
                 problems.push(Problem::Duplicate {
                     first: *first,
                     second: action,
@@ -153,6 +161,30 @@ mod tests {
                     chord: ALT_F7
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn the_grid_shares_chords_with_the_rest_but_not_among_its_own() {
+        let mut keymap = Keymap::base();
+        for (grid, other) in [
+            (Action::AddRow, Action::New),
+            (Action::CloneRow, Action::DuplicateLine),
+            (Action::Submit, Action::Execute),
+        ] {
+            assert_eq!(keymap.chord(grid), keymap.chord(other));
+        }
+        assert_eq!(keymap.problems(&[]), []);
+
+        let chord = Chord::ctrl(Key::Char('Y'));
+        keymap.0.insert(Action::CloneRow, chord);
+        assert_eq!(
+            keymap.problems(&[]),
+            [Problem::Duplicate {
+                first: Action::CloneRow,
+                second: Action::DeleteRows,
+                chord,
+            }]
         );
     }
 

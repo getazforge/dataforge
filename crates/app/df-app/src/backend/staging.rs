@@ -27,6 +27,8 @@ pub struct RowAt {
 #[derive(Debug)]
 pub enum Staging {
     AddRow,
+    /// A new row with the values of another, but for its primary key.
+    Clone(Original),
     SetNew {
         row: usize,
         column: String,
@@ -39,6 +41,13 @@ pub enum Staging {
         at: RowAt,
         column: Option<String>,
     },
+}
+
+/// The row a clone copies.
+#[derive(Debug)]
+pub enum Original {
+    Held(RowAt),
+    New(usize),
 }
 
 #[derive(Debug)]
@@ -66,6 +75,16 @@ impl Core {
         let grid = grid.as_mut().ok_or_else(no_table)?;
         match staging {
             Staging::AddRow => grid.insert_row(Vec::new())?,
+            Staging::Clone(Original::Held(at)) => match locate(grid, at.row, &at.shown).await? {
+                Some(index) => insert_copy(grid, held_values(grid, index))?,
+                None => return Ok(Changed::Moved(page(grid))),
+            },
+            Staging::Clone(Original::New(row)) => {
+                let original = new_rows(grid).nth(row).map(|(_, values)| values.clone());
+                if let Some(values) = original {
+                    insert_copy(grid, values)?;
+                }
+            }
             Staging::SetNew { row, column, value } => set_new(grid, row, column, value)?,
             Staging::DropNew(row) => {
                 let dropped = new_rows(grid).nth(row).map(|(index, _)| index);
@@ -98,6 +117,24 @@ pub(super) fn new_rows(grid: &TableGrid) -> impl Iterator<Item = (usize, &NewRow
         Change::Insert { values } => Some((index, values)),
         _ => None,
     })
+}
+
+/// What the window's row `row` shows, pending edits included.
+fn held_values(grid: &TableGrid, row: usize) -> NewRow {
+    let window = grid.window();
+    let cells = window.columns.iter().zip(&window.rows[row]).enumerate();
+    cells
+        .map(|(column, (named, held))| {
+            let value = grid.pending_value(row, column).unwrap_or(held);
+            (named.name.clone(), value.clone())
+        })
+        .collect()
+}
+
+/// Adds a row with `values`, leaving the primary key to the server's defaults.
+fn insert_copy(grid: &mut TableGrid, mut values: NewRow) -> Result<(), CoreError> {
+    values.retain(|(column, _)| !grid.key_columns().contains(column));
+    grid.insert_row(values)
 }
 
 /// Sets a value of a new row. The core cannot change an insert in place, so the row and

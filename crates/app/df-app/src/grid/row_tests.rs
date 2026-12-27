@@ -14,7 +14,7 @@ use super::tests::{Commands, click, enter, label, sent, shown};
 use crate::backend::{Backend, BrowseCommand, Changed, NewRow, Page, Staging, Submitted};
 
 /// The rows `ann` and `bob` of `(name, mood)`, with what is pending about them.
-fn page(pending: usize, deleted: &[usize], inserted: Vec<NewRow>) -> Page {
+pub(super) fn page(pending: usize, deleted: &[usize], inserted: Vec<NewRow>) -> Page {
     let column = |name: &str| Column {
         name: name.into(),
         type_name: "text".into(),
@@ -32,11 +32,13 @@ fn page(pending: usize, deleted: &[usize], inserted: Vec<NewRow>) -> Page {
     page
 }
 
-fn typed(column: &str, value: &str) -> NewRow {
+pub(super) fn typed(column: &str, value: &str) -> NewRow {
     vec![(column.to_owned(), Some(value.to_owned()))]
 }
 
-fn open(cx: &mut TestAppContext) -> (Entity<GridPanel>, Commands, &mut VisualTestContext) {
+pub(super) fn open(
+    cx: &mut TestAppContext,
+) -> (Entity<GridPanel>, Commands, &mut VisualTestContext) {
     let (backend, received) = Backend::fake();
     let mut commands = Commands {
         received,
@@ -62,7 +64,11 @@ fn open(cx: &mut TestAppContext) -> (Entity<GridPanel>, Commands, &mut VisualTes
     (panel, commands, cx)
 }
 
-fn select(panel: &Entity<GridPanel>, selection: TableSelection, cx: &mut VisualTestContext) {
+pub(super) fn select(
+    panel: &Entity<GridPanel>,
+    selection: TableSelection,
+    cx: &mut VisualTestContext,
+) {
     cx.update(|window, cx| {
         let table = panel.read(cx).table.clone();
         table.update(cx, |state, cx| {
@@ -74,13 +80,13 @@ fn select(panel: &Entity<GridPanel>, selection: TableSelection, cx: &mut VisualT
     cx.run_until_parked();
 }
 
-fn selected(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) -> TableSelection {
+pub(super) fn selected(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) -> TableSelection {
     cx.run_until_parked();
     panel.read_with(cx, |panel, cx| panel.table.read(cx).selection())
 }
 
 /// The cells of the grid, row by row.
-fn cells(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) -> Vec<[String; 2]> {
+pub(super) fn cells(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) -> Vec<[String; 2]> {
     cx.run_until_parked();
     panel.read_with(cx, |panel, cx| {
         let delegate = panel.table.read(cx).delegate();
@@ -90,27 +96,31 @@ fn cells(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) -> Vec<[String; 
     })
 }
 
-fn staged(commands: &mut Commands) -> (Staging, Sender<Result<Changed, CoreError>>) {
+pub(super) fn staged(commands: &mut Commands) -> (Staging, Sender<Result<Changed, CoreError>>) {
     let BrowseCommand::Stage(staging, reply) = sent(commands) else {
         panic!("expected a change of the pending rows");
     };
     (staging, reply)
 }
 
-fn answer(reply: Sender<Result<Changed, CoreError>>, page: Page, cx: &mut VisualTestContext) {
+pub(super) fn answer(
+    reply: Sender<Result<Changed, CoreError>>,
+    page: Page,
+    cx: &mut VisualTestContext,
+) {
     reply.send(Ok(Changed::Done(page))).expect("the grid waits");
     cx.run_until_parked();
 }
 
 /// Adds a row to the two on the server.
-fn add_row(commands: &mut Commands, cx: &mut VisualTestContext) {
+pub(super) fn add_row(commands: &mut Commands, cx: &mut VisualTestContext) {
     click("add-row", cx);
     let (staging, reply) = staged(commands);
     assert!(matches!(staging, Staging::AddRow), "{staging:?}");
     answer(reply, page(1, &[], vec![Vec::new()]), cx);
 }
 
-fn value(text: &str) -> Value {
+pub(super) fn value(text: &str) -> Value {
     Some(text.to_owned())
 }
 

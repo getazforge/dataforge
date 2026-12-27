@@ -24,8 +24,6 @@ pub struct OutputPanel {
     /// The focused console's output, and the watch that redraws its tabs.
     console: Option<(Entity<ConsoleOutput>, Subscription)>,
     table: Entity<GridPanel>,
-    /// The open table's name; `None` until one is opened.
-    table_name: Option<SharedString>,
     /// The table is on screen instead of the console's output.
     table_selected: bool,
 }
@@ -37,7 +35,6 @@ impl OutputPanel {
             focus_handle: cx.focus_handle(),
             console: None,
             table: cx.new(|cx| GridPanel::new(backend, engine, window, cx)),
-            table_name: None,
             table_selected: false,
         }
     }
@@ -45,6 +42,11 @@ impl OutputPanel {
     #[cfg(test)]
     pub fn console(&self) -> Option<&Entity<ConsoleOutput>> {
         self.console.as_ref().map(|(output, _)| output)
+    }
+
+    #[cfg(test)]
+    pub fn grid(&self) -> &Entity<GridPanel> {
+        &self.table
     }
 
     #[cfg(test)]
@@ -63,7 +65,8 @@ impl OutputPanel {
             (output, subscription)
         });
         // With no console left, the table is all there is to show.
-        self.table_selected = self.console.is_none() && self.table_name.is_some();
+        self.table_selected =
+            self.console.is_none() && self.table.read(cx).table_name(cx).is_some();
         cx.notify();
     }
 
@@ -76,7 +79,6 @@ impl OutputPanel {
     pub fn open_table(&mut self, schema: &str, table: &str, cx: &mut Context<Self>) {
         self.table
             .update(cx, |grid, cx| grid.open_table(schema, table, cx));
-        self.table_name = Some(format!("{schema}.{table}").into());
         self.table_selected = true;
         cx.notify();
     }
@@ -113,7 +115,8 @@ impl OutputPanel {
             tabs.extend(has_plan.then(|| Tab::new().label("Plan")));
         }
         let table_index = tabs.len();
-        tabs.extend(self.table_name.clone().map(|name| Tab::new().label(name)));
+        let table_name = self.table.read(cx).table_name(cx);
+        tabs.extend(table_name.map(|name| Tab::new().label(name)));
         if self.table_selected {
             selected = Some(table_index);
         }

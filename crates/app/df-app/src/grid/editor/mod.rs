@@ -11,6 +11,7 @@ use gpui_kit::*;
 
 use super::GridPanel;
 use super::changes::{Cell, Next};
+use super::commands;
 use super::copy::CopySelection;
 use super::delegate::GridDelegate;
 use super::rows::Place;
@@ -36,12 +37,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", EditCell, Some(CONTEXT)),
         KeyBinding::new("f2", EditCell, Some(CONTEXT)),
         KeyBinding::new("ctrl-alt-n", SetNull, Some(CONTEXT)),
-        KeyBinding::new("ctrl-enter", SubmitChanges, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-c", CopySelection, Some(CONTEXT)),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-c", CopySelection, Some(CONTEXT)),
     ]);
+    commands::bind_keys(cx);
 }
 
 #[derive(Clone)]
@@ -247,7 +248,7 @@ impl GridPanel {
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_editor(Then::Grid, window, cx);
         self.table.update(cx, |state, cx| {
-            state.delegate_mut().run(Next::Submit, cx);
+            state.delegate_mut().run(Next::Submit(None), cx);
         });
     }
 

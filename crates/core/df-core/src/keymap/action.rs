@@ -17,10 +17,15 @@ pub enum Action {
     Settings,
     Find,
     Replace,
+    AddRow,
+    CloneRow,
+    DeleteRows,
+    RevertSelected,
+    Submit,
 }
 
 impl Action {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 21] = [
         Self::Execute,
         Self::Refresh,
         Self::OpenData,
@@ -37,6 +42,11 @@ impl Action {
         Self::Settings,
         Self::Find,
         Self::Replace,
+        Self::AddRow,
+        Self::CloneRow,
+        Self::DeleteRows,
+        Self::RevertSelected,
+        Self::Submit,
     ];
 
     /// The stable name of the action.
@@ -58,7 +68,21 @@ impl Action {
             Self::Settings => "settings",
             Self::Find => "find",
             Self::Replace => "replace",
+            Self::AddRow => "add_row",
+            Self::CloneRow => "clone_row",
+            Self::DeleteRows => "delete_rows",
+            Self::RevertSelected => "revert_selected",
+            Self::Submit => "submit",
         }
+    }
+
+    /// Whether the action is one of the table grid's. Its shortcut works only while
+    /// the grid has the focus, where it wins over the same chord elsewhere.
+    pub fn in_table_grid(self) -> bool {
+        matches!(
+            self,
+            Self::AddRow | Self::CloneRow | Self::DeleteRows | Self::RevertSelected | Self::Submit
+        )
     }
 
     pub fn from_id(id: &str) -> Option<Self> {

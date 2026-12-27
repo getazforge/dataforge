@@ -10,11 +10,13 @@ use gpui_kit::*;
 
 use crate::palette::{PaletteHost, command_row};
 
-/// Fills `popup` with the sections of `menu`, as they can run when it opens, and
+/// Fills `popup` with the sections of `menu`, as they can run when it opens (`rows`:
+/// the focus was in the grid of an open table), and
 /// puts the focus handles of its submenus in `submenus`.
 pub(super) fn fill(
     mut popup: PopupMenu,
     menu: &Menu,
+    rows: bool,
     palette: &Entity<PaletteHost>,
     submenus: &Rc<RefCell<Vec<FocusHandle>>>,
     window: &mut Window,
@@ -34,13 +36,13 @@ pub(super) fn fill(
                 popup = popup.submenu(title, window, cx, move |submenu, _, cx| {
                     submenus.borrow_mut().push(submenu.focus_handle(cx));
                     section.iter().fold(submenu, |submenu, command| {
-                        submenu.item(item(command, &palette, cx))
+                        submenu.item(item(command, rows, &palette, cx))
                     })
                 });
             }
             None => {
                 for command in section {
-                    popup = popup.item(item(command, palette, cx));
+                    popup = popup.item(item(command, rows, palette, cx));
                 }
             }
         }
@@ -48,11 +50,16 @@ pub(super) fn fill(
     popup
 }
 
-fn item(command: &'static Command, palette: &Entity<PaletteHost>, cx: &App) -> PopupMenuItem {
+fn item(
+    command: &'static Command,
+    rows: bool,
+    palette: &Entity<PaletteHost>,
+    cx: &App,
+) -> PopupMenuItem {
     let chord = command
         .chord(&Keymap::base())
         .map(|chord| SharedString::from(chord.to_string()));
-    let enabled = palette.read(cx).can_run(command, cx);
+    let enabled = palette.read(cx).can_run(command, rows, cx);
     let palette = palette.clone();
     PopupMenuItem::element(move |_, cx| {
         command_row(command.title(), chord.clone(), cx)

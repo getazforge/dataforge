@@ -8,6 +8,7 @@ use gpui_kit::*;
 
 use super::delegate::{Count, GridDelegate, Source, Status};
 use super::rows::{Place, clear_lost_selection};
+use super::switch::{Switch, TableName};
 use crate::backend::{CellEdit, Edited, Staging, Submitted};
 
 /// A cell of the open table, with its row as the server holds it; a new row has none.
@@ -21,12 +22,18 @@ pub struct Cell {
 /// What waits for the change on its way before it can be asked of the core.
 #[derive(Debug)]
 pub enum Next {
-    Submit,
+    /// With another table to show once the changes are kept.
+    Submit(Option<TableName>),
     Preview,
     Stage(Staging),
 }
 
 impl GridDelegate {
+    /// Whether changes would be lost with the table: pending, or on their way.
+    pub(super) fn has_unsent_changes(&self) -> bool {
+        matches!(self.source, Source::Table(_)) && (self.pending > 0 || self.writing)
+    }
+
     /// The cell, if the open table can take an edit of it now.
     pub fn editable(&self, row: usize, column: usize) -> Option<Cell> {
         let Source::Table(pages) = &self.source else {
@@ -137,15 +144,20 @@ impl GridDelegate {
             return;
         }
         match next {
-            Next::Submit => self.submit(cx),
+            Next::Submit(then_show) => self.submit(then_show, cx),
             Next::Preview => self.read_preview(cx),
             Next::Stage(staging) => self.stage(staging, cx),
         }
     }
 
-    /// Sends the pending changes.
-    fn submit(&mut self, cx: &mut Context<TableState<Self>>) {
-        if self.pending == 0 || self.is_applying() {
+    /// Sends the pending changes, then asks for `then_show` if the server kept them.
+    fn submit(&mut self, then_show: Option<TableName>, cx: &mut Context<TableState<Self>>) {
+        if self.is_applying() {
+            return;
+        }
+        if self.pending == 0 {
+            self.switch = then_show.map(Switch::Open);
+            cx.notify();
             return;
         }
         if self.count == Count::Running {
@@ -163,7 +175,14 @@ impl GridDelegate {
                 if !delegate.written(generation) {
                     return;
                 }
-                delegate.next = None;
+                // Another table may have been asked for while this was on its way.
+                let queued = match delegate.next.take() {
+                    Some(Next::Submit(then_show)) => then_show,
+                    _ => None,
+                };
+                if submitted.is_ok() {
+                    delegate.switch = then_show.or(queued).map(Switch::Open);
+                }
                 match submitted {
                     Ok(Submitted::Reloaded(page)) => {
                         delegate.reads += 1;
