@@ -35,7 +35,8 @@ pub struct ExportOptions {
 
 /// Exports the rows of `sql` to `path` and returns how many were written. `progress`
 /// hears the running total after each batch. Setting `cancel` stops the export on
-/// the server; a cancelled or failed export removes its file.
+/// the server; a cancelled or failed export removes its file. INSERT statements go
+/// into a placeholder table, as the query's rows come from none that is known.
 pub async fn to_file(
     session: &mut dyn Session,
     sql: &str,
@@ -44,9 +45,24 @@ pub async fn to_file(
     cancel: &AtomicBool,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<u64, CoreError> {
+    let table = insert::UNKNOWN_TABLE;
+    table_to_file(session, sql, table, path, options, cancel, progress).await
+}
+
+/// [`to_file`] for the rows of `table`, a name already quoted, which INSERT
+/// statements write into.
+pub(crate) async fn table_to_file(
+    session: &mut dyn Session,
+    sql: &str,
+    table: &str,
+    path: &Path,
+    options: ExportOptions,
+    cancel: &AtomicBool,
+    progress: &mut (dyn FnMut(u64) + Send),
+) -> Result<u64, CoreError> {
     let canceller = session.canceller();
     let mut stream = session.scan(sql).await?;
-    let written = write(stream.as_mut(), path, options, cancel, progress).await;
+    let written = write(stream.as_mut(), table, path, options, cancel, progress).await;
     if matches!(written, Err(CoreError::ExportCancelled)) {
         // Stops the server sending the rest, which the stream would otherwise drain.
         canceller.cancel().await?;
@@ -61,6 +77,7 @@ pub async fn to_file(
 
 async fn write(
     stream: &mut dyn RowStream,
+    table: &str,
     path: &Path,
     options: ExportOptions,
     cancel: &AtomicBool,
@@ -79,7 +96,14 @@ async fn write(
         if batch.is_empty() {
             break;
         }
-        rows(&mut buffer, options.format, &columns, &batch, total == 0);
+        rows(
+            &mut buffer,
+            options.format,
+            table,
+            &columns,
+            &batch,
+            total == 0,
+        );
         file.write_all(&buffer).await?;
         buffer.clear();
         total += batch.len() as u64;
@@ -92,17 +116,40 @@ async fn write(
 }
 
 fn begin(out: &mut Vec<u8>, options: ExportOptions, columns: &[Column]) {
-    match options.format.separator() {
-        Some(separator) if options.header => delimited::header(out, separator, columns),
-        Some(_) => {}
-        None => json::begin(out),
+    match options.format {
+        Format::Csv if options.header => delimited::header(out, b',', columns),
+        Format::Tsv if options.header => delimited::header(out, b'\t', columns),
+        Format::Json => json::begin(out),
+        Format::Markdown => {
+            let mut text = String::new();
+            markdown::header(&mut text, columns);
+            out.extend_from_slice(text.as_bytes());
+        }
+        Format::Csv | Format::Tsv | Format::Insert(_) => {}
     }
 }
 
-fn rows(out: &mut Vec<u8>, format: Format, columns: &[Column], batch: &[Row], first: bool) {
-    match format.separator() {
-        Some(separator) => delimited::rows(out, separator, batch),
-        None => json::rows(out, columns, batch, first),
+fn rows(
+    out: &mut Vec<u8>,
+    format: Format,
+    table: &str,
+    columns: &[Column],
+    batch: &[Row],
+    first: bool,
+) {
+    match format {
+        Format::Csv => delimited::rows(out, b',', batch),
+        Format::Tsv => delimited::rows(out, b'\t', batch),
+        Format::Json => json::rows(out, columns, batch, first),
+        Format::Markdown => {
+            let mut text = String::new();
+            markdown::rows(&mut text, batch);
+            out.extend_from_slice(text.as_bytes());
+        }
+        Format::Insert(engine) => {
+            let text = insert::statements(engine, table, columns, batch);
+            out.extend_from_slice(text.as_bytes());
+        }
     }
 }
 
@@ -111,3 +158,6 @@ fn end(out: &mut Vec<u8>, format: Format, wrote_rows: bool) {
         json::end(out, wrote_rows);
     }
 }
+
+#[cfg(test)]
+mod tests;

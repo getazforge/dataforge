@@ -3,12 +3,13 @@
 
 use df_driver_api::{Column, Row};
 
-use super::{ExportOptions, begin, end, rows};
+use super::{ExportOptions, begin, end, insert, rows};
 
 pub fn to_text(columns: &[Column], batch: &[Row], options: ExportOptions) -> String {
     let mut out = Vec::new();
     begin(&mut out, options, columns);
-    rows(&mut out, options.format, columns, batch, true);
+    let table = insert::UNKNOWN_TABLE;
+    rows(&mut out, options.format, table, columns, batch, true);
     end(&mut out, options.format, !batch.is_empty());
     // Nothing is lost: the writers only copy `str` contents and add ASCII.
     String::from_utf8_lossy(&out).into_owned()
@@ -19,7 +20,7 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     use async_trait::async_trait;
-    use df_driver_api::{DriverError, RowStream};
+    use df_driver_api::{DriverError, Engine, RowStream};
 
     use super::super::write;
     use super::*;
@@ -104,7 +105,14 @@ mod tests {
     #[tokio::test]
     async fn matches_the_file_export() {
         let path = std::env::temp_dir().join(format!("df-to-text-{}", std::process::id()));
-        for format in [Format::Csv, Format::Tsv, Format::Json] {
+        let formats = [
+            Format::Csv,
+            Format::Tsv,
+            Format::Json,
+            Format::Markdown,
+            Format::Insert(Engine::Postgres),
+        ];
+        for format in formats {
             for header in [true, false] {
                 for rows in [sample(), Vec::new()] {
                     let options = ExportOptions { format, header };
@@ -114,9 +122,16 @@ mod tests {
                         rows,
                     };
                     let cancel = AtomicBool::new(false);
-                    write(&mut stream, &path, options, &cancel, &mut |_| {})
-                        .await
-                        .expect("the file is written");
+                    write(
+                        &mut stream,
+                        "my_table",
+                        &path,
+                        options,
+                        &cancel,
+                        &mut |_| {},
+                    )
+                    .await
+                    .expect("the file is written");
                     let written = std::fs::read_to_string(&path).expect("the file is read");
                     assert_eq!(written, expected, "{format:?}, header: {header}");
                 }

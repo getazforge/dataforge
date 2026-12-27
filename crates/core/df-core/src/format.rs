@@ -1,6 +1,8 @@
-//! The file formats a table can be exported to and imported from.
+//! The file formats a table can be exported to, and imported from.
 
 use std::path::Path;
+
+use df_driver_api::Engine;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -8,6 +10,10 @@ pub enum Format {
     Tsv,
     /// An array of objects, one per row.
     Json,
+    /// A table, to read in a document. Export only.
+    Markdown,
+    /// One SQL `insert` per row, written as the engine reads them. Export only.
+    Insert(Engine),
 }
 
 impl Format {
@@ -16,23 +22,16 @@ impl Format {
             Self::Csv => "csv",
             Self::Tsv => "tsv",
             Self::Json => "json",
+            Self::Markdown => "md",
+            Self::Insert(_) => "sql",
         }
     }
 
-    /// The format a file's extension names, case ignored.
+    /// The importable format a file's extension names, case ignored.
     pub fn of_path(path: &Path) -> Option<Self> {
         let extension = path.extension()?.to_str()?.to_ascii_lowercase();
         [Self::Csv, Self::Tsv, Self::Json]
             .into_iter()
             .find(|format| format.extension() == extension)
-    }
-
-    /// The field separator of a delimited format.
-    pub(crate) fn separator(self) -> Option<u8> {
-        match self {
-            Self::Csv => Some(b','),
-            Self::Tsv => Some(b'\t'),
-            Self::Json => None,
-        }
     }
 }

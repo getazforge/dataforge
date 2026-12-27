@@ -5,7 +5,7 @@ use df_driver_api::{Column, Engine, Row};
 use crate::grid::quoting::{literal, quote_for};
 
 /// Stands for the table of rows that come from none that is known, as a query's do.
-const UNKNOWN_TABLE: &str = "my_table";
+pub(super) const UNKNOWN_TABLE: &str = "my_table";
 
 /// One `insert` per row into `table`, a schema and a name, as `engine` writes it.
 /// NULL is `null`; every other value is a string literal, as an import sends it.
@@ -20,6 +20,12 @@ pub fn to_insert(
         Some((schema, name)) => format!("{}.{}", quote(schema), quote(name)),
         None => UNKNOWN_TABLE.to_owned(),
     };
+    statements(engine, &table, columns, batch)
+}
+
+/// [`to_insert`] into a table named as the statement is to write it.
+pub(super) fn statements(engine: Engine, table: &str, columns: &[Column], batch: &[Row]) -> String {
+    let quote = quote_for(engine);
     let names: Vec<_> = columns.iter().map(|column| quote(&column.name)).collect();
     let into = format!("insert into {table} ({}) values", names.join(", "));
     batch
