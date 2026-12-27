@@ -80,6 +80,22 @@ pub(crate) fn open_set(
     settings: Settings,
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, &mut VisualTestContext) {
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            use std::io::Write;
+            let thread = std::thread::current();
+            let trace = std::backtrace::Backtrace::force_capture();
+            // Written to the handle, which the test harness does not capture.
+            let _ = writeln!(
+                std::io::stderr(),
+                "DIAG {:?}: {info}\n{trace}",
+                thread.name()
+            );
+            previous(info);
+        }));
+    });
     cx.update(gpui_kit::init);
     let mut workspace = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
