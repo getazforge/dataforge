@@ -1,11 +1,11 @@
-//! SQL INSERT and Markdown exports from a real server. Runs when `DF_TEST_PG_PORT` is
+//! SQL and Markdown exports from a real server. Runs when `DF_TEST_PG_PORT` is
 //! set; see `df-driver-postgres/tests/it/postgres/driver.rs` for the variables.
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use df_core::export::{ExportOptions, to_file};
-use df_core::{Format, TableGrid};
+use df_core::{CoreError, Format, TableGrid};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Session, SslMode};
 use df_driver_postgres::connect;
 
@@ -136,4 +136,78 @@ async fn a_query_exports_to_one_markdown_table() {
             "| 3 |  |",
         ]
     );
+}
+
+#[tokio::test]
+async fn the_update_and_where_files_restore_and_find_the_rows_of_a_table() {
+    let (Some(mut session), Some(tab), Some(other)) =
+        (session().await, session().await, session().await)
+    else {
+        return;
+    };
+    let schema = format!("df_export_keyed_{}", std::process::id());
+    run(session.as_mut(), &format!("create schema {schema}")).await;
+    let table = format!("{schema}.scratch");
+    let create = format!("create table {table} as select *, id % 7 as part from ({SERIES}) s");
+    run(session.as_mut(), &create).await;
+    let key = format!("alter table {table} add primary key (part, id)");
+    run(session.as_mut(), &key).await;
+    run(
+        session.as_mut(),
+        &format!("create table {schema}.loose (id int)"),
+    )
+    .await;
+    let digest = format!("select md5(string_agg(t::text, ',' order by id)) from {table} t");
+    let before = run(session.as_mut(), &digest).await;
+
+    let cancel = AtomicBool::new(false);
+    let format = Format::Update(Engine::Postgres);
+    let path = file(format);
+    let mut grid = TableGrid::open(tab, Engine::Postgres, &schema, "scratch", 10)
+        .await
+        .expect("opens");
+    grid.export(&path, options(format), &cancel, &mut |_| {})
+        .await
+        .expect("exports the updates");
+    let updates = std::fs::read_to_string(&path).expect("the file is read");
+    let format = Format::Where(Engine::Postgres);
+    grid.export(&path, options(format), &cancel, &mut |_| {})
+        .await
+        .expect("exports the clause");
+    let clause = std::fs::read_to_string(&path).expect("the file is read");
+    std::fs::remove_file(&path).expect("the file is removed");
+
+    let mut loose = TableGrid::open(other, Engine::Postgres, &schema, "loose", 10)
+        .await
+        .expect("opens");
+    loose.take_sent();
+    let format = Format::Update(Engine::Postgres);
+    let refused = loose
+        .export(&path, options(format), &cancel, &mut |_| {})
+        .await;
+    let sent = loose.take_sent();
+    drop((grid, loose));
+
+    let change = format!("update {table} set \"Note\" = 'changed'");
+    run(session.as_mut(), &change).await;
+    run(session.as_mut(), "begin").await;
+    for statement in df_sql::split(&updates) {
+        run(session.as_mut(), statement.text).await;
+    }
+    run(session.as_mut(), "commit").await;
+    let after = run(session.as_mut(), &digest).await;
+    let count = format!("select count(*) from {table} where {clause}");
+    let found = run(session.as_mut(), &count).await;
+    run(session.as_mut(), &format!("drop schema {schema} cascade")).await;
+
+    let (ExecOutcome::Rows(before), ExecOutcome::Rows(after), ExecOutcome::Rows(found)) =
+        (before, after, found)
+    else {
+        panic!("the queries return rows");
+    };
+    assert_eq!(after.rows, before.rows);
+    assert_eq!(found.rows, [[Some(ROWS.to_string())]]);
+    assert!(matches!(refused, Err(CoreError::NoUpdateKey)));
+    assert!(sent.is_empty(), "{sent:?}");
+    assert!(!path.exists());
 }
