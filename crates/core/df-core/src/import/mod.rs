@@ -249,4 +249,40 @@ mod tests {
         assert!(matches!(result, Err(CoreError::UnsupportedImport(_))));
         assert!(session.sent.is_empty());
     }
+
+    #[tokio::test]
+    async fn refuses_the_export_only_formats_before_sending_anything() {
+        for format in [Format::Markdown, Format::Insert(Engine::Postgres)] {
+            let mut session = Scripted::default();
+            let options = ImportOptions {
+                format,
+                header: true,
+                create_table: false,
+                on_error: OnError::Abort,
+            };
+            let path = Path::new("no-such-file");
+
+            let imported = to_table(
+                &mut session,
+                Engine::Postgres,
+                path,
+                "s",
+                "t",
+                options,
+                &mut |_| {},
+            )
+            .await;
+            let previewed = preview(Engine::Postgres, path, format, true).await;
+
+            assert!(matches!(
+                imported,
+                Err(CoreError::UnsupportedImportFormat(_))
+            ));
+            assert!(matches!(
+                previewed,
+                Err(CoreError::UnsupportedImportFormat(_))
+            ));
+            assert!(session.sent.is_empty());
+        }
+    }
 }

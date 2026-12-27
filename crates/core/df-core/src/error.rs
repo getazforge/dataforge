@@ -23,6 +23,9 @@ pub enum CoreError {
     /// Refused before anything is sent.
     #[error("DataForge cannot import files into {0} databases yet")]
     UnsupportedImport(Engine),
+    /// Refused before anything is read or sent.
+    #[error("DataForge cannot import .{0} files")]
+    UnsupportedImportFormat(&'static str),
     #[error("table {0} was not found")]
     TableNotFound(String),
     #[error("schema {0} was not found")]

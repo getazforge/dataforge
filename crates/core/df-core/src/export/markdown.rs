@@ -6,13 +6,22 @@ use df_driver_api::{Column, Row};
 /// reads like the empty string: Markdown has no way to tell them apart.
 pub fn to_markdown(columns: &[Column], batch: &[Row]) -> String {
     let mut out = String::new();
-    line(&mut out, columns.iter().map(|column| cell(&column.name)));
-    line(&mut out, columns.iter().map(|_| "---".to_owned()));
+    header(&mut out, columns);
+    rows(&mut out, batch);
+    out
+}
+
+/// The header line and the separator.
+pub(super) fn header(out: &mut String, columns: &[Column]) {
+    line(out, columns.iter().map(|column| cell(&column.name)));
+    line(out, columns.iter().map(|_| "---".to_owned()));
+}
+
+pub(super) fn rows(out: &mut String, batch: &[Row]) {
     for row in batch {
         let values = row.iter().map(|value| value.as_deref().unwrap_or_default());
-        line(&mut out, values.map(cell));
+        line(out, values.map(cell));
     }
-    out
 }
 
 fn line(out: &mut String, cells: impl Iterator<Item = String>) {
