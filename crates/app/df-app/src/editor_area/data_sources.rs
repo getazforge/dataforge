@@ -5,6 +5,7 @@ use std::rc::Rc;
 #[cfg(test)]
 use std::sync::Arc;
 
+use df_core::connection::BundledDriver;
 #[cfg(test)]
 use forge_secrets::SecretStore;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -31,6 +32,19 @@ impl EditorArea {
     pub fn open_data_sources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let panel = self.data_sources_panel(window, cx);
         self.show_tab(&panel, window, cx);
+    }
+
+    /// Shows the data sources tab with a new data source of `driver`'s engine, next
+    /// to whatever it has unsaved.
+    pub fn add_data_source(
+        &mut self,
+        driver: BundledDriver,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panel = self.data_sources_panel(window, cx);
+        self.show_tab(&panel, window, cx);
+        panel.update(cx, |panel, cx| panel.create(driver, window, cx));
     }
 
     /// The store the tab is to be opened on.

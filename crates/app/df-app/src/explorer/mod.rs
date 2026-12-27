@@ -3,6 +3,7 @@ mod column_form;
 mod confirm;
 mod ddl;
 mod edit_table;
+mod engine_tiles;
 mod menu;
 mod model;
 #[cfg(test)]
@@ -25,6 +26,7 @@ use crate::output::OutputPanel;
 use actions::OpenConfirmation;
 pub use actions::can_run;
 pub use ddl::DdlAnswered;
+pub use engine_tiles::AddDataSourceRequested;
 pub use model::Node;
 use model::TreeModel;
 
@@ -42,6 +44,8 @@ pub struct ExplorerPanel {
     index: ObjectIndex,
     /// The engine whose syntax confirmed statements are written in.
     engine: Engine,
+    /// Whether the engine tiles are shown in place of the tree.
+    offers_engines: bool,
     /// The last dialog a command opened.
     confirmation: Option<OpenConfirmation>,
     _tree_events: Subscription,
@@ -74,6 +78,7 @@ impl ExplorerPanel {
             output,
             model,
             engine,
+            offers_engines: false,
             confirmation: None,
             _tree_events: tree_events,
         };
@@ -81,6 +86,12 @@ impl ExplorerPanel {
             this.list_schemas(cx);
         }
         this
+    }
+
+    /// Shows a tile per engine instead of saying that there is nothing to list.
+    pub fn offer_engines(&mut self, cx: &mut Context<Self>) {
+        self.offers_engines = true;
+        cx.notify();
     }
 
     fn list_schemas(&self, cx: &mut Context<Self>) {
@@ -240,6 +251,15 @@ impl Render for ExplorerPanel {
             }
         })
         .size_full();
-        div().id("explorer").test_support().size_full().child(rows)
+        let content = if self.offers_engines {
+            self.engine_tiles(cx).into_any_element()
+        } else {
+            rows.into_any_element()
+        };
+        div()
+            .id("explorer")
+            .test_support()
+            .size_full()
+            .child(content)
     }
 }

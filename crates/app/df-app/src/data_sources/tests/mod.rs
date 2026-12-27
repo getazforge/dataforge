@@ -10,7 +10,7 @@ use df_driver_api::{ConnectionConfig, Engine};
 use forge_secrets::{MemoryStore, SecretStore};
 use gpui_kit::component::WindowExt;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{ElementId, Entity, Role, TestAppContext, VisualTestContext};
+use gpui_kit::{ElementId, Entity, Focusable, Role, TestAppContext, VisualTestContext};
 
 use super::form::Field;
 use crate::backend::Backend;
@@ -60,7 +60,7 @@ pub(super) fn names_on_disk(folder: &Folder) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn click(id: impl Into<ElementId>, cx: &mut VisualTestContext) {
+pub(crate) fn click(id: impl Into<ElementId>, cx: &mut VisualTestContext) {
     let id = id.into();
     cx.run_until_parked();
     cx.update(|window, cx| {
@@ -79,7 +79,8 @@ pub(super) fn shows(id: impl Into<ElementId>, cx: &mut VisualTestContext) -> boo
     })
 }
 
-pub(super) fn label(id: &'static str, cx: &mut VisualTestContext) -> Option<String> {
+pub(crate) fn label(id: impl Into<ElementId>, cx: &mut VisualTestContext) -> Option<String> {
+    let id = id.into();
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -113,8 +114,22 @@ pub(super) fn form(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) ->
     })
 }
 
+/// Whether what is typed goes to the form's Name field.
+pub(crate) fn name_is_focused(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let editors = workspace.read(cx).editors().read(cx);
+        let panel = editors.data_sources().expect("the tab is open").read(cx);
+        panel
+            .inputs
+            .get(Field::Name)
+            .focus_handle(cx)
+            .is_focused(window)
+    })
+}
+
 /// The names in the list.
-pub(super) fn listed(cx: &mut VisualTestContext) -> Vec<String> {
+pub(crate) fn listed(cx: &mut VisualTestContext) -> Vec<String> {
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -152,7 +167,7 @@ pub(super) fn dialog_open(cx: &mut VisualTestContext) -> bool {
 }
 
 /// A saved PostgreSQL profile for each name.
-pub(super) fn save(folder: &Folder, names: &[&str]) {
+pub(crate) fn save(folder: &Folder, names: &[&str]) {
     let store = store(folder);
     for name in names {
         let saved = SavedProfile {

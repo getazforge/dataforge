@@ -12,10 +12,10 @@ use gpui_kit::component::dock::{
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
-use crate::backend::Backend;
+use crate::backend::{ActiveSource, Backend};
 use crate::console::Script;
 use crate::editor_area::EditorArea;
-use crate::explorer::{DdlAnswered, ExplorerPanel, NewQueryRequested};
+use crate::explorer::{AddDataSourceRequested, DdlAnswered, ExplorerPanel, NewQueryRequested};
 use crate::layouts::Layouts;
 use crate::main_menu::main_menu;
 use crate::output::OutputPanel;
@@ -59,6 +59,7 @@ pub struct Workspace {
     _focus_lost: Subscription,
     _observe_toolbar_state: [Subscription; 2],
     _new_query: Subscription,
+    _add_data_source: Subscription,
     _ddl: Subscription,
     _close_project: Subscription,
     saving: Option<Saving>,
@@ -83,6 +84,9 @@ impl Workspace {
         let data_source = backend.source().ok().map(|source| source.name.clone());
         let explorer =
             cx.new(|cx| ExplorerPanel::new(backend.clone(), backend.engine(), output.clone(), cx));
+        if config_dir.is_some() && nothing_saved(&backend, secrets.clone()) {
+            explorer.update(cx, |explorer, cx| explorer.offer_engines(cx));
+        }
 
         dock_area.update(cx, |area, cx| {
             let left = DockLayout::tabs().panel_view(panel_handle(explorer.clone()), cx);
@@ -127,6 +131,15 @@ impl Workspace {
                     .update(cx, |editors, cx| editors.open_console(window, cx));
             },
         );
+        let add_data_source = cx.subscribe_in(
+            &explorer,
+            window,
+            |this, _, request: &AddDataSourceRequested, window, cx| {
+                this.editors.update(cx, |editors, cx| {
+                    editors.add_data_source(request.0, window, cx)
+                });
+            },
+        );
         let ddl = cx.subscribe_in(&explorer, window, Self::show_ddl);
         // The toolbar shows which docks are open and whether the console can be split off.
         let observe_toolbar_state = [
@@ -162,6 +175,7 @@ impl Workspace {
             status_line,
             _observe_toolbar_state: observe_toolbar_state,
             _new_query: new_query,
+            _add_data_source: add_data_source,
             _ddl: ddl,
             _close_project: close_project,
             saving,
@@ -287,6 +301,14 @@ impl Workspace {
         self.editors
             .update(cx, |editors, cx| editors.restore(layout, window, cx))
     }
+}
+
+/// Whether the app has no data source because none is saved, and not because the saved
+/// ones cannot be read.
+fn nothing_saved(backend: &Backend, secrets: Arc<dyn SecretStore>) -> bool {
+    // Without a folder that is always the reason given, so it need not be repeated here.
+    let none_saved = ActiveSource::first_saved(None, secrets).err();
+    backend.source().err() == none_saved.as_deref()
 }
 
 #[cfg_attr(not(test), expect(dead_code))]
