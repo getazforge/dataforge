@@ -31,7 +31,7 @@ pub use ddl::DdlRequest;
 pub use grid::{CellEdit, Edited, Page, Submitted};
 pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
 pub use source::{ActiveSource, DataSource, profile_store};
-pub use staging::{Changed, NewRow, RowAt, Staging};
+pub use staging::{Changed, NewRow, Original, RowAt, Staging};
 use worker::{Core, answer, get_or_open};
 
 /// Rows the table grid reads per page.

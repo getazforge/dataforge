@@ -9,7 +9,7 @@ use super::GridPanel;
 use super::changes::Next;
 use super::delegate::{GridDelegate, Source, Status, shown_value};
 use super::editor::Then;
-use crate::backend::{Changed, RowAt, Staging};
+use crate::backend::{Changed, Original, RowAt, Staging};
 
 /// Shown for a column of a new row that nothing was typed into.
 const DEFAULT: &str = "<default>";
@@ -93,6 +93,16 @@ impl GridDelegate {
         }
     }
 
+    /// A new row holding what the selected one holds.
+    pub(super) fn cloning(&self, selection: TableSelection) -> Option<Staging> {
+        let (row, _) = selected(selection)?;
+        let original = match self.place(row) {
+            Place::New(new) => Original::New(new),
+            Place::Held(held) => Original::Held(self.row_at(held)?),
+        };
+        Some(Staging::Clone(original))
+    }
+
     /// The revert of the selected row's change, or of the selected cell's.
     pub(super) fn reversion(&self, selection: TableSelection) -> Option<Staging> {
         let (row, column) = selected(selection)?;
@@ -129,9 +139,10 @@ impl GridDelegate {
         if self.is_applying() {
             return;
         }
-        let adds = matches!(staging, Staging::AddRow);
+        let adds = matches!(staging, Staging::AddRow | Staging::Clone(_));
         let action = match staging {
             Staging::AddRow => "adding a row",
+            Staging::Clone(_) => "cloning a row",
             Staging::Delete(_) => "deleting",
             Staging::Revert { .. } | Staging::DropNew(_) => "reverting",
             Staging::SetNew { .. } => "editing",
@@ -229,6 +240,15 @@ impl GridPanel {
         self.table.update(cx, |state, cx| {
             state.focus_handle(cx).focus(window, cx);
             state.delegate_mut().run(Next::Stage(Staging::AddRow), cx);
+        });
+    }
+
+    pub(super) fn clone_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_editor(Then::Grid, window, cx);
+        self.table.update(cx, |state, cx| {
+            if let Some(clone) = state.delegate().cloning(state.selection()) {
+                state.delegate_mut().run(Next::Stage(clone), cx);
+            }
         });
     }
 

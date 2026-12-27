@@ -8,12 +8,21 @@ use df_core::connection::{PasswordStorage, ProfileStore, SavedProfile};
 use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::MemoryStore;
 
-use super::{ActiveSource, Changed, Core, Page, RowAt, Staging, Submitted};
+use super::{ActiveSource, Changed, Core, Original, Page, RowAt, Staging, Submitted};
 use crate::workspace::tests::Folder;
 
 /// A core on a new database holding `t (id, name, mood)` with the rows of `ann` and
 /// `bob`, and that table open.
 async fn open(folder: &Folder) -> (Core, Page) {
+    open_with(
+        folder,
+        "id integer primary key, name text, mood text default 'ok'",
+    )
+    .await
+}
+
+/// [`open`] with these columns for `t`.
+async fn open_with(folder: &Folder, columns: &str) -> (Core, Page) {
     std::fs::create_dir_all(&folder.0).expect("the temp folder is writable");
     let database = folder.0.join("rows.db");
     std::fs::write(&database, []).expect("the folder is writable");
@@ -40,10 +49,10 @@ async fn open(folder: &Folder) -> (Core, Page) {
     let core = Core::new(ActiveSource { store, saved });
     let mut session = core.session().await.expect("the file opens");
     for sql in [
-        "create table t (id integer primary key, name text, mood text default 'ok')",
-        "insert into t values (1, 'ann', 'sad'), (2, 'bob', 'ok')",
+        format!("create table t ({columns})"),
+        "insert into t values (1, 'ann', 'sad'), (2, 'bob', 'ok')".to_owned(),
     ] {
-        session.execute(sql, 0).await.expect("valid SQL");
+        session.execute(&sql, 0).await.expect("valid SQL");
     }
     let page = core.open_table("main", "t").await.expect("the table opens");
     (core, page)
@@ -163,4 +172,58 @@ async fn a_deletion_is_marked_and_reverted_alone() {
     stale.shown[1] = Some("eve".to_owned());
     let refused = core.stage(Staging::Delete(stale)).await;
     assert!(matches!(refused, Ok(Changed::Moved(_))), "{refused:?}");
+}
+
+/// The new rows as `column=value`, in the order they were added.
+fn new_values(page: &Page) -> Vec<String> {
+    let value = |(column, value): &(String, Option<String>)| {
+        format!("{column}={}", value.as_deref().unwrap_or("NULL"))
+    };
+    let rows = page.inserted.iter();
+    rows.map(|row| row.iter().map(value).collect::<Vec<_>>().join(" "))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_clone_holds_what_the_row_shows_but_its_key() {
+    let folder = Folder::new("staging-clone");
+    let (core, page) = open(&folder).await;
+    let edit = super::CellEdit {
+        row: 0,
+        column: "name".to_owned(),
+        value: Some("amy".to_owned()),
+        shown: page.window.rows[0].clone(),
+    };
+    core.edit_cell(edit).await.expect("the cell is edited");
+    stage(&core, Staging::Delete(at(&page, 1))).await;
+
+    stage(&core, Staging::Clone(Original::Held(at(&page, 0)))).await;
+    // A deleted row is cloned as the server holds it.
+    stage(&core, Staging::Clone(Original::Held(at(&page, 1)))).await;
+    // A new row's typed values are copied, but a key typed into it is not.
+    set_new(&core, 0, "id", "9").await;
+    let cloned = stage(&core, Staging::Clone(Original::New(0))).await;
+
+    assert_eq!(
+        new_values(&cloned),
+        [
+            "name=amy mood=sad id=9",
+            "name=bob mood=ok",
+            "name=amy mood=sad"
+        ]
+    );
+    let mut stale = at(&page, 0);
+    stale.shown[1] = Some("eve".to_owned());
+    let refused = core.stage(Staging::Clone(Original::Held(stale))).await;
+    assert!(matches!(refused, Ok(Changed::Moved(_))), "{refused:?}");
+}
+
+#[tokio::test]
+async fn a_clone_of_a_row_of_a_keyless_table_copies_every_value() {
+    let folder = Folder::new("staging-clone-keyless");
+    let (core, page) = open_with(&folder, "id integer, name text, mood text").await;
+
+    let cloned = stage(&core, Staging::Clone(Original::Held(at(&page, 1)))).await;
+
+    assert_eq!(new_values(&cloned), ["id=2 name=bob mood=ok"]);
 }
