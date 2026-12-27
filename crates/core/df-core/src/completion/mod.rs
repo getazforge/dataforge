@@ -1,16 +1,17 @@
 //! What the editor offers at the caret (DG-EDT-004): the columns of a table after its
-//! alias or its name and a dot, the tables to join after `join`, and the tables to read
-//! after `from`.
+//! alias or its name and a dot, the tables and views of a schema after its name and a
+//! dot, the tables to join after `join`, and the tables to read after `from`.
 
 mod from;
 mod join;
 mod resolve;
+mod schema;
 
 use df_sql::quote;
 use df_sql::references::{from_site, join_site, qualifier_at, table_references};
 use df_sql::statement_at;
 
-use self::resolve::{CurrentSchema, schema_of};
+use self::resolve::{CurrentSchema, is_alias_or_table, schema_of};
 use crate::{CoreError, Explorer};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,15 +30,18 @@ pub enum SuggestionKind {
     /// A table with its alias and the `on` condition of a foreign key.
     Join,
     Table,
+    View,
+    MaterializedView,
 }
 
 /// The suggestions for a caret at byte `caret` of `text`. After `join`, the tables that a
 /// foreign key connects to the query, then the other tables of its schemas and of
 /// `current_schema`. After `from`, the tables of every schema. In both, those of
-/// `current_schema`, the tab's, come first. After a dot, the columns in table order, or
-/// none when the word before it does not stand for a table of the statement. A table
-/// written without its schema is that of `current_schema`. All come from the explorer's
-/// cache, which loads on first use.
+/// `current_schema`, the tab's, come first. After a dot, the columns in table order when
+/// the word before it is an alias or a table of the statement, else the tables, views and
+/// materialized views of the schema it names, or none. A table written without its schema
+/// is that of `current_schema`. All come from the explorer's cache, which loads on first
+/// use.
 pub async fn complete(
     text: &str,
     caret: usize,
@@ -51,16 +55,16 @@ pub async fn complete(
     if from_site(text, caret) {
         return from::suggest(current_schema, explorer).await;
     }
-    if qualifier_at(text, caret).is_none() {
+    let Some(word) = qualifier_at(text, caret) else {
         return Ok(Vec::new());
+    };
+    let references = table_references(statement);
+    if !is_alias_or_table(&references, &word.name) {
+        return schema::suggest(&word.name, explorer).await;
     }
     // Only a statement that leaves a schema out needs the current one's tables.
     let current = match current_schema {
-        Some(name)
-            if table_references(statement)
-                .iter()
-                .any(|r| r.schema.is_none()) =>
-        {
+        Some(name) if references.iter().any(|r| r.schema.is_none()) => {
             let tables = &explorer.schema(name).await?.tables;
             let names = tables.iter().map(|t| t.name.clone());
             Some(CurrentSchema::new(name, names, statement))
