@@ -47,7 +47,10 @@ fn answer_schemas(commands: &mut Commands, cx: &mut VisualTestContext) {
 /// Expands `catalog` in the explorer and answers with its objects.
 pub(super) fn load_catalog(commands: &mut Commands, cx: &mut VisualTestContext) {
     click(format!("s{SEP}catalog").into(), cx);
-    let BrowseCommand::Schema(_, reply) = browse(commands) else {
+    // The console's completions, asked for while typing, are left unanswered.
+    let read = std::iter::from_fn(|| Some(browse(commands)))
+        .find(|command| !matches!(command, BrowseCommand::Complete(_)));
+    let Some(BrowseCommand::Schema(_, reply)) = read else {
         panic!("expected the schema's objects");
     };
     reply.send(Ok(catalog())).expect("it waits");
@@ -137,14 +140,10 @@ fn only_the_missing_table_is_marked_and_fixing_it_clears_the_mark(cx: &mut TestA
     assert!(marks(&editor, cx).is_empty());
 }
 
-/// A console on a saved source of `engine` beside an explorer that has read
-/// `catalog`. The fake backend is always PostgreSQL, so the console gets a real one,
-/// which opens no session for a text that is not run.
-fn console_on(
-    engine: Engine,
-    cx: &mut TestAppContext,
-) -> (Entity<ConsolePanel>, &mut VisualTestContext) {
-    let folder = Folder::new(&format!("unknown-tables-{engine:?}"));
+/// A backend on a saved source of `engine`, which opens no session until asked to. The
+/// fake backend is always PostgreSQL. `test` names the folder the source is saved in.
+pub(super) fn saved_backend(engine: Engine, test: &str) -> Backend {
+    let folder = Folder::new(&format!("{test}-{engine:?}"));
     let secrets = Arc::new(MemoryStore::default());
     let saved = SavedProfile {
         profile: ConnectionProfile {
@@ -168,8 +167,16 @@ fn console_on(
     let store = profile_store(&folder.0, secrets.clone());
     store.save(&saved, None).expect("the folder is writable");
     let active = ActiveSource::first_saved(Some(&folder.0), secrets).expect("it was saved");
-    let backend = Backend::start(Ok(active)).expect("the core thread starts");
+    Backend::start(Ok(active)).expect("the core thread starts")
+}
 
+/// A console on a saved source of `engine` beside an explorer that has read
+/// `catalog`. No session is opened for a text that is not run.
+fn console_on(
+    engine: Engine,
+    cx: &mut TestAppContext,
+) -> (Entity<ConsolePanel>, &mut VisualTestContext) {
+    let backend = saved_backend(engine, "unknown-tables");
     let (listing, mut commands) = Backend::fake();
     cx.update(gpui_kit::init);
     let mut built = None;
