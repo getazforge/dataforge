@@ -2,6 +2,7 @@
 //! the tab groups they are split into. The data sources and settings tabs sit among
 //! them.
 
+mod active;
 mod batch;
 mod closing;
 mod data_sources;
@@ -32,7 +33,7 @@ use gpui_kit::component::{Placement, WindowExt};
 use gpui_kit::*;
 
 use crate::backend::Backend;
-use crate::console::{CloseRequested, ConsolePanel, Script, ShowOutput};
+use crate::console::{CloseRequested, ConsolePanel, Displayed, Script, ShowOutput};
 use crate::explorer::ExplorerPanel;
 use crate::output::{ConsoleOutput, OutputPanel};
 
@@ -69,7 +70,7 @@ pub struct EditorArea {
 
 struct Console {
     panel: Entity<ConsolePanel>,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 /// A tab group as the dock area holds it.
@@ -292,6 +293,9 @@ impl EditorArea {
             cx.on_focus_in(&focus_handle, window, move |this, _, cx| {
                 this.activate(Some(number), cx)
             }),
+            cx.subscribe(&panel, move |this, _, _: &Displayed, cx| {
+                this.activate_uncovered(number, cx)
+            }),
             cx.observe(&editor, |_, _, cx| cx.notify()),
             // The status bar shows the console's transaction.
             cx.observe(&panel, |_, _, cx| cx.notify()),
@@ -322,16 +326,6 @@ impl EditorArea {
         }
     }
 
-    fn activate(&mut self, number: Option<u64>, cx: &mut Context<Self>) {
-        self.active = number;
-        let output = self
-            .active_console()
-            .map(|console| console.read(cx).output().clone());
-        self.output
-            .update(cx, |panel, cx| panel.show_console(output, cx));
-        cx.notify();
-    }
-
     /// Puts a console's output on screen, opening the output dock when it is closed.
     fn show_output(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.activate(Some(number), cx);
@@ -348,17 +342,6 @@ impl EditorArea {
                 area.toggle_dock(DockPlacement::Bottom, window, cx);
             }
         });
-    }
-
-    /// Activates the console on screen in `group`, or in the first group that shows
-    /// one when that group is gone or shows none.
-    fn activate_displayed(&mut self, group: Option<NodeId>, cx: &mut Context<Self>) {
-        let mut groups = self.groups(cx);
-        groups.sort_by_key(|candidate| Some(candidate.node) != group);
-        let displayed = groups
-            .iter()
-            .find_map(|group| self.number_of(group.displayed?));
-        self.activate(displayed, cx);
     }
 
     fn panel_id(&self, number: u64) -> Option<PanelId> {

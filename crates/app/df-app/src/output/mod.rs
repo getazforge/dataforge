@@ -13,7 +13,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{Icon, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::backend::Backend;
@@ -85,7 +85,7 @@ impl OutputPanel {
     }
 
     /// Messages, each result and the plan of the console, then the table.
-    fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tabs(&self, cx: &mut Context<Self>) -> TabBar {
         let mut tabs = Vec::new();
         let mut selected = None;
         let mut new_tabs_toggle = None;
@@ -238,12 +238,20 @@ impl Panel for OutputPanel {
             .gap_4()
             .text_sm()
             .child(div().flex_none().child("Output"))
-            .children(has_tabs.then(|| div().flex_1().min_w_0().child(self.tabs(cx))))
+            // The tab bar's own line ends with it, so it is laid under the panel's.
+            .children(has_tabs.then(|| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .relative()
+                    .top(px(1.))
+                    .child(self.tabs(cx).pb(px(1.)))
+            }))
     }
 }
 
 impl Render for OutputPanel {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = if self.table_selected {
             Some(self.table.clone().into_any_element())
         } else {
@@ -255,6 +263,9 @@ impl Render for OutputPanel {
             .id("output")
             .test_support()
             .size_full()
+            // Under the whole row of tabs, the dock's own buttons included.
+            .border_t_1()
+            .border_color(cx.theme().border)
             .child(div().flex_1().min_h_0().children(body))
     }
 }
