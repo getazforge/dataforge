@@ -1,12 +1,17 @@
-//! Keyword completion in the console's editor.
+//! The console editor's completion: what the core offers at the caret, on PostgreSQL,
+//! then the keywords that match the word being typed.
 
 use anyhow::Result;
+use df_core::completion::{Suggestion, SuggestionKind};
+use df_driver_api::Engine;
 use gpui_kit::component::input::{CompletionProvider, Rope, RopeExt};
 use gpui_kit::*;
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit,
-    TextEdit,
+    Range, TextEdit,
 };
+
+use crate::backend::Backend;
 
 const KEYWORDS: [&str; 16] = [
     "select", "from", "where", "group", "by", "order", "limit", "insert", "into", "values",
@@ -14,7 +19,22 @@ const KEYWORDS: [&str; 16] = [
 ];
 
 #[derive(Debug)]
-pub(super) struct SqlCompletions;
+pub(super) struct SqlCompletions {
+    /// `None` unless the source is PostgreSQL, whose naming rules the core reads and
+    /// quotes names by.
+    core: Option<Backend>,
+}
+
+impl SqlCompletions {
+    pub(super) fn new(backend: &Backend) -> Self {
+        let postgres = backend
+            .source()
+            .is_ok_and(|source| source.engine == Engine::Postgres);
+        Self {
+            core: postgres.then(|| backend.clone()),
+        }
+    }
+}
 
 impl CompletionProvider for SqlCompletions {
     fn completions(
@@ -23,36 +43,87 @@ impl CompletionProvider for SqlCompletions {
         offset: usize,
         _: CompletionContext,
         _: &mut Window,
-        _: &mut App,
+        cx: &mut App,
     ) -> Task<Result<CompletionResponse>> {
         let start = word_start(text, offset);
-        let prefix = text.slice(start..offset).to_string().to_lowercase();
-        if prefix.is_empty() {
-            return Task::ready(Ok(CompletionResponse::Array(vec![])));
-        }
-        let range = lsp_types::Range::new(
+        let word = text.slice(start..offset).to_string().to_lowercase();
+        let range = Range::new(
             text.offset_to_position(start),
             text.offset_to_position(offset),
         );
-        let items = KEYWORDS
-            .iter()
-            .filter(|keyword| keyword.starts_with(&prefix))
-            .map(|keyword| CompletionItem {
-                label: keyword.to_string(),
-                kind: Some(CompletionItemKind::KEYWORD),
-                text_edit: Some(CompletionTextEdit::Edit(TextEdit::new(
-                    range,
-                    keyword.to_string(),
-                ))),
-                ..Default::default()
-            })
-            .collect();
-        Task::ready(Ok(CompletionResponse::Array(items)))
+        let keywords = keyword_items(&word, range);
+        let before = text.slice(0..start).to_string();
+        // A name is only ever offered after a dot or a space.
+        let core = self
+            .core
+            .as_ref()
+            .filter(|_| before.ends_with(|c: char| c == '.' || c.is_whitespace()));
+        let Some(core) = core else {
+            return Task::ready(Ok(CompletionResponse::Array(keywords)));
+        };
+        // The core is asked where the word starts, without it: it knows `from` and `join`
+        // only up to the first letter, and would keep the word from being a new alias.
+        let rest = text.slice(offset..text.len()).to_string();
+        let answer = core.complete(before + &rest, start);
+        cx.spawn(async move |_| {
+            // A core that cannot answer leaves the keywords.
+            let suggestions = answer.await.unwrap_or_default();
+            let items = suggestions
+                .into_iter()
+                .filter(|suggestion| suggestion.name.to_lowercase().starts_with(&word))
+                .map(|suggestion| item(suggestion, &word, range))
+                .chain(keywords)
+                .collect();
+            Ok(CompletionResponse::Array(items))
+        })
     }
 
+    /// Any typed text: what follows it may be a place for names, and otherwise the empty
+    /// answer closes the menu left open for the word before.
     fn is_completion_trigger(&self, _: usize, new_text: &str, _: &mut App) -> bool {
-        new_text.chars().all(|c| c.is_alphanumeric() || c == '_')
+        !new_text.is_empty()
     }
+}
+
+/// A column is listed by its name, beside its type; the rest by the text they insert.
+fn item(suggestion: Suggestion, word: &str, range: Range) -> CompletionItem {
+    let (label, detail) = match suggestion.kind {
+        SuggestionKind::Column { type_name } => (suggestion.name, Some(type_name)),
+        _ => (suggestion.insert.clone(), None),
+    };
+    // The menu paints as many bytes of the label as this has.
+    let matched = if label.to_lowercase().starts_with(word) {
+        word
+    } else {
+        ""
+    };
+    CompletionItem {
+        filter_text: Some(matched.to_owned()),
+        label,
+        detail,
+        text_edit: Some(CompletionTextEdit::Edit(TextEdit::new(
+            range,
+            suggestion.insert,
+        ))),
+        ..Default::default()
+    }
+}
+
+/// None until a word is started.
+fn keyword_items(word: &str, range: Range) -> Vec<CompletionItem> {
+    KEYWORDS
+        .iter()
+        .filter(|keyword| !word.is_empty() && keyword.starts_with(word))
+        .map(|keyword| CompletionItem {
+            label: keyword.to_string(),
+            kind: Some(CompletionItemKind::KEYWORD),
+            text_edit: Some(CompletionTextEdit::Edit(TextEdit::new(
+                range,
+                keyword.to_string(),
+            ))),
+            ..Default::default()
+        })
+        .collect()
 }
 
 /// Byte offset where the identifier ending at `offset` starts.

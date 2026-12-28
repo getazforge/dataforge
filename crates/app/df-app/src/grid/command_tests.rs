@@ -87,7 +87,8 @@ fn focus_console(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
 fn asked(commands: &mut Commands) -> Option<BrowseCommand> {
     loop {
         match commands.try_recv().ok()? {
-            Command::Browse(BrowseCommand::GotoRow(..)) | Command::Query(_) => {}
+            Command::Browse(BrowseCommand::GotoRow(..) | BrowseCommand::Complete(_))
+            | Command::Query(_) => {}
             Command::Browse(command) => return Some(command),
         }
     }

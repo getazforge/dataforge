@@ -27,7 +27,7 @@ pub(super) async fn serve(core: Arc<Core>, mut commands: mpsc::UnboundedReceiver
 #[derive(Debug)]
 pub(super) struct Core {
     source: ActiveSource,
-    explorer: Mutex<Option<Explorer>>,
+    pub(super) explorer: Mutex<Option<Explorer>>,
     pub(super) grid: Mutex<Option<TableGrid>>,
     /// Set while the grid counts or filters, the two statements that can take long.
     pub(super) grid_running: query::CancellerSlot,
@@ -58,6 +58,7 @@ impl Core {
     async fn handle(&self, command: BrowseCommand) {
         match command {
             BrowseCommand::Schemas(reply) => answer(reply, self.schemas().await),
+            BrowseCommand::Complete(request) => self.complete(request).await,
             BrowseCommand::Schema(schema, reply) => answer(reply, self.schema(&schema).await),
             BrowseCommand::OpenTable(schema, table, reply) => {
                 answer(reply, self.open_table(&schema, &table).await)
@@ -102,7 +103,7 @@ impl Core {
             .await
     }
 
-    async fn explorer_session(&self) -> Result<Explorer, CoreError> {
+    pub(super) async fn explorer_session(&self) -> Result<Explorer, CoreError> {
         Ok(Explorer::new(self.session().await?))
     }
 
