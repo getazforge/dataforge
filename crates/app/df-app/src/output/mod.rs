@@ -9,10 +9,11 @@ mod result_tabs_tests;
 #[cfg(test)]
 mod tests;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{IconName, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::backend::Backend;
@@ -105,24 +106,24 @@ impl OutputPanel {
                 View::Plan => results + 1,
             });
             new_tabs_toggle = Some(new_tabs_button(output, state.results_in_new_tabs()));
-            tabs.push(Tab::new().label("Messages"));
+            tabs.push(tab(IconName::MessageSquareText, "Messages"));
             for (ix, (title, pinned)) in result_tabs.into_iter().enumerate() {
                 let pin = pin_button(output, ix, pinned, cx);
                 let close = close_button(output, ix, cx);
                 let buttons = h_flex().child(pin).child(close);
-                tabs.push(Tab::new().label(title).suffix(buttons));
+                tabs.push(tab(IconName::Table2, title).suffix(buttons));
             }
-            tabs.extend(has_plan.then(|| Tab::new().label("Plan")));
+            tabs.extend(has_plan.then(|| tab(IconName::ListTree, "Plan")));
         }
         let table_index = tabs.len();
         let table_name = self.table.read(cx).table_name(cx);
-        tabs.extend(table_name.map(|name| Tab::new().label(name)));
+        tabs.extend(table_name.map(|name| tab(IconName::Table2, name)));
         if self.table_selected {
             selected = Some(table_index);
         }
         let mut bar = TabBar::new("output-tabs")
             .underline()
-            .px_2()
+            .small()
             .children(tabs)
             .on_click(cx.listener(move |this, &ix, _, cx| this.select(ix, table_index, cx)));
         if let Some(toggle) = new_tabs_toggle {
@@ -153,6 +154,12 @@ impl OutputPanel {
     }
 }
 
+fn tab(icon: IconName, label: impl Into<SharedString>) -> Tab {
+    Tab::new()
+        .prefix(Icon::new(icon).small().mr_1p5())
+        .label(label)
+}
+
 fn close_button(
     output: &Entity<ConsoleOutput>,
     ix: usize,
@@ -171,7 +178,6 @@ fn close_button(
         }))
 }
 
-/// Filled while the tab is pinned.
 fn pin_button(
     output: &Entity<ConsoleOutput>,
     ix: usize,
@@ -179,11 +185,10 @@ fn pin_button(
     cx: &mut Context<OutputPanel>,
 ) -> Button {
     let output = output.clone();
-    // gpui-kit's default asset bundle has no pin icon.
     let (icon, tooltip) = if pinned {
-        (IconName::StarFill, "Unpin tab")
+        (IconName::PinOff, "Unpin tab")
     } else {
-        (IconName::Star, "Pin tab")
+        (IconName::Pin, "Pin tab")
     };
     Button::new(("pin-result", ix))
         .icon(icon)
@@ -226,13 +231,19 @@ impl BasePanel for OutputPanel {
 }
 
 impl Panel for OutputPanel {
-    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        "Output"
+    /// The tabs share the row of the dock's own buttons.
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_tabs = self.console.is_some() || self.table.read(cx).table_name(cx).is_some();
+        h_flex()
+            .gap_4()
+            .text_sm()
+            .child(div().flex_none().child("Output"))
+            .children(has_tabs.then(|| div().flex_1().min_w_0().child(self.tabs(cx))))
     }
 }
 
 impl Render for OutputPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let body = if self.table_selected {
             Some(self.table.clone().into_any_element())
         } else {
@@ -244,7 +255,6 @@ impl Render for OutputPanel {
             .id("output")
             .test_support()
             .size_full()
-            .child(self.tabs(cx))
             .child(div().flex_1().min_h_0().children(body))
     }
 }
