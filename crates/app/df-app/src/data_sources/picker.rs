@@ -3,9 +3,11 @@
 
 use df_core::connection::{BundledDriver, search_engines};
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
+use gpui_kit::component::h_flex;
 use gpui_kit::component::input::Escape;
 use gpui_kit::*;
 
+use crate::icons::engine_badge;
 use crate::palette::restart_highlight;
 
 const LIST_HEIGHT: Pixels = px(320.);
@@ -70,10 +72,15 @@ impl Render for EnginePicker {
                     }
                 });
             });
-        let items = self
-            .found
-            .iter()
-            .map(|driver| CommandItem::new().label(driver.display_name()));
+        let items = self.found.iter().map(|driver| {
+            let (engine, name) = (driver.engine, driver.display_name());
+            CommandItem::new().label(name.clone()).child(move |_, cx| {
+                h_flex()
+                    .gap_2()
+                    .child(engine_badge(engine, cx))
+                    .child(name.clone())
+            })
+        });
         div().capture_action(cx.listener(Self::dismiss)).child(
             restart_highlight(command, self.searches).group(CommandGroup::new().items(items)),
         )

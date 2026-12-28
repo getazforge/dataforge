@@ -1,0 +1,204 @@
+//! What the user does to the data source shown: typing, choosing, testing.
+
+use df_core::connection::SavedProfile;
+use df_core::connection_form::SourceId;
+use forge_secrets::Secret;
+use gpui_kit::*;
+
+use super::DataSourcesPanel;
+use super::choices::ssl_mode;
+use super::connection_test::{self, Request, Test};
+use super::form::{Field, set_field, set_root_cert};
+
+impl DataSourcesPanel {
+    pub(super) fn typed(&mut self, field: Field, text: &str, cx: &mut Context<Self>) {
+        match field {
+            Field::Name => self.typed_name(text),
+            Field::Password => self.typed_password(text),
+            _ => self.edit(|saved| set_field(&mut saved.profile, field, text)),
+        }
+        cx.notify();
+    }
+
+    fn typed_name(&mut self, name: &str) {
+        let (Ok(session), Some(id)) = (&mut self.session, self.selected) else {
+            return;
+        };
+        let renamed = if name.trim().is_empty() {
+            Err("Name required".to_owned())
+        } else {
+            let renamed = session.editor.rename(id, name);
+            renamed.map_err(|error| error.to_string())
+        };
+        self.name_error = renamed.err().map(SharedString::from);
+        if self.name_error.is_some() {
+            // Not the last name typed on the way to the refused one. No other data
+            // source has this one, so it is not refused.
+            let _ = session.editor.rename(id, &self.name_before);
+        }
+        self.forget_outcome();
+    }
+
+    fn typed_password(&mut self, text: &str) {
+        let (Ok(session), Some(id)) = (&mut self.session, self.selected) else {
+            return;
+        };
+        session.typed_passwords.retain(|(other, _)| *other != id);
+        // The data source is in the list, so neither is refused. An empty field leaves
+        // the saved password as it is.
+        let _ = if text.is_empty() {
+            session.editor.unset_password(id)
+        } else {
+            let password = Secret::new(text.to_owned());
+            session.typed_passwords.push((id, password.clone()));
+            session.editor.set_password(id, password)
+        };
+        self.forget_outcome();
+    }
+
+    /// Makes `change` to the data source shown, except to its name.
+    fn edit(&mut self, change: impl FnOnce(&mut SavedProfile)) {
+        let (Ok(session), Some(id)) = (&mut self.session, self.selected) else {
+            return;
+        };
+        let Some(mut saved) = session.editor.get(id).cloned() else {
+            return;
+        };
+        change(&mut saved);
+        // The name is the one it already has, so the edit is not refused.
+        let _ = session.editor.edit(id, saved);
+        self.forget_outcome();
+    }
+
+    /// Drops what the footer says of the data source as it was before an edit.
+    pub(super) fn forget_outcome(&mut self) {
+        self.failure = None;
+        self.test = None;
+    }
+
+    pub(super) fn choose_ssl_mode(&mut self, name: &str, cx: &mut Context<Self>) {
+        let mut mode = ssl_mode(name);
+        set_root_cert(&mut mode, &self.inputs.text(Field::RootCert, cx));
+        self.edit(|saved| saved.profile.config.ssl_mode = mode);
+        cx.notify();
+    }
+
+    pub(super) fn set_read_only(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.edit(|saved| saved.profile.config.read_only = on);
+        cx.notify();
+    }
+
+    /// Turns the tunnel on with what its fields say, or off, which leaves them filled.
+    pub(super) fn use_ssh(&mut self, on: bool, cx: &mut Context<Self>) {
+        let Ok(session) = &self.session else {
+            return;
+        };
+        let ssh = on.then(|| self.inputs.ssh(&session.known_hosts, cx));
+        self.edit(|saved| saved.profile.ssh = ssh);
+        cx.notify();
+    }
+
+    /// Asks for the file of `field` with the system's dialog.
+    pub(super) fn browse(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+        let asked_for = self.selected;
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let path = match chosen.await {
+                Ok(Ok(Some(paths))) => match paths.first().map(|path| path.to_str()) {
+                    Some(Some(path)) => Ok(path.to_owned()),
+                    Some(None) => Err("The path is not valid Unicode".to_owned()),
+                    None => return,
+                },
+                Ok(Err(error)) => Err(error.to_string()),
+                Ok(Ok(None)) | Err(_) => return,
+            };
+            // The tab may be gone, or show another data source.
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.selected == asked_for {
+                    this.chose_file(field, path, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn chose_file(
+        &mut self,
+        field: Field,
+        path: Result<String, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match path {
+            Ok(path) => {
+                self.inputs.get(field).update(cx, |input, cx| {
+                    input.set_value(path.clone(), window, cx);
+                });
+                self.typed(field, &path, cx);
+            }
+            Err(error) => {
+                self.failure = Some(error.into());
+                cx.notify();
+            }
+        }
+    }
+
+    /// Connects with what the form says, applied or not, and shows how it went.
+    pub(super) fn start_test(&mut self, cx: &mut Context<Self>) {
+        let Some(request) = self.selected.and_then(|id| self.request(id)) else {
+            return;
+        };
+        self.failure = None;
+        let result = connection_test::start(request);
+        self.test = Some(Test::Running(cx.spawn(async move |this, cx| {
+            let test = match result.await {
+                Ok(result) => Test::of(result),
+                Err(_) => Test::Failed("The test stopped".into()),
+            };
+            // An edit drops this task, so what it says is of the data source shown.
+            let _ = this.update(cx, |this, cx| {
+                this.test = Some(test);
+                cx.notify();
+            });
+        })));
+        cx.notify();
+    }
+
+    pub(super) fn request(&self, id: SourceId) -> Option<Request> {
+        let session = self.session.as_ref().ok()?;
+        let saved = session.editor.get(id)?.clone();
+        let typed = session.typed_passwords.iter();
+        let mut copies = session.copies.iter();
+        let original = copies.find_map(|(copy, original)| (*copy == id).then_some(original));
+        Some(Request {
+            typed: typed
+                .filter(|(other, _)| *other == id)
+                .map(|(_, password)| password.clone())
+                .next(),
+            password_of: original.unwrap_or(&saved).clone(),
+            saved,
+            store: session.store.clone(),
+        })
+    }
+
+    /// Keeps the bastion's key, then connects again.
+    pub(super) fn trust_host(&mut self, cx: &mut Context<Self>) {
+        let Some(Test::UnknownHost(key)) = self.test.take() else {
+            return;
+        };
+        match key.accept() {
+            Ok(()) => self.start_test(cx),
+            Err(error) => self.test = Some(Test::Failed(error.to_string().into())),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn shown_source(&self) -> Option<&SavedProfile> {
+        self.session.as_ref().ok()?.editor.get(self.selected?)
+    }
+}

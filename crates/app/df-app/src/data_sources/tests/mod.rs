@@ -1,6 +1,8 @@
 mod closing_window;
+mod connecting;
 mod editing;
 mod password;
+mod sections;
 mod tab;
 
 use std::sync::Arc;
@@ -12,6 +14,7 @@ use gpui_kit::component::WindowExt;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{ElementId, Entity, Focusable, Role, TestAppContext, VisualTestContext};
 
+use super::DataSourcesPanel;
 use super::form::Field;
 use crate::backend::Backend;
 use crate::workspace::Workspace;
@@ -104,13 +107,23 @@ pub(super) fn fill(field: Field, text: &str, cx: &mut VisualTestContext) {
     type_text(text, cx);
 }
 
-/// What the form's inputs hold, in the order of [`Field::ALL`].
-pub(super) fn form(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> [String; 6] {
+/// The data sources tab.
+pub(super) fn panel(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Entity<DataSourcesPanel> {
     cx.run_until_parked();
     workspace.read_with(cx, |workspace, cx| {
         let editors = workspace.editors().read(cx);
-        let panel = editors.data_sources().expect("the tab is open").read(cx);
-        Field::ALL.map(|field| panel.inputs.get(field).read(cx).value().to_string())
+        editors.data_sources().expect("the tab is open").clone()
+    })
+}
+
+/// What the name and the General inputs hold, in the order of [`Field::ALL`].
+pub(super) fn form(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> [String; 6] {
+    let general: [Field; 6] = std::array::from_fn(|ix| Field::ALL[ix]);
+    panel(workspace, cx).read_with(cx, |panel, cx| {
+        general.map(|field| panel.inputs.text(field, cx))
     })
 }
 

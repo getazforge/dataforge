@@ -48,7 +48,7 @@ impl EditorArea {
         }
         let config_dir = self.config_dir.as_deref();
         let settings = self.settings;
-        let panel = cx.new(|cx| SettingsPanel::new(config_dir, settings, cx));
+        let panel = cx.new(|cx| SettingsPanel::new(config_dir, settings, window, cx));
         let focus_handle = panel.focus_handle(cx);
         let id = PanelId::from(panel.entity_id());
         let subscriptions = [
