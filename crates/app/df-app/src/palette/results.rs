@@ -10,6 +10,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, h_flex};
 use gpui_kit::*;
 
 use crate::explorer::{self, Node};
+use crate::grid::RowCommand;
 use crate::layouts::{self, LayoutCommand};
 
 /// Starts a query that searches database objects instead of commands.
@@ -32,6 +33,7 @@ pub enum AppCommand {
     FindObject,
     FindAction,
     Layout(LayoutCommand),
+    Rows(RowCommand),
 }
 
 impl AppCommand {
@@ -52,6 +54,7 @@ impl AppCommand {
         .find_map(|(action, app)| (command.id() == action.id()).then_some(app))
         .or_else(|| (command.id() == "close_project").then_some(Self::CloseProject))
         .or_else(|| LayoutCommand::of(command).map(Self::Layout))
+        .or_else(|| RowCommand::of(command).map(Self::Rows))
     }
 }
 
@@ -71,6 +74,8 @@ pub struct Available {
     pub layouts: layouts::Available,
     /// Whether the project can be saved and listed again, which closing it needs.
     pub project: bool,
+    /// The focus was in the grid of an open table.
+    pub rows: bool,
 }
 
 impl Targets<'_> {
@@ -86,6 +91,7 @@ impl Targets<'_> {
                 | AppCommand::Replace => self.available.console,
                 AppCommand::Layout(command) => self.available.layouts.accepts(command),
                 AppCommand::CloseProject => self.available.project,
+                AppCommand::Rows(_) => self.available.rows,
                 AppCommand::Settings | AppCommand::FindObject | AppCommand::FindAction => true,
             })
         } else {

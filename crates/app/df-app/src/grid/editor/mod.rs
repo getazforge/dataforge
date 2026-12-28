@@ -10,9 +10,11 @@ use gpui_kit::component::table::TableState;
 use gpui_kit::*;
 
 use super::GridPanel;
-use super::changes::Cell;
+use super::changes::{Cell, Next};
+use super::commands;
 use super::copy::CopySelection;
 use super::delegate::GridDelegate;
+use super::rows::Place;
 
 mod view;
 
@@ -35,12 +37,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", EditCell, Some(CONTEXT)),
         KeyBinding::new("f2", EditCell, Some(CONTEXT)),
         KeyBinding::new("ctrl-alt-n", SetNull, Some(CONTEXT)),
-        KeyBinding::new("ctrl-enter", SubmitChanges, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-c", CopySelection, Some(CONTEXT)),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-c", CopySelection, Some(CONTEXT)),
     ]);
+    commands::bind_keys(cx);
 }
 
 #[derive(Clone)]
@@ -246,7 +248,7 @@ impl GridPanel {
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_editor(Then::Grid, window, cx);
         self.table.update(cx, |state, cx| {
-            state.delegate_mut().submit(cx);
+            state.delegate_mut().run(Next::Submit(None), cx);
         });
     }
 
@@ -291,16 +293,20 @@ fn select_after(
 
     let columns = state.delegate().columns_count(cx);
     let rows = state.delegate().rows_count(cx);
+    let current = match cell.row {
+        Place::Held(row) => row,
+        Place::New(row) => state.delegate().known_rows() + row,
+    };
     let (row, column) = if cell.column + 1 < columns {
-        (cell.row, cell.column + 1)
-    } else if cell.row + 1 < rows {
-        (cell.row + 1, 0)
+        (current, cell.column + 1)
+    } else if current + 1 < rows {
+        (current + 1, 0)
     } else {
-        (cell.row, cell.column)
+        (current, cell.column)
     };
     state.set_selected_cell(row, column, cx);
     state.scroll_to_col(column, cx);
-    if row != cell.row {
+    if row != current {
         state.scroll_to_row(row, cx);
     }
 }

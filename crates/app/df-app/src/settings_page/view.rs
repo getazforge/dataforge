@@ -93,7 +93,8 @@ impl BasePanel for SettingsPanel {
 impl Panel for SettingsPanel {
     // As a console's: the locked dock area offers no close button of its own.
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex().gap_1().child("Settings").child(
+        use crate::editor_area::tab_row;
+        tab_row(cx).gap_1().child("Settings").child(
             Button::new("close-settings")
                 .icon(IconName::Close)
                 .xsmall()

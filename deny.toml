@@ -40,6 +40,9 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "unmaintained zvariant, only through gpui-kit; no safe upgrade" },
     { id = "RUSTSEC-2026-0371", reason = "unmaintained zbus_names, only through gpui-kit; no safe upgrade" },
     { id = "RUSTSEC-2026-0372", reason = "unmaintained zvariant_derive, only through gpui-kit; no safe upgrade" },
+    # zbus 6 is fixed in the lockfile; zbus 5 has no fixed release and comes only through
+    # gpui-kit's accessibility and portal clients on the user's own session bus.
+    { id = "RUSTSEC-2026-0724", reason = "zbus 5 through gpui-kit; no fixed 5.x release" },
 ]
 
 [bans]

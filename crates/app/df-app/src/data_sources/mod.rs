@@ -4,7 +4,7 @@
 mod form;
 mod picker;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod view;
 
 use std::path::Path;
@@ -224,7 +224,8 @@ impl DataSourcesPanel {
         }
     }
 
-    fn create(&mut self, driver: BundledDriver, window: &mut Window, cx: &mut Context<Self>) {
+    /// Adds a data source of `driver`'s engine, selects it and asks for its name.
+    pub fn create(&mut self, driver: BundledDriver, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(session) = &mut self.session else {
             return;
         };

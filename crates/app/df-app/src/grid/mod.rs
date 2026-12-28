@@ -1,9 +1,15 @@
 //! A grid with a status line above it: an open table, or one result of a console.
 
 mod changes;
+#[cfg(test)]
+mod clone_tests;
 mod column_copy;
 #[cfg(test)]
 mod column_copy_tests;
+#[cfg(test)]
+mod command_tests;
+mod commands;
+mod controls;
 mod copy;
 #[cfg(test)]
 mod copy_tests;
@@ -15,6 +21,13 @@ mod editor;
 mod filter;
 mod pages;
 mod paging;
+mod preview;
+#[cfg(test)]
+mod row_tests;
+mod rows;
+mod switch;
+#[cfg(test)]
+mod switch_tests;
 #[cfg(test)]
 mod tests;
 
@@ -25,6 +38,7 @@ use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::backend::Backend;
+pub use commands::{RowCommand, takes_row_commands};
 use delegate::{Count, GridDelegate, Status};
 use editor::{EditCell, SubmitChanges};
 use filter::FilterFields;
@@ -62,6 +76,16 @@ impl GridPanel {
                 this.fields_for = opened;
                 this.fields.clear(window, cx);
             }
+            let (preview, switch) = table.update(cx, |state, _| {
+                let delegate = state.delegate_mut();
+                (delegate.preview.take(), delegate.switch.take())
+            });
+            if let Some(statements) = preview {
+                this.show_preview(&statements, window, cx);
+            }
+            if let Some(switch) = switch {
+                this.follow(switch, window, cx);
+            }
             cx.notify();
         });
         Self {
@@ -72,11 +96,10 @@ impl GridPanel {
         }
     }
 
-    pub fn open_table(&mut self, schema: &str, table: &str, cx: &mut Context<Self>) {
-        self.table.update(cx, |state, cx| {
-            state.delegate_mut().open_table(schema, table, cx);
-            state.refresh(cx);
-        });
+    /// The open table as `schema.table`, once one was opened.
+    pub fn table_name(&self, cx: &App) -> Option<SharedString> {
+        let name = self.table.read(cx).delegate().table_name.as_ref();
+        name.map(|(schema, table)| format!("{schema}.{table}").into())
     }
 
     pub fn show_result(&mut self, rows: &RowSet, cx: &mut Context<Self>) {
@@ -110,35 +133,17 @@ impl GridPanel {
             });
         let title = delegate.title.clone();
         h_flex()
+            // A server's error is long: it goes below the buttons rather than off screen.
+            .flex_wrap()
             .gap_3()
             .px_2()
             .py_1()
             .child(title)
             .children(rows.map(|rows| label("grid-rows", rows)))
             .children(self.count_control(cx))
+            .children(self.row_controls(cx))
             .children(self.pending_controls(cx))
             .child(label("grid-status", text).text_color(color))
-    }
-
-    /// How many changes wait, and the buttons that send or drop them.
-    fn pending_controls(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let pending = self.table.read(cx).delegate().pending;
-        if pending == 0 {
-            return None;
-        }
-        let submit = Button::new("submit-changes")
-            .label("Submit")
-            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)));
-        let revert = Button::new("revert-changes")
-            .label("Revert")
-            .on_click(cx.listener(|this, _, window, cx| this.revert(window, cx)));
-        Some(
-            h_flex()
-                .gap_1()
-                .child(label("grid-pending", format!("{pending} pending")))
-                .child(submit.ghost().xsmall())
-                .child(revert.ghost().xsmall()),
-        )
     }
 
     /// Counts the rows while their total is unknown, and stops the count that runs.
@@ -175,26 +180,31 @@ impl Render for GridPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status_line = self.status_line(cx).into_any_element();
         let is_table = self.table.read(cx).delegate().table_rows().is_some();
-        let fields = is_table.then(|| self.fields.render(cx));
+        let fields = is_table.then(|| self.fields.render(cx).into_any_element());
+        let grid = div()
+            .key_context(editor::CONTEXT)
+            .on_action(cx.listener(|this, _: &EditCell, window, cx| {
+                this.open_editor(None, window, cx);
+            }))
+            .on_action(cx.listener(Self::set_null))
+            .on_action(cx.listener(Self::copy_selection))
+            .on_action(cx.listener(|this, _: &SubmitChanges, window, cx| {
+                this.submit(window, cx);
+            }))
+            .on_key_down(cx.listener(Self::type_on_cell))
+            .flex_1()
+            .min_h_0()
+            .child(DataTable::new(&self.table));
+        // A query's result has no rows to add or delete.
+        let grid = if is_table {
+            self.on_row_commands(grid, cx)
+        } else {
+            grid
+        };
         v_flex()
             .size_full()
             .child(status_line)
             .children(fields)
-            .child(
-                div()
-                    .key_context(editor::CONTEXT)
-                    .on_action(cx.listener(|this, _: &EditCell, window, cx| {
-                        this.open_editor(None, window, cx);
-                    }))
-                    .on_action(cx.listener(Self::set_null))
-                    .on_action(cx.listener(Self::copy_selection))
-                    .on_action(cx.listener(|this, _: &SubmitChanges, window, cx| {
-                        this.submit(window, cx);
-                    }))
-                    .on_key_down(cx.listener(Self::type_on_cell))
-                    .flex_1()
-                    .min_h_0()
-                    .child(DataTable::new(&self.table)),
-            )
+            .child(grid)
     }
 }

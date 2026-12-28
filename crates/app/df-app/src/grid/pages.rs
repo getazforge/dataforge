@@ -2,11 +2,13 @@
 //! `TableGrid`, the ones furthest from the visible rows dropped first, so memory stays
 //! bounded however far the user scrolls.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use df_core::grid::{Value, Window};
 use df_driver_api::Row;
+
+use crate::backend::{NewRow, Page};
 
 /// Windows kept at once; a window holds one page of `PAGE_SIZE` rows.
 const MAX_WINDOWS: usize = 6;
@@ -23,6 +25,10 @@ pub struct Pages {
     /// Values waiting to be submitted, by table row and column. The windows keep
     /// what the server holds.
     edits: BTreeMap<(u64, usize), Value>,
+    /// Table rows waiting to be deleted.
+    deleted: BTreeSet<u64>,
+    /// Rows waiting to be inserted; the grid shows them after the rows read.
+    inserted: Vec<NewRow>,
 }
 
 impl Pages {
@@ -33,6 +39,8 @@ impl Pages {
             known: 0,
             more: false,
             edits: BTreeMap::new(),
+            deleted: BTreeSet::new(),
+            inserted: Vec::new(),
         };
         pages.insert(first, 0..0);
         pages
@@ -72,22 +80,37 @@ impl Pages {
         self.edits.insert((row, column), value);
     }
 
-    /// Replaces the pending values of the `len` rows from `first` with `edits`, given
-    /// by row within them.
-    pub fn set_edits(&mut self, first: u64, len: usize, edits: Vec<(usize, usize, Value)>) {
-        let end = first + len as u64;
-        self.edits.retain(|(row, _), _| !(first..end).contains(row));
-        for (row, column, value) in edits {
-            self.set_edit(first + row as u64, column, value);
+    pub fn is_deleted(&self, row: u64) -> bool {
+        self.deleted.contains(&row)
+    }
+
+    pub fn inserted(&self) -> &[NewRow] {
+        &self.inserted
+    }
+
+    /// Takes what `page` says is pending: in its window's rows, and the new rows.
+    pub fn set_changes(&mut self, page: &Page) {
+        let first = page.window.first_row;
+        let range = first..first + page.window.rows.len() as u64;
+        self.edits.retain(|(row, _), _| !range.contains(row));
+        self.deleted.retain(|row| !range.contains(row));
+        for (row, column, value) in &page.edits {
+            self.set_edit(first + *row as u64, *column, value.clone());
         }
+        self.deleted
+            .extend(page.deleted.iter().map(|&row| first + row as u64));
+        self.inserted.clone_from(&page.inserted);
     }
 
-    pub fn drop_edits(&mut self) {
+    pub fn drop_changes(&mut self) {
         self.edits.clear();
+        self.deleted.clear();
+        self.inserted.clear();
     }
 
-    /// Takes the pending values as the server's, once it has kept them.
-    pub fn keep_edits(&mut self) {
+    /// Takes the pending values as the server's, once it has kept them. Where the new
+    /// and deleted rows now are is not known until the rows are read again.
+    pub fn keep_changes(&mut self) {
         for ((row, column), value) in std::mem::take(&mut self.edits) {
             let held = self.windows.range_mut(..=row).next_back();
             let cell = held
@@ -96,6 +119,7 @@ impl Pages {
                 *cell = value;
             }
         }
+        self.drop_changes();
     }
 
     /// Adds a window read from the server, then drops the windows furthest from

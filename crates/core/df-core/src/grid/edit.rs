@@ -59,6 +59,19 @@ impl TableGrid {
         })
     }
 
+    /// Where [`Self::pending`] holds the change to the window's row `row` (0-based): its
+    /// edits or its deletion.
+    pub fn pending_index(&self, row: usize) -> Option<usize> {
+        if self.pending.is_empty() {
+            return None;
+        }
+        let id = self.row_id(row).ok()?;
+        self.pending.iter().position(|change| match change {
+            Change::Update { row, .. } | Change::Delete { row, .. } => *row == id,
+            Change::Insert { .. } => false,
+        })
+    }
+
     /// The statements a submit would send now, values apart from the text.
     pub fn preview(&self) -> Vec<Dml> {
         self.pending

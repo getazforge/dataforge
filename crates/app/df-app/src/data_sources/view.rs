@@ -196,7 +196,8 @@ impl BasePanel for DataSourcesPanel {
 impl Panel for DataSourcesPanel {
     // As a console's: the locked dock area offers no close button of its own.
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex().gap_1().child("Data sources").child(
+        use crate::editor_area::tab_row;
+        tab_row(cx).gap_1().child("Data sources").child(
             Button::new("close-data-sources")
                 .icon(IconName::Close)
                 .xsmall()
