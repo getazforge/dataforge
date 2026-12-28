@@ -1,4 +1,6 @@
 mod completions;
+#[cfg(test)]
+mod completions_tests;
 mod error_mark;
 #[cfg(test)]
 mod error_mark_tests;
@@ -55,7 +57,7 @@ pub struct Script {
     pub text: String,
 }
 
-/// SQL console: a highlighted editor with keyword completion. Run sends the statement
+/// SQL console: a highlighted editor with completion. Run sends the statement
 /// under the caret, or the selection, to the console's own session, and Run script the
 /// whole text; both fill the console's output. Stop cancels its run on the server.
 /// In manual mode, Commit and Roll back end the transaction.
@@ -108,7 +110,10 @@ impl ConsolePanel {
                 .default_value(text)
         });
         editor.update(cx, |state, _| {
-            state.lsp_mut().completion_provider = Some(Rc::new(SqlCompletions));
+            let lsp = state.lsp_mut();
+            lsp.completion_provider = Some(Rc::new(SqlCompletions::new(&backend)));
+            // A join with its `on` condition is longer than a name.
+            lsp.completion_menu.max_width = px(640.);
         });
         let output = cx.new(|cx| ConsoleOutput::new(backend.clone(), window, cx));
         reformat::bind_keys(cx);

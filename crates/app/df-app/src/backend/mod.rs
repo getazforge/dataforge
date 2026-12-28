@@ -8,6 +8,7 @@
 //! of their own too.
 
 mod action;
+mod completion;
 mod ddl;
 mod grid;
 mod query;
@@ -47,6 +48,7 @@ pub enum Command {
 /// What the explorer and the table grid ask for.
 pub enum BrowseCommand {
     Schemas(Reply<Vec<String>>),
+    Complete(completion::CompletionRequest),
     Schema(String, Reply<SchemaObjects>),
     OpenTable(String, String, Reply<Page>),
     /// Moves the open table's window to a 1-based row.
@@ -134,10 +136,16 @@ impl Backend {
     /// A backend whose requests the test receives and answers itself.
     #[cfg(test)]
     pub fn fake() -> (Self, mpsc::UnboundedReceiver<Command>) {
+        Self::fake_on(Engine::Postgres)
+    }
+
+    /// [`Self::fake`] for a source of `engine`.
+    #[cfg(test)]
+    pub fn fake_on(engine: Engine) -> (Self, mpsc::UnboundedReceiver<Command>) {
         let (commands, receiver) = mpsc::unbounded_channel();
         let source = Ok(DataSource {
             name: "fixture".to_owned(),
-            engine: Engine::Postgres,
+            engine,
         });
         (Self { commands, source }, receiver)
     }
