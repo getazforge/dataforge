@@ -20,7 +20,9 @@ mod settings_page;
 mod shortcuts;
 mod start_window;
 mod status_bar;
+mod stripe;
 mod theme;
+mod title_bar;
 mod toolbar;
 mod workspace;
 
@@ -56,11 +58,7 @@ fn main() -> anyhow::Result<()> {
                 settings,
                 secrets,
             };
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            };
-            gpui_kit::open_window(options, cx, move |window, cx| {
+            gpui_kit::open_window(title_bar::window_options(bounds), cx, move |window, cx| {
                 let project = saved_tabs::DEFAULT_PROJECT.to_owned();
                 cx.new(|cx| workspace::Workspace::new(setup, project, window, cx))
             })

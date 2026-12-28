@@ -1,37 +1,53 @@
 use df_core::TxState;
-use gpui_kit::component::h_flex;
 use gpui_kit::component::status_bar::StatusBar;
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex};
 use gpui_kit::*;
 
+use gpui_kit::assets::IconName;
+
+use crate::backend::Backend;
 use crate::console::tx_badge;
 use crate::editor_area::EditorArea;
+use crate::explorer::{Connection, ExplorerPanel};
 
-/// The bar under the docks: the data source, and the active console with its
-/// transaction and caret.
+/// The bar under the docks: where the active console is, and its transaction, caret and
+/// text format, then whether the data source is connected.
 pub struct StatusLine {
-    /// `None` without a data source.
-    data_source: Option<SharedString>,
+    backend: Backend,
+    explorer: Entity<ExplorerPanel>,
     editors: Entity<EditorArea>,
-    _observe_editors: Subscription,
+    _observe: [Subscription; 2],
 }
 
 impl StatusLine {
     pub fn new(
-        data_source: Option<String>,
+        backend: Backend,
+        explorer: Entity<ExplorerPanel>,
         editors: Entity<EditorArea>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let observe_editors = cx.observe(&editors, |_, _, cx| cx.notify());
+        let observe = [
+            cx.observe(&editors, |_, _, cx| cx.notify()),
+            cx.observe(&explorer, |_, _, cx| cx.notify()),
+        ];
         Self {
-            data_source: data_source.map(SharedString::from),
+            backend,
+            explorer,
             editors,
-            _observe_editors: observe_editors,
+            _observe: observe,
         }
     }
 
-    #[cfg(test)]
+    /// `None` without a data source.
     pub fn data_source(&self) -> Option<SharedString> {
-        self.data_source.clone()
+        let source = self.backend.source().ok()?;
+        Some(source.name.clone().into())
+    }
+
+    /// The database the sessions open on, when the data source names one.
+    fn database(&self) -> Option<SharedString> {
+        let database = &self.backend.source().ok()?.database;
+        (!database.is_empty()).then(|| database.clone().into())
     }
 
     /// The active console's name, when one is open.
@@ -52,19 +68,68 @@ impl StatusLine {
         let position = console.read(cx).editor().read(cx).cursor_position();
         Some(format!("{}:{}", position.line + 1, position.character + 1))
     }
+
+    /// How the active console's first line ends; `LF` while there is only one.
+    pub fn line_separator(&self, cx: &App) -> Option<&'static str> {
+        let console = self.editors.read(cx).active_console()?;
+        let text = console.read(cx).editor().read(cx).text();
+        let mut previous = '\n';
+        for next in text.chars() {
+            if next == '\n' {
+                return Some(if previous == '\r' { "CRLF" } else { "LF" });
+            }
+            previous = next;
+        }
+        Some("LF")
+    }
+
+    fn breadcrumb(&self, cx: &App) -> impl IntoElement + use<> {
+        let places = [self.data_source(), self.database(), self.console(cx)];
+        let mut trail = h_flex().gap_1();
+        for (position, place) in places.into_iter().flatten().enumerate() {
+            if position > 0 {
+                trail = trail.child(Icon::new(IconName::ChevronRight).xsmall());
+            }
+            trail = trail.child(place);
+        }
+        trail
+    }
+
+    fn connection(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let theme = cx.theme();
+        let (text, color) = match self.explorer.read(cx).connection() {
+            Connection::None => return None,
+            Connection::Opening => ("Connecting", theme.warning),
+            Connection::Open => ("Connected", theme.success),
+            Connection::Failed => ("Not connected", theme.danger),
+        };
+        let state = h_flex()
+            .id("connection")
+            .test_support()
+            .role(Role::Label)
+            .aria_label(text)
+            .gap_1p5()
+            .child(div().size_1p5().rounded_full().bg(color))
+            .child(text);
+        Some(state)
+    }
 }
 
 impl Render for StatusLine {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let position = h_flex()
-            .gap_3()
+        let separator = self.line_separator(cx);
+        let state = h_flex()
+            .gap_4()
             .children(tx_badge(self.tx_state(cx)))
-            .children(self.console(cx))
-            .children(self.caret(cx));
-        let mut bar = StatusBar::new().right(position);
-        if let Some(data_source) = &self.data_source {
-            bar = bar.left(data_source.clone());
-        }
+            .children(self.caret(cx))
+            .children(separator)
+            // The only one an editor holds.
+            .children(separator.map(|_| "UTF-8"))
+            .children(self.connection(cx));
+        let bar = StatusBar::new()
+            .px_3()
+            .left(self.breadcrumb(cx))
+            .right(state);
         div().id("status-bar").test_support().child(bar)
     }
 }

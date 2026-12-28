@@ -8,7 +8,7 @@ use std::time::SystemTime;
 
 use df_core::workspace::{AfterClose, RecentProject, WorkspaceStore, after_close};
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Root, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Root, TitleBar, h_flex, v_flex};
 use gpui_kit::*;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -122,13 +122,24 @@ impl Render for StartWindow {
                 .text_color(cx.theme().danger)
                 .child(error)
         });
-        v_flex()
+        let content = v_flex()
             .id("start-window")
             .test_support()
-            .size_full()
+            .flex_1()
+            .min_h_0()
+            .w_full()
             .items_center()
             .p_8()
             .overflow_y_scroll()
-            .child(v_flex().w(WIDTH).gap_1().children(rows).children(error))
+            .child(v_flex().w(WIDTH).gap_1().children(rows).children(error));
+        v_flex()
+            .size_full()
+            .child(
+                TitleBar::new()
+                    .bg(cx.theme().title_bar)
+                    .on_close_window(|_, _, cx| cx.quit())
+                    .child(div().text_sm().child("DataForge")),
+            )
+            .child(content)
     }
 }

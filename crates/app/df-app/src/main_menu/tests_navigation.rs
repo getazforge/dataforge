@@ -73,12 +73,19 @@ fn enter_submenu(cx: &mut VisualTestContext) {
 }
 
 #[gpui_kit::test]
-fn hovering_a_title_opens_nothing_while_no_menu_is_open(cx: &mut TestAppContext) {
-    let (_, cx) = open(cx);
+fn the_menu_button_shows_the_titles_and_puts_them_away(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    focus_console(&workspace, cx);
+    assert!(!shows("menu-File", cx));
 
-    hover_title("Edit", cx);
+    click("main-menu-button".into(), cx);
+    assert!(shows("menu-File", cx));
+    assert!(shows(FILE, cx));
 
+    click("main-menu-button".into(), cx);
+    assert!(!shows("menu-File", cx));
     assert_eq!(menus(cx), 0);
+    assert!(console_focused(&workspace, cx));
 }
 
 #[gpui_kit::test]
@@ -162,7 +169,7 @@ fn a_press_outside_closes_the_menu(cx: &mut TestAppContext) {
     let (_, cx) = open(cx);
     open_menu("File", cx);
 
-    click("main-menu".into(), cx);
+    click("status-bar".into(), cx);
 
     assert_eq!(menus(cx), 0);
 }

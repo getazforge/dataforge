@@ -11,7 +11,8 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext, px};
 
 use super::{EXPLORER_WIDTH, OUTPUT_HEIGHT, Setup, Workspace};
-use crate::backend::Backend;
+use crate::backend::{Backend, BrowseCommand};
+use crate::explorer::tests::{browse, label};
 use crate::saved_tabs::DEFAULT_PROJECT;
 use crate::theme;
 
@@ -156,6 +157,11 @@ fn each_toggle_hides_and_shows_its_dock(cx: &mut TestAppContext) {
     assert_eq!(shown(cx), [true, true, false]);
     click("toggle-output", cx);
     assert_eq!(shown(cx), [true, true, true]);
+
+    click("stripe-explorer", cx);
+    assert_eq!(shown(cx), [false, true, true]);
+    click("stripe-output", cx);
+    assert_eq!(shown(cx), [false, true, false]);
 }
 
 #[gpui_kit::test]
@@ -212,6 +218,25 @@ fn the_status_bar_follows_the_consoles_caret(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     assert_eq!(caret(cx).as_deref(), Some("2:5"));
+}
+
+#[gpui_kit::test]
+fn the_status_bar_names_the_line_separator_and_the_connection(cx: &mut TestAppContext) {
+    let (backend, mut commands) = Backend::fake();
+    let (workspace, cx) = open_with(backend, cx);
+    let line = workspace.read_with(cx, |workspace, _| workspace.status_line.clone());
+    let separator =
+        |cx: &mut VisualTestContext| line.read_with(cx, |line, cx| line.line_separator(cx));
+    assert_eq!(separator(cx), Some("LF"));
+    write(&workspace, "select 1;\r\nselect 2;", cx);
+    assert_eq!(separator(cx), Some("CRLF"));
+
+    assert_eq!(label("connection", cx).as_deref(), Some("Connecting"));
+    let BrowseCommand::Schemas(reply) = browse(&mut commands) else {
+        panic!("expected the schema list");
+    };
+    reply.send(Ok(Vec::new())).expect("the panel waits");
+    assert_eq!(label("connection", cx).as_deref(), Some("Connected"));
 }
 
 /// What the output dock's console logged, as each entry's outcome.

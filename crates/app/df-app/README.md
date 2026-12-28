@@ -4,9 +4,23 @@ The DataForge desktop app, built on GPUI and `gpui-kit`. It drives `df-core` and
 writes no SQL, catalog query or driver logic.
 
 The window has the explorer in a left dock, the SQL consoles in the editor area, an
-output dock at the bottom, a toolbar and a status bar. The toolbar opens a new console,
-moves the active one into a group to the right of or below its own, and opens and closes
-both docks. The status bar follows the console that has focus.
+output dock at the bottom, a title bar and a status bar. The title bar holds the main
+menu, behind its first button, the project's name, the toolbar and the window's own
+buttons; macOS keeps its own. On X11 without a compositor the system draws its title bar
+above ours. The toolbar opens a new console, the data sources and the settings, moves the
+active console into a group to the right of or below its own, and opens and closes both
+docks, as the strip on the left edge does.
+
+The status bar follows the console that has focus: its data source, database and name,
+its caret and line separator, and whether the data source is connected.
+
+The explorer's buttons add a data source, list the schemas again, collapse the tree and
+filter it by name. The filter only knows the schemas that were listed.
+
+The colours are in `assets/theme.json`, a dark and a light theme read through gpui-kit's
+theme, and no view names one of its own. Settings chooses between them; the choice is
+kept in the `theme` file of the configuration folder below. The icons are Lucide's, as
+gpui-kit bundles them under their ISC licence.
 
 Every console has its own session, opened at its first run and ended when the console
 closes. Run sends the statement under the caret, or the selection; Run script sends the

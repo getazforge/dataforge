@@ -12,6 +12,7 @@ use gpui_kit::{Entity, Focusable, Role, TestAppContext, VisualTestContext};
 use super::GridPanel;
 use crate::backend::{BrowseCommand, Command, Page, Staging};
 use crate::explorer::tests::{Commands, SEP, browse, click};
+use crate::main_menu::tests::open_menu;
 use crate::palette::tests::{chord, command_enabled, keys, open as open_window, run_command};
 use crate::workspace::Workspace;
 use crate::workspace::tests::write;
@@ -193,7 +194,7 @@ fn the_row_commands_are_disabled_outside_the_grid(cx: &mut TestAppContext) {
 
 /// Opens the Edit menu and returns whether the item titled `title` can be chosen.
 fn menu_enabled(title: &str, cx: &mut VisualTestContext) -> bool {
-    click("menu-Edit".into(), cx);
+    open_menu("Edit", cx);
     let enabled = cx.update(|window, cx| {
         window.render_frame(cx);
         let items = window.find_all_by_role(Role::MenuItem);
@@ -212,7 +213,7 @@ fn the_menu_runs_the_row_commands_on_the_focused_grid(cx: &mut TestAppContext) {
 
     focus_grid(&workspace, cx);
     assert!(menu_enabled("Add row", cx));
-    click("menu-Edit".into(), cx);
+    open_menu("Edit", cx);
     cx.update(|window, cx| window.render_frame(cx));
     click("add_row".into(), cx);
     cx.run_until_parked();

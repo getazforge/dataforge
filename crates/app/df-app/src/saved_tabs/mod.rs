@@ -20,15 +20,23 @@ pub const DEFAULT_PROJECT: &str = "default";
 
 type Saved = (Option<Vec<SavedTab>>, Option<SavedDocks>, QueryHistory);
 
+/// Whether the window may close now; it saves first, and asks about unsaved data sources.
+pub type MayClose = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
+
 /// Saves the open project: on demand, and on the way out for as long as it lives.
 pub struct Saving {
     save: Rc<dyn Fn(&App)>,
+    may_close: MayClose,
     _on_quit: Subscription,
 }
 
 impl Saving {
     pub fn now(&self, cx: &App) {
         (self.save)(cx);
+    }
+
+    pub fn may_close(&self) -> MayClose {
+        self.may_close.clone()
     }
 }
 
@@ -103,7 +111,7 @@ pub fn restore<T: 'static>(
         }
     });
     let save_on_close = save.clone();
-    window.on_window_should_close(cx, move |window, cx| {
+    let may_close = Rc::new(move |window: &mut Window, cx: &mut App| {
         let save = save_on_close.clone();
         let close = {
             let save = save.clone();
@@ -122,9 +130,12 @@ pub fn restore<T: 'static>(
         }
         may_close
     });
+    let should_close = may_close.clone();
+    window.on_window_should_close(cx, move |window, cx| should_close(window, cx));
     let save_on_quit = save.clone();
     Some(Saving {
         save,
+        may_close,
         _on_quit: cx.on_app_quit(move |_, cx| {
             save_on_quit(cx);
             std::future::ready(())

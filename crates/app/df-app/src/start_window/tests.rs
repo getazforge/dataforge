@@ -11,6 +11,7 @@ use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{TestAppContext, VisualTestContext};
 
 use crate::backend::{Backend, Command, QueryCommand};
+use crate::main_menu::tests::open_menu;
 use crate::palette::tests::{chord, keys};
 use crate::saved_tabs::DEFAULT_PROJECT;
 use crate::workspace::tests::{Folder, click, open, open_in, shown, write};
@@ -191,7 +192,7 @@ fn close_project_is_disabled_without_a_configuration_folder(cx: &mut TestAppCont
 
     assert_eq!(listed(cx), None);
     keys("escape", cx);
-    click("menu-File", cx);
+    open_menu("File", cx);
     cx.update(|window, cx| {
         window.render_frame(cx);
         let items = window.find_all_by_role(gpui_kit::Role::MenuItem);
@@ -208,7 +209,7 @@ fn the_file_menu_closes_the_project(cx: &mut TestAppContext) {
     let folder = saved("start-menu", &[tab("select 1")]);
     let (_, cx) = open_in(Backend::disconnected(), Some(folder.0.clone()), cx);
 
-    click("menu-File", cx);
+    open_menu("File", cx);
     cx.update(|window, cx| window.render_frame(cx));
     click("close_project", cx);
 
