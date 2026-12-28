@@ -13,6 +13,7 @@ use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext, px};
 use super::{EXPLORER_WIDTH, OUTPUT_HEIGHT, Setup, Workspace};
 use crate::backend::Backend;
 use crate::saved_tabs::DEFAULT_PROJECT;
+use crate::theme;
 
 /// A configuration folder that removes itself.
 pub(crate) struct Folder(pub(crate) PathBuf);
@@ -81,6 +82,7 @@ pub(crate) fn open_set(
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, &mut VisualTestContext) {
     cx.update(gpui_kit::init);
+    cx.update(|cx| theme::init(config_dir.as_deref(), cx));
     let mut workspace = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
         let secrets = Arc::new(MemoryStore::default());
