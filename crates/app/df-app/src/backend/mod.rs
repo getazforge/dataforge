@@ -10,6 +10,7 @@
 mod action;
 mod completion;
 mod ddl;
+mod export;
 mod grid;
 mod query;
 mod source;
@@ -22,21 +23,27 @@ mod worker;
 
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use df_core::grid::Dml;
 use df_core::{Confirmation, CoreError, ScriptConfirmation};
-use df_driver_api::{Engine, SchemaObjects, TableDefinition};
+use df_driver_api::{Engine, SchemaObjects, TableDefinition, TableDetails};
 use tokio::sync::{mpsc, oneshot};
 
 pub use ddl::DdlRequest;
-pub use grid::{CellEdit, Edited, Page, Submitted};
+pub use export::Export;
+pub use grid::{CellEdit, Edited, Page, Submitted, TableRows};
 pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
 pub use source::{ActiveSource, DataSource, NO_SOURCE, profile_store};
 pub use staging::{Changed, NewRow, Original, RowAt, Staging};
 use worker::{Core, answer, get_or_open};
 
-/// Rows the table grid reads per page.
-pub const PAGE_SIZE: usize = 200;
+/// Rows the table grid reads per page, until another size is chosen.
+const PAGE_SIZE: usize = 200;
+
+fn default_page_size() -> Arc<AtomicUsize> {
+    Arc::new(AtomicUsize::new(PAGE_SIZE))
+}
 
 type Reply<T> = oneshot::Sender<Result<T, CoreError>>;
 
@@ -50,7 +57,11 @@ pub enum BrowseCommand {
     Schemas(Reply<Vec<String>>),
     Complete(completion::CompletionRequest),
     Schema(String, Reply<SchemaObjects>),
+    /// Reads a table's columns, keys and indexes; kept until its schema is listed again.
+    TableDetails(String, String, Reply<TableDetails>),
     OpenTable(String, String, Reply<Page>),
+    /// Opens the table again with pages of this many rows.
+    ResizePages(usize, TableRows, Reply<Page>),
     /// Moves the open table's window to a 1-based row.
     GotoRow(u64, Reply<Page>),
     /// Applies a WHERE and ORDER BY to the open table.
@@ -63,6 +74,7 @@ pub enum BrowseCommand {
     Stage(Staging, Reply<Changed>),
     Preview(Reply<Vec<Dml>>),
     CountRows(Reply<u64>),
+    Export(Export, Reply<u64>),
     /// Cancels the count on the server.
     StopCount,
     /// Runs the statement the user confirmed.
@@ -83,6 +95,8 @@ pub struct Backend {
     commands: mpsc::UnboundedSender<Command>,
     /// The source every session opens on, or why there is none.
     source: Result<DataSource, Arc<str>>,
+    /// Rows the table grid reads per page, as the core has it.
+    page_size: Arc<AtomicUsize>,
 }
 
 impl Backend {
@@ -91,6 +105,7 @@ impl Backend {
     /// source there is no core, and every request is refused with the reason.
     pub fn start(active: Result<ActiveSource, String>) -> anyhow::Result<Self> {
         let (commands, receiver) = mpsc::unbounded_channel();
+        let page_size = default_page_size();
         let source = match active {
             Ok(active) => {
                 let source = DataSource::from(&active);
@@ -99,7 +114,9 @@ impl Backend {
                     .thread_name("df-core")
                     .enable_all()
                     .build()?;
-                let core = Arc::new(Core::new(active));
+                let mut core = Core::new(active);
+                core.page_size = page_size.clone();
+                let core = Arc::new(core);
                 std::thread::Builder::new()
                     .name("df-core".into())
                     .spawn(move || runtime.block_on(worker::serve(core, receiver)))?;
@@ -107,7 +124,15 @@ impl Backend {
             }
             Err(why) => Err(why.into()),
         };
-        Ok(Self { commands, source })
+        Ok(Self {
+            commands,
+            source,
+            page_size,
+        })
+    }
+
+    pub fn page_size(&self) -> usize {
+        self.page_size.load(Ordering::Relaxed)
     }
 
     pub fn source(&self) -> Result<&DataSource, &str> {
@@ -148,7 +173,12 @@ impl Backend {
             engine,
             database: "shop".to_owned(),
         });
-        (Self { commands, source }, receiver)
+        let backend = Self {
+            commands,
+            source,
+            page_size: default_page_size(),
+        };
+        (backend, receiver)
     }
 
     pub fn schemas(&self) -> impl Future<Output = Result<Vec<String>, String>> + use<> {
@@ -162,6 +192,16 @@ impl Backend {
     ) -> impl Future<Output = Result<SchemaObjects, String>> + use<> {
         let schema = schema.to_owned();
         self.browse(move |reply| BrowseCommand::Schema(schema, reply))
+    }
+
+    /// The table's columns, keys and indexes, for the explorer.
+    pub fn table_details(
+        &self,
+        schema: &str,
+        table: &str,
+    ) -> impl Future<Output = Result<TableDetails, String>> + use<> {
+        let (schema, table) = (schema.to_owned(), table.to_owned());
+        self.browse(move |reply| BrowseCommand::TableDetails(schema, table, reply))
     }
 
     /// Runs a confirmed statement on the explorer's session for actions.

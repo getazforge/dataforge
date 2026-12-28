@@ -3,6 +3,8 @@
 //! answer comes back in a GPUI task tagged with the generation that asked for it.
 
 use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use df_driver_api::{Column as CoreColumn, Engine, Row, RowSet};
 use gpui_kit::component::menu::PopupMenu;
@@ -10,17 +12,15 @@ use gpui_kit::component::table::{Column, TableDelegate, TableState};
 use gpui_kit::*;
 
 use super::changes::Next;
+use super::column::{self, columns};
 use super::column_copy;
 use super::copy;
 use super::editor::Editor;
+use super::navigate::Going;
 use super::pages::Pages;
-use super::rows::Place;
 use super::switch::Switch;
-use crate::backend::{Backend, PAGE_SIZE, Page};
+use crate::backend::{Backend, Page};
 use df_core::grid::Dml;
-
-/// Shown for a cell whose page is still being read.
-const UNREAD: &str = "…";
 
 #[derive(Debug)]
 pub(super) enum Source {
@@ -55,6 +55,16 @@ pub struct GridDelegate {
     pub(super) columns: Vec<Column>,
     /// The same columns as the core names and types them.
     pub(super) schema: Vec<CoreColumn>,
+    /// The open table's primary key columns.
+    pub(super) key: Vec<String>,
+    /// Rows the core reads per page.
+    pub(super) page_size: usize,
+    /// The WHERE and ORDER BY of the rows on screen.
+    pub(super) clauses: (String, String),
+    /// The move to rows that are not read yet.
+    pub(super) going: Option<Going>,
+    /// Set to stop the export that is running.
+    pub(super) exporting: Option<Arc<AtomicBool>>,
     pub(super) source: Source,
     /// Bumped whenever the source changes, so answers for an older one are dropped.
     pub(super) generation: u64,
@@ -85,18 +95,22 @@ pub struct GridDelegate {
     pub(super) preview: Option<Vec<Dml>>,
     /// Another table to ask about or to show, until the panel has done so.
     pub(super) switch: Option<Switch>,
-    pub title: String,
     pub status: Status,
 }
 
 impl GridDelegate {
     pub fn new(backend: Backend, engine: Engine) -> Self {
         Self {
+            page_size: backend.page_size(),
             backend,
             engine,
             table_name: None,
             columns: Vec::new(),
             schema: Vec::new(),
+            key: Vec::new(),
+            clauses: Default::default(),
+            going: None,
+            exporting: None,
             source: Source::Empty,
             generation: 0,
             fetching: false,
@@ -113,16 +127,22 @@ impl GridDelegate {
             next: None,
             preview: None,
             switch: None,
-            title: String::new(),
             status: Status::Idle(String::new()),
         }
     }
 
-    /// Rows of the open table held in memory, how many were read so far, and whether
-    /// the server has more.
-    pub fn table_rows(&self) -> Option<(usize, u64, bool)> {
+    /// Rows of the open table read so far, and whether the server has more.
+    pub fn table_rows(&self) -> Option<(u64, bool)> {
         match &self.source {
-            Source::Table(pages) => Some((pages.held_rows(), pages.known_rows(), pages.has_more())),
+            Source::Table(pages) => Some((pages.known_rows(), pages.has_more())),
+            _ => None,
+        }
+    }
+
+    /// Rows of the console's result on screen.
+    pub(super) fn result_len(&self) -> Option<usize> {
+        match &self.source {
+            Source::Result(rows) => Some(rows.len()),
             _ => None,
         }
     }
@@ -130,7 +150,7 @@ impl GridDelegate {
     /// Shows `schema.table`: its first page now, later pages as the user scrolls.
     pub fn open_table(&mut self, schema: &str, table: &str, cx: &mut Context<TableState<Self>>) {
         let answer = self.backend.open_table(schema, table);
-        let generation = self.reset(format!("{schema}.{table}"), "opening");
+        let generation = self.reset("opening");
         self.table_name = Some((schema.to_owned(), table.to_owned()));
         cx.spawn(async move |state, cx| {
             let window = answer.await;
@@ -161,6 +181,7 @@ impl GridDelegate {
         self.status = Status::Busy("filtering".into());
         cx.notify();
         let answer = self.backend.apply_filter(filter, order);
+        let clauses = (filter.to_owned(), order.to_owned());
         let generation = self.generation;
         cx.spawn(async move |state, cx| {
             let window = answer.await;
@@ -169,6 +190,7 @@ impl GridDelegate {
                 if state.delegate_mut().applied(generation, window) {
                     state.refresh(cx);
                     if applied {
+                        state.delegate_mut().clauses = clauses;
                         state.scroll_to_row(0, cx);
                     }
                 }
@@ -190,6 +212,7 @@ impl GridDelegate {
                 self.fetching = false;
                 self.read_failed = false;
                 self.count = Count::Unknown;
+                self.going = None;
                 self.show_page(page);
             }
             Err(err) => self.status = Status::Error(err),
@@ -199,19 +222,18 @@ impl GridDelegate {
 
     /// Shows the rows a console's run returned.
     pub fn show_result(&mut self, set: &RowSet) {
-        self.reset(String::new(), "");
-        self.columns = columns(&set.columns);
+        self.reset("");
+        self.columns = columns(&set.columns, &set.rows);
         self.schema = set.columns.clone();
         self.source = Source::Result(set.rows.clone());
-        let more = if set.has_more {
-            ", more on the server"
+        self.status = Status::Idle(if set.has_more {
+            "more on the server".into()
         } else {
-            ""
-        };
-        self.status = Status::Idle(format!("{} rows{more}", set.rows.len()));
+            String::new()
+        });
     }
 
-    fn reset(&mut self, title: String, action: &str) -> u64 {
+    fn reset(&mut self, action: &str) -> u64 {
         self.generation += 1;
         self.opened = self.generation;
         self.fetching = false;
@@ -227,8 +249,10 @@ impl GridDelegate {
         self.table_name = None;
         self.columns.clear();
         self.schema.clear();
+        self.key.clear();
+        self.clauses = Default::default();
+        self.going = None;
         self.source = Source::Empty;
-        self.title = title;
         self.status = Status::Busy(action.to_owned());
         self.generation
     }
@@ -245,50 +269,17 @@ impl GridDelegate {
 
     /// The first page of a table, replacing what was held.
     pub(super) fn show_page(&mut self, page: Page) {
-        self.columns = columns(&page.window.columns);
+        self.columns = columns(&page.window.columns, &page.window.rows);
         self.schema = page.window.columns.clone();
-        let mut pages = Pages::new(page.window.clone(), PAGE_SIZE);
+        let mut pages = Pages::new(page.window.clone(), self.page_size);
         pages.set_changes(&page);
         self.source = Source::Table(pages);
         self.pending = page.pending;
         self.allowed = page.allowed;
+        self.key = page.key;
         self.editor = None;
         self.status = Status::Idle(String::new());
     }
-
-    fn cell(&self, row: usize, col: usize) -> SharedString {
-        if let Place::New(new) = self.place(row) {
-            return self.new_cell(new, col);
-        }
-        let text = match &self.source {
-            Source::Empty => None,
-            Source::Table(pages) => match pages.value(row as u64, col) {
-                Some(value) => Some(value),
-                None => return UNREAD.into(),
-            },
-            Source::Result(rows) => rows.get(row).and_then(|cells| cells.get(col)),
-        };
-        match text {
-            Some(value) => shown_value(value),
-            None => SharedString::default(),
-        }
-    }
-}
-
-/// How a cell reads in the grid.
-pub(super) fn shown_value(value: &Option<String>) -> SharedString {
-    match value {
-        Some(value) => value.clone().into(),
-        None => "<null>".into(),
-    }
-}
-
-fn columns(columns: &[CoreColumn]) -> Vec<Column> {
-    columns
-        .iter()
-        .enumerate()
-        .map(|(ix, column)| Column::new(format!("c{ix}"), column.name.clone()).width(px(140.)))
-        .collect()
 }
 
 impl TableDelegate for GridDelegate {
@@ -308,13 +299,30 @@ impl TableDelegate for GridDelegate {
         self.columns[col_ix].clone()
     }
 
+    fn render_header(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        div().id("header").pl(self.gutter(cx))
+    }
+
+    fn render_tr(
+        &mut self,
+        row_ix: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        self.numbered_row(row_ix, cx)
+    }
+
     fn render_th(
         &mut self,
         col_ix: usize,
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        column_copy::header(col_ix, self.column(col_ix, cx).name, cx)
+        column_copy::header(col_ix, column::heading(col_ix, self, cx), cx)
     }
 
     fn render_td(
@@ -339,7 +347,7 @@ impl TableDelegate for GridDelegate {
     }
 
     fn cell_text(&self, row_ix: usize, col_ix: usize, _: &App) -> String {
-        self.cell(row_ix, col_ix).to_string()
+        self.cell(row_ix, col_ix).text().to_string()
     }
 
     fn has_more(&self, _: &App) -> bool {
@@ -365,8 +373,14 @@ impl TableDelegate for GridDelegate {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) {
+        let page = self.page_rows();
         self.visible = visible.start as u64..visible.end as u64;
         self.read_failed = false;
+        if page != self.page_rows() {
+            // The toolbar names the page; the table is being drawn, so it is told after.
+            let table = cx.entity();
+            cx.defer(move |cx| table.update(cx, |_, cx| cx.notify()));
+        }
         self.fetch_missing(cx);
     }
 }

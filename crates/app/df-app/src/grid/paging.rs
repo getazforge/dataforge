@@ -4,6 +4,7 @@ use gpui_kit::component::table::{TableSelection, TableState};
 use gpui_kit::*;
 
 use super::delegate::{GridDelegate, Source, Status};
+use super::navigate::go_on;
 use crate::backend::Page;
 
 impl GridDelegate {
@@ -40,6 +41,7 @@ impl GridDelegate {
                 let read = state.delegate().known_rows();
                 state.delegate_mut().fetched(sent, page, cx);
                 follow_new_rows(state, read, cx);
+                go_on(state, cx);
             })
         })
         .detach();
@@ -65,6 +67,7 @@ impl GridDelegate {
             }
             Err(err) => {
                 self.read_failed = true;
+                self.going = None;
                 self.status = Status::Error(err);
             }
         }

@@ -31,7 +31,7 @@ fn a_clone_comes_last_and_is_selected(cx: &mut TestAppContext) {
     assert_eq!(at.row, 1);
     answer(reply, page(1, &[], vec![typed("mood", "ok")]), cx);
 
-    assert_eq!(cells(&panel, cx)[2], ["<default>", "ok"]);
+    assert_eq!(cells(&panel, cx)[2], ["DEFAULT", "ok"]);
     assert_eq!(selected(&panel, cx), TableSelection::Cell(2, 0));
     assert!(shown("new-2-0", cx));
     assert_eq!(label("grid-pending", cx).as_deref(), Some("1 pending"));

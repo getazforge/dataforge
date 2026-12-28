@@ -2,13 +2,14 @@
 //! all on the grid's own session.
 
 use std::future::Future;
+use std::sync::atomic::Ordering;
 
 use df_core::grid::{Change, Value, Window};
 use df_core::{CoreError, TableGrid};
 use df_driver_api::Row;
 
 use super::staging::{NewRow, new_rows};
-use super::{Backend, BrowseCommand, Command, Core, PAGE_SIZE, query};
+use super::{Backend, BrowseCommand, Command, Core, query};
 
 /// A window of the open table, with what the grid needs to edit it.
 #[derive(Debug)]
@@ -24,6 +25,17 @@ pub struct Page {
     pub inserted: Vec<NewRow>,
     /// Per column, the only values it accepts; `None` for any value of its type.
     pub allowed: Vec<Option<Vec<String>>>,
+    /// The primary key's columns.
+    pub key: Vec<String>,
+}
+
+/// The rows a grid shows: a table's, with the WHERE and ORDER BY it was read with.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TableRows {
+    pub schema: String,
+    pub table: String,
+    pub filter: String,
+    pub order: String,
 }
 
 /// A new value for one cell of the open table.
@@ -62,6 +74,16 @@ impl Backend {
     ) -> impl Future<Output = Result<Page, String>> + use<> {
         let (schema, table) = (schema.to_owned(), table.to_owned());
         self.browse(move |reply| BrowseCommand::OpenTable(schema, table, reply))
+    }
+
+    /// Opens the table again with pages of `page_size` rows, which later tables get too.
+    /// Changes waiting to be submitted go.
+    pub fn resize_pages(
+        &self,
+        page_size: usize,
+        rows: TableRows,
+    ) -> impl Future<Output = Result<Page, String>> + use<> {
+        self.browse(move |reply| BrowseCommand::ResizePages(page_size, rows, reply))
     }
 
     pub fn goto_row(&self, row: u64) -> impl Future<Output = Result<Page, String>> + use<> {
@@ -121,8 +143,22 @@ impl Core {
         *grid = None;
         let session = self.session().await?;
         let engine = self.config().engine;
-        let opened = TableGrid::open(session, engine, schema, table, PAGE_SIZE).await?;
+        let page_size = self.page_size.load(Ordering::Relaxed);
+        let opened = TableGrid::open(session, engine, schema, table, page_size).await?;
         Ok(page(grid.insert(opened)))
+    }
+
+    pub(super) async fn resize_pages(
+        &self,
+        page_size: usize,
+        rows: &TableRows,
+    ) -> Result<Page, CoreError> {
+        self.page_size.store(page_size, Ordering::Relaxed);
+        let page = self.open_table(&rows.schema, &rows.table).await?;
+        if rows.filter.is_empty() && rows.order.is_empty() {
+            return Ok(page);
+        }
+        self.apply_filter(&rows.filter, &rows.order).await
     }
 
     pub(super) async fn goto_row(&self, row: u64) -> Result<Page, CoreError> {
@@ -249,6 +285,7 @@ pub(super) fn page(grid: &TableGrid) -> Page {
         deleted,
         inserted,
         allowed,
+        key: grid.key_columns().to_vec(),
     }
 }
 
@@ -262,6 +299,7 @@ impl From<Window> for Page {
             deleted: Vec::new(),
             inserted: Vec::new(),
             allowed: vec![None; window.columns.len()],
+            key: Vec::new(),
             window,
         }
     }
