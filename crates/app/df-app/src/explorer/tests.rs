@@ -13,6 +13,7 @@ use crate::workspace::tests::open_with;
 
 mod empty_state;
 mod routines;
+mod tools;
 
 pub(crate) type Commands = UnboundedReceiver<Command>;
 

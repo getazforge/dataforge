@@ -1,18 +1,27 @@
-//! What the explorer tree shows: schema names first, then a schema's tables, views
-//! and routines when it is expanded, as the core's `Explorer` lists them.
+//! What the explorer tree shows: the data source with its schemas, then a schema's
+//! tables, views and routines when it is expanded, as the core's `Explorer` lists them.
+
+mod node;
 
 use std::collections::{HashMap, HashSet};
 
-use df_core::{ObjectKind, ObjectPath};
+use df_core::ObjectKind;
 use df_driver_api::{RoutineEntry, SchemaObjects};
 use gpui_kit::component::tree::TreeItem;
 use gpui_kit::*;
 
+pub use node::{Connection, Kind, Node};
+
 /// Separates the parts of a node id; it cannot appear in a name typed by a user.
 const SEP: char = '\u{1f}';
 
+/// The id of the data source's node.
+const SOURCE: &str = "source";
+
 #[derive(Debug, Default)]
 pub struct TreeModel {
+    /// The data source's name; without one the schemas are the roots.
+    source: Option<SharedString>,
     /// Why there is nothing to list, when there is no data source.
     unavailable: Option<SharedString>,
     /// `None` until the server answers.
@@ -20,41 +29,8 @@ pub struct TreeModel {
     expanded: HashSet<SharedString>,
     /// The nodes that stand for a database object; groups and placeholders are not here.
     nodes: HashMap<SharedString, Node>,
-}
-
-/// The database object behind a tree node. A schema's `schema` is its own name.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Node {
-    pub kind: ObjectKind,
-    pub schema: String,
-    pub name: String,
-    /// A routine's catalog entry, which tells its overloads apart. Only the tree knows
-    /// it: a node found by name has none.
-    pub routine: Option<RoutineEntry>,
-}
-
-impl Node {
-    /// Whether the object holds rows to show in the grid.
-    pub fn opens(&self) -> bool {
-        matches!(
-            self.kind,
-            ObjectKind::Table
-                | ObjectKind::Partition { .. }
-                | ObjectKind::View
-                | ObjectKind::MaterializedView
-        )
-    }
-}
-
-impl From<&ObjectPath> for Node {
-    fn from(path: &ObjectPath) -> Self {
-        Self {
-            kind: path.kind.clone(),
-            schema: path.schema.clone(),
-            name: path.name.clone(),
-            routine: None,
-        }
-    }
+    /// In lower case. Only what has it in its name, and what holds that, is shown.
+    filter: String,
 }
 
 #[derive(Debug)]
@@ -65,6 +41,15 @@ struct Schema {
 }
 
 impl TreeModel {
+    /// The tree of the data source `name`, open.
+    pub fn of(name: &str) -> Self {
+        Self {
+            source: Some(name.to_owned().into()),
+            expanded: HashSet::from([SOURCE.into()]),
+            ..Self::default()
+        }
+    }
+
     /// A tree that only says why it lists nothing.
     pub fn unavailable(why: &str) -> Self {
         Self {
@@ -99,6 +84,25 @@ impl TreeModel {
         {
             node.objects = Some(objects);
         }
+    }
+
+    pub fn connection(&self) -> Connection {
+        match &self.schemas {
+            _ if self.unavailable.is_some() => Connection::None,
+            None => Connection::Opening,
+            Some(Ok(_)) => Connection::Open,
+            Some(Err(_)) => Connection::Failed,
+        }
+    }
+
+    /// Shows what has `text` in its name, in any case; everything when it is blank.
+    pub fn set_filter(&mut self, text: &str) {
+        self.filter = text.trim().to_lowercase();
+    }
+
+    /// Leaves only the schemas in sight.
+    pub fn collapse_all(&mut self) {
+        self.expanded.retain(|id| id == SOURCE);
     }
 
     /// The schemas whose objects are listed.
@@ -148,7 +152,34 @@ impl TreeModel {
         self.nodes.get(id)
     }
 
+    /// What the node `id` of the tree stands for.
+    pub fn kind(&self, id: &SharedString) -> Kind {
+        if let Some(node) = self.nodes.get(id) {
+            return Kind::Object(node.kind.clone());
+        }
+        if id == SOURCE {
+            Kind::Source
+        } else if id.starts_with(&format!("g{SEP}")) {
+            Kind::Folder
+        } else if id == "error" || id.starts_with(&format!("e{SEP}")) {
+            Kind::Failed
+        } else {
+            Kind::Waiting
+        }
+    }
+
     pub fn items(&mut self) -> Vec<TreeItem> {
+        let items = self.schema_items();
+        match &self.source {
+            Some(name) => {
+                let source = TreeItem::new(SOURCE, name.clone()).children(items);
+                vec![source.expanded(self.expanded.contains(SOURCE))]
+            }
+            None => items,
+        }
+    }
+
+    fn schema_items(&mut self) -> Vec<TreeItem> {
         self.nodes.clear();
         if let Some(why) = &self.unavailable {
             return vec![TreeItem::new("unavailable", why.clone())];
@@ -161,7 +192,14 @@ impl TreeModel {
         let mut nodes = HashMap::new();
         let items = schemas
             .iter()
-            .map(|schema| {
+            .filter_map(|schema| {
+                // A schema found by its own name shows all it holds.
+                let named = has(&schema.name, &self.filter);
+                let filter = if named { "" } else { &self.filter };
+                let children = schema_children(schema, filter, &mut nodes);
+                if !named && children.is_empty() {
+                    return None;
+                }
                 let id = Self::schema_id(&schema.name);
                 let node = Node {
                     kind: ObjectKind::Schema,
@@ -170,21 +208,26 @@ impl TreeModel {
                     routine: None,
                 };
                 nodes.insert(id.clone(), node);
-                let children = schema_children(schema, &mut nodes);
-                self.restore(TreeItem::new(id, schema.name.clone()).children(children))
+                Some(self.restore(TreeItem::new(id, schema.name.clone()).children(children)))
             })
             .collect();
         self.nodes = nodes;
         items
     }
 
-    /// Re-expands the nodes the user had open before the tree was rebuilt.
+    /// Re-expands the nodes the user had open before the tree was rebuilt, and under a
+    /// filter those that hold what it found.
     fn restore(&self, mut item: TreeItem) -> TreeItem {
         item.children = std::mem::take(&mut item.children)
             .into_iter()
             .map(|child| self.restore(child))
             .collect();
-        let expanded = self.expanded.contains(&item.id);
+        let found = !self.filter.is_empty()
+            && item
+                .children
+                .iter()
+                .any(|child| matches!(child.id.chars().next(), Some('g' | 't' | 'r')));
+        let expanded = found || self.expanded.contains(&item.id);
         item.expanded(expanded)
     }
 }
@@ -204,13 +247,25 @@ fn path_to(
     })
 }
 
-fn schema_children(schema: &Schema, nodes: &mut HashMap<SharedString, Node>) -> Vec<TreeItem> {
+/// Whether `name` has `filter`, which is in lower case, in it.
+fn has(name: &str, filter: &str) -> bool {
+    filter.is_empty() || name.to_lowercase().contains(filter)
+}
+
+/// The groups of the schema's objects that `filter` lets through; without a filter, or
+/// else what there is to say in their place.
+fn schema_children(
+    schema: &Schema,
+    filter: &str,
+    nodes: &mut HashMap<SharedString, Node>,
+) -> Vec<TreeItem> {
     let name = &schema.name;
     let objects = match &schema.objects {
+        None | Some(Err(_)) if !filter.is_empty() => return Vec::new(),
         None => return vec![TreeItem::new(format!("p{SEP}{name}"), "loading…")],
         Some(Err(err)) => {
             return vec![TreeItem::new(
-                format!("p{SEP}{name}"),
+                format!("e{SEP}{name}"),
                 format!("error: {err}"),
             )];
         }
@@ -234,6 +289,7 @@ fn schema_children(schema: &Schema, nodes: &mut HashMap<SharedString, Node>) -> 
         let partitions: Vec<TreeItem> = table
             .partitions
             .iter()
+            .filter(|partition| has(partition, filter) || has(&table.name, filter))
             .map(|partition| {
                 let parent = table.name.clone();
                 item(
@@ -244,17 +300,22 @@ fn schema_children(schema: &Schema, nodes: &mut HashMap<SharedString, Node>) -> 
                 )
             })
             .collect();
+        if partitions.is_empty() && !has(&table.name, filter) {
+            continue;
+        }
         let table = item(relation(&table.name), ObjectKind::Table, &table.name, None);
         tables.push(table.children(partitions));
     }
     let views: Vec<TreeItem> = objects
         .views
         .iter()
+        .filter(|view| has(view, filter))
         .map(|view| item(relation(view), ObjectKind::View, view, None))
         .collect();
     let matviews: Vec<TreeItem> = objects
         .materialized_views
         .iter()
+        .filter(|view| has(view, filter))
         .map(|view| item(relation(view), ObjectKind::MaterializedView, view, None))
         .collect();
     // Overloads share a name, so a routine's id is its position.
@@ -262,6 +323,7 @@ fn schema_children(schema: &Schema, nodes: &mut HashMap<SharedString, Node>) -> 
         .routines
         .iter()
         .enumerate()
+        .filter(|(_, routine)| has(&routine.name, filter))
         .map(|(ix, routine)| {
             item(
                 format!("r{SEP}{name}{SEP}{ix}"),
@@ -281,14 +343,10 @@ fn schema_children(schema: &Schema, nodes: &mut HashMap<SharedString, Node>) -> 
         .into_iter()
         .filter(|(_, items)| !items.is_empty())
         .map(|(label, items)| {
-            TreeItem::new(
-                format!("g{SEP}{name}{SEP}{label}"),
-                format!("{label} ({})", items.len()),
-            )
-            .children(items)
+            TreeItem::new(format!("g{SEP}{name}{SEP}{label}"), label).children(items)
         })
         .collect();
-    if children.is_empty() {
+    if children.is_empty() && filter.is_empty() {
         vec![TreeItem::new(format!("p{SEP}{name}"), "(empty)")]
     } else {
         children

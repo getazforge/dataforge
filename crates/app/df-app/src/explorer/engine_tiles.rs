@@ -7,6 +7,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
 use super::ExplorerPanel;
+use crate::icons::engine_badge;
 
 const TILE_WIDTH: Pixels = px(140.);
 const TILE_HEIGHT: Pixels = px(56.);
@@ -24,7 +25,13 @@ impl ExplorerPanel {
                     .outline()
                     .w(TILE_WIDTH)
                     .h(TILE_HEIGHT)
-                    .label(driver.display_name())
+                    .accessibility_label(driver.display_name())
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(engine_badge(driver.engine, cx))
+                            .child(driver.display_name()),
+                    )
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(AddDataSourceRequested(driver));
                     }))
