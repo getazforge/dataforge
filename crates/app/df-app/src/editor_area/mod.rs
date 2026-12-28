@@ -10,9 +10,11 @@ mod reopen;
 mod restore;
 mod saved;
 mod settings_tab;
+mod tab_list;
 mod tab_menu;
 #[cfg(test)]
 mod tab_menu_tests;
+mod tab_title;
 #[cfg(test)]
 mod tests;
 
@@ -34,7 +36,8 @@ use crate::console::{CloseRequested, ConsolePanel, Script, ShowOutput};
 use crate::explorer::ExplorerPanel;
 use crate::output::{ConsoleOutput, OutputPanel};
 
-pub(crate) use tab_menu::tab_row;
+pub(crate) use tab_list::tab_list;
+pub(crate) use tab_title::TabTitle;
 
 /// Opens, closes and splits consoles, and knows which one is active: the one that
 /// had focus last. The output dock shows the active console's output.

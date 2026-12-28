@@ -58,6 +58,11 @@ impl EditorArea {
         self.data_sources.as_ref().map(|tab| &tab.panel)
     }
 
+    pub(super) fn data_sources_id(&self) -> Option<PanelId> {
+        let tab = self.data_sources.as_ref()?;
+        Some(PanelId::from(tab.panel.entity_id()))
+    }
+
     /// Lets a layout being loaded find the tab.
     pub(super) fn register_data_sources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The registry outlives the load, and must not keep the panel alive.

@@ -2,15 +2,18 @@
 //! right.
 
 use df_driver_api::Engine;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::{ActiveTheme, Disableable, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::form::Field;
 use super::{CloseRequested, DataSourcesPanel};
+use crate::editor_area::{TabTitle, tab_list};
+use crate::icons::engine_badge;
 
 /// The name the tab goes by in a captured layout.
 pub const PANEL_NAME: &str = "DataSourcesPanel";
@@ -74,7 +77,13 @@ impl DataSourcesPanel {
                     .child(
                         ListItem::new(("data-source-item", row))
                             .selected(self.selected == Some(id))
-                            .child(name)
+                            .text_sm()
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(engine_badge(saved.profile.config.engine, cx))
+                                    .child(name),
+                            )
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.select(Some(id), window, cx);
                             })),
@@ -124,6 +133,7 @@ impl DataSourcesPanel {
         });
         v_flex()
             .gap_2()
+            .text_sm()
             .child(row("Engine".into()).child(line("source-engine", engine.to_string().into())))
             .children(fields)
     }
@@ -188,27 +198,33 @@ impl BasePanel for DataSourcesPanel {
         PANEL_NAME
     }
 
+    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
+        self.shown = active;
+        cx.notify();
+    }
+
     fn dump(&self, _: &App) -> PanelState {
         PanelState::new(PANEL_NAME)
     }
 }
 
 impl Panel for DataSourcesPanel {
-    // As a console's: the locked dock area offers no close button of its own.
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::editor_area::tab_row;
-        tab_row(cx).gap_1().child("Data sources").child(
-            Button::new("close-data-sources")
-                .icon(IconName::Close)
-                .xsmall()
-                .ghost()
-                .tab_stop(false)
-                .on_click(cx.listener(|_, _, _, cx| {
-                    // The click would otherwise also select the tab being closed.
-                    cx.stop_propagation();
-                    cx.emit(CloseRequested);
-                })),
+        let title = TabTitle {
+            icon: Icon::new(IconName::Database).small().into_any_element(),
+            name: "Data sources".into(),
+            source: None,
+            shown: self.shown,
+        };
+        title.render(
+            "close-data-sources".into(),
+            |cx| cx.emit(CloseRequested),
+            cx,
         )
+    }
+
+    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        tab_list(cx)
     }
 }
 
