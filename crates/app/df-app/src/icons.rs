@@ -15,22 +15,51 @@ const BADGE: Pixels = px(16.);
 icon_assets!(
     AppIcons,
     [
+        Binary,
+        Braces,
+        CalendarClock,
+        ChevronFirst,
+        ChevronLast,
         ChevronsDownUp,
         Columns2,
+        Columns3,
+        CopyPlus,
         Database,
+        Download,
+        Eraser,
         FastForward,
+        FileCode,
         FolderTree,
+        FolderX,
         Funnel,
+        Grid2x2Plus,
+        Hash,
+        KeyRound,
         Layers,
+        LayoutPanelLeft,
+        Link2,
+        ListOrdered,
+        ListRestart,
         ListTree,
         MessageSquareText,
+        Pencil,
         Pin,
         PinOff,
+        RotateCcw,
         Rows2,
+        Save,
         ScanEye,
+        ScanSearch,
         SquareFunction,
         Table2,
-        TableProperties
+        TableProperties,
+        Tag,
+        TextAlignStart,
+        TextCursorInput,
+        ToggleLeft,
+        Trash,
+        Type,
+        Upload
     ]
 );
 
@@ -75,6 +104,12 @@ pub fn engine_badge(engine: Engine, cx: &App) -> impl IntoElement + use<> {
         Engine::Redis => ("Re", theme.danger),
     };
     badge(letters, color)
+}
+
+/// The initial of a project's name.
+pub fn project_badge(name: &str, cx: &App) -> Div {
+    let initial: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
+    badge(initial, cx.theme().primary)
 }
 
 /// Letters on a small square of `color`.
