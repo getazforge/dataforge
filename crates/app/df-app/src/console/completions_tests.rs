@@ -8,8 +8,8 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, Focusable, TestAppContext, VisualTestContext};
 use tokio::sync::oneshot;
 
-use super::unknown_tables_tests::{open, saved_backend};
-use crate::backend::{BrowseCommand, Command};
+use super::unknown_tables_tests::open;
+use crate::backend::{Backend, BrowseCommand, Command};
 use crate::explorer::tests::Commands;
 use crate::workspace::tests::{open_with, write};
 
@@ -186,7 +186,7 @@ fn typing_goes_on_while_the_core_has_not_answered(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_mysql_source_offers_keywords_only(cx: &mut TestAppContext) {
-    let backend = saved_backend(Engine::MySql, "completions");
+    let (backend, mut commands) = Backend::fake_on(Engine::MySql);
     let (workspace, cx) = open_with(backend, cx);
     write(&workspace, "", cx);
     let editor = workspace.read_with(cx, |workspace, cx| {
@@ -201,4 +201,7 @@ fn a_mysql_source_offers_keywords_only(cx: &mut TestAppContext) {
 
     type_text("rder by x.", cx);
     assert!(offered(&editor, cx).is_empty());
+
+    let mut sent = std::iter::from_fn(|| commands.try_recv().ok());
+    assert!(!sent.any(|command| matches!(command, Command::Browse(BrowseCommand::Complete(_)))));
 }

@@ -136,10 +136,16 @@ impl Backend {
     /// A backend whose requests the test receives and answers itself.
     #[cfg(test)]
     pub fn fake() -> (Self, mpsc::UnboundedReceiver<Command>) {
+        Self::fake_on(Engine::Postgres)
+    }
+
+    /// [`Self::fake`] for a source of `engine`.
+    #[cfg(test)]
+    pub fn fake_on(engine: Engine) -> (Self, mpsc::UnboundedReceiver<Command>) {
         let (commands, receiver) = mpsc::unbounded_channel();
         let source = Ok(DataSource {
             name: "fixture".to_owned(),
-            engine: Engine::Postgres,
+            engine,
         });
         (Self { commands, source }, receiver)
     }

@@ -1,24 +1,20 @@
 //! The marks under the tables the console's SQL names that their schema does not have.
 
 use std::ops::Range;
-use std::sync::Arc;
 
-use df_core::ConnectionProfile;
-use df_core::connection::{PasswordStorage, SavedProfile};
 use df_core::workspace::QueryHistory;
-use df_driver_api::{ConnectionConfig, Engine, SchemaObjects, SslMode, TableEntry};
-use forge_secrets::MemoryStore;
+use df_driver_api::{Engine, SchemaObjects, TableEntry};
 use gpui_kit::component::Root;
 use gpui_kit::component::highlighter::DiagnosticSeverity;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{AppContext, Entity, Focusable, TestAppContext, VisualTestContext};
 
 use super::ConsolePanel;
-use crate::backend::{ActiveSource, Backend, BrowseCommand, profile_store};
+use crate::backend::{Backend, BrowseCommand};
 use crate::explorer::ExplorerPanel;
 use crate::explorer::tests::{Commands, SEP, browse, click};
 use crate::output::OutputPanel;
-use crate::workspace::tests::{Folder, open_with, write};
+use crate::workspace::tests::{open_with, write};
 
 const UNKNOWN: &str = "select * from catalog.no_such_table;";
 /// Where [`UNKNOWN`] names its table.
@@ -140,43 +136,12 @@ fn only_the_missing_table_is_marked_and_fixing_it_clears_the_mark(cx: &mut TestA
     assert!(marks(&editor, cx).is_empty());
 }
 
-/// A backend on a saved source of `engine`, which opens no session until asked to. The
-/// fake backend is always PostgreSQL. `test` names the folder the source is saved in.
-pub(super) fn saved_backend(engine: Engine, test: &str) -> Backend {
-    let folder = Folder::new(&format!("{test}-{engine:?}"));
-    let secrets = Arc::new(MemoryStore::default());
-    let saved = SavedProfile {
-        profile: ConnectionProfile {
-            config: ConnectionConfig {
-                name: "saved".into(),
-                engine,
-                host: "127.0.0.1".into(),
-                host_addr: None,
-                port: 1,
-                database: "shop".into(),
-                user: None,
-                read_only: false,
-                ssl_mode: SslMode::Disable,
-            },
-            password: None,
-            application_name: None,
-            ssh: None,
-        },
-        storage: PasswordStorage::Session,
-    };
-    let store = profile_store(&folder.0, secrets.clone());
-    store.save(&saved, None).expect("the folder is writable");
-    let active = ActiveSource::first_saved(Some(&folder.0), secrets).expect("it was saved");
-    Backend::start(Ok(active)).expect("the core thread starts")
-}
-
-/// A console on a saved source of `engine` beside an explorer that has read
-/// `catalog`. No session is opened for a text that is not run.
+/// A console on a source of `engine` beside an explorer that has read `catalog`.
 fn console_on(
     engine: Engine,
     cx: &mut TestAppContext,
 ) -> (Entity<ConsolePanel>, &mut VisualTestContext) {
-    let backend = saved_backend(engine, "unknown-tables");
+    let (backend, _) = Backend::fake_on(engine);
     let (listing, mut commands) = Backend::fake();
     cx.update(gpui_kit::init);
     let mut built = None;
