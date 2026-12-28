@@ -42,6 +42,8 @@ impl ActiveSource {
 pub struct DataSource {
     pub name: String,
     pub engine: Engine,
+    /// As typed in the data source; empty when its engine has none, or for the default.
+    pub database: String,
 }
 
 impl From<&ActiveSource> for DataSource {
@@ -50,6 +52,7 @@ impl From<&ActiveSource> for DataSource {
         Self {
             name: config.name.clone(),
             engine: config.engine,
+            database: config.database.clone(),
         }
     }
 }

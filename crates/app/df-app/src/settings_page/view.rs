@@ -1,14 +1,16 @@
 //! How the tab looks.
 
 use df_core::settings::settings;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::{ActiveTheme, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::component::radio::Radio;
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, ThemeMode, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::{CloseRequested, SettingsChanged, SettingsPanel};
+use super::{APPEARANCE, CloseRequested, SettingsChanged, SettingsPanel};
+use crate::editor_area::{TabTitle, tab_list};
 
 /// The name the tab goes by in a captured layout.
 pub const PANEL_NAME: &str = "SettingsPanel";
@@ -19,9 +21,11 @@ impl SettingsPanel {
     fn pages(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut pages: Vec<&'static str> = settings().iter().map(|setting| setting.page).collect();
         pages.dedup();
+        pages.push(APPEARANCE);
         let rows = pages.into_iter().enumerate().map(|(row, page)| {
             ListItem::new(("settings-page", row))
                 .selected(self.page == page)
+                .text_sm()
                 .child(page)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.page = page;
@@ -34,6 +38,23 @@ impl SettingsPanel {
             .border_r_1()
             .border_color(cx.theme().border)
             .children(rows)
+    }
+
+    fn themes(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let current = cx.theme().mode;
+        let modes = [
+            ("theme-dark", "Dark", ThemeMode::Dark),
+            ("theme-light", "Light", ThemeMode::Light),
+        ];
+        h_flex()
+            .gap_4()
+            .child("Theme")
+            .children(modes.map(|(id, name, mode)| {
+                Radio::new(id)
+                    .label(name)
+                    .checked(mode == current)
+                    .on_change(cx.listener(move |this, _, _, cx| this.choose_theme(mode, cx)))
+            }))
     }
 
     /// One box per setting of the chosen page, then why the last change was not saved.
@@ -63,6 +84,7 @@ impl SettingsPanel {
             .min_w_0()
             .gap_2()
             .p_3()
+            .children((self.page == APPEARANCE).then(|| self.themes(cx)))
             .children(boxes)
             .children(error)
     }
@@ -85,27 +107,29 @@ impl BasePanel for SettingsPanel {
         PANEL_NAME
     }
 
+    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
+        self.shown = active;
+        cx.notify();
+    }
+
     fn dump(&self, _: &App) -> PanelState {
         PanelState::new(PANEL_NAME)
     }
 }
 
 impl Panel for SettingsPanel {
-    // As a console's: the locked dock area offers no close button of its own.
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::editor_area::tab_row;
-        tab_row(cx).gap_1().child("Settings").child(
-            Button::new("close-settings")
-                .icon(IconName::Close)
-                .xsmall()
-                .ghost()
-                .tab_stop(false)
-                .on_click(cx.listener(|_, _, _, cx| {
-                    // The click would otherwise also select the tab being closed.
-                    cx.stop_propagation();
-                    cx.emit(CloseRequested);
-                })),
-        )
+        let title = TabTitle {
+            icon: Icon::new(IconName::Settings).small().into_any_element(),
+            name: "Settings".into(),
+            source: None,
+            shown: self.shown,
+        };
+        title.render("close-settings".into(), |cx| cx.emit(CloseRequested), cx)
+    }
+
+    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        tab_list(cx)
     }
 }
 
@@ -117,6 +141,7 @@ impl Render for SettingsPanel {
             .track_focus(&self.focus_handle)
             .size_full()
             .items_start()
+            .text_sm()
             .child(self.pages(cx))
             .child(self.page_settings(cx))
     }

@@ -15,6 +15,7 @@ mod reformat;
 mod reformat_tests;
 #[cfg(test)]
 mod tests;
+mod toolbar;
 mod transaction;
 mod unknown_tables;
 #[cfg(test)]
@@ -22,17 +23,19 @@ mod unknown_tables_tests;
 
 use std::rc::Rc;
 
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::component::input::{Editor, EditorState};
-use gpui_kit::component::{IconName, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable, v_flex};
 use gpui_kit::*;
 
 use df_core::workspace::{HistoryEntry, QueryHistory};
 use df_core::{TxMode, TxState};
 
 use crate::backend::{Backend, RunReport};
+use crate::editor_area::{TabTitle, tab_list};
 use crate::explorer::ExplorerPanel;
+use crate::icons::engine_badge;
 use crate::output::ConsoleOutput;
 use crate::query_history::{self, HistoryDialog, ShowQueryHistory};
 use completions::SqlCompletions;
@@ -62,6 +65,8 @@ pub struct Script {
 /// whole text; both fill the console's output. Stop cancels its run on the server.
 /// In manual mode, Commit and Roll back end the transaction.
 pub struct ConsolePanel {
+    /// Its tab is the one its group shows.
+    shown: bool,
     number: u64,
     /// `None` for a console named after its number.
     title: Option<SharedString>,
@@ -122,6 +127,7 @@ impl ConsolePanel {
         let data_source = backend.source_name();
         let unknown_tables = unknown_tables::watch(&editor, &explorer, &backend, cx);
         Self {
+            shown: false,
             number,
             title,
             data_source,
@@ -261,40 +267,6 @@ impl ConsolePanel {
             .update(cx, |output, cx| output.await_plan(sql, answer, window, cx));
         cx.emit(ShowOutput);
     }
-
-    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .gap_2()
-            .items_center()
-            .px_2()
-            .py_1()
-            .child(
-                Button::new("run")
-                    .primary()
-                    .label("Run")
-                    .on_click(cx.listener(|this, _, window, cx| this.execute(window, cx))),
-            )
-            .child(
-                Button::new("run-script")
-                    .label("Run script")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.editor.focus_handle(cx).focus(window, cx);
-                        this.run_script(cx);
-                    })),
-            )
-            .child(
-                Button::new("explain")
-                    .label("Explain")
-                    .on_click(cx.listener(|this, _, window, cx| this.explain(window, cx))),
-            )
-            .child(
-                Button::new("stop")
-                    .danger()
-                    .label("Stop")
-                    .on_click(cx.listener(|this, _, _, _| this.backend.stop(this.number))),
-            )
-            .child(self.transaction_controls(cx))
-    }
 }
 
 impl EventEmitter<PanelEvent> for ConsolePanel {}
@@ -315,6 +287,11 @@ impl BasePanel for ConsolePanel {
         PANEL_NAME
     }
 
+    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
+        self.shown = active;
+        cx.notify();
+    }
+
     fn dump(&self, _: &App) -> PanelState {
         let mut state = PanelState::new(PANEL_NAME);
         state.info = PanelInfo::panel(self.number.into());
@@ -323,22 +300,28 @@ impl BasePanel for ConsolePanel {
 }
 
 impl Panel for ConsolePanel {
-    // The close button is part of the title because the locked dock area offers
-    // none of its own.
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::editor_area::tab_row;
-        tab_row(cx).gap_1().child(self.name()).child(
-            Button::new(("close-console", self.number))
-                .icon(IconName::Close)
-                .xsmall()
-                .ghost()
-                .tab_stop(false)
-                .on_click(cx.listener(|_, _, _, cx| {
-                    // The click would otherwise also select the tab being closed.
-                    cx.stop_propagation();
-                    cx.emit(CloseRequested);
-                })),
-        )
+        let icon = match self.backend.source() {
+            Ok(source) if source.name == self.data_source => {
+                engine_badge(source.engine, cx).into_any_element()
+            }
+            _ => Icon::new(IconName::SquareTerminal)
+                .small()
+                .into_any_element(),
+        };
+        let source = self.data_source.clone();
+        let title = TabTitle {
+            icon,
+            name: self.name(),
+            source: (!source.is_empty()).then(|| source.into()),
+            shown: self.shown,
+        };
+        let close_id = ("close-console", self.number).into();
+        title.render(close_id, |cx| cx.emit(CloseRequested), cx)
+    }
+
+    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        tab_list(cx)
     }
 }
 
@@ -362,7 +345,7 @@ impl Render for ConsolePanel {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .child(Editor::new(&self.editor).size_full()),
+                    .child(Editor::new(&self.editor).bordered(false).size_full()),
             )
     }
 }

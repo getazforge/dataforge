@@ -1,6 +1,7 @@
 use std::fs;
 
 use df_core::{Settings, SettingsStore};
+use gpui_kit::component::{ActiveTheme, ThemeMode};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{ElementId, Entity, TestAppContext, VisualTestContext};
 
@@ -122,4 +123,21 @@ fn a_setting_that_cannot_be_saved_stays_and_says_why(cx: &mut TestAppContext) {
     click("new-console", cx);
     let console = output(&workspace, cx);
     assert!(!new_tabs(&console, cx));
+}
+
+#[gpui_kit::test]
+fn the_chosen_theme_shows_at_once_and_is_kept(cx: &mut TestAppContext) {
+    let folder = Folder::new("settings-theme");
+    let (_, mut cx) = open(&folder, cx);
+    let cx = &mut cx;
+    let mode = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.theme().mode);
+    assert_eq!(mode(cx), ThemeMode::Dark);
+
+    click("open-settings", cx);
+    click(("settings-page", 1usize), cx);
+    click("theme-light", cx);
+
+    assert_eq!(mode(cx), ThemeMode::Light);
+    let kept = fs::read_to_string(folder.0.join("theme")).expect("the choice is saved");
+    assert_eq!(kept, "light");
 }

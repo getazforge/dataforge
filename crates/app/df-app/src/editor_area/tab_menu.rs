@@ -22,21 +22,24 @@ enum Entry {
 }
 
 /// The row a tab's title is built in; right-clicking it opens the tab's menu.
-pub(crate) fn tab_row<P: Panel>(cx: &mut Context<P>) -> ContextMenu<Stateful<Div>> {
+pub(super) fn tab_row<P: Panel>(cx: &mut Context<P>) -> ContextMenu<Stateful<Div>> {
     let id = PanelId::from(cx.entity_id());
     h_flex()
         .id(("editor-tab", cx.entity_id()))
         .context_menu(move |menu, _, cx| entries(menu, id, cx))
 }
 
+/// The area the tab is in, and the tabs of its group.
+pub(super) fn area_of(id: PanelId, cx: &App) -> Option<(Entity<EditorArea>, Vec<PanelId>)> {
+    cx.try_global::<Areas>()?.0.iter().find_map(|area| {
+        let area = area.upgrade()?;
+        let tabs = area.read(cx).tabs_beside(id, cx)?;
+        Some((area, tabs))
+    })
+}
+
 fn entries(menu: PopupMenu, id: PanelId, cx: &App) -> PopupMenu {
-    let Some((area, tabs)) = cx.try_global::<Areas>().and_then(|areas| {
-        areas.0.iter().find_map(|area| {
-            let area = area.upgrade()?;
-            let tabs = area.read(cx).tabs_beside(id, cx)?;
-            Some((area, tabs))
-        })
-    }) else {
+    let Some((area, tabs)) = area_of(id, cx) else {
         return menu;
     };
     let item = |label: &'static str, entry: Entry| {

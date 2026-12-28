@@ -39,6 +39,8 @@ impl Session {
 }
 
 pub struct DataSourcesPanel {
+    /// Its tab is the one its group shows.
+    shown: bool,
     /// Or why nothing can be edited or saved.
     session: Result<Session, SharedString>,
     selected: Option<SourceId>,
@@ -80,6 +82,7 @@ impl DataSourcesPanel {
             })
             .into();
         let mut panel = Self {
+            shown: false,
             session,
             selected: None,
             inputs,

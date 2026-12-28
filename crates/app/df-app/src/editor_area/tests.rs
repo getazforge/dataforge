@@ -3,6 +3,7 @@ use gpui_kit::component::input::Position;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Axis, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 
+use crate::palette::tests::keys;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{click, open, shown};
 
@@ -211,6 +212,39 @@ fn the_status_bar_follows_the_console_with_focus(cx: &mut TestAppContext) {
     // A group with a single console has a title bar in place of tabs.
     click_tab(3, cx);
     assert_eq!(active(&workspace, cx), status("Console 3", "1:1"));
+}
+
+/// Presses the button that lists the tabs of the active console's group.
+fn open_tab_list(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    let console = workspace.read_with(cx, |workspace, cx| {
+        let console = workspace.editors().read(cx).active_console();
+        console.expect("a console is active").entity_id()
+    });
+    cx.run_until_parked();
+    let shown = cx.update(|window, cx| {
+        window.render_frame(cx);
+        let shown = window.try_find(("tab-list", console)).is_some();
+        if shown {
+            window.click(("tab-list", console), cx);
+        }
+        shown
+    });
+    cx.run_until_parked();
+    shown
+}
+
+#[gpui_kit::test]
+fn the_tab_list_shows_the_tab_chosen_in_it(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    assert!(!open_tab_list(&workspace, cx), "a lone tab needs no list");
+    press("new-console", cx);
+    press("new-console", cx);
+
+    assert!(open_tab_list(&workspace, cx));
+    keys("down enter", cx);
+
+    assert_eq!(shape(&workspace, cx), Tabs(vec![1, 2, 3], 1));
+    assert_eq!(active(&workspace, cx), status("Console 1", "1:1"));
 }
 
 #[gpui_kit::test]

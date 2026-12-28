@@ -3,7 +3,7 @@ use df_driver_api::{RoutineEntry, RoutineKind, SchemaObjects, TableEntry};
 
 use gpui_kit::component::tree::TreeItem;
 
-use super::{Node, TreeModel};
+use super::{Connection, Kind, Node, TreeModel};
 
 fn node(kind: ObjectKind, name: &str) -> Node {
     Node {
@@ -44,7 +44,7 @@ fn lists_a_schema_once_when_it_is_first_expanded() {
     let items = model.items();
     assert!(items[0].is_expanded());
     let groups = &items[0].children;
-    assert_eq!(labels(groups), ["tables (1)", "views (1)"]);
+    assert_eq!(labels(groups), ["tables", "views"]);
 }
 
 #[test]
@@ -138,7 +138,7 @@ fn a_new_schema_list_keeps_what_was_listed() {
     let items = model.items();
     assert_eq!(labels(&items), ["new", "sales"]);
     assert_eq!(labels(&items[0].children), ["loading…"]);
-    assert_eq!(labels(&items[1].children), ["tables (1)", "views (1)"]);
+    assert_eq!(labels(&items[1].children), ["tables", "views"]);
 }
 
 #[test]
@@ -146,4 +146,93 @@ fn shows_the_server_error() {
     let mut model = TreeModel::default();
     model.set_schemas(Err("refused".into()));
     assert_eq!(labels(&model.items()), ["error: refused"]);
+}
+
+/// `sales`, listed, and `audit`, not listed yet, under the data source `pg`.
+fn source_model() -> TreeModel {
+    let mut model = TreeModel::of("pg");
+    model.set_schemas(Ok(vec!["sales".into(), "audit".into()]));
+    model.set_objects("sales", Ok(objects()));
+    model
+}
+
+#[test]
+fn the_data_source_is_the_root_and_each_node_knows_its_kind() {
+    let mut model = source_model();
+    let items = model.items();
+    assert_eq!(labels(&items), ["pg"]);
+    assert!(items[0].is_expanded());
+    let schemas = &items[0].children;
+    assert_eq!(labels(schemas), ["sales", "audit"]);
+
+    let tables = &schemas[0].children[0];
+    let kinds = [&items[0], &schemas[0], tables, &tables.children[0]];
+    assert_eq!(
+        kinds.map(|item| model.kind(&item.id)),
+        [
+            Kind::Source,
+            Kind::Object(ObjectKind::Schema),
+            Kind::Folder,
+            Kind::Object(ObjectKind::Table),
+        ]
+    );
+    assert_eq!(model.kind(&schemas[1].children[0].id), Kind::Waiting);
+    model.set_objects("audit", Err("denied".into()));
+    let failed = model.items()[0].children[1].children[0].id.clone();
+    assert_eq!(model.kind(&failed), Kind::Failed);
+}
+
+#[test]
+fn the_filter_shows_and_opens_only_what_it_finds() {
+    let mut model = source_model();
+    model.set_filter(" OPEN ");
+    let items = model.items();
+    let schemas = &items[0].children;
+    assert_eq!(labels(schemas), ["sales"]);
+    assert!(schemas[0].is_expanded());
+    assert_eq!(labels(&schemas[0].children), ["views"]);
+    assert!(schemas[0].children[0].is_expanded());
+
+    // A partition brings its table along.
+    model.set_filter("2026");
+    let tables = model.items()[0].children[0].children[0].clone();
+    assert_eq!(labels(&tables.children), ["orders"]);
+    assert_eq!(labels(&tables.children[0].children), ["orders_2026"]);
+
+    // A schema's own name finds it even before it is listed.
+    model.set_filter("aud");
+    assert_eq!(labels(&model.items()[0].children), ["audit"]);
+
+    model.set_filter("");
+    let schemas = model.items()[0].children.clone();
+    assert_eq!(labels(&schemas), ["sales", "audit"]);
+    assert!(!schemas[0].is_expanded());
+}
+
+#[test]
+fn collapsing_all_leaves_the_schemas_in_sight() {
+    let mut model = source_model();
+    let schema = model.items()[0].children[0].id.clone();
+    model.expand(&schema);
+    assert!(model.items()[0].children[0].is_expanded());
+
+    model.collapse_all();
+
+    let items = model.items();
+    assert!(items[0].is_expanded());
+    assert!(!items[0].children[0].is_expanded());
+}
+
+#[test]
+fn the_first_answer_tells_whether_it_is_connected() {
+    let mut model = TreeModel::of("pg");
+    assert_eq!(model.connection(), Connection::Opening);
+    model.set_schemas(Err("refused".into()));
+    assert_eq!(model.connection(), Connection::Failed);
+    model.set_schemas(Ok(Vec::new()));
+    assert_eq!(model.connection(), Connection::Open);
+    assert_eq!(
+        TreeModel::unavailable("none").connection(),
+        Connection::None
+    );
 }

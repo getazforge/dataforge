@@ -9,6 +9,7 @@ mod dialog;
 mod editor_area;
 mod explorer;
 mod grid;
+mod icons;
 mod layouts;
 mod main_menu;
 mod output;
@@ -19,6 +20,9 @@ mod settings_page;
 mod shortcuts;
 mod start_window;
 mod status_bar;
+mod stripe;
+mod theme;
+mod title_bar;
 mod toolbar;
 mod workspace;
 
@@ -43,21 +47,18 @@ fn main() -> anyhow::Result<()> {
     let backend = backend::Backend::start(source)?;
 
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(icons::IconAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            theme::init(config_dir.as_deref(), cx);
             let bounds = Bounds::centered(None, size(px(1400.), px(900.)), cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            };
             let setup = workspace::Setup {
                 backend,
                 config_dir,
                 settings,
                 secrets,
             };
-            gpui_kit::open_window(options, cx, move |window, cx| {
+            gpui_kit::open_window(title_bar::window_options(bounds), cx, move |window, cx| {
                 let project = saved_tabs::DEFAULT_PROJECT.to_owned();
                 cx.new(|cx| workspace::Workspace::new(setup, project, window, cx))
             })

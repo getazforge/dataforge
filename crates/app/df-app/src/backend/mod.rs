@@ -146,6 +146,7 @@ impl Backend {
         let source = Ok(DataSource {
             name: "fixture".to_owned(),
             engine,
+            database: "shop".to_owned(),
         });
         (Self { commands, source }, receiver)
     }

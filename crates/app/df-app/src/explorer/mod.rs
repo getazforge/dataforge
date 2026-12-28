@@ -11,14 +11,16 @@ mod mssql_tests;
 #[cfg(test)]
 mod mysql_tests;
 mod new_table;
+mod row;
 #[cfg(test)]
 pub(crate) mod tests;
+mod tools;
 
 use df_core::ObjectIndex;
 use df_driver_api::{Engine, SchemaObjects};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
-use gpui_kit::component::list::ListItem;
 use gpui_kit::component::tree::{TreeEvent, TreeState, tree};
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use crate::backend::Backend;
@@ -27,8 +29,8 @@ use actions::OpenConfirmation;
 pub use actions::can_run;
 pub use ddl::DdlAnswered;
 pub use engine_tiles::AddDataSourceRequested;
-pub use model::Node;
-use model::TreeModel;
+pub use model::{Connection, Node};
+use model::{Kind, TreeModel};
 
 /// New query was chosen on an object.
 pub struct NewQueryRequested;
@@ -46,6 +48,7 @@ pub struct ExplorerPanel {
     engine: Engine,
     /// Whether the engine tiles are shown in place of the tree.
     offers_engines: bool,
+    filter: Option<tools::Filter>,
     /// The last dialog a command opened.
     confirmation: Option<OpenConfirmation>,
     _tree_events: Subscription,
@@ -62,7 +65,7 @@ impl ExplorerPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut model = match backend.source() {
-            Ok(_) => TreeModel::default(),
+            Ok(source) => TreeModel::of(&source.name),
             Err(why) => TreeModel::unavailable(why),
         };
         let tree = cx.new(|cx| TreeState::new(cx).items(model.items()));
@@ -79,6 +82,7 @@ impl ExplorerPanel {
             model,
             engine,
             offers_engines: false,
+            filter: None,
             confirmation: None,
             _tree_events: tree_events,
         };
@@ -145,6 +149,10 @@ impl ExplorerPanel {
         });
     }
 
+    pub fn connection(&self) -> Connection {
+        self.model.connection()
+    }
+
     /// What can be searched without asking the server.
     pub fn index(&self) -> &ObjectIndex {
         &self.index
@@ -163,6 +171,7 @@ impl ExplorerPanel {
 
     /// Expands the object's schema and folder, selects it and scrolls to it.
     pub fn reveal(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_filter(cx);
         let Some(id) = self.model.reveal(node) else {
             return;
         };
@@ -216,7 +225,7 @@ impl BasePanel for ExplorerPanel {
 
 impl Panel for ExplorerPanel {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        "Explorer"
+        div().text_sm().child("Explorer")
     }
 }
 
@@ -224,18 +233,14 @@ impl Render for ExplorerPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
         let panel = this.clone();
-        let rows = tree(&self.tree, move |ix, entry, selected, _, _| {
+        let engine = self.engine;
+        let rows = tree(&self.tree, move |ix, entry, selected, _, cx| {
             let this = this.clone();
             let id = entry.item().id.clone();
-            ListItem::new(ix)
+            // The explorer is gone only while the window closes.
+            let kind = this.read_with(cx, |this, _| this.model.kind(&id));
+            row::row(ix, entry, &kind.unwrap_or(Kind::Waiting), engine, cx)
                 .selected(selected)
-                .pl(px(14.) * entry.depth() + px(8.))
-                .child(
-                    div()
-                        .id(id.clone())
-                        .test_support()
-                        .child(entry.item().label.clone()),
-                )
                 .on_click(move |_, _, cx| {
                     // The explorer is gone only while the window closes.
                     let _ = this.update(cx, |this, cx| this.open(&id, cx));
@@ -254,7 +259,11 @@ impl Render for ExplorerPanel {
         let content = if self.offers_engines {
             self.engine_tiles(cx).into_any_element()
         } else {
-            rows.into_any_element()
+            v_flex()
+                .size_full()
+                .child(self.tools(cx))
+                .child(div().flex_1().min_h_0().child(rows))
+                .into_any_element()
         };
         div()
             .id("explorer")

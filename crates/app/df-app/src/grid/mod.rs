@@ -138,6 +138,7 @@ impl GridPanel {
             .gap_3()
             .px_2()
             .py_1()
+            .text_sm()
             .child(title)
             .children(rows.map(|rows| label("grid-rows", rows)))
             .children(self.count_control(cx))
@@ -194,7 +195,7 @@ impl Render for GridPanel {
             .on_key_down(cx.listener(Self::type_on_cell))
             .flex_1()
             .min_h_0()
-            .child(DataTable::new(&self.table));
+            .child(DataTable::new(&self.table).small().bordered(false));
         // A query's result has no rows to add or delete.
         let grid = if is_table {
             self.on_row_commands(grid, cx)

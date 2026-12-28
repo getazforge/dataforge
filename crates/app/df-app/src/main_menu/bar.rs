@@ -1,31 +1,37 @@
-//! The titles and the one menu that is open under them. The bar holds that state
-//! itself, as gpui-kit's dropdown does not let another control say which menu is
-//! open.
+//! The menu button and, in place of the project's name while a menu is open, the titles
+//! with that menu under its own. The bar holds that state itself, as gpui-kit's
+//! dropdown does not let another control say which menu is open.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use df_core::commands::{self, Menu};
+use gpui_kit::assets::IconName;
 use gpui_kit::base::POPUP_PRIORITY;
 use gpui_kit::base::actions::{SelectLeft, SelectRight};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::PopupMenu;
-use gpui_kit::component::{ActiveTheme, Selectable, Sizable, h_flex};
+use gpui_kit::component::{Selectable, Sizable, h_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::items;
 use crate::grid;
+use crate::icons::icon_button;
 use crate::palette::PaletteHost;
 
-pub fn main_menu(palette: &Entity<PaletteHost>) -> impl IntoElement {
+/// `closed` is what follows the button while no menu is open.
+pub fn main_menu(palette: &Entity<PaletteHost>, closed: AnyElement) -> impl IntoElement {
     MainMenu {
         palette: palette.clone(),
+        closed,
     }
 }
 
 #[derive(IntoElement)]
 struct MainMenu {
     palette: Entity<PaletteHost>,
+    closed: AnyElement,
 }
 
 #[derive(Default)]
@@ -98,6 +104,17 @@ impl Bar {
         cx.notify();
     }
 
+    /// Opens the first menu, or closes the open one.
+    fn press_button(
+        &mut self,
+        palette: &Entity<PaletteHost>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.open.as_ref().map_or(0, |open| open.index);
+        self.toggle(open, palette, window, cx);
+    }
+
     fn toggle(
         &mut self,
         index: usize,
@@ -165,9 +182,6 @@ impl RenderOnce for MainMenu {
             .role(Role::MenuBar)
             .test_support()
             .gap_1()
-            .px_1()
-            .border_b_1()
-            .border_color(cx.theme().border)
             // Before the open menu handles it.
             .capture_action(window.listener_for(&bar, {
                 let palette = palette.clone();
@@ -184,13 +198,24 @@ impl RenderOnce for MainMenu {
                 let palette = palette.clone();
                 move |bar, _: &SelectRight, window, cx| bar.step(1, count, &palette, window, cx)
             }))
-            .children(menus.into_iter().enumerate().map(|(index, menu)| {
-                let popup = open
-                    .as_ref()
-                    .filter(|(open, _)| *open == index)
-                    .map(|(_, popup)| popup.clone());
-                title(index, menu.title, popup, &bar, &palette, window)
-            }))
+            .child(on_press(
+                icon_button("main-menu-button", IconName::Menu, "Main menu"),
+                &bar,
+                window,
+                {
+                    let palette = palette.clone();
+                    move |bar, window, cx| bar.press_button(&palette, window, cx)
+                },
+            ))
+            .map(|this| match open {
+                None => this.child(self.closed),
+                Some((open, popup)) => {
+                    this.children(menus.into_iter().enumerate().map(|(index, menu)| {
+                        let popup = (open == index).then(|| popup.clone());
+                        title(index, menu.title, popup, &bar, &palette, window)
+                    }))
+                }
+            })
     }
 }
 
@@ -213,34 +238,19 @@ fn title(
                 }
             }
         }))
-        .child(
+        .child(on_press(
             Button::new(SharedString::from(format!("menu-{title}")))
                 .label(title)
                 .ghost()
                 .small()
-                .open(popup.is_some())
-                .on_mouse_down(
-                    MouseButton::Left,
-                    window.listener_for(bar, {
-                        let palette = palette.clone();
-                        move |bar, _, window, cx| {
-                            // The focus stays where it is until the menu takes it.
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            bar.toggle(index, &palette, window, cx);
-                        }
-                    }),
-                )
-                // The keyboard's press; the mouse's has been handled.
-                .on_click(window.listener_for(bar, {
-                    let palette = palette.clone();
-                    move |bar, event: &ClickEvent, window, cx| {
-                        if !matches!(event, ClickEvent::Mouse(_)) {
-                            bar.toggle(index, &palette, window, cx);
-                        }
-                    }
-                })),
-        )
+                .open(popup.is_some()),
+            bar,
+            window,
+            {
+                let palette = palette.clone();
+                move |bar, window, cx| bar.toggle(index, &palette, window, cx)
+            },
+        ))
         .children(popup.map(|popup| {
             deferred(
                 anchored()
@@ -249,4 +259,35 @@ fn title(
             )
             .with_priority(POPUP_PRIORITY)
         }))
+}
+
+/// `button`, doing `press` as soon as the mouse goes down on it, or on the keyboard's
+/// press. The focus stays where it is until a menu takes it.
+fn on_press(
+    button: Button,
+    bar: &Entity<Bar>,
+    window: &Window,
+    press: impl Fn(&mut Bar, &mut Window, &mut Context<Bar>) + 'static,
+) -> Button {
+    let press = Rc::new(press);
+    button
+        .on_mouse_down(
+            MouseButton::Left,
+            window.listener_for(bar, {
+                let press = press.clone();
+                move |bar, _, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    press(bar, window, cx);
+                }
+            }),
+        )
+        .on_click(
+            window.listener_for(bar, move |bar, event: &ClickEvent, window, cx| {
+                // The mouse's press has been handled.
+                if !matches!(event, ClickEvent::Mouse(_)) {
+                    press(bar, window, cx);
+                }
+            }),
+        )
 }

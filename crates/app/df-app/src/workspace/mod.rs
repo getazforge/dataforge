@@ -9,7 +9,7 @@ use gpui_kit::component::dock::{
     DockArea, DockAreaState, DockLayout, DockPlacement, DockSkin, Panel, panel_handle,
     register_panel,
 };
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::backend::{Backend, NO_SOURCE};
@@ -17,7 +17,6 @@ use crate::console::Script;
 use crate::editor_area::EditorArea;
 use crate::explorer::{AddDataSourceRequested, DdlAnswered, ExplorerPanel, NewQueryRequested};
 use crate::layouts::Layouts;
-use crate::main_menu::main_menu;
 use crate::output::OutputPanel;
 use crate::palette::{
     self, CloseProjectRequested, OpenCommands, OpenObjects, OpenSettings, PaletteHost,
@@ -26,7 +25,8 @@ use crate::query_history;
 use crate::saved_tabs::{self, Saving};
 use crate::start_window;
 use crate::status_bar::StatusLine;
-use crate::toolbar::toolbar;
+use crate::stripe::stripe;
+use crate::title_bar::title_bar;
 
 const EXPLORER_WIDTH: Pixels = px(320.);
 const OUTPUT_HEIGHT: Pixels = px(400.);
@@ -44,9 +44,10 @@ pub struct Setup {
     pub secrets: Arc<dyn SecretStore>,
 }
 
-/// The window content: a menu bar, a toolbar, the explorer dock on the left, the consoles in the
-/// editor area, the output dock below it and a status bar.
+/// The window content: a title bar with the main menu and the toolbar, the explorer dock on
+/// the left, the consoles in the editor area, the output dock below it and a status bar.
 pub struct Workspace {
+    project: SharedString,
     dock_area: Entity<DockArea>,
     _dock_skin: Rc<DockSkin>,
     explorer: Entity<ExplorerPanel>,
@@ -81,7 +82,6 @@ impl Workspace {
         dock_skin.set_toggle_button_visible(false, cx);
         dock_skin.set_collapsed_tab_bar_visible(false, cx);
         let output = cx.new(|cx| OutputPanel::new(backend.clone(), window, cx));
-        let data_source = backend.source().ok().map(|source| source.name.clone());
         let explorer =
             cx.new(|cx| ExplorerPanel::new(backend.clone(), backend.engine(), output.clone(), cx));
         if config_dir.is_some() && nothing_saved(&backend) {
@@ -105,7 +105,7 @@ impl Workspace {
         let editors = cx.new(|_| {
             EditorArea::new(
                 dock_area.clone(),
-                backend,
+                backend.clone(),
                 output.clone(),
                 explorer.clone(),
                 config_dir.clone(),
@@ -116,13 +116,14 @@ impl Workspace {
         });
         let saving = saved_tabs::restore(
             config_dir.clone(),
-            project,
+            project.clone(),
             &dock_area,
             &editors,
             window,
             cx,
         );
-        let status_line = cx.new(|cx| StatusLine::new(data_source, editors.clone(), cx));
+        let status_line =
+            cx.new(|cx| StatusLine::new(backend.clone(), explorer.clone(), editors.clone(), cx));
         let new_query = cx.subscribe_in(
             &explorer,
             window,
@@ -164,6 +165,7 @@ impl Workspace {
         let focus_lost = cx.on_focus_lost(window, Self::keep_focus);
 
         Self {
+            project: project.into(),
             palette,
             focus_handle: cx.focus_handle(),
             _focus_lost: focus_lost,
@@ -334,9 +336,27 @@ impl Render for Workspace {
                 this.editors
                     .update(cx, |editors, cx| editors.open_settings(window, cx));
             }))
-            .child(main_menu(&self.palette))
-            .child(toolbar(&self.dock_area, &self.editors, cx))
-            .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
+            .child(title_bar(
+                &self.project,
+                &self.palette,
+                &self.dock_area,
+                &self.editors,
+                self.saving.as_ref().map(Saving::may_close),
+                cx,
+            ))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(stripe(&self.dock_area, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(self.dock_area.clone()),
+                    ),
+            )
             .child(self.status_line.clone())
     }
 }

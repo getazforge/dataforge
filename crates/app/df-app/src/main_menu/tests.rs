@@ -1,6 +1,6 @@
 use df_core::keymap::{Action, Keymap};
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{Entity, Focusable, Role, TestAppContext, VisualTestContext, px};
+use gpui_kit::{Entity, Focusable, Role, SharedString, TestAppContext, VisualTestContext, px};
 
 use crate::backend::BrowseCommand;
 use crate::explorer::tests::{SEP, browse, click, dialog_open};
@@ -18,8 +18,24 @@ const CONSOLE_ITEMS: [&str; 7] = [
     "Toggle case",
 ];
 
-pub(super) fn open_menu(title: &str, cx: &mut VisualTestContext) {
-    click(format!("menu-{title}").into(), cx);
+/// Opens the menu, from the menu button while the titles are out of sight.
+pub(crate) fn open_menu(title: &str, cx: &mut VisualTestContext) {
+    let id = SharedString::from(format!("menu-{title}"));
+    cx.run_until_parked();
+    let titles = cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.try_find(id.clone()).is_some()
+    });
+    if titles {
+        click(id, cx);
+    } else {
+        click("main-menu-button".into(), cx);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.hover(id, cx);
+        });
+        cx.run_until_parked();
+    }
     cx.update(|window, cx| window.render_frame(cx));
 }
 
@@ -66,6 +82,7 @@ fn editor_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Str
 #[gpui_kit::test]
 fn the_bar_lists_the_menus_in_order(cx: &mut TestAppContext) {
     let (_, cx) = open(cx);
+    open_menu("File", cx);
     cx.update(|window, cx| {
         window.render_frame(cx);
         let mut right = px(0.);
