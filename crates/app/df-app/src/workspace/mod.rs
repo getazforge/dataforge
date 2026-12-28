@@ -162,6 +162,7 @@ impl Workspace {
         });
         let close_project = cx.subscribe_in(&palette, window, Self::close_project);
 
+        window.set_window_title(&project);
         let focus_lost = cx.on_focus_lost(window, Self::keep_focus);
 
         Self {
@@ -319,7 +320,7 @@ fn register<P: Panel>(panel: &Entity<P>, cx: &mut App) {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .size_full()
             .key_context(palette::CONTEXT)
@@ -342,6 +343,7 @@ impl Render for Workspace {
                 &self.dock_area,
                 &self.editors,
                 self.saving.as_ref().map(Saving::may_close),
+                window,
                 cx,
             ))
             .child(

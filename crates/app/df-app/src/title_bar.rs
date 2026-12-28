@@ -3,11 +3,11 @@
 
 use gpui_kit::component::dock::DockArea;
 use gpui_kit::component::h_flex;
-use gpui_kit::component::{ActiveTheme, TitleBar};
+use gpui_kit::component::{ActiveTheme, TITLE_BAR_HEIGHT, TitleBar};
 use gpui_kit::*;
 
 use crate::editor_area::EditorArea;
-use crate::icons::badge;
+use crate::icons::project_badge;
 use crate::main_menu::main_menu;
 use crate::palette::PaletteHost;
 use crate::saved_tabs::MayClose;
@@ -23,6 +23,12 @@ pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
     }
 }
 
+/// Whether the system draws a title bar of its own above the window's content, as an
+/// X11 window manager does without a compositor.
+pub fn system_draws_title(window: &Window) -> bool {
+    cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Server)
+}
+
 /// The close button asks `may_close` first, as the system does when it closes the window.
 pub fn title_bar(
     project: &SharedString,
@@ -30,9 +36,24 @@ pub fn title_bar(
     dock_area: &Entity<DockArea>,
     editors: &Entity<EditorArea>,
     may_close: Option<MayClose>,
+    window: &Window,
     cx: &App,
-) -> impl IntoElement {
+) -> AnyElement {
     let side = || h_flex().flex_1().min_w_0().h_full().gap_1();
+    if system_draws_title(window) {
+        // The system's bar names the project and moves the window: this is a toolbar.
+        return h_flex()
+            .flex_none()
+            .h(TITLE_BAR_HEIGHT)
+            .pl_2()
+            .bg(cx.theme().title_bar)
+            .border_b_1()
+            .border_color(cx.theme().title_bar_border)
+            .child(side().child(main_menu(palette, Empty.into_any_element())))
+            .child(toolbar(dock_area, editors, cx))
+            .child(side().justify_end().pr_1().child(settings(editors)))
+            .into_any_element();
+    }
     TitleBar::new()
         .pl_2()
         .bg(cx.theme().title_bar)
@@ -47,19 +68,15 @@ pub fn title_bar(
         .child(side().child(main_menu(palette, project_name(project, cx))))
         .child(toolbar(dock_area, editors, cx))
         .child(side().justify_end().pr_1().child(settings(editors)))
+        .into_any_element()
 }
 
 fn project_name(project: &SharedString, cx: &App) -> AnyElement {
-    let initial: String = project
-        .chars()
-        .take(1)
-        .flat_map(char::to_uppercase)
-        .collect();
     h_flex()
         .gap_2()
         .px_1()
         .text_sm()
-        .child(badge(initial, cx.theme().primary))
+        .child(project_badge(project, cx))
         .child(project.clone())
         .into_any_element()
 }
