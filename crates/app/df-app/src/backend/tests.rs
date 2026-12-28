@@ -13,7 +13,12 @@ use super::{ActiveSource, Core, DataSource, profile_store};
 use crate::workspace::tests::Folder;
 
 /// A profile of the `shop` database on this machine, as the test containers serve it.
-fn profile(name: &str, engine: Engine, port: u16, storage: PasswordStorage) -> SavedProfile {
+pub(crate) fn profile(
+    name: &str,
+    engine: Engine,
+    port: u16,
+    storage: PasswordStorage,
+) -> SavedProfile {
     SavedProfile {
         profile: ConnectionProfile {
             config: ConnectionConfig {

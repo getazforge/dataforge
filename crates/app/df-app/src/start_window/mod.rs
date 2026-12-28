@@ -6,13 +6,17 @@ mod tests;
 
 use std::time::SystemTime;
 
+use df_core::connection::SavedProfile;
 use df_core::workspace::{AfterClose, RecentProject, WorkspaceStore, after_close};
+use df_driver_api::Engine;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{ActiveTheme, Root, TitleBar, v_flex};
+use gpui_kit::component::{ActiveTheme, Root, TitleBar, h_flex, v_flex};
 use gpui_kit::*;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
+use crate::backend::profile_store;
+use crate::engine_icon::{LARGE, large_engine_icon};
 use crate::icons::project_badge;
 use crate::list_row::{list_heading, list_row};
 use crate::saved_tabs;
@@ -23,9 +27,15 @@ const WIDTH: Pixels = px(480.);
 
 pub struct StartWindow {
     setup: Setup,
-    recent: Vec<RecentProject>,
+    recent: Vec<Recent>,
     /// Why the projects cannot be listed, or the one chosen cannot be opened.
     error: Option<SharedString>,
+}
+
+struct Recent {
+    project: RecentProject,
+    /// That of the data source its first tab is on, if it is still saved.
+    engine: Option<Engine>,
 }
 
 /// Puts on screen what follows closing the window's project, which `store` holds.
@@ -38,6 +48,14 @@ pub fn follow_close(setup: Setup, store: &WorkspaceStore, window: &mut Window, c
     let AfterClose::StartWindow { recent } = after_close(1, recent) else {
         return;
     };
+    let sources = saved_sources(&setup);
+    let recent = recent
+        .into_iter()
+        .map(|project| Recent {
+            engine: engine_of(&project.name, store, &sources),
+            project,
+        })
+        .collect();
     // In place of the handler that saved the project.
     window.on_window_should_close(cx, |_, cx| {
         cx.quit();
@@ -52,6 +70,26 @@ pub fn follow_close(setup: Setup, store: &WorkspaceStore, window: &mut Window, c
         });
         Root::new(view, window, cx)
     });
+}
+
+/// Empty when they cannot be read, which the data sources tab reports.
+fn saved_sources(setup: &Setup) -> Vec<SavedProfile> {
+    let Some(config_dir) = setup.config_dir.as_deref() else {
+        return Vec::new();
+    };
+    profile_store(config_dir, setup.secrets.clone())
+        .load_all()
+        .unwrap_or_default()
+}
+
+fn engine_of(project: &str, store: &WorkspaceStore, sources: &[SavedProfile]) -> Option<Engine> {
+    // Opening a project that cannot be read says why.
+    let tabs = store.load(project).ok()?;
+    let name = &tabs.first()?.data_source;
+    let source = sources
+        .iter()
+        .find(|source| source.profile.config.name == *name)?;
+    Some(source.profile.config.engine)
 }
 
 impl StartWindow {
@@ -74,11 +112,16 @@ impl StartWindow {
         });
     }
 
-    fn row(&self, position: usize, project: &RecentProject, cx: &mut Context<Self>) -> Button {
-        let name = project.name.clone();
-        let badge = project_badge(&name, cx);
-        let saved_at = Some(local_time(project.saved_at).into());
-        list_row(("project", position), badge, name.clone(), saved_at, cx)
+    fn row(&self, position: usize, recent: &Recent, cx: &mut Context<Self>) -> Button {
+        let name = recent.project.name.clone();
+        let mark = match recent.engine {
+            Some(engine) => large_engine_icon(engine, cx).into_any_element(),
+            None => project_badge(&name, cx).into_any_element(),
+        };
+        // As wide as a logo, so that the names line up.
+        let mark = h_flex().flex_none().w(LARGE).justify_center().child(mark);
+        let saved_at = Some(local_time(recent.project.saved_at).into());
+        list_row(("project", position), mark, name.clone(), saved_at, cx)
             .on_click(cx.listener(move |this, _, window, cx| this.open(name.clone(), window, cx)))
     }
 }
@@ -101,7 +144,7 @@ impl Render for StartWindow {
             .recent
             .iter()
             .enumerate()
-            .map(|(position, project)| self.row(position, project, cx))
+            .map(|(position, recent)| self.row(position, recent, cx))
             .collect();
         let error = self.error.clone().map(|error| {
             div()
