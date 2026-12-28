@@ -1,51 +1,39 @@
-//! What the explorer shows while nothing is saved yet: a tile per bundled engine,
+//! What the explorer shows while nothing is saved yet: a row per bundled engine,
 //! which asks for a new data source of it.
 
 use df_core::connection::{BundledDriver, search_engines};
-use gpui_kit::component::button::Button;
-use gpui_kit::component::h_flex;
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use super::ExplorerPanel;
 use crate::icons::engine_badge;
+use crate::list_row::{list_heading, list_row};
 
-const TILE_WIDTH: Pixels = px(140.);
-const TILE_HEIGHT: Pixels = px(56.);
-
-/// An engine tile was clicked.
+/// An engine's row was clicked.
 pub struct AddDataSourceRequested(pub BundledDriver);
 
 impl ExplorerPanel {
     pub(super) fn engine_tiles(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tiles = search_engines("")
+        let rows: Vec<_> = search_engines("")
             .into_iter()
             .enumerate()
             .map(|(position, driver)| {
-                Button::new(("engine-tile", position))
-                    .outline()
-                    .w(TILE_WIDTH)
-                    .h(TILE_HEIGHT)
-                    .accessibility_label(driver.display_name())
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(engine_badge(driver.engine, cx))
-                            .child(driver.display_name()),
-                    )
-                    .on_click(cx.listener(move |_, _, _, cx| {
+                let badge = engine_badge(driver.engine, cx);
+                let id = ("engine-tile", position);
+                list_row(id, badge, driver.display_name(), None, cx).on_click(cx.listener(
+                    move |_, _, _, cx| {
                         cx.emit(AddDataSourceRequested(driver));
-                    }))
-            });
-        h_flex()
+                    },
+                ))
+            })
+            .collect();
+        v_flex()
             .id("engine-tiles")
             .size_full()
-            .flex_wrap()
-            .content_start()
-            .justify_center()
-            .gap_2()
             .p_2()
             .overflow_y_scroll()
-            .children(tiles)
+            .child(list_heading("New data source", cx))
+            .children(rows)
     }
 }
 

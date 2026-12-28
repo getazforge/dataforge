@@ -3,7 +3,9 @@ use df_driver_api::{RoutineEntry, RoutineKind, SchemaObjects, TableEntry};
 
 use gpui_kit::component::tree::TreeItem;
 
-use super::{Connection, Kind, Node, TreeModel};
+use super::{Connection, Kind, Node, TreeModel, Unlisted};
+
+mod details;
 
 fn node(kind: ObjectKind, name: &str) -> Node {
     Node {
@@ -37,9 +39,11 @@ fn lists_a_schema_once_when_it_is_first_expanded() {
     assert_eq!(labels(&model.items()), ["connecting…"]);
     model.set_schemas(Ok(vec!["sales".into()]));
     let id = model.items()[0].id.clone();
-    assert_eq!(model.expand(&id).as_deref(), Some("sales"));
+    model.expand(&id);
+    assert_eq!(model.take_unlisted(), [Unlisted::Schema("sales".into())]);
     model.set_objects("sales", Ok(objects()));
-    assert_eq!(model.expand(&id), None);
+    model.expand(&id);
+    assert_eq!(model.take_unlisted(), []);
 
     let items = model.items();
     assert!(items[0].is_expanded());
@@ -78,7 +82,7 @@ fn knows_the_object_behind_each_node() {
         parent: "orders".into(),
     };
     assert_eq!(
-        object(&table.children[0]),
+        object(&table.children[0].children[0]),
         Some(node(partition, "orders_2026"))
     );
     assert_eq!(
@@ -148,29 +152,39 @@ fn shows_the_server_error() {
     assert_eq!(labels(&model.items()), ["error: refused"]);
 }
 
-/// `sales`, listed, and `audit`, not listed yet, under the data source `pg`.
+/// `sales`, listed, and `audit`, not listed yet, in `shop` under the data source `pg`.
 fn source_model() -> TreeModel {
-    let mut model = TreeModel::of("pg");
+    let mut model = TreeModel::of("pg", Some("shop"));
     model.set_schemas(Ok(vec!["sales".into(), "audit".into()]));
     model.set_objects("sales", Ok(objects()));
     model
 }
 
+/// The schemas' items of a model with a data source and a database.
+fn schemas_of(model: &mut TreeModel) -> Vec<TreeItem> {
+    model.items()[0].children[0].children.clone()
+}
+
 #[test]
-fn the_data_source_is_the_root_and_each_node_knows_its_kind() {
+fn the_data_source_holds_the_database_and_each_node_knows_its_kind() {
     let mut model = source_model();
     let items = model.items();
     assert_eq!(labels(&items), ["pg"]);
     assert!(items[0].is_expanded());
-    let schemas = &items[0].children;
+    let database = &items[0].children[0];
+    assert_eq!(labels(&items[0].children), ["shop"]);
+    assert!(database.is_expanded());
+    let schemas = &database.children;
     assert_eq!(labels(schemas), ["sales", "audit"]);
 
     let tables = &schemas[0].children[0];
-    let kinds = [&items[0], &schemas[0], tables, &tables.children[0]];
+    let table = &tables.children[0];
+    let kinds = [&items[0], database, &schemas[0], tables, table];
     assert_eq!(
         kinds.map(|item| model.kind(&item.id)),
         [
             Kind::Source,
+            Kind::Database,
             Kind::Object(ObjectKind::Schema),
             Kind::Folder,
             Kind::Object(ObjectKind::Table),
@@ -178,33 +192,55 @@ fn the_data_source_is_the_root_and_each_node_knows_its_kind() {
     );
     assert_eq!(model.kind(&schemas[1].children[0].id), Kind::Waiting);
     model.set_objects("audit", Err("denied".into()));
-    let failed = model.items()[0].children[1].children[0].id.clone();
+    let failed = schemas_of(&mut model)[1].children[0].id.clone();
     assert_eq!(model.kind(&failed), Kind::Failed);
+}
+
+#[test]
+fn an_engine_without_databases_lists_the_schemas_under_the_source() {
+    let mut model = TreeModel::of("my", None);
+    model.set_schemas(Ok(vec!["shop".into(), "test".into()]));
+    assert_eq!(labels(&model.items()[0].children), ["shop", "test"]);
+}
+
+#[test]
+fn a_filter_opens_a_closed_data_source_and_database() {
+    let mut model = source_model();
+    for id in ["source", "database"] {
+        model.collapse(&id.into());
+    }
+    assert!(!model.items()[0].is_expanded());
+
+    model.set_filter("orders");
+
+    let items = model.items();
+    assert!(items[0].is_expanded() && items[0].children[0].is_expanded());
 }
 
 #[test]
 fn the_filter_shows_and_opens_only_what_it_finds() {
     let mut model = source_model();
     model.set_filter(" OPEN ");
-    let items = model.items();
-    let schemas = &items[0].children;
-    assert_eq!(labels(schemas), ["sales"]);
+    let schemas = schemas_of(&mut model);
+    assert_eq!(labels(&schemas), ["sales"]);
     assert!(schemas[0].is_expanded());
     assert_eq!(labels(&schemas[0].children), ["views"]);
     assert!(schemas[0].children[0].is_expanded());
 
     // A partition brings its table along.
     model.set_filter("2026");
-    let tables = model.items()[0].children[0].children[0].clone();
+    let tables = schemas_of(&mut model)[0].children[0].clone();
     assert_eq!(labels(&tables.children), ["orders"]);
-    assert_eq!(labels(&tables.children[0].children), ["orders_2026"]);
+    let partitions = &tables.children[0].children[0];
+    assert!(tables.children[0].is_expanded() && partitions.is_expanded());
+    assert_eq!(labels(&partitions.children), ["orders_2026"]);
 
     // A schema's own name finds it even before it is listed.
     model.set_filter("aud");
-    assert_eq!(labels(&model.items()[0].children), ["audit"]);
+    assert_eq!(labels(&schemas_of(&mut model)), ["audit"]);
 
     model.set_filter("");
-    let schemas = model.items()[0].children.clone();
+    let schemas = schemas_of(&mut model);
     assert_eq!(labels(&schemas), ["sales", "audit"]);
     assert!(!schemas[0].is_expanded());
 }
@@ -212,20 +248,21 @@ fn the_filter_shows_and_opens_only_what_it_finds() {
 #[test]
 fn collapsing_all_leaves_the_schemas_in_sight() {
     let mut model = source_model();
-    let schema = model.items()[0].children[0].id.clone();
+    let schema = schemas_of(&mut model)[0].id.clone();
     model.expand(&schema);
-    assert!(model.items()[0].children[0].is_expanded());
+    assert!(schemas_of(&mut model)[0].is_expanded());
 
     model.collapse_all();
 
     let items = model.items();
-    assert!(items[0].is_expanded());
-    assert!(!items[0].children[0].is_expanded());
+    let database = &items[0].children[0];
+    assert!(items[0].is_expanded() && database.is_expanded());
+    assert!(!database.children[0].is_expanded());
 }
 
 #[test]
 fn the_first_answer_tells_whether_it_is_connected() {
-    let mut model = TreeModel::of("pg");
+    let mut model = TreeModel::of("pg", Some("shop"));
     assert_eq!(model.connection(), Connection::Opening);
     model.set_schemas(Err("refused".into()));
     assert_eq!(model.connection(), Connection::Failed);

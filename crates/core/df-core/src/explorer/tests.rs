@@ -1,20 +1,21 @@
-//! The top level against a session with fixed schema names.
+//! The explorer against a session with fixed schema names and one table.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, DriverError, ErrorKind, ExecOutcome, RowStream, SchemaObjects, ServerInfo,
-    Session, TableDetails,
+    Canceller, Closer, ColumnInfo, DriverError, ErrorKind, ExecOutcome, RowStream, SchemaObjects,
+    ServerInfo, Session, TableDetails,
 };
 
 use super::Explorer;
 
-/// Has the user schema `public`, and `system` as its system schemas. The explorer's
-/// top level needs nothing else.
-#[derive(Debug)]
+/// Has the user schema `public`, and `system` as its system schemas. Every table has one
+/// column, named after how many tables were described before it.
+#[derive(Debug, Default)]
 struct Schemas {
     system: &'static [&'static str],
+    described: usize,
 }
 
 fn unused<T>() -> Result<T, DriverError> {
@@ -45,11 +46,21 @@ impl Session for Schemas {
     }
 
     async fn list_schema(&mut self, _schema: &str) -> Result<SchemaObjects, DriverError> {
-        unused()
+        Ok(SchemaObjects::default())
     }
 
     async fn describe_table(&mut self, _: &str, _: &str) -> Result<TableDetails, DriverError> {
-        unused()
+        let column = ColumnInfo {
+            name: self.described.to_string(),
+            type_name: "text".to_owned(),
+            nullable: true,
+            enum_labels: Vec::new(),
+        };
+        self.described += 1;
+        Ok(TableDetails {
+            columns: vec![column],
+            ..TableDetails::default()
+        })
     }
 
     fn canceller(&self) -> Arc<dyn Canceller> {
@@ -88,7 +99,10 @@ async fn system_schemas_are_listed_only_while_enabled() {
         (&[], &[true], &["public"]),
     ];
     for (system, changes, expected) in table {
-        let mut explorer = Explorer::new(Box::new(Schemas { system }));
+        let mut explorer = Explorer::new(Box::new(Schemas {
+            system,
+            ..Schemas::default()
+        }));
         // Listed once before and between changes, so a stale cache would show.
         explorer.cached_schemas().await.unwrap();
         for &show in changes {
@@ -101,5 +115,26 @@ async fn system_schemas_are_listed_only_while_enabled() {
             "{system:?} {changes:?}"
         );
         assert_eq!(explorer.schemas().await.unwrap(), expected);
+    }
+}
+
+#[tokio::test]
+async fn a_tables_details_are_read_once_until_its_schema_is_refreshed() {
+    let mut explorer = Explorer::new(Box::new(Schemas::default()));
+    // (whether the schema is refreshed first, table, the column it then has)
+    let reads = [
+        (false, "a", "0"),
+        (false, "a", "0"),
+        (false, "b", "1"),
+        (true, "a", "2"),
+        (false, "a", "2"),
+        (false, "b", "3"),
+    ];
+    for (refreshed, table, column) in reads {
+        if refreshed {
+            explorer.refresh("public").await.unwrap();
+        }
+        let details = explorer.table("public", table).await.unwrap();
+        assert_eq!(details.columns[0].name, column, "{table}");
     }
 }

@@ -7,8 +7,8 @@ use tokio::sync::oneshot;
 use crate::backend::{BrowseCommand, DdlRequest};
 use crate::console::ConsolePanel;
 use crate::explorer::tests::{
-    Commands, SEP, browse, choose, click, dialog_open, objects, open_listing, open_menu, schema_id,
-    table_id, view_id,
+    Commands, SEP, browse, choose, click, details::toggle, dialog_open, objects, open_listing,
+    open_menu, schema_id, table_id, view_id,
 };
 use crate::workspace::Workspace;
 
@@ -163,7 +163,8 @@ fn the_palette_generates_the_selected_objects_script(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_partition_and_a_routine_have_no_ddl_to_generate(cx: &mut TestAppContext) {
     let (_, mut commands, cx) = open(cx);
-    click(format!("t{SEP}s{SEP}p").into(), cx);
+    toggle(format!("t{SEP}s{SEP}p").into(), cx);
+    click(format!("g{SEP}s{SEP}p{SEP}partitions").into(), cx);
 
     for node in [format!("t{SEP}s{SEP}p1").into(), routine_id()] {
         click(node.clone(), cx);

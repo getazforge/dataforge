@@ -3,12 +3,16 @@
 use df_core::{ObjectKind, ObjectPath};
 use df_driver_api::RoutineEntry;
 
+use super::Part;
+
 /// What a node stands for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
     Source,
+    Database,
     Folder,
     Object(ObjectKind),
+    Part(Part),
     /// Says that there is nothing, or nothing yet.
     Waiting,
     /// Says why there is nothing.
@@ -18,6 +22,11 @@ pub enum Kind {
 impl Kind {
     pub fn counts_children(&self) -> bool {
         matches!(self, Self::Folder)
+    }
+
+    /// Whether the node holds rows to show in the grid.
+    pub fn opens(&self) -> bool {
+        matches!(self, Self::Object(kind) if has_rows(kind))
     }
 }
 
@@ -45,13 +54,17 @@ pub struct Node {
 impl Node {
     /// Whether the object holds rows to show in the grid.
     pub fn opens(&self) -> bool {
-        matches!(
-            self.kind,
-            ObjectKind::Table
-                | ObjectKind::Partition { .. }
-                | ObjectKind::View
-                | ObjectKind::MaterializedView
-        )
+        has_rows(&self.kind)
+    }
+}
+
+fn has_rows(kind: &ObjectKind) -> bool {
+    match kind {
+        ObjectKind::Table
+        | ObjectKind::Partition { .. }
+        | ObjectKind::View
+        | ObjectKind::MaterializedView => true,
+        ObjectKind::Schema | ObjectKind::Routine => false,
     }
 }
 

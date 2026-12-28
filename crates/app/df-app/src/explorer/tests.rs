@@ -11,6 +11,7 @@ use crate::backend::{Backend, BrowseCommand, Command};
 use crate::workspace::Workspace;
 use crate::workspace::tests::open_with;
 
+pub(super) mod details;
 mod empty_state;
 mod routines;
 mod tools;
