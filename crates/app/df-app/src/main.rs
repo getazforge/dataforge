@@ -7,6 +7,7 @@ mod console;
 mod data_sources;
 mod dialog;
 mod editor_area;
+mod engine_icon;
 mod explorer;
 mod form_layout;
 mod grid;

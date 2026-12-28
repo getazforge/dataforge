@@ -9,7 +9,8 @@ use gpui_kit::*;
 
 use super::EditorArea;
 use super::tab_menu::area_of;
-use crate::icons::{engine_badge, icon_button};
+use crate::engine_icon::engine_icon;
+use crate::icons::icon_button;
 use crate::popup::{list_icon, marked_item};
 
 /// The button at the end of the tabs of the group that shows this panel; none for a lone
@@ -64,7 +65,7 @@ enum Mark {
 impl Mark {
     fn draw(self, cx: &App) -> AnyElement {
         match self {
-            Self::Engine(engine) => engine_badge(engine, cx).into_any_element(),
+            Self::Engine(engine) => engine_icon(engine, cx).into_any_element(),
             Self::Icon(icon) => list_icon(icon).into_any_element(),
         }
     }

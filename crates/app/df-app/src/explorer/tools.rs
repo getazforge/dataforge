@@ -9,7 +9,8 @@ use gpui_kit::component::{Disableable, Icon, Selectable, Sizable, h_flex, v_flex
 use gpui_kit::*;
 
 use super::{AddDataSourceRequested, ExplorerPanel};
-use crate::icons::{engine_badge, icon_button};
+use crate::engine_icon::engine_icon;
+use crate::icons::icon_button;
 use crate::popup::marked_item;
 
 /// The field that filters the tree, while it is open.
@@ -74,7 +75,7 @@ impl ExplorerPanel {
             search_engines("").into_iter().fold(menu, |menu, driver| {
                 let this = this.clone();
                 let item = marked_item(driver.display_name(), move |cx| {
-                    engine_badge(driver.engine, cx)
+                    engine_icon(driver.engine, cx)
                 });
                 menu.item(item.on_click(move |_, _, cx| {
                     // The explorer is gone only while the window closes.

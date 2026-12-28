@@ -7,13 +7,14 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::select::Select;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::choices::{Section, takes_root_cert};
 use super::form::Field;
 use super::{Choice, DataSourcesPanel};
+use crate::engine_icon::engine_icon;
 use crate::form_layout::{PAGE_WIDTH, check_row, line, row};
 use crate::icons::icon_button;
 
@@ -60,10 +61,13 @@ impl DataSourcesPanel {
             }))
             .selected_index(selected.unwrap_or(0))
             .suffix(
-                line("source-engine", engine.to_string().into())
+                h_flex()
+                    .gap_1p5()
                     // As the tabs' names, which leave room for the line under them.
                     .pb_1()
-                    .text_color(cx.theme().muted_foreground),
+                    .text_color(cx.theme().muted_foreground)
+                    .child(engine_icon(engine, cx))
+                    .child(line("source-engine", engine.to_string().into())),
             )
             .on_click(cx.listener(move |this, &ix: &usize, _, cx| {
                 if let Some(section) = sections.get(ix) {

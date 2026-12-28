@@ -34,8 +34,8 @@ use df_core::{TxMode, TxState};
 
 use crate::backend::{Backend, RunReport};
 use crate::editor_area::{TabTitle, tab_list};
+use crate::engine_icon::engine_icon;
 use crate::explorer::ExplorerPanel;
-use crate::icons::engine_badge;
 use crate::output::ConsoleOutput;
 use crate::query_history::{self, HistoryDialog, ShowQueryHistory};
 use completions::SqlCompletions;
@@ -312,7 +312,7 @@ impl Panel for ConsolePanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let icon = match self.backend.source() {
             Ok(source) if source.name == self.data_source => {
-                engine_badge(source.engine, cx).into_any_element()
+                engine_icon(source.engine, cx).into_any_element()
             }
             _ => Icon::new(IconName::SquareTerminal)
                 .small()

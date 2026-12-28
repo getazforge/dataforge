@@ -18,9 +18,11 @@ The explorer's buttons add a data source, list the schemas again, collapse the t
 filter it by name. The filter only knows the schemas that were listed.
 
 The colours are in `assets/theme.json`, a dark and a light theme read through gpui-kit's
-theme, and no view names one of its own. Settings chooses between them; the choice is
-kept in the `theme` file of the configuration folder below. The icons are Lucide's, as
-gpui-kit bundles them under their ISC licence.
+theme, and no view names one of its own except the logos'. Settings chooses between them;
+the choice is kept in the `theme` file of the configuration folder below. The icons are
+Lucide's, as gpui-kit bundles them under their ISC licence. A database engine is shown by
+its logo, in its brand's colour, or a lighter tint of it on the dark theme;
+`assets/engines/NOTICE.md` says where the logos come from.
 
 Every console has its own session, opened at its first run and ended when the console
 closes. Run sends the statement under the caret, or the selection; Run script sends the

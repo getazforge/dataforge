@@ -11,7 +11,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::model::{Kind, PartKind};
-use crate::icons::engine_badge;
+use crate::engine_icon::engine_icon;
 
 const HEIGHT: Pixels = px(22.);
 /// What each level is moved in by; the chevron takes as much.
@@ -77,7 +77,7 @@ pub(super) fn row(
         .min_w_0()
         .h_full()
         .children(icon(kind, engine, cx).map(|icon| {
-            // As wide as the engine's badge, so the names of a level line up.
+            // As wide as the engine's logo, so the names of a level line up.
             h_flex()
                 .flex_none()
                 .w(STEP)
@@ -126,7 +126,7 @@ fn icon(kind: &Kind, engine: Engine, cx: &App) -> Option<AnyElement> {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
     let (name, color) = match kind {
-        Kind::Source => return Some(engine_badge(engine, cx).into_any_element()),
+        Kind::Source => return Some(engine_icon(engine, cx).into_any_element()),
         Kind::Waiting | Kind::Failed => return None,
         Kind::Database => (IconName::Database, theme.info),
         Kind::Folder => (IconName::Folder, muted),

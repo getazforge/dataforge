@@ -8,6 +8,7 @@ use gpui_kit::assets::IconName;
 use crate::backend::Backend;
 use crate::console::tx_badge;
 use crate::editor_area::EditorArea;
+use crate::engine_icon::engine_icon;
 use crate::explorer::{Connection, ExplorerPanel};
 
 /// The bar under the docks: where the active console is, and its transaction, caret and
@@ -86,6 +87,9 @@ impl StatusLine {
     fn breadcrumb(&self, cx: &App) -> impl IntoElement + use<> {
         let places = [self.data_source(), self.database(), self.console(cx)];
         let mut trail = h_flex().gap_1();
+        if let Ok(source) = self.backend.source() {
+            trail = trail.child(engine_icon(source.engine, cx));
+        }
         for (position, place) in places.into_iter().flatten().enumerate() {
             if position > 0 {
                 trail = trail.child(Icon::new(IconName::ChevronRight).xsmall());
