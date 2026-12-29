@@ -244,6 +244,36 @@ fn another_table_from_the_explorer_asks_before_dropping_changes(cx: &mut TestApp
     assert_eq!(shown, (true, Some("sales.orders".into())));
 }
 
+#[gpui_kit::test]
+fn quitting_asks_before_dropping_changes(cx: &mut TestAppContext) {
+    let (_workspace, _commands, cx) = open(cx);
+    let quit = |cx: &mut VisualTestContext| {
+        keys(&chord(Action::Quit), cx);
+        cx.update(|window, cx| window.render_frame(cx));
+        cx.update(|window, _| window.find("pending-question").label().map(str::to_owned))
+    };
+    assert_eq!(
+        quit(cx).as_deref(),
+        Some("sales.orders has pending changes")
+    );
+    click("pending-cancel".into(), cx);
+    assert_eq!(cx.cx.windows().len(), 1);
+
+    quit(cx);
+    click_and_leave("pending-discard", cx);
+
+    assert_eq!(cx.cx.windows().len(), 0);
+}
+
+/// As `click`, for a button that takes the window with it.
+fn click_and_leave(id: &'static str, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+    });
+    cx.run_until_parked();
+}
+
 fn managing_columns(cx: &mut VisualTestContext) -> bool {
     cx.run_until_parked();
     cx.update(|window, cx| {

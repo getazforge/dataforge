@@ -12,8 +12,9 @@ mod url;
 
 pub use clipboard::{copy_data_source, draft_from_clipboard};
 pub use draft::DataSourceDraft;
+pub(crate) use draft::free_name;
 pub use fields::{ConnectionFields, UrlEngine};
 pub use file::{FileError, draft_from_file};
 pub use form::ConnectionForm;
 pub use sources::{Change, ChangeKind, DataSourceEditor, EditError, SourceId};
-pub use url::UrlError;
+pub use url::{PastedUrl, UrlError};

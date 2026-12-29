@@ -2,6 +2,7 @@
 
 use df_core::commands::{Command, commands};
 use df_core::keymap::Action;
+use df_sql::affected::Affected;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -156,6 +157,11 @@ impl ExplorerPanel {
         self.accepts(command, node).then_some((command, node))
     }
 
+    /// Opens the selected table's columns to change them.
+    pub fn edit_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_on_selected(Action::EditTable.id(), window, cx);
+    }
+
     pub(super) fn run_on_selected(
         &mut self,
         id: &str,
@@ -191,6 +197,31 @@ impl ExplorerPanel {
         }
         let listed: Vec<String> = self.listed(key).map(|(name, _)| name.to_owned()).collect();
         for schema in listed {
+            self.list_schema(key, schema, cx);
+        }
+    }
+
+    /// Lists again what `changes` may have changed, of what is listed of the source. One
+    /// that is not connected lists everything when it is.
+    pub fn follow_changes(&mut self, key: SourceKey, changes: &[Affected], cx: &mut Context<Self>) {
+        if let None | Some(Connection::Closed | Connection::Failed) = self.connection(key) {
+            return;
+        }
+        let mut named = Vec::new();
+        for change in changes {
+            match change {
+                Affected::Schemas(schemas) => named.extend(schemas),
+                Affected::Unknown => return self.refresh(key, cx),
+            }
+        }
+        let changed: Vec<String> = self
+            .listed(key)
+            .map(|(schema, _)| schema)
+            // An unquoted name is written in any case.
+            .filter(|schema| named.iter().any(|name| name.eq_ignore_ascii_case(schema)))
+            .map(str::to_owned)
+            .collect();
+        for schema in changed {
             self.list_schema(key, schema, cx);
         }
     }

@@ -12,7 +12,7 @@ use forge_secrets::SecretStore;
 
 /// The saved profiles of a configuration folder.
 pub fn profile_store(config_dir: &Path, secrets: Arc<dyn SecretStore>) -> ProfileStore {
-    ProfileStore::new(config_dir.join("profiles"), secrets)
+    ProfileStore::in_config_dir(config_dir, secrets)
 }
 
 /// Tells the data sources of one run of the app apart, the same through renames.

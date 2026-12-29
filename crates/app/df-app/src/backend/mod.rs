@@ -16,6 +16,7 @@ mod completion;
 mod ddl;
 mod export;
 mod grid;
+mod import;
 mod keys;
 mod password;
 #[cfg(test)]
@@ -46,13 +47,14 @@ use command::Reply;
 pub use command::{BrowseCommand, Command};
 pub use ddl::DdlRequest;
 pub use export::Export;
-pub use grid::{CellEdit, Edited, Page, Submitted, TableRows};
+pub use grid::{CellEdit, Edited, Failure, Page, SubmitFrom, Submitted, TableRows};
+pub use import::Import;
 pub use keys::{KeyAt, KeySearch};
 pub use password::PasswordRequest;
 pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
 pub use source::{ActiveSource, DataSource, SourceKey, profile_store};
 pub use sources::{SourceEvent, Sources};
-pub use staging::{Changed, NewRow, Original, RowAt, Staging};
+pub use staging::{Changed, NewRow, Original, Place, RowAt, Staging};
 use worker::{Core, answer, get_or_open};
 
 /// Rows the table grid reads per page, until another size is chosen.

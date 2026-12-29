@@ -34,11 +34,23 @@ pub enum PasswordStorage {
     Keychain,
 }
 
+/// What an AI assistant may do with a data source through `dataforge-mcp`. Only the user
+/// sets it, in the app.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiAccess {
+    /// The assistant is not told that the data source exists.
+    #[default]
+    Off,
+    ReadOnly,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedProfile {
     /// Its `password` reference belongs to this profile alone.
     pub profile: ConnectionProfile,
     pub storage: PasswordStorage,
+    pub ai_access: AiAccess,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -77,6 +89,11 @@ pub struct ProfileStore {
 }
 
 impl ProfileStore {
+    /// The profiles of the DataForge configuration folder `config_dir`.
+    pub fn in_config_dir(config_dir: &std::path::Path, keychain: Arc<dyn SecretStore>) -> Self {
+        Self::new(config_dir.join("profiles"), keychain)
+    }
+
     pub fn new(directory: impl Into<PathBuf>, keychain: Arc<dyn SecretStore>) -> Self {
         Self {
             directory: directory.into(),

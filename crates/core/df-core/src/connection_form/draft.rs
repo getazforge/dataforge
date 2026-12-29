@@ -36,7 +36,7 @@ impl DataSourceDraft {
 }
 
 /// `name`, or else the first of `name [2]`, `name [3]`, … that is not taken.
-pub(super) fn free_name(name: String, taken: &[&str]) -> String {
+pub(crate) fn free_name(name: String, taken: &[&str]) -> String {
     if !taken.contains(&name.as_str()) {
         return name;
     }

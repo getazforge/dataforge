@@ -81,6 +81,8 @@ impl ConsolePanel {
     /// transaction was open on the one that ended.
     pub fn session_ended(&mut self, cx: &mut Context<Self>) -> bool {
         self.session += 1;
+        // The explorer lists the source anew when it connects again.
+        self.changes.clear();
         let was_open = std::mem::replace(&mut self.tx_state, TxState::Idle).is_open();
         if self.mode == TxMode::Manual && self.backend.source().is_ok() {
             // It reaches the core before the next run does.

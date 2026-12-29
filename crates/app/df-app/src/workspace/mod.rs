@@ -1,12 +1,13 @@
 #[cfg(test)]
 pub(crate) mod event_tests;
 mod events;
+mod leaving;
 mod welcome;
 
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use df_core::workspace::{QueryFileStore, QueryHistory, WorkspaceStore};
+use df_core::workspace::{QueryFileStore, QueryHistory};
 use gpui_kit::component::dock::{
     DockArea, DockAreaState, DockLayout, DockPlacement, DockSkin, Panel, panel_handle,
     register_panel,
@@ -19,20 +20,19 @@ use crate::backend::Sources;
 use crate::console::Script;
 use crate::editor_area::EditorArea;
 use crate::explorer::{
-    self, AddDataSourceRequested, DdlAnswered, ExplorerPanel, NewQueryRequested,
+    self, AddDataSourceRequested, DdlAnswered, EditTable, ExplorerPanel, NewQueryRequested,
 };
 use crate::files::{self, FilesPanel};
 use crate::layouts::Layouts;
 use crate::output::OutputPanel;
 use crate::palette::{
-    self, CloseProjectRequested, OpenCommands, OpenObjects, OpenSettings, PaletteHost,
+    self, OpenCommands, OpenObjects, OpenSettings, PaletteHost, Quit, QuitRequested,
 };
 use crate::production;
 use crate::project_store;
 use crate::query_history;
 use crate::saved_tabs::{self, Saving};
 use crate::source_label;
-use crate::start_window;
 use crate::status_bar::StatusLine;
 use crate::stripe::{right_stripe, stripe};
 use crate::theme;
@@ -73,6 +73,7 @@ pub struct Workspace {
     _add_data_source: Subscription,
     _ddl: Subscription,
     _close_project: Subscription,
+    _quit: Subscription,
     _events: events::Events,
     saving: Option<Saving>,
     /// What the project was opened with, to open the next one with.
@@ -174,6 +175,13 @@ impl Workspace {
             )
         });
         let close_project = cx.subscribe_in(&palette, window, Self::close_project);
+        let quit = cx.subscribe_in(
+            &palette,
+            window,
+            |this, _, _: &QuitRequested, window, cx| {
+                this.quit(window, cx);
+            },
+        );
 
         let events = events::watch(&setup, &explorer, window, cx);
 
@@ -201,6 +209,7 @@ impl Workspace {
             _add_data_source: add_data_source,
             _ddl: ddl,
             _close_project: close_project,
+            _quit: quit,
             _events: events,
             saving,
             setup,
@@ -228,40 +237,6 @@ impl Workspace {
                 editors.log_failure(what, error.clone(), window, cx);
             }
         });
-    }
-
-    /// Leaves the project for the start window, asking first about unsaved data
-    /// sources, as closing the window does.
-    fn close_project(
-        &mut self,
-        _: &Entity<PaletteHost>,
-        _: &CloseProjectRequested,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let workspace = cx.entity();
-        let leave = move |window: &mut Window, cx: &mut App| {
-            workspace.update(cx, |workspace, cx| workspace.leave(window, cx));
-        };
-        let may_leave = self.editors.update(cx, |editors, cx| {
-            editors.may_close_window(leave, window, cx)
-        });
-        if may_leave {
-            self.leave(window, cx);
-        }
-    }
-
-    /// Saves the project, ends its sessions and replaces the window's content.
-    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(config_dir) = &self.setup.config_dir else {
-            return;
-        };
-        let store = WorkspaceStore::new(config_dir);
-        if let Some(saving) = &self.saving {
-            saving.now(cx);
-        }
-        self.setup.sources.read(cx).disconnect_all();
-        start_window::follow_close(self.setup.clone(), &store, window, cx);
     }
 
     /// Takes the focus when the element that had it leaves the window, as a panel of
@@ -364,6 +339,11 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.editors
                     .update(cx, |editors, cx| editors.open_settings(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &Quit, window, cx| this.quit(window, cx)))
+            .on_action(cx.listener(|this, _: &EditTable, window, cx| {
+                this.explorer
+                    .update(cx, |explorer, cx| explorer.edit_selected(window, cx));
             }))
             .child(title_bar(
                 &self.project,

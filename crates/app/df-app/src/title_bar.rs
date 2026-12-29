@@ -19,8 +19,19 @@ pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_decorations: Some(WindowDecorations::Client),
         app_id: Some("dataforge".to_owned()),
+        #[cfg(target_os = "linux")]
+        icon: x11_icon(),
         ..TitleBar::window_options()
     }
+}
+
+/// The icon for X11; Wayland finds the desktop entry's by `app_id`.
+#[cfg(target_os = "linux")]
+fn x11_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
+    const PIXELS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/window_icon.rgba"));
+    // The build script writes a square, four bytes a pixel.
+    let side = (PIXELS.len() / 4).isqrt() as u32;
+    image::RgbaImage::from_raw(side, side, PIXELS.to_vec()).map(Into::into)
 }
 
 /// Whether the system draws a title bar of its own above the window's content, as an

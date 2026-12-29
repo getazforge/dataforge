@@ -10,10 +10,10 @@ use gpui_kit::*;
 
 use super::GridPanel;
 use super::delegate::{Count, Status};
-use super::export::formats;
 use super::navigate::{GoTo, go};
 use crate::console::divider;
 use crate::icons::icon_button;
+use crate::transfer;
 
 const PAGE_SIZES: [usize; 4] = [100, 200, 500, 1000];
 
@@ -308,7 +308,7 @@ impl GridPanel {
         icon_button("export-rows", IconName::Upload, "Export")
             .disabled(!delegate.can_export())
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
-                formats(engine, cx)
+                transfer::formats(engine, cx)
                     .into_iter()
                     .fold(menu, |menu, (name, format)| {
                         let panel = panel.clone();

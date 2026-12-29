@@ -2,7 +2,7 @@
 
 use df_core::commands::Command;
 use df_core::keymap::Action;
-use df_core::{DbObject, ObjectAction, ObjectKind};
+use df_core::{DbObject, Format, ObjectAction, ObjectKind};
 use df_driver_api::Engine;
 use df_sql::quote;
 use gpui_kit::component::WindowExt;
@@ -12,6 +12,7 @@ use gpui_kit::*;
 
 use super::confirm::{ConfirmEvent, ConfirmView};
 use super::model::Node;
+use super::transfer::{self, can_import};
 use super::{ExplorerPanel, NewQueryRequested, ddl};
 use crate::backend::{Backend, SourceKey};
 use crate::dialog::{DialogBody, open_dialog};
@@ -48,6 +49,8 @@ pub(super) enum Run {
     Confirm,
     NewTable,
     EditTable,
+    Export,
+    Import,
 }
 
 impl Run {
@@ -70,6 +73,8 @@ impl Run {
                 "copy_qualified_name" => Some(Self::CopyQualifiedName),
                 "generate_ddl" => Some(Self::GenerateDdl),
                 "new_table" => Some(Self::NewTable),
+                "export" => Some(Self::Export),
+                "import" => Some(Self::Import),
                 _ => None,
             }
         }
@@ -81,13 +86,12 @@ pub(super) fn can_run(command: &Command, node: &Node, engine: Engine) -> bool {
     command.applies_to(&node.kind)
         && match Run::of(command) {
             // Their statements are SQL.
-            Some(Run::Confirm | Run::GenerateDdl | Run::NewTable | Run::EditTable)
-                if engine == Engine::MongoDb =>
-            {
-                false
-            }
+            Some(
+                Run::Confirm | Run::GenerateDdl | Run::NewTable | Run::EditTable | Run::Export,
+            ) if engine == Engine::MongoDb => false,
             // The command is offered for every kind, the scripts only for some.
             Some(Run::GenerateDdl) => ddl::request(node).is_some(),
+            Some(Run::Import) => can_import(engine),
             // A routine's statement takes its signature, and not every engine writes it.
             Some(Run::Confirm) if node.kind == ObjectKind::Routine => {
                 object_action(command, node).is_some_and(|action| action.preview(engine).is_ok())
@@ -136,6 +140,9 @@ impl ExplorerPanel {
             Run::Confirm => self.confirm(command, node, backend, window, cx),
             Run::NewTable => self.new_table(command, node, backend, window, cx),
             Run::EditTable => self.edit_table(node, backend, window, cx),
+            // The menu offers the other formats.
+            Run::Export => transfer::export(node, backend, Format::Csv, cx),
+            Run::Import => transfer::import(node, backend, window, cx),
         }
     }
 

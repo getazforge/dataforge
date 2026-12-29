@@ -32,6 +32,7 @@ fn saved(name: &str, storage: PasswordStorage) -> SavedProfile {
             ddl: None,
         },
         storage,
+        ai_access: Default::default(),
     }
 }
 

@@ -1,6 +1,7 @@
 //! The settings tab: the pages of the settings table on the left, the chosen page's
 //! settings on the right. A change is saved at once, and the whole app follows it.
 
+mod ai_access;
 mod csv;
 mod fields;
 mod passwords;
@@ -16,6 +17,7 @@ use gpui_kit::component::input::{Escape, InputEvent, InputState};
 use gpui_kit::*;
 
 use crate::preferences;
+use ai_access::AiSources;
 use csv::CsvPage;
 use fields::Fields;
 use passwords::Passwords;
@@ -30,8 +32,9 @@ pub struct StorageChanged {
     pub storage: PasswordStorage,
 }
 
-/// The page of what is kept with each data source and not among the settings.
+/// The pages of what is kept with each data source and not among the settings.
 const PASSWORDS: &str = "Passwords";
+const AI_ACCESS: &str = "AI access";
 
 pub struct SettingsPanel {
     /// Its tab is the one its group shows.
@@ -41,6 +44,7 @@ pub struct SettingsPanel {
     fields: Fields,
     csv: CsvPage,
     passwords: Passwords,
+    ai_sources: AiSources,
     /// Why the last change was not saved, and the setting it was to.
     error: Option<(&'static str, SharedString)>,
     focus_handle: FocusHandle,
@@ -65,7 +69,8 @@ impl SettingsPanel {
             search,
             fields: Fields::new(window, cx),
             csv: CsvPage::new(window, cx),
-            passwords: Passwords::new(store),
+            passwords: Passwords::new(store.clone()),
+            ai_sources: AiSources::new(store),
             error: None,
             focus_handle: cx.focus_handle(),
             _search_events: search_events,
@@ -120,9 +125,8 @@ fn pages(query: &str) -> Vec<&'static str> {
             pages.push(setting.page);
         }
     }
-    if contains(PASSWORDS, query) {
-        pages.push(PASSWORDS);
-    }
+    let kept = [PASSWORDS, AI_ACCESS];
+    pages.extend(kept.into_iter().filter(|page| contains(page, query)));
     pages
 }
 

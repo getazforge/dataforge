@@ -219,7 +219,17 @@ fn stop_and_close_act_on_their_console(cx: &mut TestAppContext) {
     let output = on_screen(&workspace, cx).downgrade();
 
     click("stop", cx);
+    write(&workspace, "select 1", cx);
+    click("run", cx);
+    // Stop did nothing while nothing ran.
+    let QueryCommand::Run { reply, .. } = query(&mut commands) else {
+        panic!("expected the run");
+    };
+    click("stop", cx);
     assert!(matches!(query(&mut commands), QueryCommand::Stop(2)));
+    drop(reply);
+    cx.run_until_parked();
+    click("stop", cx);
 
     click_close(2, cx);
     assert!(matches!(query(&mut commands), QueryCommand::Close(2)));

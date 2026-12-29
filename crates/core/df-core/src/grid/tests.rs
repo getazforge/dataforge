@@ -232,6 +232,7 @@ async fn a_change_that_misses_its_row_rolls_everything_back_and_stays_pending() 
         ["begin", "insert into s.t (id) values ($1)", "rollback"]
     );
     assert_eq!(grid.pending().len(), 1);
+    assert_eq!(grid.failed_change(), Some(0));
 }
 
 #[tokio::test]

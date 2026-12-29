@@ -81,6 +81,11 @@ impl ConsoleOutput {
         cx.notify();
     }
 
+    /// Whether a run or an explain was sent and not yet answered.
+    pub fn is_running(&self) -> bool {
+        self.running > 0
+    }
+
     pub fn plan(&self) -> Option<&Entity<PlanView>> {
         self.plan.as_ref()
     }
@@ -266,7 +271,7 @@ impl ConsoleOutput {
         let entries = list(self.list.clone(), move |ix, _, cx| {
             entry_row(ix, &this.read(cx).log.entries()[ix], cx)
         });
-        let running = (self.running > 0).then(|| {
+        let running = self.is_running().then(|| {
             div()
                 .px_2()
                 .text_color(cx.theme().muted_foreground)

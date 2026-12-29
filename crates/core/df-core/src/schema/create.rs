@@ -1,8 +1,8 @@
-//! Creating a table from its design: the table, then its indexes.
+//! Creating a table from its design, the table and then its indexes, or one index.
 
 use df_driver_api::Engine;
 use df_sql::Dialect;
-use df_sql::ddl::{self, TableDesign};
+use df_sql::ddl::{self, Index, TableDesign};
 
 use super::ScriptConfirmation;
 use super::dialect;
@@ -11,19 +11,80 @@ use crate::CoreError;
 impl ScriptConfirmation {
     pub fn create_table(engine: Engine, design: &TableDesign) -> Result<Self, CoreError> {
         let dialect = dialect::of(engine)?;
-        let (table, design_index): (fn(&_) -> _, fn(&_, &_, &_) -> _) = match dialect {
-            Dialect::Sqlite => (ddl::sqlite::create_table, ddl::sqlite::create_design_index),
-            Dialect::Postgres => (ddl::create_table, ddl::create_design_index),
-            Dialect::MySql => (ddl::mysql::create_table, ddl::mysql::create_design_index),
-            Dialect::SqlServer => (ddl::mssql::create_table, ddl::mssql::create_design_index),
+        let table = match dialect {
+            Dialect::Sqlite => ddl::sqlite::create_table,
+            Dialect::Postgres => ddl::create_table,
+            Dialect::MySql => ddl::mysql::create_table,
+            Dialect::SqlServer => ddl::mssql::create_table,
         };
         let indexes = design
             .indexes
             .iter()
-            .map(|index| design_index(&design.schema, &design.table, index));
+            .map(|index| index_statement(dialect, &design.schema, &design.table, index));
         Ok(Self::written_in(
             dialect,
             std::iter::once(table(design)).chain(indexes),
         ))
+    }
+
+    pub fn create_index(
+        engine: Engine,
+        schema: &str,
+        table: &str,
+        index: &Index,
+    ) -> Result<Self, CoreError> {
+        let dialect = dialect::of(engine)?;
+        let statement = index_statement(dialect, schema, table, index);
+        Ok(Self::written_in(dialect, [statement]))
+    }
+}
+
+fn index_statement(dialect: Dialect, schema: &str, table: &str, index: &Index) -> String {
+    let write = match dialect {
+        Dialect::Sqlite => ddl::sqlite::create_design_index,
+        Dialect::Postgres => ddl::create_design_index,
+        Dialect::MySql => ddl::mysql::create_design_index,
+        Dialect::SqlServer => ddl::mssql::create_design_index,
+    };
+    write(schema, table, index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_engine_writes_a_unique_index_in_its_own_quotes() {
+        let index = Index {
+            name: "by name".to_owned(),
+            columns: vec!["b".to_owned(), "a".to_owned()],
+            unique: true,
+        };
+        let script = |engine| {
+            let written = ScriptConfirmation::create_index(engine, "s", "t", &index);
+            written.map(|written| written.script().to_owned()).ok()
+        };
+        let expected = [
+            (
+                Engine::Postgres,
+                "create unique index \"by name\" on s.t (b, a);",
+            ),
+            (
+                Engine::Sqlite,
+                "create unique index \"s\".\"by name\" on \"t\" (\"b\", \"a\");",
+            ),
+            (
+                Engine::MySql,
+                "create unique index `by name` on `s`.`t` (`b`, `a`);",
+            ),
+            (
+                Engine::SqlServer,
+                "create unique index [by name] on [s].[t] ([b], [a]);",
+            ),
+        ];
+        for (engine, expected) in expected {
+            assert_eq!(script(engine).as_deref(), Some(expected), "{engine}");
+        }
+        assert_eq!(script(Engine::MongoDb), None);
     }
 }

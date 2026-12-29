@@ -294,3 +294,20 @@ fn escape_closes_while_the_columns_are_loading(cx: &mut TestAppContext) {
     click("edit-table-cancel".into(), cx);
     assert!(!dialog_open(cx));
 }
+
+#[gpui_kit::test]
+fn the_shortcut_edits_the_table_whose_data_a_click_opened(cx: &mut TestAppContext) {
+    let (_, mut commands, cx) = open_listing(objects(), cx);
+    click(table_id(), cx);
+    let BrowseCommand::OpenTable(..) = browse(&mut commands) else {
+        panic!("expected the table's data to be opened");
+    };
+
+    cx.simulate_keystrokes("ctrl-f6");
+
+    assert!(dialog_open(cx));
+    let BrowseCommand::TableDefinition(schema, table, _) = browse(&mut commands) else {
+        panic!("expected a table to read");
+    };
+    assert_eq!((schema.as_str(), table.as_str()), ("s", "t"));
+}
