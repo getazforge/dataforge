@@ -94,7 +94,9 @@ fn an_opened_key_shows_until_a_run(cx: &mut TestAppContext) {
         database: "0".into(),
         key: b"k".to_vec(),
     };
-    output.update(cx, |output, cx| output.open_key(at, cx));
+    output.update(cx, |output, cx| {
+        output.open_key(Backend::disconnected(), at, cx)
+    });
     assert!(output.read_with(cx, |output, _| output.key().is_some()));
     cx.run_until_parked();
     click("run", cx);

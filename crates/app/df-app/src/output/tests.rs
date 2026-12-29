@@ -27,9 +27,9 @@ pub(crate) fn open(
 /// The next command a console sent, skipping the explorer's.
 fn query(commands: &mut Commands) -> QueryCommand {
     loop {
-        match commands.try_recv().expect("a console sent a command") {
-            Command::Query(command) => return command,
-            Command::Browse(_) => {}
+        let command = commands.try_recv().expect("a console sent a command");
+        if let Command::Query(command) = command {
+            return command;
         }
     }
 }
@@ -285,7 +285,9 @@ fn an_opened_table_stays_until_a_run_or_another_console(cx: &mut TestAppContext)
         panel.read_with(cx, |panel, _| panel.table_selected())
     };
     let open_table = |cx: &mut VisualTestContext| {
-        panel.update(cx, |panel, cx| panel.open_table("sales", "orders", cx));
+        panel.update(cx, |panel, cx| {
+            panel.open_table(Backend::disconnected(), "sales", "orders", cx)
+        });
     };
 
     open_table(cx);

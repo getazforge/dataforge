@@ -142,7 +142,8 @@ impl ConsolePanel {
     fn definition<'a>(&self, cx: &'a App) -> Option<&'a ObjectPath> {
         let editor = self.editor.read(cx);
         let index = self.explorer.read(cx).index();
-        definition_at(&editor.value(), editor.cursor(), index)
+        let source = self.backend.key().to_string();
+        definition_at(&editor.value(), editor.cursor(), index, &source)
     }
 
     fn go_to_definition(&mut self, cx: &mut Context<Self>) {

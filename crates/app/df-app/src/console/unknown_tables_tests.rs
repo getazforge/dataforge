@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use df_core::CoreError;
 use df_core::workspace::QueryHistory;
 use df_driver_api::{Engine, SchemaObjects, TableEntry};
 use gpui_kit::component::Root;
@@ -9,10 +10,12 @@ use gpui_kit::component::highlighter::DiagnosticSeverity;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{AppContext, Entity, Focusable, TestAppContext, VisualTestContext};
 
+use tokio::sync::oneshot;
+
 use super::ConsolePanel;
-use crate::backend::{Backend, BrowseCommand};
+use crate::backend::{Backend, BrowseCommand, SourceKey, Sources};
 use crate::explorer::ExplorerPanel;
-use crate::explorer::tests::{Commands, SEP, browse, click};
+use crate::explorer::tests::{Commands, browse};
 use crate::output::OutputPanel;
 use crate::workspace::tests::{open_with, write};
 
@@ -40,17 +43,26 @@ fn answer_schemas(commands: &mut Commands, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// Expands `catalog` in the explorer and answers with its objects.
+/// Answers with the objects of `catalog`, which the explorer lists by itself.
 pub(super) fn load_catalog(commands: &mut Commands, cx: &mut VisualTestContext) {
-    click(format!("s{SEP}catalog").into(), cx);
+    list_catalog(catalog_request(commands), cx);
+}
+
+type Listing = oneshot::Sender<Result<SchemaObjects, CoreError>>;
+
+pub(super) fn list_catalog(request: Listing, cx: &mut VisualTestContext) {
+    request.send(Ok(catalog())).expect("it waits");
+    cx.run_until_parked();
+}
+
+pub(super) fn catalog_request(commands: &mut Commands) -> Listing {
     // The console's completions, asked for while typing, are left unanswered.
     let read = std::iter::from_fn(|| Some(browse(commands)))
         .find(|command| !matches!(command, BrowseCommand::Complete(_)));
     let Some(BrowseCommand::Schema(_, reply)) = read else {
         panic!("expected the schema's objects");
     };
-    reply.send(Ok(catalog())).expect("it waits");
-    cx.run_until_parked();
+    reply
 }
 
 /// The app's window, with the active console's editor and `catalog` still unread.
@@ -141,16 +153,17 @@ fn console_on(
     engine: Engine,
     cx: &mut TestAppContext,
 ) -> (Entity<ConsolePanel>, &mut VisualTestContext) {
-    let (backend, _) = Backend::fake_on(engine);
-    let (listing, mut commands) = Backend::fake();
+    let (backend, mut commands) = Backend::fake_on(engine);
     cx.update(gpui_kit::init);
     let mut built = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let output = cx.new(|cx| OutputPanel::new(listing.clone(), window, cx));
-        let explorer = cx.new(|cx| ExplorerPanel::new(listing, engine, output, window, cx));
+        let sources = cx.new(|_| Sources::from(backend.clone()));
+        let output = cx.new(|cx| OutputPanel::new(&sources, window, cx));
+        let explorer = cx.new(|cx| ExplorerPanel::new(sources, output, window, cx));
         let history = cx.new(|_| QueryHistory::default());
         let console =
             cx.new(|cx| ConsolePanel::new(1, None, backend, history, explorer.clone(), window, cx));
+        explorer.update(cx, |explorer, cx| explorer.touch(SourceKey::default(), cx));
         built = Some(console);
         Root::new(explorer, window, cx)
     });
@@ -195,7 +208,7 @@ fn a_console_opened_later_judges_its_script_at_once(cx: &mut TestAppContext) {
                 title: None,
                 text: UNKNOWN.into(),
             };
-            editors.open_script(script, window, cx);
+            editors.open_script(script, Backend::disconnected(), window, cx);
         });
     });
     let editor = editors.read_with(cx, |editors, cx| {

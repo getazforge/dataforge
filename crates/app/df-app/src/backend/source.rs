@@ -1,43 +1,52 @@
-//! The data source the app connects to: the first of the saved ones, until one can be
-//! chosen while the app runs.
+//! A saved data source as the app uses it: what its sessions are opened from, and what the
+//! UI shows of it.
 
+use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use df_core::connection::{ProfileStore, SavedProfile};
 use df_driver_api::Engine;
 use forge_secrets::SecretStore;
-
-/// What the app says where it would connect, when nothing is saved.
-pub const NO_SOURCE: &str = "No data sources";
 
 /// The saved profiles of a configuration folder.
 pub fn profile_store(config_dir: &Path, secrets: Arc<dyn SecretStore>) -> ProfileStore {
     ProfileStore::new(config_dir.join("profiles"), secrets)
 }
 
-/// What the sessions are opened from.
-#[derive(Debug)]
-pub struct ActiveSource {
-    /// Reads the password, each time a session opens.
-    pub store: ProfileStore,
-    pub saved: SavedProfile,
-}
+/// Tells the data sources of one run of the app apart, the same through renames.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct SourceKey(pub(super) u64);
 
-impl ActiveSource {
-    /// The first saved profile by name, or why there is none.
-    pub fn first_saved(
-        config_dir: Option<&Path>,
-        secrets: Arc<dyn SecretStore>,
-    ) -> Result<Self, String> {
-        let store = profile_store(config_dir.ok_or(NO_SOURCE)?, secrets);
-        let saved = store.load_all().map_err(|error| error.to_string())?;
-        let saved = saved.into_iter().next().ok_or(NO_SOURCE)?;
-        Ok(Self { store, saved })
+impl SourceKey {
+    /// One that no other source has. The default is left for a console without a source.
+    pub(super) fn next() -> Self {
+        static MADE: AtomicU64 = AtomicU64::new(1);
+        Self(MADE.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// The key written as `text`.
+    pub fn read(text: &str) -> Option<Self> {
+        text.parse().ok().map(Self)
     }
 }
 
-/// What the UI shows of the active source.
+impl fmt::Display for SourceKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// What the sessions are opened from.
+#[derive(Clone, Debug)]
+pub struct ActiveSource {
+    /// Reads the password, each time a session opens.
+    pub store: Arc<ProfileStore>,
+    pub saved: SavedProfile,
+}
+
+/// What the UI shows of a source.
 #[derive(Clone, Debug)]
 pub struct DataSource {
     pub name: String,
@@ -46,9 +55,9 @@ pub struct DataSource {
     pub database: String,
 }
 
-impl From<&ActiveSource> for DataSource {
-    fn from(source: &ActiveSource) -> Self {
-        let config = &source.saved.profile.config;
+impl From<&SavedProfile> for DataSource {
+    fn from(saved: &SavedProfile) -> Self {
+        let config = &saved.profile.config;
         Self {
             name: config.name.clone(),
             engine: config.engine,

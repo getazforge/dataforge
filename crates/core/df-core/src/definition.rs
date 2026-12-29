@@ -6,12 +6,13 @@ use df_sql::statement_at;
 
 use crate::{ObjectIndex, ObjectPath};
 
-/// The object named at `offset`, a byte offset of `sql`. An alias, or a column behind
-/// one, gives its table. `None` for a name that no listed schema has.
+/// The object of `connection` named at `offset`, a byte offset of `sql`. An alias, or a
+/// column behind one, gives its table. `None` for a name that no listed schema has.
 pub fn definition_at<'a>(
     sql: &str,
     offset: usize,
     index: &'a ObjectIndex,
+    connection: &str,
 ) -> Option<&'a ObjectPath> {
     let found = name_at(sql, offset)?;
     let tables = statement_at(sql, offset)
@@ -20,14 +21,14 @@ pub fn definition_at<'a>(
     let aliased = |alias: &str| {
         let table = tables.iter().find(|table| goes_by(table, alias))?;
         let schema = table.schema.as_ref().map(|schema| schema.name.as_str());
-        index.named(schema, &table.table.name)
+        index.named(connection, schema, &table.table.name)
     };
     let name = &found.name.name;
     match &found.qualifier {
         Some(qualifier) => index
-            .named(Some(&qualifier.name), name)
+            .named(connection, Some(&qualifier.name), name)
             .or_else(|| aliased(&qualifier.name)),
-        None => aliased(name).or_else(|| index.named(None, name)),
+        None => aliased(name).or_else(|| index.named(connection, None, name)),
     }
 }
 
@@ -58,7 +59,12 @@ mod tests {
     #[test]
     fn a_name_an_alias_and_its_columns_lead_to_the_table() {
         let (archive, public) = (schema(&["orders", "old"]), schema(&["orders", "Odd Name"]));
-        let index = ObjectIndex::new([("", [("archive", &archive), ("public", &public)])]);
+        let other = schema(&["missing"]);
+        let index = ObjectIndex::new([
+            ("shop", vec![("archive", &archive), ("public", &public)]),
+            // Its objects are never the answer, though a name fits.
+            ("other", vec![("public", &other)]),
+        ]);
         // `|` is where the caret is.
         for (marked, expected) in [
             ("select * from ord|ers", Some("public.orders")),
@@ -77,7 +83,7 @@ mod tests {
             ("", None),
         ] {
             let offset = marked.find('|').unwrap_or(0);
-            let found = definition_at(&marked.replacen('|', "", 1), offset, &index);
+            let found = definition_at(&marked.replacen('|', "", 1), offset, &index, "shop");
             let found = found.map(|path| format!("{}.{}", path.schema, path.name));
             assert_eq!(found.as_deref(), expected, "{marked}");
         }

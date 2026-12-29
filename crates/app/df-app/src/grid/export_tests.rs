@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use df_core::{CoreError, Format};
-use df_driver_api::Engine;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use tokio::sync::oneshot::Sender;
 
@@ -124,7 +123,7 @@ fn an_export_stopped_from_the_toolbar_or_the_list_says_nothing(cx: &mut TestAppC
 fn result(name: &str, cx: &mut TestAppContext) -> (PathBuf, Entity<GridPanel>) {
     let path = std::env::temp_dir().join(format!("df-app-{name}-{}.csv", std::process::id()));
     let (backend, _received) = Backend::fake();
-    let (panel, cx) = build(backend, Engine::Postgres, cx);
+    let (panel, cx) = build(backend, cx);
     panel.update(cx, |panel, cx| {
         panel.show_result(&copy_tests::rows(), cx);
         panel.export_to(path.clone(), Format::Csv, cx);
