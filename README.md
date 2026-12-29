@@ -12,7 +12,7 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 
 | In the desktop app | Engines and notes |
 |---|---|
-| Saved data sources, connection test, passwords in the OS keychain or not stored | all |
+| Saved data sources, several connected at once, connection test, passwords in the OS keychain or not stored | all |
 | TLS | PostgreSQL, SQL Server, MongoDB. **Not MySQL, MariaDB or Redis** |
 | SSH tunnel | all server engines |
 | Explorer: object tree, schema chooser, filter, find object | contents depend on the engine |
@@ -28,7 +28,6 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 
 Known limits of the app today:
 
-- It connects to **one data source**: the first by name of those saved, read at start-up. Restart after adding or changing one.
 - Tab splits and console titles are not restored.
 
 The core also does CSV import, native dump and restore, schema comparison, ER diagrams and a value panel. The conformance suite covers them, but **the app has no screen for them yet**.
@@ -52,7 +51,7 @@ cargo run --release -p df-app
 
 CI builds and tests on Linux and Windows. On macOS the code compiles, but some desktop-app tests currently fail and crash the test run, so expect problems there.
 
-To start, open the data sources, add one and restart the app.
+To start, open the data sources and add one.
 
 ## Tests
 
@@ -114,7 +113,7 @@ These are a baseline for our own goals, not a benchmark of DataGrip. The two col
 | Area | Done | Next |
 |---|---|---|
 | Engines | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB, Redis | ClickHouse, DuckDB, Oracle and others |
-| Connections | Fields or URL, keychain, TLS, SSH tunnels | Choosing and using several data sources at once, TLS for MySQL and Redis |
+| Connections | Several data sources at once, fields or URL, keychain, TLS, SSH tunnels | TLS for MySQL and Redis |
 | Editor | Highlighting, completion, run and stop, transactions, reformat, history | Completion beyond PostgreSQL |
 | Data and schema | Grid editing, table editor, explain plans, export | Screens for import, dump and restore, schema comparison, diagrams, value panel; DDL data sources; XLSX |
 | Distribution | Build from source | Packaged releases |
