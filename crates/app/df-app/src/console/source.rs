@@ -1,0 +1,132 @@
+//! The data source a console is on: everything it runs goes there, and its tab says so.
+//! Another one is chosen in the toolbar.
+
+use std::rc::Rc;
+
+use df_core::{TxMode, TxState};
+use gpui_kit::component::Sizable;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::EditorState;
+use gpui_kit::component::menu::DropdownMenu;
+use gpui_kit::*;
+
+use super::completions::SqlCompletions;
+use super::{ConsolePanel, is_sql, unknown_tables};
+use crate::backend::{Backend, TxRequest};
+use crate::engine_icon::engine_icon;
+use crate::explorer::ExplorerPanel;
+use crate::popup::marked_item;
+
+/// Another data source was chosen for the console, which stays on its own until told.
+pub struct SourceChosen(pub Backend);
+
+impl EventEmitter<SourceChosen> for ConsolePanel {}
+
+/// Gives the editor the language and the completion of the source's engine.
+pub(super) fn set_language(
+    editor: &Entity<EditorState>,
+    backend: &Backend,
+    explorer: &Entity<ExplorerPanel>,
+    cx: &mut App,
+) {
+    let sql = is_sql(backend.engine());
+    editor.update(cx, |state, cx| {
+        state.set_highlighter(if sql { "sql" } else { "text" }, cx);
+        let lsp = state.lsp_mut();
+        lsp.completion_provider =
+            sql.then(|| Rc::new(SqlCompletions::new(backend, explorer.downgrade())) as Rc<_>);
+        // A join with its `on` condition is longer than a name.
+        lsp.completion_menu.max_width = px(640.);
+    });
+}
+
+impl ConsolePanel {
+    pub fn backend(&self) -> &Backend {
+        &self.backend
+    }
+
+    /// Goes on with another source. The session on the one before ends, and rolls back
+    /// what is open on it.
+    pub fn set_backend(&mut self, backend: Backend, cx: &mut Context<Self>) {
+        self.end();
+        self.backend = backend;
+        set_language(&self.editor, &self.backend, &self.explorer, cx);
+        self.editor.update(cx, |editor, cx| {
+            // They were about names of the source before.
+            if let Some(marks) = editor.diagnostics_mut() {
+                marks.clear();
+            }
+            cx.notify();
+        });
+        self._unknown_tables =
+            unknown_tables::watch(&self.editor, &self.explorer, &self.backend, cx);
+        self.output
+            .update(cx, |output, cx| output.follow_source(&self.backend, cx));
+        if !self.takes_sql() {
+            self.mode = TxMode::Auto;
+        }
+        self.session_ended(cx);
+    }
+
+    /// Ends the console's session, cancelling what it runs.
+    pub fn end(&self) {
+        self.backend.close(self.number);
+    }
+
+    pub fn stop(&self) {
+        self.backend.stop(self.number);
+    }
+
+    /// The next run opens another session, in the same mode. Answers whether a
+    /// transaction was open on the one that ended.
+    pub fn session_ended(&mut self, cx: &mut Context<Self>) -> bool {
+        self.session += 1;
+        // The explorer lists the source anew when it connects again.
+        self.changes.clear();
+        let was_open = std::mem::replace(&mut self.tx_state, TxState::Idle).is_open();
+        if self.mode == TxMode::Manual && self.backend.source().is_ok() {
+            // It reaches the core before the next run does.
+            self.request_transaction(TxRequest::SetMode(TxMode::Manual), cx)
+                .detach();
+        }
+        cx.notify();
+        was_open
+    }
+
+    /// The source, to be changed for another.
+    pub(super) fn source_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let current = self.backend.clone();
+        let (this, explorer) = (cx.weak_entity(), self.explorer.clone());
+        let button = Button::new("console-source")
+            .label(current.source_name())
+            .tooltip("Data source")
+            .ghost()
+            .small()
+            .dropdown_caret(true);
+        let button = match current.source() {
+            Ok(source) => button.icon(engine_icon(source.engine, cx)),
+            Err(_) => button,
+        };
+        button.dropdown_menu(move |menu, _, cx| {
+            let sources: Vec<_> = explorer.read(cx).sources().cloned().collect();
+            sources.into_iter().fold(menu, |menu, source| {
+                let (this, engine) = (this.clone(), source.engine());
+                let item = marked_item(source.source_name(), move |cx| engine_icon(engine, cx));
+                menu.item(
+                    item.checked(source == current)
+                        .on_click(move |_, window, cx| {
+                            let (this, source) = (this.clone(), source.clone());
+                            // After the menu has closed and given the focus back.
+                            window.defer(cx, move |window, cx| {
+                                // A console closed meanwhile has no source to change.
+                                let _ = this.update(cx, |this, cx| {
+                                    this.editor.focus_handle(cx).focus(window, cx);
+                                    cx.emit(SourceChosen(source));
+                                });
+                            });
+                        }),
+                )
+            })
+        })
+    }
+}

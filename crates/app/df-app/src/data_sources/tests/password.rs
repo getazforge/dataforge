@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use forge_secrets::{MemoryStore, Secret, SecretError, SecretRef, SecretStore};
 use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt;
 
 use super::{add, click, fill, form, label, listed, names_on_disk, open_on, shows, store};
 use crate::data_sources::form::Field;
@@ -122,4 +123,60 @@ fn a_password_that_cannot_be_kept_says_why_and_stays_unsaved(cx: &mut TestAppCon
         let panel = editors.data_sources().expect("the tab is open").read(cx);
         assert!(panel.has_unsaved_changes());
     });
+}
+
+#[gpui_kit::test]
+fn ok_closes_the_tab_before_the_keychain_answers(cx: &mut TestAppContext) {
+    let folder = Folder::new("sources-ok-slow");
+    let (_, cx) = open_on(&folder, Arc::new(MemoryStore::default()), cx);
+    add("postg", cx);
+    fill(Field::Password, "hunter2", cx);
+
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("source-ok", cx);
+    });
+    let closed = cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.try_find("data-sources").is_none()
+    });
+    assert!(closed);
+    // What writes to the keychain has not run yet.
+    assert_eq!(names_on_disk(&folder), [""; 0]);
+    cx.run_until_parked();
+    assert_eq!(names_on_disk(&folder), ["PostgreSQL"]);
+    assert!(!shows("data-sources", cx));
+}
+
+#[gpui_kit::test]
+fn an_ok_that_fails_brings_the_tab_back_with_what_was_typed(cx: &mut TestAppContext) {
+    let folder = Folder::new("sources-ok-locked");
+    let (workspace, cx) = open_on(&folder, Arc::new(Locked), cx);
+    add("postg", cx);
+    fill(Field::Password, "hunter2", cx);
+
+    click("source-ok", cx);
+
+    assert_eq!(
+        label("source-error", cx).as_deref(),
+        Some("the secret store is unavailable: locked")
+    );
+    assert_eq!(form(&workspace, cx)[Field::Password as usize], "hunter2");
+}
+
+#[gpui_kit::test]
+fn a_window_closed_after_ok_waits_for_the_changes(cx: &mut TestAppContext) {
+    let folder = Folder::new("sources-ok-close");
+    let (_, cx) = open_on(&folder, Arc::new(MemoryStore::default()), cx);
+    add("postg", cx);
+
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("source-ok", cx);
+    });
+    assert!(!cx.simulate_close());
+    cx.run_until_parked();
+
+    assert_eq!(names_on_disk(&folder), ["PostgreSQL"]);
+    assert!(cx.windows().is_empty());
 }

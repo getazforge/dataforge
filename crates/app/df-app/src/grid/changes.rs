@@ -8,9 +8,11 @@ use gpui_kit::*;
 
 use super::delegate::{Count, GridDelegate, Source, Status};
 use super::editor::Field;
-use super::rows::{Place, clear_lost_selection};
+use super::failed::show_failure;
+use super::navigate::reveal;
+use super::rows::clear_lost_selection;
 use super::switch::{Switch, TableName};
-use crate::backend::{CellEdit, Edited, Staging, Submitted};
+use crate::backend::{CellEdit, Edited, Place, Staging, SubmitFrom, Submitted};
 
 /// A cell of the open table, with its row as the server holds it; a new row has none.
 #[derive(Clone, Debug)]
@@ -182,7 +184,11 @@ impl GridDelegate {
         // New rows may be all there is on screen, and the server has none of them.
         let last_row = self.known_rows().saturating_sub(1) as u64;
         let first_row = self.visible.start.min(last_row);
-        let answer = self.backend.submit(first_row);
+        let answer = self.backend.submit(SubmitFrom {
+            first_row,
+            changed: self.changed_rows(),
+        });
+        self.failed = None;
         let generation = self.start_write("submitting", cx);
         cx.spawn(async move |state, cx| {
             let submitted = answer.await;
@@ -208,15 +214,16 @@ impl GridDelegate {
                         delegate.count = Count::Unknown;
                         delegate.show_page(page);
                         state.refresh(cx);
-                        state.scroll_to_row(first_row as usize, cx);
+                        reveal(state, first_row as usize, cx);
                     }
                     Ok(Submitted::Partly(page, err)) => {
                         delegate.reads += 1;
                         delegate.count = Count::Unknown;
                         delegate.show_page(page);
-                        delegate.status = Status::Error(err);
                         state.refresh(cx);
+                        show_failure(state, err, cx);
                     }
+                    Ok(Submitted::Refused(err)) => show_failure(state, err, cx),
                     Ok(Submitted::ReloadFailed(err)) => {
                         delegate.reads += 1;
                         delegate.pending = 0;

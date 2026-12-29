@@ -1,6 +1,7 @@
 //! SQL text handling that needs no database: lexing, statement splitting and quoting.
 //! PostgreSQL dialect first; other dialects are added when their drivers land.
 
+pub mod affected;
 pub mod command_line;
 pub mod ddl;
 pub mod dialect;
@@ -20,5 +21,6 @@ pub mod splitter;
 pub use dialect::Dialect;
 pub use loss::{Loss, losses};
 pub use params::{Placeholders, placeholders};
+pub use refactor::Code;
 pub use requalify::requalify;
 pub use splitter::{Statement, split, statement_at};

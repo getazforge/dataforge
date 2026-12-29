@@ -10,22 +10,21 @@ use forge_secrets::MemoryStore;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
 
-use crate::backend::{ActiveSource, Backend};
+use crate::backend::{Backend, Sources, profile_store};
 use crate::data_sources::tests::{click, label, listed, name_is_focused};
 use crate::explorer::tests::bundled_engines;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{Folder, open_in};
 
-/// The app as `main` starts it on a `config_dir` it gets no data source from. With one,
-/// `main` also starts the core, whose late answers would outlive the test.
+/// The app as `main` starts it on a `config_dir` it gets no data source from.
 fn open(
     config_dir: Option<PathBuf>,
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, &mut VisualTestContext) {
     let secrets = Arc::new(MemoryStore::default());
-    let source = ActiveSource::first_saved(config_dir.as_deref(), secrets);
-    let backend = Backend::start(source).expect("the core starts");
-    open_in(backend, config_dir, cx)
+    let store = config_dir.as_deref();
+    let store = store.map(|folder| profile_store(folder, secrets));
+    open_in(Sources::unserved(store), config_dir, cx)
 }
 
 fn focused(id: (&'static str, usize), cx: &mut VisualTestContext) -> bool {

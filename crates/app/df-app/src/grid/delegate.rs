@@ -15,12 +15,13 @@ use super::changes::Next;
 use super::column::columns;
 use super::column_menu;
 use super::copy;
-use super::editor::Editor;
+use super::editor::{Editor, Surface};
+use super::failed::FailedRow;
 use super::look::Look;
-use super::navigate::Going;
+use super::navigate::{Going, reveal};
 use super::pages::Pages;
 use super::range::Extent;
-use super::switch::Switch;
+use super::switch::{Switch, TableName};
 use crate::backend::{Backend, Page};
 use crate::preferences;
 use df_core::grid::Dml;
@@ -54,8 +55,8 @@ pub enum Status {
 pub struct GridDelegate {
     pub(super) backend: Backend,
     pub(super) engine: Engine,
-    /// The open table's schema and name; a query's result has none.
-    pub(super) table_name: Option<(String, String)>,
+    /// The open table, which is on `backend`; a query's result has none.
+    pub(super) table_name: Option<TableName>,
     pub(super) columns: Vec<Column>,
     /// The same columns as the core names and types them.
     pub(super) schema: Vec<CoreColumn>,
@@ -101,19 +102,27 @@ pub struct GridDelegate {
     pub(super) writing: bool,
     /// What was asked for while a change was on its way.
     pub(super) next: Option<Next>,
+    /// The row the last submit stopped at.
+    pub(super) failed: Option<FailedRow>,
     /// The statements to show, until the panel has opened them.
     pub(super) preview: Option<Vec<Dml>>,
+    /// Listens to the header's menu while it is open.
+    pub(super) header_menu: Option<Subscription>,
     /// Another table to ask about or to show, until the panel has done so.
     pub(super) switch: Option<Switch>,
+    /// The row to scroll to, until the panel has told the view on screen.
+    pub(super) reveal: Option<usize>,
+    /// The focus of the view that shows the rows, when it is not the table.
+    pub(super) view_focus: Option<FocusHandle>,
     pub status: Status,
 }
 
 impl GridDelegate {
-    pub fn new(backend: Backend, engine: Engine, look: Look) -> Self {
+    pub fn new(backend: Backend, look: Look) -> Self {
         Self {
             page_size: backend.page_size(),
+            engine: backend.engine(),
             backend,
-            engine,
             table_name: None,
             columns: Vec::new(),
             schema: Vec::new(),
@@ -139,8 +148,12 @@ impl GridDelegate {
             extent: Extent::default(),
             writing: false,
             next: None,
+            failed: None,
             preview: None,
+            header_menu: None,
             switch: None,
+            reveal: None,
+            view_focus: None,
             status: Status::Idle(String::new()),
         }
     }
@@ -161,20 +174,30 @@ impl GridDelegate {
         }
     }
 
-    /// Shows `schema.table`: its first page now, later pages as the user scrolls.
-    pub fn open_table(&mut self, schema: &str, table: &str, cx: &mut Context<TableState<Self>>) {
+    /// Goes on with another source.
+    pub fn follow_source(&mut self, backend: &Backend) {
+        if self.backend != *backend {
+            self.stop_count();
+            self.backend = backend.clone();
+            self.engine = backend.engine();
+        }
+    }
+
+    /// Shows a table: its first page now, later pages as the user scrolls.
+    pub fn open_table(&mut self, to: &TableName, cx: &mut Context<TableState<Self>>) {
+        self.follow_source(&to.source);
         let setting = preferences::get(cx).page_size as usize;
         self.page_size = self.backend.follow_page_size(setting);
-        let answer = self.backend.open_table(schema, table);
+        let answer = self.backend.open_table(&to.schema, &to.table);
         let generation = self.reset("opening");
-        self.table_name = Some((schema.to_owned(), table.to_owned()));
+        self.table_name = Some(to.clone());
         cx.spawn(async move |state, cx| {
             let window = answer.await;
             state.update(cx, |state, cx| {
                 let saved = state.delegate().saved_columns(cx);
                 state.delegate_mut().opened(generation, window, &saved);
                 state.refresh(cx);
-                state.scroll_to_row(0, cx);
+                reveal(state, 0, cx);
             })
         })
         .detach();
@@ -208,7 +231,7 @@ impl GridDelegate {
                     state.refresh(cx);
                     if applied {
                         state.delegate_mut().clauses = clauses;
-                        state.scroll_to_row(0, cx);
+                        reveal(state, 0, cx);
                     }
                 }
             })
@@ -249,6 +272,14 @@ impl GridDelegate {
         } else {
             String::new()
         });
+    }
+
+    /// The session of the open table ended: it has to be opened again.
+    pub fn disconnected(&mut self) {
+        let table = self.table_name.take();
+        self.reset("");
+        self.table_name = table;
+        self.status = Status::Error("Disconnected".into());
     }
 
     fn reset(&mut self, action: &str) -> u64 {
@@ -367,7 +398,7 @@ impl TableDelegate for GridDelegate {
     ) -> impl IntoElement {
         let cell = self.layout.source(col_ix).map(|column| {
             let shown = self.cell(row_ix, column);
-            self.render_cell(row_ix, column, shown, window, cx)
+            self.render_cell(row_ix, column, shown, Surface::Cells, window, cx)
         });
         copy::with_row_menu(row_ix, col_ix, cell, self, cx)
     }

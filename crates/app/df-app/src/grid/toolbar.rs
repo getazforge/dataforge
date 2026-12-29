@@ -5,14 +5,15 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::GridPanel;
 use super::delegate::{Count, Status};
-use super::export::formats;
 use super::navigate::{GoTo, go};
 use crate::console::divider;
 use crate::icons::icon_button;
+use crate::transfer;
 
 const PAGE_SIZES: [usize; 4] = [100, 200, 500, 1000];
 
@@ -38,7 +39,11 @@ impl GridPanel {
         };
         bar.child(self.status(cx))
             .children(is_table.then(|| self.filter_toggle(cx)))
-            .children(self.has_columns(cx).then(|| self.columns_control(cx)))
+            .when(self.has_columns(cx), |bar| {
+                bar.child(self.columns_control(cx))
+                    .child(self.record_toggle(cx))
+                    .child(self.views_control(cx))
+            })
             .child(self.export_control(cx))
     }
 
@@ -303,7 +308,7 @@ impl GridPanel {
         icon_button("export-rows", IconName::Upload, "Export")
             .disabled(!delegate.can_export())
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
-                formats(engine, cx)
+                transfer::formats(engine, cx)
                     .into_iter()
                     .fold(menu, |menu, (name, format)| {
                         let panel = panel.clone();
@@ -317,7 +322,10 @@ impl GridPanel {
     }
 }
 
-fn label(id: &'static str, text: String) -> impl IntoElement + Styled + StatefulInteractiveElement {
+pub(super) fn label(
+    id: &'static str,
+    text: String,
+) -> impl IntoElement + Styled + StatefulInteractiveElement {
     div()
         .id(id)
         .test_support()

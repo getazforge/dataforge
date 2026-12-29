@@ -24,6 +24,9 @@ mod editor;
 mod export;
 #[cfg(test)]
 mod export_tests;
+mod failed;
+#[cfg(test)]
+mod failed_tests;
 mod filter;
 mod gutter;
 mod layout;
@@ -42,6 +45,9 @@ mod preview;
 mod range;
 #[cfg(test)]
 mod range_tests;
+mod record;
+#[cfg(test)]
+mod record_tests;
 #[cfg(test)]
 mod row_tests;
 mod rows;
@@ -57,23 +63,27 @@ mod switch_tests;
 #[cfg(test)]
 mod tests;
 mod toolbar;
+mod views;
 
-use df_driver_api::{Engine, RowSet};
-use gpui_kit::component::table::{DataTable, TableState};
-use gpui_kit::component::{Sizable, v_flex};
+use df_driver_api::RowSet;
+use gpui_kit::component::table::TableState;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::backend::Backend;
 use crate::preferences::{self, Preferences};
-use crate::theme;
-use commands::ManageColumns;
 pub use commands::{GridCommand, Takes};
+use commands::{ManageColumns, RecordView};
 use delegate::GridDelegate;
 use editor::{EditCell, SubmitChanges};
 use filter::FilterFields;
-use look::{Look, row_height};
+use look::Look;
+use navigate::reveal;
 pub use range::SelectionSummary;
 use range::Summary;
+use record::Record;
+pub use switch::TableName;
+use views::{Mode, View};
 
 /// The height of the header at the usual font size.
 const HEADER: Pixels = px(26.);
@@ -85,19 +95,22 @@ pub struct GridPanel {
     fields_for: u64,
     fields_shown: bool,
     summary: Summary,
+    mode: Mode,
+    transposed: bool,
+    /// What `mode` and `transposed` ask for.
+    view: View,
+    /// Open beside the rows.
+    record: Option<Record>,
+    /// The record's selected field is to be edited once a change is staged.
+    field_waits: bool,
     _follow_table: [Subscription; 2],
     _follow_settings: Subscription,
 }
 
 impl GridPanel {
-    pub fn new(
-        backend: Backend,
-        engine: Engine,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
         editor::bind_keys(cx);
-        let delegate = GridDelegate::new(backend, engine, Look::of(preferences::get(cx)));
+        let delegate = GridDelegate::new(backend, Look::of(preferences::get(cx)));
         // Cells are selected, to be edited or copied; a row is, from the margin at
         // its start.
         let table = cx.new(|cx| {
@@ -121,6 +134,8 @@ impl GridPanel {
                 (delegate.preview.take(), delegate.switch.take())
             });
             this.summary.follow(table.read(cx), cx);
+            this.follow_view(window, cx);
+            this.follow_field(window, cx);
             if let Some(statements) = preview {
                 this.show_preview(&statements, window, cx);
             }
@@ -138,6 +153,11 @@ impl GridPanel {
             fields_for: 0,
             fields_shown: true,
             summary: Summary::default(),
+            mode: Mode::default(),
+            transposed: false,
+            view: View::Table,
+            record: None,
+            field_waits: false,
             _follow_table: [shown, moved],
             _follow_settings: cx.observe_global::<Preferences>(Self::follow_settings),
         }
@@ -145,15 +165,38 @@ impl GridPanel {
 
     /// The open table as `schema.table`, once one was opened.
     pub fn table_name(&self, cx: &App) -> Option<SharedString> {
-        let name = self.table.read(cx).delegate().table_name.as_ref();
-        name.map(|(schema, table)| format!("{schema}.{table}").into())
+        Some(self.open(cx)?.to_string().into())
+    }
+
+    /// The open table.
+    pub fn open<'a>(&self, cx: &'a App) -> Option<&'a TableName> {
+        self.table.read(cx).delegate().table_name.as_ref()
+    }
+
+    /// Sends what follows to `backend`, for the grid of a console.
+    pub fn follow_source(&mut self, backend: &Backend, cx: &mut Context<Self>) {
+        self.table
+            .update(cx, |state, _| state.delegate_mut().follow_source(backend));
+    }
+
+    /// Whether changes to the open table are not on the server yet.
+    pub fn has_unsent_changes(&self, cx: &App) -> bool {
+        self.table.read(cx).delegate().has_unsent_changes()
+    }
+
+    /// The session of the open table ended, and the changes pending on it with it.
+    pub fn disconnected(&mut self, cx: &mut Context<Self>) {
+        self.table.update(cx, |state, cx| {
+            state.delegate_mut().disconnected();
+            state.refresh(cx);
+        });
     }
 
     pub fn show_result(&mut self, rows: &RowSet, cx: &mut Context<Self>) {
         self.table.update(cx, |state, cx| {
             state.delegate_mut().show_result(rows);
             state.refresh(cx);
-            state.scroll_to_row(0, cx);
+            reveal(state, 0, cx);
         });
     }
 
@@ -170,20 +213,20 @@ impl GridPanel {
 }
 
 impl Render for GridPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let toolbar = self.toolbar(cx).into_any_element();
         let failure = self.failure(cx);
         let delegate = self.table.read(cx).delegate();
         let (is_table, engine) = (delegate.table_rows().is_some(), delegate.engine);
         let fields = (is_table && self.fields_shown)
             .then(|| self.fields.render(engine, cx).into_any_element());
-        let settings = preferences::get(cx);
-        let table = DataTable::new(&self.table)
-            .with_size(row_height(settings))
-            .header_row_height(theme::row_height(HEADER, cx))
-            .stripe(settings.zebra_rows)
-            .bordered(false);
-        let grid = div()
+        let rows = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(self.render_view(cx));
+        let record = self.render_record(window, cx);
+        let grid = h_flex()
             .key_context(editor::CONTEXT)
             .on_action(cx.listener(|this, _: &EditCell, window, cx| {
                 this.open_editor(None, window, cx);
@@ -196,11 +239,15 @@ impl Render for GridPanel {
             .on_key_down(cx.listener(Self::type_on_cell))
             .flex_1()
             .min_h_0()
-            .child(table);
+            .child(rows)
+            .children(record);
         let grid = self.on_ranges(self.on_layout(grid, cx), cx);
         let grid = if self.has_columns(cx) {
             grid.on_action(cx.listener(|this, _: &ManageColumns, window, cx| {
                 this.manage_columns(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &RecordView, window, cx| {
+                this.toggle_record(window, cx);
             }))
         } else {
             grid

@@ -26,6 +26,8 @@ mod redis_tests;
 mod reformat;
 #[cfg(test)]
 mod reformat_tests;
+mod schema_changes;
+mod source;
 #[cfg(test)]
 mod tests;
 mod toolbar;
@@ -33,8 +35,6 @@ mod transaction;
 mod unknown_tables;
 #[cfg(test)]
 mod unknown_tables_tests;
-
-use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
@@ -47,6 +47,7 @@ use gpui_kit::*;
 use df_core::workspace::{HistoryEntry, QueryHistory};
 use df_core::{TxMode, TxState, query};
 use df_driver_api::Engine;
+use df_sql::affected::Affected;
 
 use crate::backend::{Backend, RunReport};
 use crate::editor_area::{TabTitle, tab_list};
@@ -57,9 +58,9 @@ use crate::production;
 use crate::query_history::{self, HistoryDialog, ShowQueryHistory};
 use crate::source_label;
 pub use commands::{Available, ConsoleCommand, ShowObject};
-use completions::SqlCompletions;
 pub use find::{Find, Replace};
 pub use line_edits::{DuplicateLine, JoinLines, ToggleCase, ToggleLineComment};
+pub use source::SourceChosen;
 pub(crate) use toolbar::divider;
 pub use transaction::tx_badge;
 
@@ -97,15 +98,19 @@ pub struct ConsolePanel {
     number: u64,
     /// `None` for a console named after its number.
     title: Option<SharedString>,
-    /// The name of the data source the tab is bound to, as it is saved. Runs go to the
-    /// active source, whatever it says.
-    data_source: String,
     editor: Entity<EditorState>,
+    /// The data source it runs on, which its tab shows.
     backend: Backend,
+    /// Bumped when its session ends, so that what is still to be heard of it is dropped.
+    session: u64,
     output: Entity<ConsoleOutput>,
+    /// As the output last said.
+    running: bool,
     /// As the console's session last reported them.
     mode: TxMode,
     tx_state: TxState,
+    /// What its DDL changed and the explorer has not been told.
+    changes: Vec<Affected>,
     /// The app's one history.
     history: Entity<QueryHistory>,
     /// The last history popup opened from this console.
@@ -139,40 +144,40 @@ impl ConsolePanel {
             Some(script) => (script.title, script.text),
             None => (None, String::new()),
         };
-        let sql = is_sql(backend.engine());
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
-                .language(if sql { "sql" } else { "text" })
+                .language("sql")
                 // The console has its own Find bar.
                 .searchable(false)
                 .line_number(true)
                 .default_value(text)
         });
-        if sql {
-            editor.update(cx, |state, _| {
-                let lsp = state.lsp_mut();
-                lsp.completion_provider = Some(Rc::new(SqlCompletions::new(&backend)));
-                // A join with its `on` condition is longer than a name.
-                lsp.completion_menu.max_width = px(640.);
-            });
-        }
+        source::set_language(&editor, &backend, &explorer, cx);
         let output = cx.new(|cx| ConsoleOutput::new(backend.clone(), window, cx));
+        cx.observe(&output, |this, output, cx| {
+            let running = output.read(cx).is_running();
+            if std::mem::replace(&mut this.running, running) != running {
+                cx.notify();
+            }
+        })
+        .detach();
         reformat::bind_keys(cx);
         line_edits::bind_keys(cx);
         find::bind_keys(cx);
         commands::bind_keys(cx);
-        let data_source = backend.source_name();
         let unknown_tables = unknown_tables::watch(&editor, &explorer, &backend, cx);
         Self {
             shown: false,
             number,
             title,
-            data_source,
             editor,
             backend,
+            session: 0,
             output,
+            running: false,
             mode: TxMode::Auto,
             tx_state: TxState::Idle,
+            changes: Vec::new(),
             history,
             history_dialog: None,
             runs: 0,
@@ -192,14 +197,6 @@ impl ConsolePanel {
     pub fn set_title(&mut self, title: Option<SharedString>, cx: &mut Context<Self>) {
         self.title = title;
         cx.notify();
-    }
-
-    pub fn data_source(&self) -> &str {
-        &self.data_source
-    }
-
-    pub fn bind(&mut self, data_source: String) {
-        self.data_source = data_source;
     }
 
     pub fn editor(&self) -> &Entity<EditorState> {
@@ -255,7 +252,6 @@ impl ConsolePanel {
     /// Runs `sql`, which starts at byte `offset` of the editor's text; one that
     /// [`production::question`] asks about, once the user agreed.
     fn run(&mut self, sql: String, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
-        // Where the run goes, whatever the tab is bound to.
         let source = self.backend.source_name();
         let Some(question) = production::question(&source, self.backend.engine(), &sql, cx) else {
             return self.send(sql, offset, window, cx);
@@ -270,10 +266,18 @@ impl ConsolePanel {
         production::ask(question, run, window, cx);
     }
 
+    /// The explorer connects the source that something is sent to.
+    fn touch(&self, cx: &mut Context<Self>) {
+        self.explorer
+            .update(cx, |explorer, cx| explorer.touch(self.backend.key(), cx));
+    }
+
     fn send(&mut self, sql: String, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.touch(cx);
         let answer = self.backend.run(self.number, &sql);
         let answer = self.listing(&sql, answer, cx);
         let answer = self.learning_tx_state(answer, |report| report.tx_state, cx);
+        let answer = self.noting_changes(answer, cx);
         let answer = self.recording(answer, cx);
         let answer = self.marking(&sql, offset, answer, cx);
         let answer = self.announcing(answer, window, cx);
@@ -289,8 +293,8 @@ impl ConsolePanel {
         cx: &mut Context<Self>,
     ) -> impl Future<Output = Result<RunReport, String>> + 'static {
         let history = self.history.downgrade();
-        // The source the run was sent to, whatever the tab is bound to by the end.
-        let data_source = self.data_source().to_owned();
+        // The source the run was sent to, whatever the console is on by the end.
+        let data_source = self.backend.source_name();
         let mut cx = cx.to_async();
         async move {
             let answer = answer.await;
@@ -310,7 +314,7 @@ impl ConsolePanel {
     fn show_history(&mut self, _: &ShowQueryHistory, window: &mut Window, cx: &mut Context<Self>) {
         let dialog = query_history::open(
             self.history.clone(),
-            self.data_source.clone(),
+            self.backend.source_name(),
             self.editor.clone(),
             window,
             cx,
@@ -332,6 +336,7 @@ impl ConsolePanel {
         else {
             return;
         };
+        self.touch(cx);
         let answer = self.backend.explain(self.number, &sql);
         let answer = self.listing(&sql, answer, cx);
         let answer = self.learning_tx_state(answer, |report| report.tx_state, cx);
@@ -383,20 +388,18 @@ impl BasePanel for ConsolePanel {
 impl Panel for ConsolePanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let icon = match self.backend.source() {
-            Ok(source) if source.name == self.data_source => {
-                engine_icon(source.engine, cx).into_any_element()
-            }
-            _ => Icon::new(IconName::SquareTerminal)
+            Ok(source) => engine_icon(source.engine, cx).into_any_element(),
+            Err(_) => Icon::new(IconName::SquareTerminal)
                 .small()
                 .into_any_element(),
         };
-        let source = self.data_source.clone();
+        let source = self.backend.source_name();
         let title = TabTitle {
             icon,
             name: self.name(),
+            tint: source_label::color_of(&source, cx),
             source: (!source.is_empty()).then(|| source.into()),
             shown: self.shown,
-            tint: source_label::color_of(&self.data_source, cx),
         };
         let close_id = ("close-console", self.number).into();
         title.render(close_id, |cx| cx.emit(CloseRequested), cx)

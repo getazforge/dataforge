@@ -1,10 +1,12 @@
 mod actions;
 mod column_form;
 mod confirm;
+mod connection;
 mod ddl;
 mod edit_table;
 mod engine_tiles;
 mod keys;
+mod listing;
 mod menu;
 mod model;
 #[cfg(test)]
@@ -13,260 +15,190 @@ mod mongodb_tests;
 mod mssql_tests;
 #[cfg(test)]
 mod mysql_tests;
+mod new_index;
 mod new_popup;
 mod new_table;
+mod roots;
 mod row;
 mod schema_chooser;
 mod shortcuts;
 #[cfg(test)]
 pub(crate) mod tests;
 mod tools;
+mod transfer;
 
 use df_core::ObjectIndex;
 use df_core::keymap::Action;
-use df_driver_api::{Engine, SchemaObjects};
+use df_driver_api::SchemaObjects;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::component::tree::{TreeEvent, TreeState, tree};
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::*;
 
-use crate::backend::Backend;
+use crate::backend::{Backend, SourceKey, Sources};
 use crate::output::OutputPanel;
-use crate::project_store;
 use actions::OpenConfirmation;
-pub use actions::can_run;
+pub use connection::Connection;
 pub use ddl::DdlAnswered;
 pub use engine_tiles::AddDataSourceRequested;
-use keys::KeysPanel;
-pub use model::{Connection, Node};
-use model::{Kind, TreeModel, Unlisted};
+pub use model::Node;
+use roots::Root;
 pub(crate) use row::object_icon;
-pub use shortcuts::bind_keys;
+pub use shortcuts::{EditTable, bind_keys};
 
-/// New query was chosen on an object.
-pub struct NewQueryRequested;
+/// How much of the dock the keys of a store of keys take.
+const KEYS_HEIGHT: DefiniteLength = relative(0.7);
+
+/// A new query was chosen, on this source.
+pub struct NewQueryRequested(pub Backend);
 
 /// A new query file was chosen.
 pub struct NewQueryFileRequested;
 
-/// The data sources are to be edited.
-pub struct DataSourcesRequested;
+/// The data sources are to be edited, starting with this one.
+pub struct DataSourcesRequested(pub String);
 
-/// The database explorer: the schemas, and each one's objects, through the core.
+/// Every session of the source is to end.
+pub struct DisconnectRequested(pub SourceKey);
+
+/// The database explorer: a root per saved data source, with its schemas, and each one's
+/// objects, through the core.
 pub struct ExplorerPanel {
     focus_handle: FocusHandle,
     tree: Entity<TreeState>,
-    backend: Backend,
+    sources: Entity<Sources>,
     output: Entity<OutputPanel>,
-    model: TreeModel,
-    /// The objects of the listed schemas, rebuilt when a listing changes.
+    /// In the order of the sources.
+    roots: Vec<Root>,
+    /// The objects of the listed schemas, each connection named by its source's key.
     index: ObjectIndex,
-    /// The engine whose syntax confirmed statements are written in.
-    engine: Engine,
-    /// Whether the engine tiles are shown in place of the tree.
-    offers_engines: bool,
+    /// A new index is being made, and whether something was listed since it began.
+    indexing: bool,
+    index_stale: bool,
     filter: Option<tools::Filter>,
     /// What the "+" has open.
     popup: Option<new_popup::Open>,
     chooser: Option<schema_chooser::Open>,
-    /// What replaces the tree's own state since the connection was lost, until the
-    /// schemas are listed again.
-    lost: Option<Connection>,
-    /// Shown in place of the tree on an engine that has keys instead of tables. The model
-    /// then holds the databases alone.
-    keys: Option<Entity<KeysPanel>>,
     /// The last dialog a command opened.
     confirmation: Option<OpenConfirmation>,
     _tree_events: Subscription,
+    _source_events: Subscription,
     /// The buttons follow the selection and the open table.
     _targets: [Subscription; 2],
 }
 
 impl ExplorerPanel {
-    /// Lists the schemas now; a schema's objects, and a table's columns, keys and indexes,
-    /// when it is expanded. Clicking a table or view opens it in the output dock, its
-    /// chevron expands it, and right-clicking an object opens its menu.
+    /// Connects nothing: a source's schemas are listed when its root is expanded or
+    /// something is opened on it, and a table's columns, keys and indexes when that is
+    /// expanded. Clicking a table or view opens it in the output dock, its chevron expands
+    /// it, and right-clicking an object opens its menu.
     pub fn new(
-        backend: Backend,
-        engine: Engine,
+        sources: Entity<Sources>,
         output: Entity<OutputPanel>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let keys = (engine == Engine::Redis).then(|| {
-            let (backend, output) = (backend.clone(), output.clone());
-            cx.new(|cx| KeysPanel::new(backend, output, window, cx))
-        });
-        let mut model = match backend.source() {
-            Ok(source) => TreeModel::of(&source.name, source.database_node()),
-            Err(why) => TreeModel::unavailable(why),
-        };
-        if engine == Engine::MongoDb {
-            model.call_tables("collections");
-        }
-        let source = backend.source_name();
-        model.set_hidden(project_store::read(cx, |store, project| {
-            store.load_hidden_schemas(project, &source)
-        }));
-        let tree = cx.new(|cx| TreeState::new(cx).items(model.items()));
+        let tree = cx.new(|cx| TreeState::new(cx));
         let tree_events = cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| match event {
             TreeEvent::Expanded(id) => this.expanded(id, cx),
-            TreeEvent::Collapsed(id) => this.model.collapse(id),
+            TreeEvent::Collapsed(id) => this.collapsed(id),
+        });
+        let source_events = cx.subscribe_in(&sources, window, |this, _, event, window, cx| {
+            this.follow_sources(event, window, cx);
         });
         let targets = [
             cx.observe(&tree, |_, _, cx| cx.notify()),
             cx.observe(&output, |_, _, cx| cx.notify()),
         ];
-        let this = Self {
-            index: index(&model),
+        let mut this = Self {
+            index: ObjectIndex::new(std::iter::empty::<(&str, Vec<(&str, &SchemaObjects)>)>()),
+            indexing: false,
+            index_stale: false,
             focus_handle: cx.focus_handle(),
             tree,
-            backend,
+            sources,
             output,
-            model,
-            engine,
-            offers_engines: false,
+            roots: Vec::new(),
             filter: None,
             popup: None,
             chooser: None,
-            lost: None,
-            keys,
             confirmation: None,
             _tree_events: tree_events,
+            _source_events: source_events,
             _targets: targets,
         };
-        if this.backend.source().is_ok() {
-            this.list_schemas(cx);
+        let backends: Vec<_> = this.sources.read(cx).iter().cloned().collect();
+        for backend in backends {
+            let root = this.new_root(backend, window, cx);
+            this.roots.push(root);
         }
+        this.rebuild_tree(None, cx);
         this
     }
 
-    /// Shows a tile per engine instead of saying that there is nothing to list.
-    pub fn offer_engines(&mut self, cx: &mut Context<Self>) {
-        self.offers_engines = true;
-        cx.notify();
-    }
-
-    fn list_schemas(&self, cx: &mut Context<Self>) {
-        let schemas = self.backend.schemas();
-        cx.spawn(async move |this, cx| {
-            let schemas = schemas.await;
-            this.update(cx, |this, cx| {
-                this.lost = None;
-                if let Some(keys) = &this.keys {
-                    keys.update(cx, |keys, cx| keys.set_databases(schemas.clone(), cx));
-                }
-                this.update_model(cx, |model| model.set_schemas(schemas))
-            })
-        })
-        .detach();
-    }
-
     fn expanded(&mut self, id: &SharedString, cx: &mut Context<Self>) {
-        self.model.expand(id);
-        self.list_expanded(cx);
+        let Some((root, id)) = self.located(id) else {
+            return;
+        };
+        let key = root.backend.key();
+        let closed = root.connection == Connection::Closed;
+        if id == model::SOURCE && closed {
+            return self.touch(key, cx);
+        }
+        // What a schema holds is not in the tree until it is expanded.
+        self.update_model(key, cx, |model| model.expand(&id));
     }
 
-    /// Asks for what the open nodes hold and was not asked for yet.
-    fn list_expanded(&mut self, cx: &mut Context<Self>) {
-        for unlisted in self.model.take_unlisted() {
-            match unlisted {
-                Unlisted::Schema(schema) => self.list_schema(schema, cx),
-                Unlisted::Table { schema, table } => self.list_table(schema, table, cx),
-            }
+    fn collapsed(&mut self, id: &SharedString) {
+        let Some((root, id)) = self.located(id) else {
+            return;
+        };
+        let key = root.backend.key();
+        if let Some(root) = self.root_mut(key) {
+            root.model.collapse(&id);
         }
     }
 
-    fn list_table(&self, schema: String, table: String, cx: &mut Context<Self>) {
-        let details = self.backend.table_details(&schema, &table);
-        cx.spawn(async move |this, cx| {
-            let details = details.await;
-            this.update(cx, |this, cx| {
-                this.update_model(cx, |model| model.set_details(&schema, &table, details))
-            })
-        })
-        .detach();
-    }
-
-    fn list_schema(&self, schema: String, cx: &mut Context<Self>) {
-        let objects = self.backend.schema(&schema);
-        cx.spawn(async move |this, cx| {
-            let objects = objects.await;
-            this.update(cx, |this, cx| {
-                this.update_model(cx, |model| model.set_objects(&schema, objects))
-            })
-        })
-        .detach();
-    }
-
-    /// Changes what the model lists, and rebuilds the tree and the index from it.
-    fn update_model(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut TreeModel)) {
-        change(&mut self.model);
-        self.index = index(&self.model);
-        let selected = self
-            .tree
-            .read(cx)
-            .selected_item()
-            .map(|item| item.id.clone());
-        self.rebuild_tree(selected, cx);
-        self.list_expanded(cx);
-        cx.notify();
-    }
-
-    /// Replacing the tree's items drops its selection, so it is given again.
-    fn rebuild_tree(&mut self, selected: Option<SharedString>, cx: &mut Context<Self>) {
-        let items = self.model.items();
-        self.tree.update(cx, |tree, cx| {
-            tree.set_items(items, cx);
-            let ix = selected.and_then(|id| tree.index_of(&id));
-            tree.set_selected_index(ix, cx);
-        });
-    }
-
-    pub fn connection(&self) -> Connection {
-        self.lost.unwrap_or_else(|| self.model.connection())
-    }
-
-    /// Shows the connection as lost; the tree stays as it was last read.
-    pub fn connection_lost(&mut self, cx: &mut Context<Self>) {
-        self.lost = Some(Connection::Failed);
-        cx.notify();
-    }
-
-    /// Lists the schemas again, on a new session.
-    pub fn reconnect(&mut self, cx: &mut Context<Self>) {
-        self.lost = Some(Connection::Opening);
-        self.backend.reconnect();
-        self.list_schemas(cx);
-        cx.notify();
-    }
-
-    /// What can be searched without asking the server.
+    /// What can be searched without asking a server.
     pub fn index(&self) -> &ObjectIndex {
         &self.index
     }
 
-    /// The schemas whose objects are loaded, each with what it holds.
-    pub fn listed(&self) -> impl Iterator<Item = (&str, &SchemaObjects)> {
-        self.model.listed()
+    /// The schemas of the source whose objects are loaded, each with what it holds.
+    pub fn listed(&self, source: SourceKey) -> impl Iterator<Item = (&str, &SchemaObjects)> {
+        let listed = self.root(source).map(|root| root.model.listed());
+        let listed = listed.into_iter().flatten();
+        listed.map(|(schema, objects)| (schema, objects.as_ref()))
+    }
+
+    /// The selected node's source and its id there.
+    fn selected(&self, cx: &App) -> Option<(&Root, SharedString)> {
+        self.located(&self.tree.read(cx).selected_item()?.id)
     }
 
     /// The object selected in the tree; `None` also for a group or a placeholder.
     pub fn selected_node(&self, cx: &App) -> Option<&Node> {
-        let item = self.tree.read(cx).selected_item()?;
-        self.model.node(&item.id)
+        self.node(&self.tree.read(cx).selected_item()?.id)
+    }
+
+    /// The source `node` is on; `None` once it is not saved any more.
+    pub fn backend_of(&self, node: &Node) -> Option<&Backend> {
+        Some(&self.root(node.source)?.backend)
     }
 
     /// Expands the object's schema, which is shown again if it was hidden, and its folder,
     /// selects it and scrolls to it.
     pub fn reveal(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) {
         self.close_filter(cx);
-        self.show_schema(&node.schema, cx);
-        let Some(id) = self.model.reveal(node) else {
+        self.show_schema(node.source, &node.schema, cx);
+        let Some(root) = self.root_mut(node.source) else {
             return;
         };
-        self.rebuild_tree(Some(id), cx);
-        self.list_expanded(cx);
+        let Some(id) = root.model.reveal(node) else {
+            return;
+        };
+        self.rebuild_tree(Some(roots::scoped_id(node.source, &id)), cx);
+        self.list_expanded(node.source, cx);
         self.tree.update(cx, |tree, cx| {
             if let Some(ix) = tree.selected_index() {
                 tree.scroll_to_item(ix, ScrollStrategy::Center);
@@ -277,26 +209,23 @@ impl ExplorerPanel {
 
     /// Opens a table or view in the output dock.
     pub fn open_data(&mut self, node: &Node, cx: &mut Context<Self>) {
-        if node.opens() {
-            self.output.update(cx, |output, cx| {
-                output.open_table(&node.schema, &node.name, cx)
-            });
-        }
+        let Some(backend) = self.backend_of(node).filter(|_| node.opens()).cloned() else {
+            return;
+        };
+        self.touch(backend.key(), cx);
+        self.output.update(cx, |output, cx| {
+            output.open_table(backend, &node.schema, &node.name, cx)
+        });
     }
 
     /// Selects the node at `ix` and opens its data.
     fn open(&mut self, ix: usize, id: &SharedString, cx: &mut Context<Self>) {
         self.tree
             .update(cx, |tree, cx| tree.set_selected_index(Some(ix), cx));
-        if let Some(node) = self.model.node(id).cloned() {
+        if let Some(node) = self.node(id).cloned() {
             self.open_data(&node, cx);
         }
     }
-}
-
-fn index(model: &TreeModel) -> ObjectIndex {
-    // One data source until the app has several, so its label tells nothing apart.
-    ObjectIndex::new([("", model.listed())])
 }
 
 impl EventEmitter<PanelEvent> for ExplorerPanel {}
@@ -306,6 +235,8 @@ impl EventEmitter<NewQueryRequested> for ExplorerPanel {}
 impl EventEmitter<NewQueryFileRequested> for ExplorerPanel {}
 
 impl EventEmitter<DataSourcesRequested> for ExplorerPanel {}
+
+impl EventEmitter<DisconnectRequested> for ExplorerPanel {}
 
 impl EventEmitter<DdlAnswered> for ExplorerPanel {}
 
@@ -331,45 +262,47 @@ impl Render for ExplorerPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
         let panel = this.clone();
-        let engine = self.engine;
         let rows = tree(&self.tree, move |ix, entry, selected, _, cx| {
             let this = this.clone();
             let id = entry.item().id.clone();
             // The explorer is gone only while the window closes.
-            let kind = this.read_with(cx, |this, _| this.model.kind(&id));
-            let kind = kind.unwrap_or(Kind::Waiting);
+            let shown = this
+                .upgrade()
+                .and_then(|this| row::Shown::of(&this, &id, cx));
             let badge = this
                 .upgrade()
                 .and_then(|this| schema_chooser::badge(&this, &id, cx));
-            let open = kind.opens().then_some(move |cx: &mut App| {
+            let opens = shown.as_ref().is_some_and(|shown| shown.kind.opens());
+            let open = opens.then_some(move |cx: &mut App| {
                 // The explorer is gone only while the window closes.
                 let _ = this.update(cx, |this, cx| this.open(ix, &id, cx));
             });
-            row::row(ix, entry, &kind, engine, open, badge, cx).selected(selected)
+            row::row(ix, entry, shown, open, badge, cx).selected(selected)
         })
         .context_menu(move |_, entry, menu, window, cx| {
-            let node = panel
-                .upgrade()
-                .and_then(|panel| panel.read(cx).model.node(&entry.item().id).cloned());
-            match node {
-                Some(node) => menu::build(menu, &node, &panel, window, cx),
-                None => menu,
-            }
+            menu::build(menu, &entry.item().id, &panel, window, cx)
         })
         .size_full();
-        let content = if self.offers_engines {
+        let content = if self.sources.read(cx).nothing_saved() {
             self.engine_tiles(cx).into_any_element()
-        } else if let Some(keys) = self.keys.clone() {
-            v_flex()
-                .size_full()
-                .child(self.key_tools(cx))
-                .child(div().flex_1().min_h_0().child(keys))
-                .into_any_element()
         } else {
+            // The keys of the source selected are under the tree.
+            let keys = self
+                .current_root(cx)
+                .filter(|root| root.connection != Connection::Closed)
+                .and_then(|root| root.keys.clone());
             v_flex()
                 .size_full()
                 .child(self.tools(cx))
                 .child(div().flex_1().min_h_0().child(rows))
+                .children(keys.map(|keys| {
+                    div()
+                        .flex_none()
+                        .h(KEYS_HEIGHT)
+                        .border_t_1()
+                        .border_color(cx.theme().border)
+                        .child(keys)
+                }))
                 .into_any_element()
         };
         div()
@@ -384,9 +317,6 @@ impl Render for ExplorerPanel {
             .on_action(cx.listener(|this, _: &shortcuts::Refresh, _, cx| this.refresh_selected(cx)))
             .on_action(cx.listener(|this, _: &shortcuts::OpenData, window, cx| {
                 this.run_on_selected(Action::OpenData.id(), window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &shortcuts::EditTable, window, cx| {
-                this.run_on_selected(Action::EditTable.id(), window, cx)
             }))
             .child(content)
     }

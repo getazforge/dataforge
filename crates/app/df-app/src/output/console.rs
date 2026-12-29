@@ -37,8 +37,7 @@ pub struct ConsoleOutput {
 
 impl ConsoleOutput {
     pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let engine = backend.engine();
-        let grid = cx.new(|cx| GridPanel::new(backend, engine, window, cx));
+        let grid = cx.new(|cx| GridPanel::new(backend, window, cx));
         // Its selection is summed up outside the dock.
         cx.observe(&grid, |_, _, cx| cx.notify()).detach();
         Self {
@@ -51,6 +50,12 @@ impl ConsoleOutput {
             list: ListState::new(0, ListAlignment::Top, px(200.)),
             grid,
         }
+    }
+
+    /// The console goes on with another source.
+    pub fn follow_source(&mut self, backend: &Backend, cx: &mut Context<Self>) {
+        self.grid
+            .update(cx, |grid, cx| grid.follow_source(backend, cx));
     }
 
     #[cfg(test)]
@@ -74,6 +79,11 @@ impl ConsoleOutput {
     pub fn toggle_results_in_new_tabs(&mut self, cx: &mut Context<Self>) {
         self.results_in_new_tabs = !self.results_in_new_tabs;
         cx.notify();
+    }
+
+    /// Whether a run or an explain was sent and not yet answered.
+    pub fn is_running(&self) -> bool {
+        self.running > 0
     }
 
     pub fn plan(&self) -> Option<&Entity<PlanView>> {
@@ -261,7 +271,7 @@ impl ConsoleOutput {
         let entries = list(self.list.clone(), move |ix, _, cx| {
             entry_row(ix, &this.read(cx).log.entries()[ix], cx)
         });
-        let running = (self.running > 0).then(|| {
+        let running = self.is_running().then(|| {
             div()
                 .px_2()
                 .text_color(cx.theme().muted_foreground)

@@ -3,7 +3,9 @@ use df_driver_api::SchemaObjects;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{SharedString, TestAppContext};
 
-use super::{chord, drawn_rows, keys, labels, open, open_listing, table, type_in};
+use super::{
+    chord, drawn_rows, keys, labels, open, open_listing, open_while_listing, sales, table, type_in,
+};
 use crate::backend::BrowseCommand;
 use crate::explorer::tests::{SEP, browse, click, dialog_open};
 
@@ -19,38 +21,28 @@ fn find_object_opens_with_the_prefix_typed_and_takes_the_rest(cx: &mut TestAppCo
     assert_eq!(
         labels(cx),
         [
-            "orders, sales, table",
-            "order_total, sales, routine",
-            "open_orders, sales, view"
+            "orders, sales, fixture, table",
+            "order_total, sales, fixture, routine",
+            "open_orders, sales, fixture, view"
         ]
     );
 }
 
 #[gpui_kit::test]
-fn only_listed_schemas_are_searched_and_nothing_is_sent(cx: &mut TestAppContext) {
-    let (_, mut commands, cx) = open(cx);
-
-    keys(&chord(Action::FindAction), cx);
-    type_in("@hidden", cx);
-    assert!(labels(cx).is_empty());
-    keys("escape", cx);
-    assert!(commands.try_recv().is_err());
-
-    // Listed while the palette is closed, the schema is found the next time.
-    click(format!("s{SEP}hidden").into(), cx);
-    let BrowseCommand::Schema(_, reply) = browse(&mut commands) else {
-        panic!("expected the schema's objects");
-    };
+fn a_schema_nobody_expanded_is_searched_as_soon_as_it_is_listed(cx: &mut TestAppContext) {
+    let (_, mut commands, other, cx) = open_while_listing(sales(), cx);
     keys(&chord(Action::FindObject), cx);
     type_in("ord", cx);
-    assert!(!labels(cx).iter().any(|row| row.contains("hidden")));
-    // And while it is open, at once.
+    assert!(!labels(cx).iter().any(|row| row.contains("other")));
+
     let objects = SchemaObjects {
         tables: vec![table("ordinals")],
         ..SchemaObjects::default()
     };
-    reply.send(Ok(objects)).expect("the panel waits");
-    assert!(labels(cx).contains(&"ordinals, hidden, table".to_owned()));
+    other.send(Ok(objects)).expect("the panel waits");
+
+    assert!(labels(cx).contains(&"ordinals, other, fixture, table".to_owned()));
+    assert!(commands.try_recv().is_err());
 }
 
 #[gpui_kit::test]
@@ -70,7 +62,7 @@ fn enter_reveals_the_object_in_a_closed_explorer(cx: &mut TestAppContext) {
     // Its row is drawn, so its schema and folder are expanded and the dock is open.
     let row = cx.update(|window, cx| {
         window.render_frame(cx);
-        window.try_find(SharedString::from(format!("t{SEP}sales{SEP}orders")))
+        window.try_find(SharedString::from(format!("0{SEP}t{SEP}sales{SEP}orders")))
     });
     assert!(row.is_some());
 }
@@ -118,5 +110,5 @@ fn typing_over_100k_objects_filters_on_the_same_update(cx: &mut TestAppContext) 
     cx.update(|window, cx| window.input("99999", cx));
 
     let drawn: Vec<String> = drawn_rows(cx).into_iter().map(|row| row.label).collect();
-    assert_eq!(drawn, ["synthetic_table_99999, sales, table"]);
+    assert_eq!(drawn, ["synthetic_table_99999, sales, fixture, table"]);
 }

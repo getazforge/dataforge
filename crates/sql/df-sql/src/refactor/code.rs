@@ -7,7 +7,8 @@ use super::RefactorError;
 use crate::Dialect;
 use crate::lexer::{Token, TokenKind, tokenize_as};
 
-pub(crate) struct Code<'a> {
+#[derive(Debug)]
+pub struct Code<'a> {
     pub sql: &'a str,
     tokens: Vec<Token>,
     /// For each `(`, the index of its `)`; unused for other tokens.
@@ -59,6 +60,10 @@ impl<'a> Code<'a> {
 
     pub fn len(&self) -> usize {
         self.tokens.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tokens.is_empty()
     }
 
     pub fn kind(&self, i: usize) -> Option<TokenKind> {

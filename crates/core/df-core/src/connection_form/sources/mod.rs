@@ -34,6 +34,7 @@ pub struct Change {
     pub name: String,
 }
 
+#[derive(Clone)]
 struct Source {
     id: SourceId,
     /// As the store has it; `None` until first written.
@@ -71,6 +72,7 @@ impl Source {
     }
 }
 
+#[derive(Clone)]
 pub struct DataSourceEditor {
     /// As listed.
     sources: Vec<Source>,
@@ -118,6 +120,14 @@ impl DataSourceEditor {
     pub fn label(&self, id: SourceId) -> Option<SourceLabel> {
         let source = self.sources.iter().find(|source| source.id == id)?;
         Some(source.label)
+    }
+
+    /// The names the store has the data sources under.
+    pub fn stored_names(&self) -> impl Iterator<Item = (SourceId, &str)> {
+        self.sources.iter().filter_map(|source| {
+            let stored = source.stored.as_ref()?;
+            Some((source.id, stored.profile.config.name.as_str()))
+        })
     }
 
     /// The data sources applying would write; moving one changes none.

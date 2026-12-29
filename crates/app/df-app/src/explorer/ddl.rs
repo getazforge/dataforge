@@ -6,7 +6,7 @@ use gpui_kit::*;
 
 use super::ExplorerPanel;
 use super::model::Node;
-use crate::backend::DdlRequest;
+use crate::backend::{Backend, DdlRequest};
 
 #[cfg(test)]
 mod tests;
@@ -14,6 +14,8 @@ mod tests;
 /// A script to open in a console: the server's answer to Generate DDL, or the start of a
 /// new object.
 pub struct DdlAnswered {
+    /// The source it is for.
+    pub source: Backend,
     /// The object's own name.
     pub name: String,
     /// The object's name with its schema, quoted where it has to be.
@@ -39,19 +41,21 @@ pub(super) fn request(node: &Node) -> Option<DdlRequest> {
 
 impl ExplorerPanel {
     pub(super) fn generate_ddl(&self, node: &Node, cx: &mut Context<Self>) {
-        let Some(request) = request(node) else {
+        let (Some(request), Some(source)) = (request(node), self.backend_of(node)) else {
             return;
         };
+        let source = source.clone();
         let name = node.name.clone();
         let qualified_name = match node.kind {
             ObjectKind::Schema => quote::ident(&node.name).into_owned(),
             _ => quote::qualified(&node.schema, &node.name),
         };
-        let script = self.backend.generate_ddl(self.engine, request);
+        let script = source.generate_ddl(source.engine(), request);
         cx.spawn(async move |this, cx| {
             let script = script.await;
             this.update(cx, |_, cx| {
                 cx.emit(DdlAnswered {
+                    source,
                     name,
                     qualified_name,
                     script,

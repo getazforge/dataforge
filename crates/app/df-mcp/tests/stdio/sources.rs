@@ -34,6 +34,7 @@ pub fn profile(name: &str, engine: Engine, port: u16, database: &str) -> Connect
         password: None,
         application_name: None,
         ssh: None,
+        ddl: None,
     }
 }
 

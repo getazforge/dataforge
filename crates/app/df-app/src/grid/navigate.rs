@@ -7,6 +7,7 @@ use gpui_kit::component::table::TableState;
 use gpui_kit::*;
 
 use super::delegate::{Count, GridDelegate, Source, Status};
+use super::switch::TableName;
 use crate::backend::{Page, TableRows};
 use crate::preferences;
 
@@ -69,7 +70,7 @@ impl GridDelegate {
 
     /// The rows shown, for a request that reads them on its own.
     pub(super) fn table_shown(&self) -> Option<TableRows> {
-        let (schema, table) = self.table_name.clone()?;
+        let TableName { schema, table, .. } = self.table_name.clone()?;
         let (filter, order) = self.clauses.clone();
         Some(TableRows {
             schema,
@@ -157,7 +158,7 @@ impl GridDelegate {
                         delegate.read_again(page);
                         state.refresh(cx);
                         super::rows::clear_lost_selection(state, cx);
-                        state.scroll_to_row(first as usize, cx);
+                        reveal(state, first as usize, cx);
                     }
                     Err(err) => {
                         failed(delegate);
@@ -169,6 +170,16 @@ impl GridDelegate {
         })
         .detach();
     }
+}
+
+/// Scrolls to `row`, in the view on screen too when it is not the table.
+pub(super) fn reveal(
+    state: &mut TableState<GridDelegate>,
+    row: usize,
+    cx: &mut Context<TableState<GridDelegate>>,
+) {
+    state.delegate_mut().reveal = Some(row);
+    state.scroll_to_row(row, cx);
 }
 
 /// Moves to another page, reading it first if it was not read yet.
@@ -222,6 +233,6 @@ pub(super) fn go_on(
     };
     if let Some(row) = row {
         delegate.going = None;
-        state.scroll_to_row(row as usize, cx);
+        reveal(state, row as usize, cx);
     }
 }

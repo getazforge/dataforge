@@ -1,13 +1,21 @@
 //! Bringing closed tabs back.
 
+use df_driver_api::Engine;
 use gpui_kit::TestAppContext;
 use gpui_kit::component::input::Position;
 
 use super::*;
+use crate::backend::SourceKey;
 
 #[gpui_kit::test]
 fn reopening_walks_back_through_the_closed_consoles(cx: &mut TestAppContext) {
-    let (workspace, mut commands, cx) = open(cx);
+    let (first, _commands) = Backend::fake();
+    let [second, third] = [2, 3].map(|number| {
+        let key = SourceKey::read(&number.to_string()).expect("a number");
+        Backend::fake_as(key, &format!("source {number}"), Engine::Postgres)
+    });
+    let backends = [&first, &second.0, &third.0].map(Backend::clone);
+    let (workspace, cx) = open_in(Vec::from(backends.clone()), None, cx);
     for (number, text) in [(2, "select 2;\nselect 22;"), (3, "select 3;")] {
         press("new-console", cx);
         write(&workspace, text, cx);
@@ -16,7 +24,7 @@ fn reopening_walks_back_through_the_closed_consoles(cx: &mut TestAppContext) {
                 .panel
                 .clone();
             console.update(cx, |console, cx| {
-                console.bind(format!("source {number}"));
+                console.set_backend(backends[number as usize - 1].clone(), cx);
                 console.editor().update(cx, |editor, cx| {
                     editor.set_cursor_position(Position::new(0, number as u32), window, cx);
                 });
@@ -28,7 +36,6 @@ fn reopening_walks_back_through_the_closed_consoles(cx: &mut TestAppContext) {
     });
     choose(Tab::Console(2), CLOSE, cx);
     choose(Tab::Console(3), CLOSE, cx);
-    closed_sessions(&mut commands, cx);
 
     choose(Tab::Console(1), REOPEN, cx);
     assert_eq!(tabs(&workspace, cx)[0], ["Console 1", "Console 3"]);
@@ -47,7 +54,8 @@ fn reopening_walks_back_through_the_closed_consoles(cx: &mut TestAppContext) {
     );
     assert!(!enabled(Tab::Console(1), cx)[4]);
 
-    // The console brought back last runs on a session no closed one had.
+    // The console brought back last runs on its own source, on a session no closed one had.
+    let (_, mut commands) = second;
     press("run", cx);
     let ran_on = sent(&mut commands, cx)
         .into_iter()

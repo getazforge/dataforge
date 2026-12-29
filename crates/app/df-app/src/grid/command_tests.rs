@@ -44,13 +44,13 @@ fn page() -> Page {
 }
 
 fn click_table(name: &str, cx: &mut VisualTestContext) {
-    click(format!("t{SEP}sales{SEP}{name}").into(), cx);
+    click(format!("0{SEP}t{SEP}sales{SEP}{name}").into(), cx);
 }
 
 /// A window showing `sales.orders` with a pending change.
 fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &mut VisualTestContext) {
     let (workspace, mut commands, cx) = open_window(cx);
-    click(format!("g{SEP}sales{SEP}tables").into(), cx);
+    click(format!("0{SEP}g{SEP}sales{SEP}tables").into(), cx);
     click_table("orders", cx);
     let BrowseCommand::OpenTable(_, _, reply) = browse(&mut commands) else {
         panic!("expected the table to be opened");
@@ -88,7 +88,9 @@ fn asked(commands: &mut Commands) -> Option<BrowseCommand> {
     loop {
         match commands.try_recv().ok()? {
             Command::Browse(BrowseCommand::GotoRow(..) | BrowseCommand::Complete(_))
-            | Command::Query(_) => {}
+            | Command::Query(_)
+            | Command::Take(_)
+            | Command::EndSessions => {}
             Command::Browse(command) => return Some(command),
         }
     }
@@ -240,6 +242,36 @@ fn another_table_from_the_explorer_asks_before_dropping_changes(cx: &mut TestApp
     });
     // The changes asked about are on screen.
     assert_eq!(shown, (true, Some("sales.orders".into())));
+}
+
+#[gpui_kit::test]
+fn quitting_asks_before_dropping_changes(cx: &mut TestAppContext) {
+    let (_workspace, _commands, cx) = open(cx);
+    let quit = |cx: &mut VisualTestContext| {
+        keys(&chord(Action::Quit), cx);
+        cx.update(|window, cx| window.render_frame(cx));
+        cx.update(|window, _| window.find("pending-question").label().map(str::to_owned))
+    };
+    assert_eq!(
+        quit(cx).as_deref(),
+        Some("sales.orders has pending changes")
+    );
+    click("pending-cancel".into(), cx);
+    assert_eq!(cx.cx.windows().len(), 1);
+
+    quit(cx);
+    click_and_leave("pending-discard", cx);
+
+    assert_eq!(cx.cx.windows().len(), 0);
+}
+
+/// As `click`, for a button that takes the window with it.
+fn click_and_leave(id: &'static str, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+    });
+    cx.run_until_parked();
 }
 
 fn managing_columns(cx: &mut VisualTestContext) -> bool {

@@ -2,12 +2,8 @@
 //! With unsaved changes, closing it or the window first asks what to do with them.
 
 use std::rc::Rc;
-#[cfg(test)]
-use std::sync::Arc;
 
 use df_core::connection::BundledDriver;
-#[cfg(test)]
-use forge_secrets::SecretStore;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::dock::{PanelId, panel_handle, register_panel};
@@ -18,18 +14,17 @@ use super::EditorArea;
 use crate::data_sources::{Applied, CloseRequested, DataSourcesPanel, PANEL_NAME};
 use crate::settings_page::StorageChanged;
 
-/// What follows Discard, or an Apply that wrote everything.
-type Then = Rc<dyn Fn(&mut Window, &mut App)>;
-
-/// Changes to the data sources were written.
-pub struct SourcesApplied;
-
-impl EventEmitter<SourcesApplied> for EditorArea {}
+/// What follows Discard, or an Apply once everything is written.
+pub(super) type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub(super) struct Tab {
     panel: Entity<DataSourcesPanel>,
     /// The dialog about unsaved changes opened last, which may be closed by now.
     dialog: Option<DialogId>,
+    /// Out of sight, and gone once its changes are written.
+    closing: bool,
+    /// What waits for the changes to be written.
+    then: Vec<Then>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -38,6 +33,9 @@ impl EditorArea {
     pub fn open_data_sources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let panel = self.data_sources_panel(window, cx);
         self.show_tab(&panel, window, cx);
+        if let Some(tab) = &mut self.data_sources {
+            tab.closing = false;
+        }
     }
 
     /// Shows the data sources tab with a new data source of `driver`'s engine, next
@@ -48,19 +46,30 @@ impl EditorArea {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let panel = self.data_sources_panel(window, cx);
-        self.show_tab(&panel, window, cx);
-        panel.update(cx, |panel, cx| panel.create(driver, window, cx));
+        self.open_data_sources(window, cx);
+        let Some(tab) = &mut self.data_sources else {
+            return;
+        };
+        if tab.panel.read(cx).is_applying() {
+            let editors = cx.entity();
+            tab.then.push(Rc::new(move |window, cx| {
+                editors.update(cx, |editors, cx| {
+                    editors.add_data_source(driver, window, cx);
+                });
+            }));
+            return;
+        }
+        tab.panel
+            .update(cx, |panel, cx| panel.create(driver, window, cx));
     }
 
-    /// The store the tab is to be opened on.
-    #[cfg(test)]
-    pub fn set_secret_store(&mut self, secrets: Arc<dyn SecretStore>) {
-        self.secrets = secrets;
-    }
-
-    pub fn shows_data_sources(&self) -> bool {
-        self.data_sources.is_some()
+    /// Shows the data sources tab with the one saved as `name` in its form.
+    pub fn edit_data_source(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_data_sources(window, cx);
+        if let Some(tab) = &self.data_sources {
+            tab.panel
+                .update(cx, |panel, cx| panel.edit_saved(name, window, cx));
+        }
     }
 
     #[cfg(test)]
@@ -97,8 +106,8 @@ impl EditorArea {
             return tab.panel.clone();
         }
         let config_dir = self.config_dir.as_deref();
-        let secrets = self.secrets.clone();
-        let panel = cx.new(|cx| DataSourcesPanel::new(config_dir, secrets, window, cx));
+        let sources = self.sources.clone();
+        let panel = cx.new(|cx| DataSourcesPanel::new(config_dir, sources, window, cx));
         let focus_handle = panel.focus_handle(cx);
         let id = PanelId::from(panel.entity_id());
         let subscriptions = [
@@ -108,18 +117,29 @@ impl EditorArea {
             cx.subscribe_in(&panel, window, |this, _, _: &CloseRequested, window, cx| {
                 this.close_data_sources(window, cx)
             }),
-            cx.subscribe(&panel, |_, _, _: &Applied, cx| cx.emit(SourcesApplied)),
+            cx.subscribe_in(&panel, window, Self::sources_applied),
         ];
         self.data_sources = Some(Tab {
             panel: panel.clone(),
             dialog: None,
+            closing: false,
+            then: Vec::new(),
             _subscriptions: subscriptions,
         });
         panel
     }
 
-    /// Closes the tab, asking first when it has unsaved changes.
+    /// Closes the tab, asking first when it has unsaved changes. While they are written it
+    /// only leaves the screen.
     fn close_data_sources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = &mut self.data_sources
+            && tab.panel.read(cx).is_applying()
+        {
+            tab.closing = true;
+            let panel = tab.panel.clone();
+            self.undock_tab(panel, window, cx);
+            return;
+        }
         if !self.has_unsaved_sources(cx) {
             self.remove_data_sources(window, cx);
             return;
@@ -131,18 +151,24 @@ impl EditorArea {
         self.ask_about_unsaved_sources(Rc::new(remove), window, cx);
     }
 
-    /// Whether the window may close now. With unsaved data sources it may not: that is
-    /// asked about first, and `close` runs when the answer lets the window go.
-    pub fn may_close_window(
+    /// Whether the window may close as far as the data sources go. With unsaved changes it
+    /// may not: they are asked about first, and `then` runs once they are out of the way.
+    pub(super) fn sources_let_close(
         &mut self,
-        close: impl Fn(&mut Window, &mut App) + 'static,
+        then: Then,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let Some(tab) = &mut self.data_sources
+            && tab.panel.read(cx).is_applying()
+        {
+            tab.then.push(then);
+            return false;
+        }
         if !self.has_unsaved_sources(cx) {
             return true;
         }
-        self.ask_about_unsaved_sources(Rc::new(close), window, cx);
+        self.ask_about_unsaved_sources(then, window, cx);
         false
     }
 
@@ -188,20 +214,41 @@ impl EditorArea {
         }));
     }
 
-    /// Writes the changes; when that fails the tab is shown, saying why.
-    fn apply_data_sources(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(tab) = &self.data_sources else {
-            return false;
-        };
-        let panel = tab.panel.clone();
-        let applied = panel.update(cx, |panel, cx| panel.apply(window, cx));
-        if applied {
-            // The tab may go before it is heard saying so.
-            cx.emit(SourcesApplied);
-        } else {
-            self.show_tab(&panel, window, cx);
+    /// Writes the changes, then goes on with `then` if that works.
+    fn apply_data_sources(&mut self, then: Then, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = &mut self.data_sources {
+            tab.then.push(then);
+            tab.panel.update(cx, |panel, cx| panel.apply(window, cx));
         }
-        applied
+    }
+
+    /// Goes on with what waited for the changes, or shows the tab, which says why they could
+    /// not be written.
+    fn sources_applied(
+        &mut self,
+        panel: &Entity<DataSourcesPanel>,
+        applied: &Applied,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = &mut self.data_sources else {
+            return;
+        };
+        let (then, closing) = (std::mem::take(&mut tab.then), tab.closing);
+        match applied {
+            Applied::Written => {
+                if closing {
+                    self.data_sources = None;
+                }
+                for then in then {
+                    window.defer(cx, move |window, cx| then(window, cx));
+                }
+            }
+            Applied::Refused => {
+                tab.closing = false;
+                self.show_tab(panel, window, cx);
+            }
+        }
     }
 
     fn remove_data_sources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -239,9 +286,9 @@ fn answers(editors: &Entity<EditorArea>, can_apply: bool, then: Then) -> impl In
                 .disabled(!can_apply)
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
-                    if editors.update(cx, |editors, cx| editors.apply_data_sources(window, cx)) {
-                        then(window, cx);
-                    }
+                    editors.update(cx, |editors, cx| {
+                        editors.apply_data_sources(then.clone(), window, cx);
+                    });
                 }),
         )
 }

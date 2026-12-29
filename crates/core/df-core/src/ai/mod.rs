@@ -17,7 +17,9 @@ use forge_secrets::SecretStore;
 use serde::Serialize;
 
 use crate::CoreError;
-use crate::connection::{AiAccess, ProfileError, ProfileStore, SavedProfile, open_session};
+use crate::connection::{
+    AiAccess, ConnectionProfile, ProfileError, ProfileStore, SavedProfile, open_session,
+};
 
 pub use add::NewSource;
 pub use catalog::{Description, Entry, ObjectFilter, Page};
@@ -52,9 +54,19 @@ impl From<ProfileError> for AiError {
     }
 }
 
-/// Whether an assistant can use a data source of `engine`.
-pub fn supports(engine: Engine) -> bool {
+/// Whether an assistant can use the data source of `profile`: one with a server, of an
+/// engine that is read here.
+pub fn supports(profile: &ConnectionProfile) -> bool {
+    profile.ddl.is_none() && reads(profile.config.engine)
+}
+
+fn reads(engine: Engine) -> bool {
     !matches!(engine, Engine::MongoDb | Engine::Redis)
+}
+
+/// Whether the user shared `saved`. One made of DDL files has no server to share.
+fn is_shared(saved: &SavedProfile) -> bool {
+    saved.profile.ddl.is_none() && saved.ai_access != AiAccess::Off
 }
 
 /// A data source as the assistant is told of it.
@@ -82,9 +94,7 @@ impl Assistant {
     /// The data sources with AI access.
     pub fn sources(&self) -> Result<Vec<SourceInfo>, AiError> {
         let saved = self.store.load_all()?;
-        let shared = saved
-            .into_iter()
-            .filter(|saved| saved.ai_access != AiAccess::Off);
+        let shared = saved.into_iter().filter(is_shared);
         Ok(shared
             .map(|saved| {
                 let config = saved.profile.config;
@@ -103,10 +113,10 @@ impl Assistant {
             .store
             .load(name)
             .ok()
-            .filter(|saved| saved.profile.config.name == name && saved.ai_access != AiAccess::Off)
+            .filter(|saved| saved.profile.config.name == name && is_shared(saved))
             .ok_or_else(|| AiError::NotShared(name.to_owned()))?;
         let engine = saved.profile.config.engine;
-        if !supports(engine) {
+        if !reads(engine) {
             return Err(AiError::Unsupported(engine));
         }
         Ok(saved)

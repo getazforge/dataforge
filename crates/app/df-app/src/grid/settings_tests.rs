@@ -11,9 +11,10 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use super::GridPanel;
 use super::copy_tests::{build, copy, pick, select};
 use super::editor::Field;
-use super::export::formats;
 use super::layout_tests::width;
+use super::tests::table_named;
 use crate::backend::{Backend, BrowseCommand, Command, Page};
+use crate::transfer::formats;
 use crate::{preferences, theme};
 
 fn change(change: impl FnOnce(&mut Settings), cx: &mut App) {
@@ -53,7 +54,7 @@ fn grid(cx: &mut TestAppContext) -> Opened<'_> {
     cx.update(gpui_kit::init);
     cx.update(|cx| theme::init(None, cx));
     let (backend, mut received) = Backend::fake();
-    let (panel, cx) = build(backend, Engine::Postgres, cx);
+    let (panel, cx) = build(backend, cx);
     open_table(&panel, &mut received, cx);
     (panel, received, cx)
 }
@@ -63,7 +64,7 @@ fn open_table(
     received: &mut UnboundedReceiver<Command>,
     cx: &mut VisualTestContext,
 ) {
-    panel.update(cx, |panel, cx| panel.open_table("s", "t", cx));
+    panel.update(cx, |panel, cx| panel.open_table(table_named("t"), cx));
     let Ok(Command::Browse(BrowseCommand::OpenTable(_, _, reply))) = received.try_recv() else {
         panic!("expected the table to be opened");
     };

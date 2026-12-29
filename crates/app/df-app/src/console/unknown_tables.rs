@@ -9,7 +9,7 @@ use gpui_kit::*;
 
 use super::ConsolePanel;
 use super::error_mark::replace_marks;
-use crate::backend::Backend;
+use crate::backend::{Backend, SourceKey};
 use crate::explorer::ExplorerPanel;
 
 /// Marks the editor's text now, and again whenever it or the loaded schemas change.
@@ -23,31 +23,37 @@ pub(super) fn watch(
     if backend.source().ok()?.engine != Engine::Postgres {
         return None;
     }
-    mark(editor, explorer, cx);
+    let source = backend.key();
+    mark(editor, explorer, source, cx);
     let typed = {
         let explorer = explorer.clone();
         cx.subscribe(editor, move |_, editor, event: &InputEvent, cx| {
             // The editor drops its marks on every edit.
             if matches!(event, InputEvent::Change) {
-                mark(&editor, &explorer, cx);
+                mark(&editor, &explorer, source, cx);
             }
         })
     };
     let listed = {
         let editor = editor.clone();
         cx.observe(explorer, move |_, explorer, cx| {
-            mark(&editor, &explorer, cx)
+            mark(&editor, &explorer, source, cx)
         })
     };
     Some([typed, listed])
 }
 
 /// Replaces the marks of unknown tables with those of the editor's current text.
-fn mark(editor: &Entity<EditorState>, explorer: &Entity<ExplorerPanel>, cx: &mut App) {
+fn mark(
+    editor: &Entity<EditorState>,
+    explorer: &Entity<ExplorerPanel>,
+    source: SourceKey,
+    cx: &mut App,
+) {
     let text = editor.read(cx).value();
     let explorer = explorer.read(cx);
     let unknown = unknown_tables_in(&text, |schema| {
-        let mut listed = explorer.listed();
+        let mut listed = explorer.listed(source);
         listed.find_map(|(name, objects)| (name == schema).then_some(objects))
     });
     editor.update(cx, |editor, cx| {

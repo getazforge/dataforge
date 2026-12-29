@@ -64,6 +64,8 @@ pub struct TableGrid {
     /// The locator of each window row, when there is a locator.
     locators: Vec<String>,
     pending: Vec<Change>,
+    /// The pending change the last submit stopped at.
+    failed: Option<usize>,
     mode: TxMode,
     state: TxState,
 }
@@ -121,6 +123,7 @@ impl TableGrid {
             shown_query: String::new(),
             locators: Vec::new(),
             pending: Vec::new(),
+            failed: None,
             mode: TxMode::Auto,
             state: TxState::Idle,
         };

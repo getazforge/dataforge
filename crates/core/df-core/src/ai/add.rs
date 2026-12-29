@@ -3,7 +3,7 @@
 
 use df_driver_api::{ConnectionConfig, Engine, SslMode};
 
-use super::{AiError, Assistant, supports};
+use super::{AiError, Assistant, reads};
 use crate::connection::{AiAccess, ConnectionProfile, PasswordStorage, SavedProfile};
 use crate::connection_form::{UrlEngine, free_name};
 
@@ -56,6 +56,7 @@ impl Assistant {
             password: None,
             application_name: None,
             ssh: None,
+            ddl: None,
         };
         self.store.save(
             &SavedProfile {
@@ -71,7 +72,7 @@ impl Assistant {
 
 /// Refuses what could carry a password: a URI, or a `key=value` connection string.
 fn check(new: &NewSource) -> Result<(), AiError> {
-    if !supports(new.engine) {
+    if !reads(new.engine) {
         return Err(AiError::Unsupported(new.engine));
     }
     let name = new.name.as_deref().unwrap_or_default();

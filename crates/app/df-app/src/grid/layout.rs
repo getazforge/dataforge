@@ -16,6 +16,7 @@ use super::GridPanel;
 use super::column::{MIN_WIDTH, needed_width};
 use super::delegate::GridDelegate;
 use super::range::Extent;
+use super::switch::TableName;
 use crate::project_store;
 
 /// Rows on each side of the visible ones that a column fitted to its content is as wide
@@ -69,7 +70,7 @@ impl GridDelegate {
     }
 
     fn table_key(&self) -> Option<TableKey> {
-        let (schema, table) = self.table_name.clone()?;
+        let TableName { schema, table, .. } = self.table_name.clone()?;
         Some(TableKey {
             data_source: self.backend.source_name(),
             schema,

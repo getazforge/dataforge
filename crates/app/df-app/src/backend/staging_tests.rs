@@ -8,7 +8,10 @@ use df_core::connection::{PasswordStorage, ProfileStore, SavedProfile};
 use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::MemoryStore;
 
-use super::{ActiveSource, Changed, Core, Original, Page, RowAt, Staging, Submitted};
+use super::{
+    ActiveSource, Changed, Core, Original, Page, Place, RowAt, Staging, SubmitFrom, Submitted,
+    TableRows,
+};
 use crate::workspace::tests::Folder;
 
 /// A core on a new database holding `t (id, name, mood)` with the rows of `ann` and
@@ -42,12 +45,16 @@ async fn open_with(folder: &Folder, columns: &str) -> (Core, Page) {
             password: None,
             application_name: None,
             ssh: None,
+            ddl: None,
         },
         storage: PasswordStorage::Session,
         ai_access: Default::default(),
     };
     let store = ProfileStore::new(Path::new("unused"), Arc::new(MemoryStore::default()));
-    let core = Core::new(ActiveSource { store, saved });
+    let core = Core::new(ActiveSource {
+        store: Arc::new(store),
+        saved,
+    });
     let mut session = core.session().await.expect("the file opens");
     for sql in [
         format!("create table t ({columns})"),
@@ -63,6 +70,13 @@ fn at(page: &Page, row: usize) -> RowAt {
     RowAt {
         row: row as u64,
         shown: page.window.rows[row].clone(),
+    }
+}
+
+fn from(changed: &[u64]) -> SubmitFrom {
+    SubmitFrom {
+        first_row: 0,
+        changed: changed.to_vec(),
     }
 }
 
@@ -109,7 +123,7 @@ async fn new_rows_keep_their_order_when_one_of_them_changes() {
     let page = stage(&core, Staging::DropNew(1)).await;
     assert_eq!(names(&page), ["cleo", "eve"]);
 
-    let submitted = core.submit(0).await.expect("the rows are inserted");
+    let submitted = core.submit(from(&[])).await.expect("the rows are inserted");
     let Submitted::Reloaded(page) = submitted else {
         panic!("expected the rows to be read again");
     };
@@ -227,4 +241,52 @@ async fn a_clone_of_a_row_of_a_keyless_table_copies_every_value() {
     let cloned = stage(&core, Staging::Clone(Original::Held(at(&page, 1)))).await;
 
     assert_eq!(new_values(&cloned), ["id=2 name=bob mood=ok"]);
+}
+
+#[tokio::test]
+async fn a_refused_submit_says_which_row_it_stopped_at() {
+    let folder = Folder::new("staging-refused");
+    let (core, _) = open_with(
+        &folder,
+        "id integer primary key, name text not null, mood text",
+    )
+    .await;
+    // Each row is on a page of its own.
+    let rows = TableRows {
+        schema: "main".to_owned(),
+        table: "t".to_owned(),
+        ..TableRows::default()
+    };
+    core.resize_pages(1, &rows).await.expect("the table opens");
+    for (row, name) in [(0, Some("amy")), (1, None)] {
+        let page = core.goto_row(row + 1).await.expect("the row is there");
+        let edit = super::CellEdit {
+            row,
+            column: "name".to_owned(),
+            value: name.map(str::to_owned),
+            shown: page.window.rows[0].clone(),
+        };
+        core.edit_cell(edit).await.expect("the cell is edited");
+    }
+
+    let failed = |submitted| match submitted {
+        Ok(Submitted::Refused(failure)) => failure,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    let failure = failed(core.submit(from(&[0, 1])).await);
+    assert_eq!(failure.row, Some(Place::Held(1)));
+    assert!(failure.message.contains("NOT NULL"), "{}", failure.message);
+
+    let page = core.goto_row(2).await.expect("the row is there");
+    let revert = Staging::Revert {
+        at: RowAt {
+            row: 1,
+            shown: page.window.rows[0].clone(),
+        },
+        column: None,
+    };
+    stage(&core, revert).await;
+    stage(&core, Staging::AddRow).await;
+    let failure = failed(core.submit(from(&[0])).await);
+    assert_eq!(failure.row, Some(Place::New(0)));
 }

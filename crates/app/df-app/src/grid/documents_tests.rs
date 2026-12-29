@@ -8,8 +8,8 @@ use super::changes::Next;
 use super::delegate::Status;
 use super::edit_tests::{cell, editing, open_on, press, select, staged, submitted};
 use super::editor::Field;
-use super::tests::{click, shown};
-use crate::backend::{BrowseCommand, Edited, Page, Submitted};
+use super::tests::{click, shown, table_named};
+use crate::backend::{BrowseCommand, Edited, Failure, Page, Submitted};
 
 fn page(columns: &[(&str, &str)], rows: Vec<Row>, first_row: u64, has_more: bool) -> Page {
     let column = |&(name, type_name): &(&str, &str)| Column {
@@ -97,7 +97,13 @@ fn a_submit_kept_in_part_shows_what_is_left(cx: &mut TestAppContext) {
         ..tagged()
     };
     submitted(&mut commands)
-        .send(Ok(Submitted::Partly(left, "1 of 2 changes".into())))
+        .send(Ok(Submitted::Partly(
+            left,
+            Failure {
+                message: "1 of 2 changes".into(),
+                row: None,
+            },
+        )))
         .expect("the grid waits");
     cx.run_until_parked();
     panel.read_with(cx, |panel, cx| {
@@ -118,7 +124,7 @@ fn an_array_left_open_is_staged_and_a_broken_one_holds_the_rows(cx: &mut TestApp
     cx.run_until_parked();
     assert!(shown("grid-editor", cx));
     panel.update(cx, |panel, cx| {
-        panel.open_table("shop", "other", cx);
+        panel.open_table(table_named("other"), cx);
         panel.table.update(cx, |state, cx| {
             let delegate = state.delegate_mut();
             delegate.reload(cx);

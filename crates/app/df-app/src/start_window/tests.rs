@@ -16,7 +16,7 @@ use gpui_kit::{TestAppContext, VisualTestContext};
 
 use super::engine_of;
 use crate::backend::tests::profile;
-use crate::backend::{Backend, Command, QueryCommand, profile_store};
+use crate::backend::{Backend, Command, Sources, profile_store};
 use crate::main_menu::tests::open_menu;
 use crate::palette::tests::{chord, keys};
 use crate::saved_tabs::DEFAULT_PROJECT;
@@ -99,9 +99,9 @@ fn closing_saves_the_project_and_lists_it(cx: &mut TestAppContext) {
         .load(DEFAULT_PROJECT)
         .unwrap();
     assert_eq!(tabs[0].text, "select 'changed'");
-    // The console's session ends with it: the next console takes the same number.
+    // The sessions end with it: the next console takes the same number.
     let ended = std::iter::from_fn(|| commands.try_recv().ok())
-        .any(|command| matches!(command, Command::Query(QueryCommand::Close(1))));
+        .any(|command| matches!(command, Command::EndSessions));
     assert!(ended);
 }
 
@@ -246,16 +246,16 @@ fn unsaved_data_sources_are_asked_about_first(cx: &mut TestAppContext) {
 fn a_projects_engine_is_that_of_its_first_tabs_data_source() {
     let folder = saved("start-engine", &[tab("select 1")]);
     let store = WorkspaceStore::new(&folder.0);
-    let profiles = profile_store(&folder.0, Arc::new(MemoryStore::default()));
+    let profiles = || profile_store(&folder.0, Arc::new(MemoryStore::default()));
     let engine = || {
-        let sources = profiles.load_all().unwrap();
+        let sources = Sources::unserved(Some(profiles()));
         engine_of(DEFAULT_PROJECT, &store, &sources)
     };
     assert_eq!(engine(), None);
 
     let save = |name, engine| {
         let source = profile(name, engine, 1, PasswordStorage::Never);
-        profiles.save(&source, None).unwrap();
+        profiles().save(&source, None).unwrap();
     };
     save("another", Engine::Postgres);
     assert_eq!(engine(), None);

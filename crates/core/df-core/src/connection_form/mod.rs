@@ -17,4 +17,4 @@ pub use fields::{ConnectionFields, UrlEngine};
 pub use file::{FileError, draft_from_file};
 pub use form::ConnectionForm;
 pub use sources::{Change, ChangeKind, DataSourceEditor, EditError, SourceId};
-pub use url::UrlError;
+pub use url::{PastedUrl, UrlError};

@@ -12,6 +12,7 @@ pub mod config_dir;
 pub mod connection;
 pub mod connection_form;
 pub mod csv_format;
+pub mod ddl_source;
 pub mod definition;
 pub mod diagnostics;
 pub mod diagram;
@@ -38,12 +39,13 @@ mod test_session;
 pub mod value_panel;
 pub mod workspace;
 
-pub use compare::{Comparison, Difference, compare_schemas};
+pub use compare::{Comparison, Difference, NotCompared, compare_ddl, compare_schemas};
 pub use connection::{
     BundledDriver, ConnectionProfile, OpenSessions, SessionId, SessionInfo, bundled_drivers,
     open_session, test_connection,
 };
 pub use csv_format::{CsvFormat, CsvFormatError};
+pub use ddl_source::{DdlCatalog, DdlMapping, DdlSource};
 pub use df_driver_api::ServerInfo;
 pub use diagram::{
     Diagram, DiagramCloseOutcome, DiscardAnswer, DiscardPrompt, Loss, NodeAction, Note, Position,

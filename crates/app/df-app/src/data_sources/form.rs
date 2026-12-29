@@ -31,10 +31,12 @@ pub enum Field {
     /// The file of the only certificates to trust.
     RootCert,
     ApplicationName,
+    /// The schema a DDL data source is mapped to.
+    DdlSchema,
 }
 
 impl Field {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Name,
         Self::Host,
         Self::Port,
@@ -47,6 +49,7 @@ impl Field {
         Self::SshKey,
         Self::RootCert,
         Self::ApplicationName,
+        Self::DdlSchema,
     ];
 
     pub fn id(self) -> &'static str {
@@ -63,6 +66,7 @@ impl Field {
             Self::SshKey => "source-ssh-key",
             Self::RootCert => "source-root-cert",
             Self::ApplicationName => "source-application-name",
+            Self::DdlSchema => "source-ddl-schema",
         }
     }
 
@@ -79,6 +83,7 @@ impl Field {
             Self::SshKey => "Key file",
             Self::RootCert => "CA file",
             Self::ApplicationName => "Application name",
+            Self::DdlSchema => "Schema",
         }
     }
 
@@ -110,6 +115,12 @@ impl Field {
                 .map(path_text)
                 .unwrap_or_default(),
             Self::ApplicationName => profile.application_name.clone().unwrap_or_default(),
+            Self::DdlSchema => profile
+                .ddl
+                .as_ref()
+                .and_then(|ddl| ddl.mappings.first())
+                .map(|mapping| mapping.schema.clone())
+                .unwrap_or_default(),
         }
     }
 }
@@ -177,6 +188,21 @@ impl Inputs {
         });
     }
 
+    /// Fills the inputs that say where `profile` connects, and as whom.
+    pub fn show_address(&self, profile: &ConnectionProfile, window: &mut Window, cx: &mut App) {
+        for field in [
+            Field::Host,
+            Field::Port,
+            Field::Database,
+            Field::User,
+            Field::RootCert,
+        ] {
+            self.get(field).update(cx, |input, cx| {
+                input.set_value(field.text(profile), window, cx);
+            });
+        }
+    }
+
     /// The bastion the SSH fields describe, whose key is kept in `known_hosts`.
     pub fn ssh(&self, known_hosts: &Path, cx: &App) -> SshConfig {
         SshConfig {
@@ -206,6 +232,15 @@ pub fn set_field(profile: &mut ConnectionProfile, field: Field, text: &str) {
         (Field::RootCert, _) => set_root_cert(&mut profile.config.ssl_mode, text),
         (Field::ApplicationName, _) => {
             profile.application_name = (!text.is_empty()).then(|| text.to_owned());
+        }
+        (Field::DdlSchema, _) => {
+            let mapping = profile
+                .ddl
+                .as_mut()
+                .and_then(|ddl| ddl.mappings.first_mut());
+            if let Some(mapping) = mapping {
+                text.clone_into(&mut mapping.schema);
+            }
         }
     }
 }

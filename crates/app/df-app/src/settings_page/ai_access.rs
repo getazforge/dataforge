@@ -6,21 +6,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use df_core::connection::{ProfileStore, SavedProfile};
-use forge_secrets::SecretStore;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme, Sizable, h_flex};
 use gpui_kit::*;
 use serde_json::json;
 
 use super::{AI_ACCESS, SettingsPanel};
-use crate::backend::profile_store;
 use crate::data_sources::ai_access_name;
 use crate::engine_icon::engine_icon;
 use crate::form_layout::{group, line, row};
 
 pub(super) struct AiSources {
     /// `None` without a configuration folder, where there is no data source either.
-    store: Option<ProfileStore>,
+    store: Option<Arc<ProfileStore>>,
     /// The data sources an assistant could be given, or why they cannot be read.
     sources: Result<Vec<SavedProfile>, SharedString>,
     /// Whether the configuration is on the clipboard, or why it could not be written.
@@ -28,9 +26,9 @@ pub(super) struct AiSources {
 }
 
 impl AiSources {
-    pub fn new(config_dir: Option<&Path>, secrets: Arc<dyn SecretStore>) -> Self {
+    pub fn new(store: Option<Arc<ProfileStore>>) -> Self {
         let mut sources = Self {
-            store: config_dir.map(|folder| profile_store(folder, secrets)),
+            store,
             sources: Ok(Vec::new()),
             copied: None,
         };
@@ -44,7 +42,7 @@ impl AiSources {
         let Some(store) = &self.store else {
             return;
         };
-        let supported = |saved: &SavedProfile| df_core::ai::supports(saved.profile.config.engine);
+        let supported = |saved: &SavedProfile| df_core::ai::supports(&saved.profile);
         self.sources = store
             .load_all()
             .map(|sources| sources.into_iter().filter(supported).collect())

@@ -1,17 +1,20 @@
-//! An object's context menu: the registry's commands for its kind, in its order and
-//! groups. The commands the app cannot run yet are disabled.
+//! A node's context menu. An object has the registry's commands for its kind, in its order
+//! and groups; those the app cannot run yet are disabled. A data source has its own.
 
-use df_core::ObjectKind;
 use df_core::commands::{self, Command};
-use df_driver_api::Engine;
+use df_core::{Format, ObjectKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
-use super::ExplorerPanel;
-use super::actions::can_run;
-use super::model::Node;
+use super::actions::Run;
+use super::model::{Kind, Node};
+use super::{
+    Connection, DataSourcesRequested, DisconnectRequested, ExplorerPanel, NewQueryRequested,
+};
+use crate::backend::{Backend, SourceKey};
 use crate::popup::{self, menu_icon};
+use crate::transfer;
 
 #[derive(Debug)]
 pub enum Entry {
@@ -35,29 +38,129 @@ pub fn entries(kind: &ObjectKind) -> Vec<Entry> {
     entries
 }
 
-/// Fills `menu` with the commands of `node`.
+/// Fills `menu` with what the node `id` of the tree offers.
 pub fn build(
+    menu: PopupMenu,
+    id: &str,
+    panel: &WeakEntity<ExplorerPanel>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    // The explorer is gone only while the window closes.
+    let Some(explorer) = panel.upgrade() else {
+        return menu;
+    };
+    let explorer = explorer.read(cx);
+    if let Some(node) = explorer.node(id).cloned() {
+        return object_menu(menu, &node, panel, window, cx);
+    }
+    match explorer.located(id) {
+        Some((root, id)) if root.model.kind(&id) == Kind::Source => {
+            source_menu(menu, root.backend.key(), root.connection, panel)
+        }
+        _ => menu,
+    }
+}
+
+/// What is done with a source from its menu.
+#[derive(Clone, Copy)]
+enum SourceAction {
+    Connect,
+    Disconnect,
+    Refresh,
+    NewConsole,
+    Edit,
+}
+
+fn source_menu(
+    menu: PopupMenu,
+    key: SourceKey,
+    connection: Connection,
+    panel: &WeakEntity<ExplorerPanel>,
+) -> PopupMenu {
+    use SourceAction::{Connect, Disconnect, Edit, NewConsole, Refresh};
+    let connected = matches!(connection, Connection::Opening | Connection::Open);
+    let item = |id, title, icon, action| {
+        let panel = panel.clone();
+        popup::menu_item(id, title, Some(icon), None).on_click(move |_, _, cx| {
+            // The explorer is gone only while the window closes.
+            let _ = panel.update(cx, |panel, cx| panel.run_on_source(action, key, cx));
+        })
+    };
+    menu.min_w(popup::MENU_WIDTH)
+        .item(item("source-connect", "Connect", IconName::Plug, Connect).disabled(connected))
+        .item(
+            item(
+                "source-disconnect",
+                "Disconnect",
+                IconName::Unplug,
+                Disconnect,
+            )
+            .disabled(connection == Connection::Closed),
+        )
+        .item(item(
+            "source-refresh",
+            "Refresh",
+            IconName::RefreshCw,
+            Refresh,
+        ))
+        .separator()
+        .item(item(
+            "source-new-console",
+            "New console",
+            IconName::SquareTerminal,
+            NewConsole,
+        ))
+        .item(item("source-edit", "Edit", IconName::Pencil, Edit))
+}
+
+impl ExplorerPanel {
+    fn run_on_source(&mut self, action: SourceAction, key: SourceKey, cx: &mut Context<Self>) {
+        let Some(root) = self.root(key) else {
+            return;
+        };
+        let backend = root.backend.clone();
+        match action {
+            SourceAction::Connect | SourceAction::Refresh => self.refresh(key, cx),
+            SourceAction::Disconnect => cx.emit(DisconnectRequested(key)),
+            SourceAction::NewConsole => cx.emit(NewQueryRequested(backend)),
+            SourceAction::Edit => cx.emit(DataSourcesRequested(backend.source_name())),
+        }
+    }
+}
+
+/// Fills `menu` with the commands of `node`.
+fn object_menu(
     mut menu: PopupMenu,
     node: &Node,
     panel: &WeakEntity<ExplorerPanel>,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    // The explorer is gone only while the window closes.
-    let Some(engine) = panel.upgrade().map(|panel| panel.read(cx).engine()) else {
-        return menu;
-    };
     menu = menu.min_w(popup::MENU_WIDTH);
     for entry in entries(&node.kind) {
         menu = match entry {
             Entry::Separator => menu.separator(),
-            Entry::Item(command) => menu.item(item(command, node, engine, panel)),
+            Entry::Item(command) => match export_source(command, node, panel, cx) {
+                Some(source) => {
+                    let node = node.clone();
+                    let icon = Some(menu_icon(popup::command_icon(command)));
+                    let title = command.title();
+                    menu.submenu_with_icon(icon, title, window, cx, move |submenu, _, cx| {
+                        let formats = transfer::formats(source.engine(), cx).into_iter();
+                        formats.fold(submenu, |submenu, (name, format)| {
+                            submenu.item(export_item(name, format, &node, &source))
+                        })
+                    })
+                }
+                None => menu.item(item(command, node, panel, cx)),
+            },
             Entry::Submenu(title, commands) => {
                 let (node, panel) = (node.clone(), panel.clone());
                 let icon = Some(menu_icon(Some(IconName::FileCode)));
-                menu.submenu_with_icon(icon, title, window, cx, move |submenu, _, _| {
+                menu.submenu_with_icon(icon, title, window, cx, move |submenu, _, cx| {
                     commands.iter().fold(submenu, |submenu, command| {
-                        submenu.item(item(command, &node, engine, &panel))
+                        submenu.item(item(command, &node, &panel, cx))
                     })
                 })
             }
@@ -66,13 +169,35 @@ pub fn build(
     menu
 }
 
+/// The source `node` is exported from, when that is what `command` does and it can.
+fn export_source(
+    command: &Command,
+    node: &Node,
+    panel: &WeakEntity<ExplorerPanel>,
+    cx: &App,
+) -> Option<Backend> {
+    let explorer = panel.upgrade()?;
+    let explorer = explorer.read(cx);
+    let exports = Run::of(command) == Some(Run::Export) && explorer.accepts(command, node);
+    explorer.backend_of(node).filter(|_| exports).cloned()
+}
+
+fn export_item(name: SharedString, format: Format, node: &Node, source: &Backend) -> PopupMenuItem {
+    let (node, source) = (node.clone(), source.clone());
+    PopupMenuItem::new(name).on_click(move |_, _, cx| {
+        super::transfer::export(&node, source.clone(), format.clone(), cx);
+    })
+}
+
 fn item(
     command: &'static Command,
     node: &Node,
-    engine: Engine,
     panel: &WeakEntity<ExplorerPanel>,
+    cx: &App,
 ) -> PopupMenuItem {
-    let runnable = can_run(command, node, engine);
+    let runnable = panel
+        .upgrade()
+        .is_some_and(|panel| panel.read(cx).accepts(command, node));
     let (node, panel) = (node.clone(), panel.clone());
     popup::command_item(command)
         .disabled(!runnable)
@@ -136,14 +261,13 @@ mod tests {
     }
 
     #[test]
-    fn only_the_commands_the_app_lacks_are_disabled() {
-        let mut disabled: Vec<&str> = commands::commands()
+    fn the_app_runs_every_command_of_a_menu() {
+        let missing: Vec<&str> = commands::commands()
             .iter()
             .filter(|command| kinds().iter().any(|kind| command.applies_to(kind)))
             .filter(|command| Run::of(command).is_none())
             .map(|command| command.id())
             .collect();
-        disabled.sort_unstable();
-        assert_eq!(disabled, ["export", "import"]);
+        assert_eq!(missing, [""; 0]);
     }
 }

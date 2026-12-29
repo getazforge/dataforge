@@ -7,17 +7,16 @@ use std::rc::Rc;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::input::{Editor as TextEditor, Enter, Escape, IndentInline, Input};
-use gpui_kit::component::table::TableState;
 use gpui_kit::component::{ActiveTheme, IndexPath, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::{Editor, Field, Then};
-use crate::grid::column::{Holds, PADDING};
+use super::{Editor, Field, Surface, Then};
+use crate::backend::Place;
+use crate::grid::column::PADDING;
 use crate::grid::delegate::{GridDelegate, Source};
 use crate::grid::gutter::TINT;
 use crate::grid::look::in_cell_font;
-use crate::grid::rows::Place;
 use crate::grid::shown::Shown;
 
 const LIST_WIDTH: Pixels = px(220.);
@@ -29,11 +28,17 @@ impl GridDelegate {
         matches!(&self.source, Source::Table(pages) if pages.edit(row as u64, column).is_some())
     }
 
-    /// The open editor, when it is this cell's.
-    pub(in crate::grid) fn editor_at(&self, row: usize, column: usize) -> Option<&Editor> {
-        self.editor
-            .as_ref()
-            .filter(|editor| (editor.cell.row, editor.cell.column) == (self.place(row), column))
+    /// The open editor, when it is this cell's on `surface`.
+    pub(in crate::grid) fn editor_at(
+        &self,
+        row: usize,
+        column: usize,
+        surface: Surface,
+    ) -> Option<&Editor> {
+        self.editor.as_ref().filter(|editor| {
+            let at = (editor.cell.row, editor.cell.column, editor.surface);
+            at == (self.place(row), column, surface)
+        })
     }
 
     /// A cell: its text, marked while a change of it is pending, or its editor.
@@ -42,10 +47,11 @@ impl GridDelegate {
         row: usize,
         column: usize,
         shown: Shown,
+        surface: Surface,
         window: &mut Window,
-        cx: &mut Context<TableState<Self>>,
+        cx: &mut App,
     ) -> AnyElement {
-        if let Some(editor) = self.editor_at(row, column) {
+        if let Some(editor) = self.editor_at(row, column, surface) {
             return editor.render(&shown, window, cx);
         }
         let cell = self.text_cell(column, shown, cx);
@@ -68,18 +74,17 @@ impl GridDelegate {
             .into_any_element()
     }
 
-    /// The text at the side its column's type takes; what is no value is muted.
+    /// The text, at the side the table's column has it; what is no value is muted.
     fn text_cell(&self, column: usize, shown: Shown, cx: &App) -> Div {
         let theme = cx.theme();
-        let number = self.holds(column) == Holds::Number;
+        let line = self.line(column, &shown);
         let cell = in_cell_font(h_flex(), cx)
             .size_full()
             .px(PADDING)
-            .when(number, |cell| cell.justify_end());
-        let line = self.line(column, &shown);
+            .child(div().flex_1().min_w_0().truncate().child(line));
         match shown {
-            Shown::Value(_) => cell.child(div().min_w_0().truncate().child(line)),
-            Shown::Word(_) => cell.italic().text_color(theme.muted_foreground).child(line),
+            Shown::Value(_) => cell,
+            Shown::Word(_) => cell.italic().text_color(theme.muted_foreground),
         }
     }
 }

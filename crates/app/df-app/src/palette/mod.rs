@@ -18,13 +18,16 @@ use crate::files::FilesPanel;
 use crate::grid::Takes;
 use crate::layouts::Layouts;
 use crate::popup;
-pub use keys::{CONTEXT, OpenCommands, OpenObjects, OpenSettings, bind_keys};
+pub use keys::{CONTEXT, OpenCommands, OpenObjects, OpenSettings, Quit, bind_keys};
 use results::{AppCommand, Available, Targets};
 pub(crate) use view::restart_highlight;
 use view::{Palette, PaletteEvent};
 
 /// Close project was chosen; the window does it.
 pub struct CloseProjectRequested;
+
+/// Quit was chosen; the window does it.
+pub struct QuitRequested;
 
 /// Opens the palette and does what is chosen in it.
 pub struct PaletteHost {
@@ -82,7 +85,7 @@ impl PaletteHost {
             grid,
             console: console
                 .map_or_else(Default::default, |console| console.read(cx).available(cx)),
-            new: self.explorer.read(cx).offers_new(),
+            new: self.explorer.read(cx).offers_new(cx),
             layouts: self.layouts.read(cx).available(),
             project: self.can_close_project,
             files: self.files.is_some(),
@@ -95,7 +98,7 @@ impl PaletteHost {
         let explorer = self.explorer.read(cx);
         Targets {
             node: explorer.selected_node(cx),
-            engine: explorer.engine(),
+            explorer,
             available: self.available(grid, cx),
         }
         .accept(command)
@@ -156,6 +159,7 @@ impl PaletteHost {
                 }
             }
             Some(AppCommand::CloseProject) => cx.emit(CloseProjectRequested),
+            Some(AppCommand::Quit) => cx.emit(QuitRequested),
             Some(AppCommand::FindObject) => self.open("@", window, cx),
             Some(AppCommand::FindAction) => self.open("", window, cx),
             Some(AppCommand::Layout(command)) => self
@@ -173,3 +177,4 @@ impl PaletteHost {
 }
 
 impl EventEmitter<CloseProjectRequested> for PaletteHost {}
+impl EventEmitter<QuitRequested> for PaletteHost {}

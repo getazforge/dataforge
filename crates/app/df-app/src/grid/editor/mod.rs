@@ -16,8 +16,10 @@ use super::changes::Cell;
 use super::commands;
 use super::copy::CopySelection;
 use super::delegate::{GridDelegate, Status};
+use super::navigate::reveal;
 use super::range::{ExtendDown, ExtendLeft, ExtendRight, ExtendUp};
-use super::rows::Place;
+use super::record;
+use crate::backend::Place;
 
 mod view;
 
@@ -50,6 +52,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-c", CopySelection, Some(CONTEXT)),
     ]);
     commands::bind_keys(cx);
+    record::bind_keys(cx);
 }
 
 #[derive(Clone)]
@@ -61,9 +64,19 @@ pub enum Field {
     Labels(Entity<CommandState>, Vec<String>, Rc<Flag<bool>>),
 }
 
+/// Where a cell can be edited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    /// Among the rows, whichever view shows them.
+    Cells,
+    /// In the record beside them.
+    Record,
+}
+
 /// The open editor of one cell.
 pub struct Editor {
     cell: Cell,
+    surface: Surface,
     field: Field,
     /// The user typed in the text field.
     typed: bool,
@@ -77,14 +90,24 @@ impl Editor {
     }
 }
 
+/// The focus of the view the rows are in.
+fn cells_focus(state: &TableState<GridDelegate>, cx: &App) -> FocusHandle {
+    let view = state.delegate().view_focus.clone();
+    view.unwrap_or_else(|| state.focus_handle(cx))
+}
+
+pub(super) fn focus_cells(state: &TableState<GridDelegate>, window: &mut Window, cx: &mut App) {
+    cells_focus(state, cx).focus(window, cx);
+}
+
 /// Where the focus goes after an edit.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Then {
     /// Where the user put it.
     Stay,
-    /// Back to the grid.
+    /// Back to the cells, or to the record.
     Grid,
-    /// Back to the grid, on the next cell.
+    /// Back there, on the next cell.
     Next,
 }
 
@@ -96,12 +119,11 @@ impl GridPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let table = self.table.read(cx);
-        let delegate = table.delegate();
-        let selected = table.selected_cell();
-        let Some(cell) = selected.and_then(|(row, col)| delegate.editable(row, col)) else {
+        let surface = self.surface(window);
+        let Some(cell) = self.editable(surface, cx) else {
             return;
         };
+        let delegate = self.table.read(cx).delegate();
         if delegate.editor.is_some() {
             return;
         }
@@ -152,6 +174,7 @@ impl GridPanel {
         };
         let editor = Editor {
             cell,
+            surface,
             field,
             typed: typed.is_some(),
             panel: cx.weak_entity(),
@@ -161,6 +184,22 @@ impl GridPanel {
             state.delegate_mut().editor = Some(editor);
             cx.notify();
         });
+    }
+
+    /// Where the keyboard is.
+    pub(super) fn surface(&self, window: &Window) -> Surface {
+        match &self.record {
+            Some(record) if record.is_focused(window) => Surface::Record,
+            _ => Surface::Cells,
+        }
+    }
+
+    /// The selected cell, if it is on `surface` and can be edited now.
+    fn editable(&self, surface: Surface, cx: &App) -> Option<Cell> {
+        let table = self.table.read(cx);
+        let (row, position) = table.selected_cell()?;
+        let shown = surface == Surface::Record || self.view.shows_cells_of(row, cx);
+        table.delegate().editable(row, position).filter(|_| shown)
     }
 
     fn edited(
@@ -202,9 +241,14 @@ impl GridPanel {
                 selected.and_then(|index| labels.get(index.row).cloned())
             }
         };
-        self.leave_editor(&editor.cell, then, window, cx);
+        self.leave_editor(&editor, then, window, cx);
+        let in_record = editor.surface == Surface::Record;
         if let Some(value) = value {
             self.stage(editor.cell, Some(value), cx);
+        }
+        // Tab goes through the record as through any form.
+        if in_record && then == Then::Next {
+            self.edit_field(window, cx);
         }
     }
 
@@ -228,7 +272,7 @@ impl GridPanel {
         let Some(editor) = self.take_editor(cx) else {
             return;
         };
-        self.leave_editor(&editor.cell, Then::Grid, window, cx);
+        self.leave_editor(&editor, Then::Grid, window, cx);
         if let Field::Labels(_, labels, _) = &editor.field
             && let Some(label) = labels.get(row)
         {
@@ -243,7 +287,7 @@ impl GridPanel {
         cx: &mut Context<Self>,
     ) {
         if let Some(editor) = self.take_editor(cx) {
-            self.leave_editor(&editor.cell, then, window, cx);
+            self.leave_editor(&editor, then, window, cx);
         }
     }
 
@@ -256,7 +300,7 @@ impl GridPanel {
 
     fn leave_editor(
         &mut self,
-        cell: &Cell,
+        editor: &Editor,
         then: Then,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -264,12 +308,16 @@ impl GridPanel {
         if then == Then::Stay {
             return;
         }
-        self.table.update(cx, |state, cx| {
-            state.focus_handle(cx).focus(window, cx);
-            if then == Then::Next {
-                select_after(state, cell, cx);
-            }
-        });
+        match &self.record {
+            Some(record) if editor.surface == Surface::Record => record.focus(window, cx),
+            _ => self
+                .table
+                .update(cx, |state, cx| focus_cells(state, window, cx)),
+        }
+        if then == Then::Next {
+            self.table
+                .update(cx, |state, cx| select_after(state, &editor.cell, cx));
+        }
     }
 
     fn stage(&mut self, cell: Cell, value: Option<String>, cx: &mut Context<Self>) {
@@ -282,14 +330,10 @@ impl GridPanel {
     pub fn set_null(&mut self, _: &SetNull, window: &mut Window, cx: &mut Context<Self>) {
         let cell = match self.take_editor(cx) {
             Some(editor) => {
-                self.leave_editor(&editor.cell, Then::Grid, window, cx);
+                self.leave_editor(&editor, Then::Grid, window, cx);
                 Some(editor.cell)
             }
-            None => {
-                let table = self.table.read(cx);
-                let selected = table.selected_cell();
-                selected.and_then(|(row, col)| table.delegate().editable(row, col))
-            }
+            None => self.editable(self.surface(window), cx),
         };
         if let Some(cell) = cell {
             self.stage(cell, None, cx);
@@ -319,7 +363,8 @@ impl GridPanel {
             return;
         }
         // Keys typed in the editor or elsewhere pass through here too.
-        if !self.table.focus_handle(cx).is_focused(window) {
+        let on_cells = cells_focus(self.table.read(cx), cx).is_focused(window);
+        if !on_cells && self.surface(window) == Surface::Cells {
             return;
         }
         cx.stop_propagation();
@@ -354,6 +399,6 @@ fn select_after(
     state.set_selected_cell(row, column, cx);
     state.scroll_to_col(column, cx);
     if row != current {
-        state.scroll_to_row(row, cx);
+        reveal(state, row, cx);
     }
 }

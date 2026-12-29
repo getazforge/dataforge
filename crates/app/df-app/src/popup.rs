@@ -167,10 +167,12 @@ pub fn command_icon(command: &Command) -> Option<IconName> {
         "data_sources" => IconName::Database,
         "settings" => IconName::Settings,
         "close_project" => IconName::FolderX,
+        "quit" => IconName::LogOut,
         "revert_selected" => IconName::Undo2,
         "preview_changes" => IconName::Eye,
         "submit" => IconName::Check,
         "manage_columns" => IconName::Columns3,
+        "record_view" => IconName::LayoutList,
         _ => return None,
     })
 }

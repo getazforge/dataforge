@@ -1,10 +1,12 @@
 mod ai_access;
 mod closing_window;
 mod connecting;
+mod ddl;
 mod editing;
 mod labels;
 mod order;
 mod password;
+mod paste;
 mod sections;
 mod tab;
 
@@ -39,8 +41,8 @@ pub(super) fn open_on<'a>(
     let (workspace, cx) = open_in(Backend::disconnected(), Some(folder.0.clone()), cx);
     workspace.update(cx, |workspace, cx| {
         workspace
-            .editors()
-            .update(cx, |editors, _| editors.set_secret_store(secrets));
+            .sources()
+            .update(cx, |sources, _| sources.set_store(&folder.0, secrets));
     });
     click("open-data-sources", cx);
     (workspace, cx)
@@ -202,6 +204,7 @@ pub(super) fn save(folder: &Folder, names: &[&str]) {
                 password: None,
                 application_name: None,
                 ssh: None,
+                ddl: None,
             },
             storage: PasswordStorage::Never,
             ai_access: Default::default(),

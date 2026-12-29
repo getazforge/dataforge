@@ -67,6 +67,7 @@ pub struct ForeignKey {
 pub struct Index {
     pub name: String,
     pub columns: Vec<String>,
+    pub unique: bool,
 }
 
 /// The designed keys and checks are left unnamed, so the server names them by its own
@@ -140,10 +141,10 @@ pub(super) fn table_statement(
     statement
 }
 
-/// The non-unique `btree` index a table design asks for.
+/// The `btree` index a table design asks for.
 pub fn create_design_index(schema: &str, table: &str, index: &Index) -> String {
     let columns = format!("({})", names(&index.columns, ident));
-    create_index(schema, table, &index.name, false, None, &columns)
+    create_index(schema, table, &index.name, index.unique, None, &columns)
 }
 
 /// A column as `create table` and `add column` declare it.
@@ -317,6 +318,7 @@ mod tests {
             let index = Index {
                 name: name.to_owned(),
                 columns: strings(columns),
+                unique: false,
             };
             assert_eq!(create_design_index("s", "t", &index), expected);
         }

@@ -1,17 +1,15 @@
 //! The page of the passwords: whether each data source's is kept in the OS keychain or
 //! not at all.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use df_core::connection::{PasswordStorage, ProfileError, ProfileStore, SavedProfile};
-use forge_secrets::{Secret, SecretStore};
+use forge_secrets::Secret;
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::{ActiveTheme, WindowExt, h_flex};
 use gpui_kit::*;
 
 use super::{PASSWORDS, SettingsPanel, StorageChanged};
-use crate::backend::profile_store;
 use crate::dialog::{DialogBody, open_dialog};
 use crate::engine_icon::engine_icon;
 use crate::form_layout::{group, line, row};
@@ -20,7 +18,7 @@ use crate::password_prompt;
 
 pub(super) struct Passwords {
     /// `None` without a configuration folder, where there is no data source either.
-    store: Option<ProfileStore>,
+    store: Option<Arc<ProfileStore>>,
     /// The data sources that use a password, or why they cannot be read.
     sources: Result<Vec<SavedProfile>, SharedString>,
     /// Listens to the dialog that confirms a removal.
@@ -28,9 +26,9 @@ pub(super) struct Passwords {
 }
 
 impl Passwords {
-    pub fn new(config_dir: Option<&Path>, secrets: Arc<dyn SecretStore>) -> Self {
+    pub fn new(store: Option<Arc<ProfileStore>>) -> Self {
         let mut passwords = Self {
-            store: config_dir.map(|folder| profile_store(folder, secrets)),
+            store,
             sources: Ok(Vec::new()),
             confirming: None,
         };

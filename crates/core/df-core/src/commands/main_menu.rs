@@ -17,7 +17,11 @@ type Layout = (&'static str, &'static [&'static [&'static str]]);
 /// The menus of the application's own commands, left to right.
 #[rustfmt::skip]
 const APP_MENUS: [Layout; 5] = [
-    ("File", &[&["new", "new_query_file"], &["data_sources", "settings", "close_project"]]),
+    ("File", &[
+        &["new", "new_query_file"],
+        &["data_sources", "settings", "close_project"],
+        &["quit"],
+    ]),
     ("Edit", &[
         &["find", "replace"],
         &["toggle_line_comment", "duplicate_line", "join_lines", "toggle_case"],
@@ -26,7 +30,7 @@ const APP_MENUS: [Layout; 5] = [
         &["revert_selected", "preview_changes", "submit"],
         &["manage_columns"],
     ]),
-    ("View", &[&["files"], &["save_layout_as", "save_layout_changes", "restore_layout", "layouts"]]),
+    ("View", &[&["files", "record_view"], &["save_layout_as", "save_layout_changes", "restore_layout", "layouts"]]),
     ("Navigate", &[&["find_action", "find_object", "go_to_definition", "find_usages"]]),
     ("Run", &[&["execute", "run_script", "explain"]]),
 ];
