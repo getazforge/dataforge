@@ -36,7 +36,8 @@ pub fn create_file(path: &Path) -> io::Result<File> {
     open.open(path)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use std::fs::{self, Permissions};
     use std::os::unix::fs::PermissionsExt;
