@@ -80,7 +80,7 @@ fn check(new: &NewSource) -> Result<(), AiError> {
     let uri = |text: &&str| text.contains("://") || text.chars().any(char::is_control);
     let server = new.engine != Engine::Sqlite;
     let secret = texts.iter().any(uri)
-        || user.contains(':')
+        || user.contains([':', ';', '='])
         || (server
             && (new.host.contains(['@', '/', ';', '=', ' ']) || new.database.contains([';', '='])))
         || (!server && new.database.starts_with("file:"));

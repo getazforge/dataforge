@@ -371,6 +371,7 @@ async fn sources_the_assistant_adds(client: &mut Client, home: &std::path::Path,
         json!({"database": format!("postgres://ann:{SECRET}@db/shop")}),
         json!({"database": format!("shop password={SECRET}")}),
         json!({"user": format!("ann:{SECRET}")}),
+        json!({"user": format!("ann password={SECRET}")}),
         json!({"name": format!("mysql://ann:{SECRET}@db")}),
     ] {
         // Its own words may quote the argument back, so they are not kept as heard.
