@@ -164,6 +164,7 @@ impl Env {
             if manage_containers {
                 compose::start(&compose_file(repo_root), sources::MONGODB_SERVICE).await?;
             }
+            // Retries until the server answers an authenticated `ping` with its seed loaded.
             Native::connect(&sources::mongodb(), secrets.as_ref()).await?;
         }
         let work_dir = work_dir();
