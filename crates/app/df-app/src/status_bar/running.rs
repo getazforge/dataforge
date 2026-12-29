@@ -4,8 +4,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::icons::icon_button;
@@ -16,16 +15,22 @@ const LIST_WIDTH: Pixels = px(360.);
 
 /// `None` while nothing runs.
 pub(super) fn running(tasks: &Entity<Tasks>, cx: &App) -> Option<impl IntoElement + use<>> {
-    let titles: Vec<_> = tasks.read(cx).running().map(|task| &task.title).collect();
-    let label = match titles.as_slice() {
+    let running: Vec<_> = tasks.read(cx).running().collect();
+    let label = match running.as_slice() {
         [] => return None,
-        [title] => (*title).clone(),
-        titles => format!("{} running", titles.len()).into(),
+        [task] => task.title.clone(),
+        tasks => format!("{} running", tasks.len()).into(),
     };
+    // The oldest is the first.
+    let elapsed = running
+        .first()
+        .and_then(|task| elapsed("running-time", task, cx));
     let content = h_flex()
         .gap_1p5()
-        .child(Spinner::new().xsmall())
-        .child(div().max_w(NAME_WIDTH).truncate().child(label.clone()));
+        // Still, as an animation would draw the window at every frame.
+        .child(Icon::new(IconName::Hourglass).xsmall())
+        .child(div().max_w(NAME_WIDTH).truncate().child(label.clone()))
+        .children(elapsed);
     let shown = tasks.clone();
     let list = Popover::new("tasks")
         .anchor(Anchor::BottomRight)
@@ -43,12 +48,25 @@ pub(super) fn running(tasks: &Entity<Tasks>, cx: &App) -> Option<impl IntoElemen
             v_flex()
                 .w(LIST_WIDTH)
                 .text_sm()
-                .children(rows.map(|(position, task)| row(position, task)))
+                .children(rows.map(|(position, task)| row(position, task, cx)))
         });
     Some(list)
 }
 
-fn row(position: usize, task: RunningTask) -> impl IntoElement {
+fn elapsed(id: impl Into<ElementId>, task: &RunningTask, cx: &App) -> Option<impl IntoElement> {
+    let text = task.elapsed(cx)?;
+    let time = div()
+        .id(id)
+        .test_support()
+        .role(Role::Label)
+        .aria_label(text.clone())
+        .flex_none()
+        .text_color(cx.theme().muted_foreground)
+        .child(text);
+    Some(time)
+}
+
+fn row(position: usize, task: RunningTask, cx: &App) -> impl IntoElement {
     h_flex()
         .id(("task", position))
         .test_support()
@@ -63,6 +81,7 @@ fn row(position: usize, task: RunningTask) -> impl IntoElement {
                 .truncate()
                 .child(task.title.clone()),
         )
+        .children(elapsed(("task-time", position), &task, cx))
         .child(
             icon_button(("stop-task", position), IconName::Square, "Stop")
                 .xsmall()

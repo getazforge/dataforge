@@ -101,6 +101,8 @@ pub struct ConsolePanel {
     editor: Entity<EditorState>,
     backend: Backend,
     output: Entity<ConsoleOutput>,
+    /// As the output last said.
+    running: bool,
     /// As the console's session last reported them.
     mode: TxMode,
     tx_state: TxState,
@@ -155,6 +157,13 @@ impl ConsolePanel {
             });
         }
         let output = cx.new(|cx| ConsoleOutput::new(backend.clone(), window, cx));
+        cx.observe(&output, |this, output, cx| {
+            let running = output.read(cx).is_running();
+            if std::mem::replace(&mut this.running, running) != running {
+                cx.notify();
+            }
+        })
+        .detach();
         reformat::bind_keys(cx);
         line_edits::bind_keys(cx);
         find::bind_keys(cx);
@@ -169,6 +178,7 @@ impl ConsolePanel {
             editor,
             backend,
             output,
+            running: false,
             mode: TxMode::Auto,
             tx_state: TxState::Idle,
             history,

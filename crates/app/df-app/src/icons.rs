@@ -39,6 +39,7 @@ icon_assets!(
         Funnel,
         Grid2x2Plus,
         Hash,
+        Hourglass,
         KeyRound,
         Layers,
         LayoutPanelLeft,

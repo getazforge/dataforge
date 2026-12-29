@@ -5,6 +5,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::table::{Column, TableState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::delegate::GridDelegate;
@@ -153,7 +154,17 @@ pub(super) fn heading(
         .text_color(theme.foreground)
         .child(Icon::new(icon).xsmall().text_color(color))
         .child(div().min_w_0().truncate().child(column.name.clone()))
-        .tooltip(move |window, cx| Tooltip::new(type_name.clone()).build(window, cx));
+        // It would cover the menu.
+        .when(delegate.header_menu.is_none(), |this| {
+            this.tooltip(move |window, cx| {
+                let type_name = type_name.clone();
+                Tooltip::element(move |_, _| {
+                    let text = type_name.clone();
+                    div().id("column-type").test_support().child(text)
+                })
+                .build(window, cx)
+            })
+        });
     Some(heading)
 }
 

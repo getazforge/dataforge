@@ -113,6 +113,9 @@ fn a_running_statement_is_listed_until_it_ends(cx: &mut TestAppContext) {
         label("running-tasks", cx).as_deref(),
         Some("Console 1: select 1")
     );
+    assert_eq!(label("running-time", cx), None);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert_eq!(label("running-time", cx).as_deref(), Some("1 s"));
     click("running-tasks", cx);
     click(("stop-task", 0_usize), cx);
     assert!(matches!(

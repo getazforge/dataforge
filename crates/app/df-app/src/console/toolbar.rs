@@ -1,7 +1,7 @@
 //! The row of buttons above the console's editor.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme, Icon, h_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -17,6 +17,7 @@ impl ConsolePanel {
     pub(super) fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let accent = cx.theme().primary;
         let danger = cx.theme().danger;
+        let running = self.running;
         h_flex()
             .flex_none()
             .gap_1()
@@ -43,7 +44,8 @@ impl ConsolePanel {
             }))
             .child(
                 icon_button("stop", IconName::Square, "Stop")
-                    .icon(Icon::new(IconName::Square).text_color(danger))
+                    .icon(Icon::new(IconName::Square).when(running, |icon| icon.text_color(danger)))
+                    .disabled(!running)
                     .on_click(cx.listener(|this, _, _, _| this.backend.stop(this.number))),
             )
             .when(self.takes_sql(), |bar| {

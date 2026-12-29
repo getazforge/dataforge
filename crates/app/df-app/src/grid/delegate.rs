@@ -103,6 +103,8 @@ pub struct GridDelegate {
     pub(super) next: Option<Next>,
     /// The statements to show, until the panel has opened them.
     pub(super) preview: Option<Vec<Dml>>,
+    /// Listens to the header's menu while it is open.
+    pub(super) header_menu: Option<Subscription>,
     /// Another table to ask about or to show, until the panel has done so.
     pub(super) switch: Option<Switch>,
     pub status: Status,
@@ -140,6 +142,7 @@ impl GridDelegate {
             writing: false,
             next: None,
             preview: None,
+            header_menu: None,
             switch: None,
             status: Status::Idle(String::new()),
         }
