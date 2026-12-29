@@ -14,6 +14,8 @@ mod error_mark_tests;
 mod find;
 #[cfg(test)]
 mod find_tests;
+#[cfg(test)]
+mod guard_tests;
 mod line_edits;
 #[cfg(test)]
 mod line_edits_tests;
@@ -250,23 +252,22 @@ impl ConsolePanel {
         }
     }
 
-    /// Runs `sql`, which starts at byte `offset` of the editor's text; a write to a
-    /// production source once the user agreed.
+    /// Runs `sql`, which starts at byte `offset` of the editor's text; one that
+    /// [`production::question`] asks about, once the user agreed.
     fn run(&mut self, sql: String, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
         // Where the run goes, whatever the tab is bound to.
         let source = self.backend.source_name();
-        if !production::is_production(&source, cx) || !production::may_write(&sql) {
+        let Some(question) = production::question(&source, self.backend.engine(), &sql, cx) else {
             return self.send(sql, offset, window, cx);
-        }
+        };
         let console = cx.weak_entity();
-        let what = sql.clone();
         let run = move |window: &mut Window, cx: &mut App| {
             // A console closed meanwhile runs nothing.
             let _ = console.update(cx, |console, cx| {
                 console.send(sql.clone(), offset, window, cx)
             });
         };
-        production::confirm(&source, what, run, window, cx);
+        production::ask(question, run, window, cx);
     }
 
     fn send(&mut self, sql: String, offset: usize, window: &mut Window, cx: &mut Context<Self>) {

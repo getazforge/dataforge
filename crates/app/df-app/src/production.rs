@@ -1,20 +1,20 @@
-//! What is asked before something is written to a data source marked as production.
+//! What is asked before something is written to a data source marked as production, and
+//! before a statement changes a whole table anywhere.
 
+mod dialog;
 #[cfg(test)]
 mod tests;
-
-use std::rc::Rc;
+mod typed_name;
 
 use df_core::connection::Environment;
+use df_core::query;
+use df_driver_api::Engine;
 use df_sql::Statement;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, WindowExt, h_flex, v_flex};
-use gpui_kit::*;
+use gpui_kit::App;
 
 use crate::source_label;
-
-/// The statement is scrolled when it is taller.
-const STATEMENT_HEIGHT: Pixels = px(240.);
+pub use dialog::{Question, ask};
+pub use typed_name::TypedName;
 
 /// What makes a statement that starts by reading write after all.
 const CHANGES: [&str; 6] = ["insert", "update", "delete", "merge", "into", "analyze"];
@@ -44,58 +44,27 @@ fn statement_may_write(statement: &Statement) -> bool {
     }
 }
 
-/// Asks whether to run `what` on `source`, then does `run`; Cancel does nothing.
-pub fn confirm(
-    source: &str,
-    what: impl Into<SharedString>,
-    run: impl Fn(&mut Window, &mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let title = SharedString::from(format!("Run on {source}?"));
-    let (what, run) = (what.into(), Rc::new(run));
-    window.open_dialog(cx, move |dialog, _, cx| {
-        let run = run.clone();
-        let statement = div()
-            .id("production-statement")
-            .test_support()
-            .role(Role::Label)
-            .aria_label(what.clone())
-            .max_h(STATEMENT_HEIGHT)
-            .overflow_y_scroll()
-            .p_2()
-            .rounded_md()
-            .bg(cx.theme().muted)
-            .font_family(cx.theme().mono_font_family.clone())
-            .text_sm()
-            .child(what.clone());
-        let buttons = h_flex()
-            .justify_between()
-            .child(source_label::environment_tag(Environment::Production))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Button::new("production-cancel")
-                            .label("Cancel")
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("production-run")
-                            .danger()
-                            .label("Run")
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                run(window, cx);
-                            }),
-                    ),
-            );
-        dialog
-            .title(title.clone())
-            .close_button(false)
-            .overlay_closable(false)
-            // Enter runs nothing: a write takes a click.
-            .on_ok(|_, _, _| false)
-            .child(v_flex().gap_3().child(statement).child(buttons))
-    });
+/// What is asked before `script` runs on `source`, if anything: on production about every
+/// write, and anywhere about a statement that updates or deletes without a `where`, or
+/// empties a table.
+pub fn question(source: &str, engine: Engine, script: &str, cx: &App) -> Option<Question> {
+    let production = is_production(source, cx);
+    let mut losing = query::losses(engine, script);
+    if production {
+        let asks = !losing.is_empty() || may_write(script);
+        let losses = losing.into_iter().flat_map(|(_, losses)| losses).collect();
+        return asks.then(|| Question::production(source, script.to_owned()).about(losses));
+    }
+    // Off production, dropping something takes no more than the statement.
+    for (_, losses) in &mut losing {
+        losses.retain(|loss| !loss.is_drop());
+    }
+    losing.retain(|(_, losses)| !losses.is_empty());
+    if losing.is_empty() {
+        return None;
+    }
+    let statements: Vec<_> = losing.iter().map(|(statement, _)| statement.text).collect();
+    let statements = statements.join(";\n");
+    let losses = losing.into_iter().flat_map(|(_, losses)| losses).collect();
+    Some(Question::anywhere(source, statements).about(losses))
 }

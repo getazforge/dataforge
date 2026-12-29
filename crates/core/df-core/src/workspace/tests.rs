@@ -370,3 +370,51 @@ fn the_right_dock_comes_back_within_limits_and_is_absent_in_older_files() {
     store.save_docks("shop", layout(5.)).unwrap();
     assert_eq!(store.load_docks("shop").unwrap(), Some(layout(100.)));
 }
+
+#[test]
+fn what_is_open_is_saved_at_once_and_what_is_not_given_is_kept() {
+    let folder = Folder::new("save-open");
+    let store = folder.open();
+    let mut history = QueryHistory::default();
+    history.push(entry(
+        "select 1",
+        Ok(ExecOutcome::Command { rows_affected: 0 }),
+    ));
+    let tabs = |text| [OpenTab::from(tab("a", text, 1, 1))];
+
+    store
+        .save_open("shop", &tabs("one"), None, Some(&history))
+        .unwrap();
+    store.save_open("shop", &tabs("two"), None, None).unwrap();
+
+    assert_eq!(folder.open().load_tabs("shop").unwrap(), tabs("two"));
+    assert_eq!(folder.open().load_history("shop").unwrap(), history);
+    assert_eq!(folder.files(), ["shop.json"]);
+}
+
+#[test]
+fn saves_from_two_threads_keep_each_others_parts() {
+    let folder = Folder::new("two-threads");
+    let hidden = |n: usize| BTreeSet::from([n.to_string()]);
+    std::thread::scope(|threads| {
+        for source in ["a", "b"] {
+            let store = folder.open();
+            threads.spawn(move || {
+                for n in 0..20 {
+                    let saved =
+                        store.save_hidden_schemas("shop", &format!("{source}{n}"), &hidden(n));
+                    saved.unwrap();
+                }
+            });
+        }
+    });
+
+    for source in ["a", "b"] {
+        for n in 0..20 {
+            let saved = folder
+                .open()
+                .load_hidden_schemas("shop", &format!("{source}{n}"));
+            assert_eq!(saved.unwrap(), hidden(n));
+        }
+    }
+}

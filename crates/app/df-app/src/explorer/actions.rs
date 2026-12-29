@@ -14,6 +14,7 @@ use super::confirm::{ConfirmEvent, ConfirmView};
 use super::model::Node;
 use super::{ExplorerPanel, NewQueryRequested, ddl};
 use crate::dialog::{DialogBody, open_dialog};
+use crate::production;
 
 pub(super) struct OpenConfirmation {
     pub(super) _events: Subscription,
@@ -21,7 +22,7 @@ pub(super) struct OpenConfirmation {
 
 impl DialogBody for ConfirmView {
     fn first_input(&self) -> Option<&Entity<InputState>> {
-        self.name_input()
+        self.first_input()
     }
 
     fn is_running(&self) -> bool {
@@ -149,7 +150,9 @@ impl ExplorerPanel {
             return;
         };
         let engine = self.engine;
-        let view = cx.new(|cx| ConfirmView::new(action, &node.name, engine, window, cx));
+        let production = production::is_production(&self.backend.source_name(), cx);
+        let view =
+            cx.new(|cx| ConfirmView::new(action, &node.name, engine, production, window, cx));
         let title = SharedString::from(command.title());
         let dialog = open_dialog(title, &view, window, cx);
         let events = cx.subscribe_in(

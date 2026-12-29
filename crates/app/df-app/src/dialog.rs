@@ -10,8 +10,11 @@ use gpui_kit::*;
 pub trait DialogBody: Render + Sized {
     /// What has the focus when the dialog opens.
     fn first_input(&self) -> Option<&Entity<InputState>>;
-    fn is_running(&self) -> bool;
-    fn failed(&mut self, error: String, cx: &mut Context<Self>);
+    fn is_running(&self) -> bool {
+        false
+    }
+    /// A dialog whose answer arrives elsewhere has no failure to show.
+    fn failed(&mut self, _error: String, _: &mut Context<Self>) {}
     /// Asked on Escape; a dialog with work to lose says no and asks the user.
     fn allows_close(&mut self, _: &mut Context<Self>) -> bool {
         !self.is_running()
