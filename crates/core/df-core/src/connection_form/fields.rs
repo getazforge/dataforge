@@ -6,6 +6,7 @@ pub enum UrlEngine {
     Postgres,
     MySql,
     MariaDb,
+    MongoDb,
 }
 
 impl UrlEngine {
@@ -14,6 +15,7 @@ impl UrlEngine {
             Self::Postgres => Engine::Postgres,
             Self::MySql => Engine::MySql,
             Self::MariaDb => Engine::MariaDb,
+            Self::MongoDb => Engine::MongoDb,
         }
     }
 
@@ -23,7 +25,8 @@ impl UrlEngine {
             Engine::Postgres => Some(Self::Postgres),
             Engine::MySql => Some(Self::MySql),
             Engine::MariaDb => Some(Self::MariaDb),
-            Engine::Sqlite | Engine::SqlServer | Engine::MongoDb | Engine::Redis => None,
+            Engine::MongoDb => Some(Self::MongoDb),
+            Engine::Sqlite | Engine::SqlServer | Engine::Redis => None,
         }
     }
 
@@ -31,6 +34,7 @@ impl UrlEngine {
         match self {
             Self::Postgres => 5432,
             Self::MySql | Self::MariaDb => 3306,
+            Self::MongoDb => 27017,
         }
     }
 
@@ -40,6 +44,7 @@ impl UrlEngine {
             Self::Postgres => "postgres",
             Self::MySql => "mysql",
             Self::MariaDb => "mariadb",
+            Self::MongoDb => "mongodb",
         }
     }
 
@@ -49,6 +54,7 @@ impl UrlEngine {
             "postgres" | "postgresql" => Some(Self::Postgres),
             "mysql" => Some(Self::MySql),
             "mariadb" => Some(Self::MariaDb),
+            "mongodb" => Some(Self::MongoDb),
             _ => None,
         }
     }

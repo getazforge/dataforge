@@ -8,7 +8,7 @@ use df_driver_api::{SchemaObjects, TableDetails};
 
 use super::{Check, OpError, OpOutcome, OpResult, Params, count_of, open_session, report_checks};
 use crate::case::Case;
-use crate::env::{Env, fixtures};
+use crate::env::{Env, MONGODB_ENGINE, fixtures};
 
 /// Catalog objects that hold column definitions or routine source: listing a schema
 /// must not read them (EXP-008).
@@ -29,6 +29,9 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
         "refresh",
         "expand",
     ])?;
+    if case.engine == MONGODB_ENGINE {
+        return collections(env, case, params).await;
+    }
     let Some(schema) = params.opt_str("schema")? else {
         return top_level(env, case, params).await;
     };
@@ -71,6 +74,42 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     };
     outcome.report = report_checks(case, |line| seen.check(line));
     Ok(outcome)
+}
+
+/// Lists the collections of a database, lets another client create one and refreshes. The
+/// case's setup ran before the explorer opened, so it is undone and done again in between.
+async fn collections(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
+    params.only(&["database", "refresh"])?;
+    let mode = params.str("refresh")?;
+    if mode != "normal" {
+        return Err(OpError::Pending(format!(
+            "refresh mode `{mode}` is not implemented yet"
+        )));
+    }
+    let database = params.str("database")?;
+    let mut explorer = open_explorer(env, params).await?;
+    for statement in &case.teardown {
+        env.native.batch(statement).await?;
+    }
+    let before = explorer.schema(database).await?.clone();
+    for statement in &case.setup {
+        env.native.batch(statement).await?;
+    }
+    let after = explorer.refresh(database).await?.clone();
+    let report = report_checks(case, |line| {
+        let name = line.strip_prefix("the collection list contains ")?;
+        let lists = |objects: &SchemaObjects| objects.tables.iter().any(|t| t.name == name);
+        let (before, after) = (lists(&before), lists(&after));
+        Some(Check::new(
+            !before && after,
+            format!("listed before it was created: {before}; after a refresh: {after}"),
+        ))
+    });
+    Ok(OpOutcome {
+        sent: explorer.take_sent(),
+        report,
+        ..OpOutcome::default()
+    })
 }
 
 /// An explorer on the case's data source. `new` is one with nothing configured: the

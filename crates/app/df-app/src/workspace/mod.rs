@@ -37,6 +37,7 @@ use crate::source_label;
 use crate::start_window;
 use crate::status_bar::StatusLine;
 use crate::stripe::{right_stripe, stripe};
+use crate::theme;
 use crate::title_bar::title_bar;
 
 const EXPLORER_WIDTH: Pixels = px(320.);
@@ -70,6 +71,7 @@ pub struct Workspace {
     /// Holds the focus when nothing else does, so that the shortcuts still arrive.
     focus_handle: FocusHandle,
     _focus_lost: Subscription,
+    _window_activation: Subscription,
     _observe_toolbar_state: [Subscription; 2],
     _new_query: Subscription,
     _add_data_source: Subscription,
@@ -200,12 +202,16 @@ impl Workspace {
 
         window.set_window_title(&project);
         let focus_lost = cx.on_focus_lost(window, Self::keep_focus);
+        let window_activation = cx.observe_window_activation(window, |_, window, cx| {
+            theme::blink_caret(window.is_window_active(), cx);
+        });
 
         Self {
             project: project.into(),
             palette,
             focus_handle: cx.focus_handle(),
             _focus_lost: focus_lost,
+            _window_activation: window_activation,
             dock_area,
             _dock_skin: dock_skin,
             explorer,

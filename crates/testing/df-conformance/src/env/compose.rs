@@ -61,6 +61,23 @@ pub(super) async fn exec(service: &str, command: &[&str]) -> Result<()> {
     docker(&[&["exec", container.as_str()], command].concat()).await
 }
 
+/// What `command` prints when run inside the service's container. A failure shows what it
+/// said, but not the command, which can carry a password.
+pub(super) async fn output(service: &str, command: &[&str]) -> Result<String> {
+    let output = Command::new("docker")
+        .args(["exec", &container_name(service)])
+        .args(command)
+        .output()
+        .await
+        .context("running docker")?;
+    let printed = String::from_utf8(output.stdout)?;
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        bail!("{}{}", printed.trim(), said.trim());
+    }
+    Ok(printed)
+}
+
 fn container_name(service: &str) -> String {
     format!("{PROJECT}-{service}")
 }

@@ -20,6 +20,8 @@ mod line_edits;
 #[cfg(test)]
 mod line_edits_tests;
 #[cfg(test)]
+mod mongodb_tests;
+#[cfg(test)]
 mod redis_tests;
 mod reformat;
 #[cfg(test)]
@@ -84,7 +86,8 @@ pub struct Script {
     pub text: String,
 }
 
-/// The console: a highlighted editor with completion for SQL, a plain one for Redis.
+/// The console: a highlighted editor with completion for SQL, a plain one for Redis and
+/// MongoDB.
 /// Run sends the statement under the caret, or the selection, to the console's own
 /// session, and Run script the whole text; both fill the console's output. Stop cancels
 /// its run on the server. In manual mode, Commit and Roll back end the transaction.
@@ -117,6 +120,10 @@ pub struct ConsolePanel {
     _unknown_tables: Option<[Subscription; 2]>,
 }
 
+fn is_sql(engine: Engine) -> bool {
+    !matches!(engine, Engine::Redis | Engine::MongoDb)
+}
+
 impl ConsolePanel {
     /// Without a `script`, the console starts empty.
     pub fn new(
@@ -132,16 +139,16 @@ impl ConsolePanel {
             Some(script) => (script.title, script.text),
             None => (None, String::new()),
         };
-        let redis = backend.engine() == Engine::Redis;
+        let sql = is_sql(backend.engine());
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
-                .language(if redis { "text" } else { "sql" })
+                .language(if sql { "sql" } else { "text" })
                 // The console has its own Find bar.
                 .searchable(false)
                 .line_number(true)
                 .default_value(text)
         });
-        if !redis {
+        if sql {
             editor.update(cx, |state, _| {
                 let lsp = state.lsp_mut();
                 lsp.completion_provider = Some(Rc::new(SqlCompletions::new(&backend)));
@@ -199,10 +206,10 @@ impl ConsolePanel {
         &self.editor
     }
 
-    /// Whether it takes SQL, and not Redis commands: those have no plan, comments or
-    /// layout, and no transaction the console could end.
+    /// Whether it takes SQL. Redis commands and MongoDB expressions have no plan, SQL
+    /// comments or layout, and no transaction the console could end.
     fn takes_sql(&self) -> bool {
-        self.backend.engine() != Engine::Redis
+        is_sql(self.backend.engine())
     }
 
     pub fn output(&self) -> &Entity<ConsoleOutput> {

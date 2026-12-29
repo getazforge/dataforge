@@ -1,8 +1,10 @@
 //! Reading the pages of an open table as the user scrolls.
 
+use df_core::workspace::ColumnLayout;
 use gpui_kit::component::table::{TableSelection, TableState};
 use gpui_kit::*;
 
+use super::column::columns;
 use super::delegate::{GridDelegate, Source, Status};
 use super::navigate::go_on;
 use crate::backend::Page;
@@ -10,11 +12,24 @@ use crate::backend::Page;
 impl GridDelegate {
     /// Adds a page read while scrolling to the rows held.
     pub(super) fn hold_page(&mut self, page: Page) {
+        let widened = self.schema != page.window.columns;
+        let laid_out = widened.then(|| self.layout.saved(&self.names()));
         if let Source::Table(pages) = &mut self.source {
+            if widened {
+                // A page of documents brought fields, or a type, that the held rows were
+                // read without: they are read again as they come on screen.
+                self.columns = columns(&page.window.columns, page.window.rows.iter(), &self.look);
+                self.schema.clone_from(&page.window.columns);
+                self.allowed.clone_from(&page.allowed);
+                pages.forget_windows();
+            }
             pages.set_changes(&page);
             pages.insert(page.window, self.visible.clone());
             self.pending = page.pending;
             self.pages_held += 1;
+        }
+        if let Some(laid_out) = laid_out {
+            self.layout = ColumnLayout::of(&laid_out, &self.names());
         }
     }
 
@@ -40,7 +55,11 @@ impl GridDelegate {
             let page = answer.await;
             state.update(cx, |state, cx| {
                 let read = state.delegate().known_rows();
+                let columns = state.delegate().schema.len();
                 state.delegate_mut().fetched(sent, page, cx);
+                if state.delegate().schema.len() != columns {
+                    state.refresh(cx);
+                }
                 follow_new_rows(state, read, cx);
                 go_on(state, cx);
             })

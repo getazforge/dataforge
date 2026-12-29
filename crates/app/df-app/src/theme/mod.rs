@@ -5,8 +5,10 @@
 mod tests;
 
 use std::path::Path;
+use std::time::Duration;
 
 use df_core::settings::{Density, ThemeChoice};
+use gpui_kit::component::input::CursorBlink;
 use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
 use gpui_kit::*;
 
@@ -21,6 +23,11 @@ const TOAST_MARGIN: Pixels = px(40.);
 
 /// What the sizes of the views are drawn for.
 const FONT_SIZE: f32 = 14.;
+
+/// Every blink draws a frame, so the caret rests, visible, once nobody has typed or moved
+/// it for a while.
+const CARET_BLINK: CursorBlink =
+    CursorBlink::blinking(Duration::from_millis(500)).with_idle_timeout(Duration::from_secs(10));
 
 /// What the settings leave to the platform.
 struct Platform {
@@ -45,6 +52,7 @@ pub fn init(config_dir: Option<&Path>, cx: &mut App) {
     let theme = Theme::global_mut(cx);
     theme.dark_theme = dark;
     theme.light_theme = light;
+    theme.cursor_blink = CARET_BLINK;
     // Toasts sit over the status bar, away from the toolbar and the tabs.
     theme.notification.placement = Anchor::BottomRight;
     theme.notification.margins.bottom = TOAST_MARGIN;
@@ -86,6 +94,18 @@ pub fn apply(cx: &mut App) {
         theme.font_size = px(settings.ui_font_size as f32);
         theme.mono_font_family = mono_font;
         theme.mono_font_size = px(settings.editor_font_size as f32);
+    });
+}
+
+/// Blinks the caret only while the window is active: an inactive one hides it, but its
+/// timer would go on drawing frames.
+pub fn blink_caret(window_active: bool, cx: &mut App) {
+    Theme::update(cx, |theme| {
+        theme.cursor_blink = if window_active {
+            CARET_BLINK
+        } else {
+            CursorBlink::steady()
+        };
     });
 }
 

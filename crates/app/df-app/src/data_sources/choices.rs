@@ -52,6 +52,7 @@ const VERIFY_FULL: &str = "Verify CA and host";
 pub fn ssl_modes(engine: Engine) -> Vec<&'static str> {
     match engine {
         Engine::Postgres => vec![OFF, REQUIRE, VERIFY_CA, VERIFY_FULL],
+        Engine::MongoDb => vec![OFF, REQUIRE, VERIFY_FULL],
         _ => vec![OFF, REQUIRE],
     }
 }

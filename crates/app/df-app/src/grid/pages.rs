@@ -123,6 +123,11 @@ impl Pages {
         self.drop_changes();
     }
 
+    /// Drops the rows held, but not what is known of the table or what is pending.
+    pub fn forget_windows(&mut self) {
+        self.windows.clear();
+    }
+
     /// Adds a window read from the server, then drops the windows furthest from
     /// `visible` beyond the limit.
     pub fn insert(&mut self, window: Window, visible: Range<u64>) {

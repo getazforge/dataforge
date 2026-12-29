@@ -28,6 +28,9 @@ pub(super) const MSSQL_SERVICE: &str = "mssql";
 /// The compose service and data source for Redis, which asks for no login.
 pub(super) const REDIS_SERVICE: &str = "redis";
 
+/// The compose service and data source for MongoDB, whose users are in `admin`.
+pub(super) const MONGODB_SERVICE: &str = "mongo";
+
 /// (name, port, SSL mode) of each PostgreSQL data source; the first is the default.
 const POSTGRES_SOURCES: [(&str, u16, SslMode); 2] = [
     (DEFAULT_SERVICE, 55432, SslMode::Disable),
@@ -46,6 +49,9 @@ pub(super) fn profile(name: &str) -> Result<ConnectionProfile> {
     }
     if name == REDIS_SERVICE {
         return Ok(redis());
+    }
+    if name == MONGODB_SERVICE {
+        return Ok(mongodb());
     }
     POSTGRES_SOURCES
         .into_iter()
@@ -97,6 +103,16 @@ pub(super) fn redis() -> ConnectionProfile {
     profile
 }
 
+pub(super) fn mongodb() -> ConnectionProfile {
+    server_profile(
+        MONGODB_SERVICE,
+        Engine::MongoDb,
+        57017,
+        "audit",
+        SslMode::Disable,
+    )
+}
+
 /// The database file of a SQLite case.
 pub(super) fn sqlite_file(path: &str) -> ConnectionProfile {
     ConnectionProfile {
@@ -127,7 +143,12 @@ pub(super) fn password() -> String {
 pub(super) fn store_passwords(store: &MemoryStore) -> Result<()> {
     let password = password();
     let postgres = POSTGRES_SOURCES.map(|(name, ..)| name);
-    let others = [MYSQL_SERVICE, MARIADB_SERVICE, MSSQL_SERVICE];
+    let others = [
+        MYSQL_SERVICE,
+        MARIADB_SERVICE,
+        MSSQL_SERVICE,
+        MONGODB_SERVICE,
+    ];
     for name in postgres.into_iter().chain(others) {
         store.set(&SecretRef::new(name), Secret::new(password.clone()))?;
     }

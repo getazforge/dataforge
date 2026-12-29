@@ -19,8 +19,13 @@ fn fields(
 
 #[test]
 fn parses_every_accepted_form() {
-    use UrlEngine::{MariaDb, MySql, Postgres};
+    use UrlEngine::{MariaDb, MongoDb, MySql, Postgres};
     let table = [
+        (
+            "mongodb://audit@db/shop?authSource=admin&directConnection=true",
+            fields(MongoDb, "db", 27017, "shop", Some("audit")),
+        ),
+        ("mongodb://db/?", fields(MongoDb, "db", 27017, "", None)),
         (
             "postgres://db/shop",
             fields(Postgres, "db", 5432, "shop", None),
@@ -75,7 +80,7 @@ fn parses_every_accepted_form() {
 
 #[test]
 fn writes_the_native_form_which_reads_back_the_same() {
-    use UrlEngine::{MariaDb, MySql, Postgres};
+    use UrlEngine::{MariaDb, MongoDb, MySql, Postgres};
     let table = [
         (
             fields(Postgres, "127.0.0.1", 55432, "shop", None),
@@ -86,6 +91,10 @@ fn writes_the_native_form_which_reads_back_the_same() {
             "mysql://audit@db.example.test:3306/shop",
         ),
         (fields(MariaDb, "db", 3306, "", None), "mariadb://db:3306"),
+        (
+            fields(MongoDb, "db", 27017, "shop", None),
+            "mongodb://db:27017/shop",
+        ),
         (
             fields(Postgres, "::1", 5432, "shop", None),
             "postgres://[::1]:5432/shop",
@@ -125,6 +134,13 @@ fn rejects_what_it_would_have_to_guess() {
         ),
         ("postgres://ann:secret@db/shop", Password),
         ("postgres://db/shop?sslmode=require", Parameters),
+        ("postgres://db/shop?authSource=admin", Parameters),
+        ("mongodb://db/shop?authSource=shop", Parameters),
+        ("mongodb://db/shop?replicaSet=rs0", Parameters),
+        (
+            "mongodb+srv://db/shop",
+            UnsupportedScheme("mongodb+srv".to_owned()),
+        ),
         ("postgres://db/shop#x", Parameters),
         ("postgres://", MissingHost),
         ("postgres:///shop", MissingHost),

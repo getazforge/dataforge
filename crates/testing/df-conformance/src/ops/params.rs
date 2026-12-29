@@ -91,7 +91,8 @@ impl<'a> Params<'a> {
         }
     }
 
-    /// A mapping of parameter names to scalar values, as text; `null` is NULL.
+    /// A mapping of parameter names to values, as text; `null` is NULL. A list or a mapping
+    /// is indented JSON, as a user leaves it in an editor of several lines.
     pub fn values(&self, key: &str) -> Result<ParamValues, OpError> {
         let Some(value) = self.map.get(key) else {
             return Ok(ParamValues::new());
@@ -110,7 +111,10 @@ impl<'a> Params<'a> {
                     Value::String(text) => Some(text.clone()),
                     Value::Number(number) => Some(number.to_string()),
                     Value::Bool(flag) => Some(flag.to_string()),
-                    _ => return Err(wrong_type(key, "scalar values")),
+                    Value::Sequence(_) | Value::Mapping(_) => {
+                        Some(serde_json::to_string_pretty(value)?)
+                    }
+                    Value::Tagged(_) => return Err(wrong_type(key, "plain values")),
                 };
                 Ok((name.to_owned(), text))
             })

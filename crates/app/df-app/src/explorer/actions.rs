@@ -80,6 +80,12 @@ impl Run {
 pub fn can_run(command: &Command, node: &Node, engine: Engine) -> bool {
     command.applies_to(&node.kind)
         && match Run::of(command) {
+            // Their statements are SQL.
+            Some(Run::Confirm | Run::GenerateDdl | Run::NewTable | Run::EditTable)
+                if engine == Engine::MongoDb =>
+            {
+                false
+            }
             // The command is offered for every kind, the scripts only for some.
             Some(Run::GenerateDdl) => ddl::request(node).is_some(),
             // A routine's statement takes its signature, and not every engine writes it.
