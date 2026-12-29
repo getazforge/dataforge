@@ -17,17 +17,18 @@ type Layout = (&'static str, &'static [&'static [&'static str]]);
 /// The menus of the application's own commands, left to right.
 #[rustfmt::skip]
 const APP_MENUS: [Layout; 5] = [
-    ("File", &[&["new"], &["settings", "close_project"]]),
+    ("File", &[&["new", "new_query_file"], &["data_sources", "settings", "close_project"]]),
     ("Edit", &[
         &["find", "replace"],
         &["toggle_line_comment", "duplicate_line", "join_lines", "toggle_case"],
         &["reformat_code"],
         &["add_row", "clone_row", "delete_rows"],
         &["revert_selected", "preview_changes", "submit"],
+        &["manage_columns"],
     ]),
-    ("View", &[&["save_layout_as", "save_layout_changes", "restore_layout", "layouts"]]),
-    ("Navigate", &[&["find_action", "find_object", "find_usages"]]),
-    ("Run", &[&["execute"]]),
+    ("View", &[&["files"], &["save_layout_as", "save_layout_changes", "restore_layout", "layouts"]]),
+    ("Navigate", &[&["find_action", "find_object", "go_to_definition", "find_usages"]]),
+    ("Run", &[&["execute", "run_script", "explain"]]),
 ];
 
 /// The last menu: the commands on an object, in the groups of its context menu.

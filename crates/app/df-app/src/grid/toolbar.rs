@@ -38,6 +38,7 @@ impl GridPanel {
         };
         bar.child(self.status(cx))
             .children(is_table.then(|| self.filter_toggle(cx)))
+            .children(self.has_columns(cx).then(|| self.columns_control(cx)))
             .child(self.export_control(cx))
     }
 
@@ -138,7 +139,13 @@ impl GridPanel {
             // The table is opened again, which would drop what waits.
             .disabled(!delegate.can_reload() || delegate.pending > 0)
             .dropdown_menu(move |menu, _, _| {
-                PAGE_SIZES.into_iter().fold(menu, |menu, size| {
+                let mut sizes = PAGE_SIZES.to_vec();
+                // The settings take any size.
+                if !sizes.contains(&current) {
+                    sizes.push(current);
+                    sizes.sort_unstable();
+                }
+                sizes.into_iter().fold(menu, |menu, size| {
                     let table = table.clone();
                     let item = PopupMenuItem::new(size.to_string()).checked(size == current);
                     menu.item(item.on_click(move |_, _, cx| {
@@ -267,6 +274,20 @@ impl GridPanel {
             }))
     }
 
+    fn columns_control(&self, cx: &mut Context<Self>) -> Button {
+        let delegate = self.table.read(cx).delegate();
+        let icon = Icon::new(IconName::Columns3);
+        // As the filter's does for rows, it says that columns are held back.
+        let icon = if delegate.layout.shown().len() == delegate.columns.len() {
+            icon
+        } else {
+            icon.text_color(cx.theme().primary)
+        };
+        icon_button("columns", IconName::Columns3, "Manage columns")
+            .icon(icon)
+            .on_click(cx.listener(|this, _, window, cx| this.manage_columns(window, cx)))
+    }
+
     fn export_control(&self, cx: &mut Context<Self>) -> AnyElement {
         let delegate = self.table.read(cx).delegate();
         if delegate.exporting.is_some() {
@@ -277,18 +298,20 @@ impl GridPanel {
                 }))
                 .into_any_element();
         }
-        let formats = formats(delegate.engine);
+        let engine = delegate.engine;
         let panel = cx.weak_entity();
         icon_button("export-rows", IconName::Upload, "Export")
             .disabled(!delegate.can_export())
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                formats.iter().fold(menu, |menu, &(name, format)| {
-                    let panel = panel.clone();
-                    menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
-                        // The panel is gone only with its window.
-                        let _ = panel.update(cx, |panel, cx| panel.export(format, cx));
-                    }))
-                })
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                formats(engine, cx)
+                    .into_iter()
+                    .fold(menu, |menu, (name, format)| {
+                        let panel = panel.clone();
+                        menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
+                            // The panel is gone only with its window.
+                            let _ = panel.update(cx, |panel, cx| panel.export(format.clone(), cx));
+                        }))
+                    })
             })
             .into_any_element()
     }

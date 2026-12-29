@@ -1,11 +1,15 @@
+mod csv;
+mod passwords;
+
 use std::fs;
 
+use df_core::settings::{ThemeChoice, settings};
 use df_core::{Settings, SettingsStore};
 use gpui_kit::component::{ActiveTheme, ThemeMode};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{ElementId, Entity, TestAppContext, VisualTestContext};
 
-use super::{APPEARANCE, pages};
+use super::{found_on, pages};
 use crate::backend::Backend;
 use crate::output::ConsoleOutput;
 use crate::workspace::Workspace;
@@ -52,6 +56,20 @@ fn new_tabs(output: &Entity<ConsoleOutput>, cx: &mut VisualTestContext) -> bool 
     output.read_with(cx, |output, _| output.results_in_new_tabs())
 }
 
+/// Shows the page of the list called `name`.
+fn show_page(name: &str, cx: &mut VisualTestContext) {
+    let position = pages("").iter().position(|page| *page == name);
+    click(("settings-page", position.expect("a page")), cx);
+}
+
+/// Replaces what the field holds.
+fn type_into(id: &'static str, text: &str, cx: &mut VisualTestContext) {
+    click(id, cx);
+    cx.simulate_keystrokes("ctrl-a backspace");
+    cx.update(|window, cx| window.input(text, cx));
+    cx.run_until_parked();
+}
+
 fn saved(folder: &Folder) -> Settings {
     SettingsStore::new(&folder.0)
         .load()
@@ -67,6 +85,7 @@ fn a_ticked_box_is_saved_and_reaches_only_new_consoles(cx: &mut TestAppContext) 
 
     click("open-settings", cx);
     assert!(shows("settings", cx));
+    show_page("Query execution", cx);
     click(CHECKBOX, cx);
 
     assert!(saved(&folder).open_results_in_new_tab);
@@ -117,6 +136,7 @@ fn a_setting_that_cannot_be_saved_stays_and_says_why(cx: &mut TestAppContext) {
 
     click("open-settings", cx);
     assert!(!shows("settings-error", cx));
+    show_page("Query execution", cx);
     click(CHECKBOX, cx);
 
     assert!(shows("settings-error", cx));
@@ -132,41 +152,70 @@ fn the_chosen_theme_shows_at_once_and_is_kept(cx: &mut TestAppContext) {
     let (_, mut cx) = open(&folder, cx);
     let cx = &mut cx;
     let mode = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.theme().mode);
-    assert_eq!(mode(cx), ThemeMode::Dark);
-
     click("open-settings", cx);
-    click(("settings-page", 1usize), cx);
-    click("theme-light", cx);
+    show_page("Appearance", cx);
 
-    assert_eq!(mode(cx), ThemeMode::Light);
-    let kept = fs::read_to_string(folder.0.join("theme")).expect("the choice is saved");
-    assert_eq!(kept, "light");
+    for (id, chosen, shown) in [
+        ("theme-dark", ThemeChoice::Dark, ThemeMode::Dark),
+        ("theme-light", ThemeChoice::Light, ThemeMode::Light),
+    ] {
+        click(id, cx);
+        assert_eq!(mode(cx), shown);
+        assert_eq!(saved(&folder).theme, chosen);
+    }
 }
 
 #[gpui_kit::test]
-fn searching_leaves_the_pages_that_match_until_escape(cx: &mut TestAppContext) {
+fn a_number_is_saved_as_typed_refused_out_of_range_and_reset(cx: &mut TestAppContext) {
+    let folder = Folder::new("settings-number");
+    let (_, mut cx) = open(&folder, cx);
+    let cx = &mut cx;
+    click("open-settings", cx);
+    show_page("Data grid", cx);
+    assert!(!shows("reset-page_size", cx));
+
+    type_into("page_size", "500", cx);
+    assert_eq!(saved(&folder).page_size, 500);
+    assert!(!shows("settings-error", cx));
+
+    for refused in ["0", "", "many"] {
+        type_into("page_size", refused, cx);
+        assert!(shows("settings-error", cx), "{refused}");
+        assert_eq!(saved(&folder).page_size, 500);
+    }
+
+    click("reset-page_size", cx);
+    assert_eq!(saved(&folder), Settings::default());
+    assert!(!shows("settings-error", cx));
+    assert!(!shows("reset-page_size", cx));
+}
+
+#[gpui_kit::test]
+fn searching_leaves_the_settings_that_match_until_escape(cx: &mut TestAppContext) {
     let folder = Folder::new("settings-search");
     let (_, mut cx) = open(&folder, cx);
     let cx = &mut cx;
     click("open-settings", cx);
-    assert!(shows(CHECKBOX, cx));
 
     click("settings-search", cx);
-    cx.update(|window, cx| window.input("theme", cx));
-    // The only page found is shown.
-    assert!(shows("theme-light", cx));
-    assert!(!shows(CHECKBOX, cx));
+    cx.update(|window, cx| window.input("null", cx));
+    // The only page found is shown, with that setting alone.
+    assert!(shows("null_text", cx));
+    assert!(!shows("page_size", cx));
 
     cx.simulate_keystrokes("escape");
-    click(("settings-page", 0usize), cx);
-    assert!(shows(CHECKBOX, cx));
+    assert!(shows("page_size", cx));
 }
 
 #[test]
-fn pages_are_found_by_their_name_and_by_their_settings() {
-    assert_eq!(pages(""), ["Query execution", APPEARANCE]);
-    assert_eq!(pages("QUERY"), ["Query execution"]);
-    assert_eq!(pages("new tabs"), ["Query execution"]);
-    assert_eq!(pages("theme"), [APPEARANCE]);
+fn every_setting_is_found_by_its_label_and_by_its_page() {
+    for setting in settings() {
+        for query in [setting.label.to_uppercase(), setting.page.to_lowercase()] {
+            assert!(pages(&query).contains(&setting.page), "{query}");
+            let mut found = found_on(setting.page, &query);
+            assert!(found.any(|found| found == setting), "{query}");
+        }
+    }
+    assert_eq!(pages("font"), ["Appearance", "Editor", "Data grid"]);
     assert_eq!(pages("nothing"), [""; 0]);
 }

@@ -10,15 +10,12 @@ mod view;
 use df_core::commands::Command;
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::dialog::DialogId;
-use gpui_kit::component::dock::{DockArea, DockPlacement};
 use gpui_kit::*;
 
-use crate::console::{
-    ConsolePanel, DuplicateLine, Find, JoinLines, Replace, ToggleCase, ToggleLineComment,
-};
 use crate::editor_area::EditorArea;
-use crate::explorer::{ExplorerPanel, Node};
-use crate::grid;
+use crate::explorer::ExplorerPanel;
+use crate::files::FilesPanel;
+use crate::grid::Takes;
 use crate::layouts::Layouts;
 use crate::popup;
 pub use keys::{CONTEXT, OpenCommands, OpenObjects, OpenSettings, bind_keys};
@@ -31,10 +28,11 @@ pub struct CloseProjectRequested;
 
 /// Opens the palette and does what is chosen in it.
 pub struct PaletteHost {
-    dock_area: Entity<DockArea>,
     explorer: Entity<ExplorerPanel>,
     editors: Entity<EditorArea>,
     layouts: Entity<Layouts>,
+    /// `None` without a configuration folder, which query files need.
+    files: Option<Entity<FilesPanel>>,
     can_close_project: bool,
     /// Command ids, the latest used first. Kept only while the window lives: where
     /// the app's local store is, is undecided.
@@ -44,17 +42,17 @@ pub struct PaletteHost {
 
 impl PaletteHost {
     pub fn new(
-        dock_area: Entity<DockArea>,
         explorer: Entity<ExplorerPanel>,
         editors: Entity<EditorArea>,
         layouts: Entity<Layouts>,
+        files: Option<Entity<FilesPanel>>,
         can_close_project: bool,
     ) -> Self {
         Self {
-            dock_area,
             explorer,
             editors,
             layouts,
+            files,
             can_close_project,
             recent: Vec::new(),
             open: None,
@@ -70,31 +68,35 @@ impl PaletteHost {
         let explorer = self.explorer.clone();
         let recent = self.recent.clone();
         let focus = window.focused(cx);
-        let rows = focus.is_some_and(|focus| grid::takes_row_commands(&focus, window, cx));
-        let available = self.available(rows, cx);
+        let grid = Takes::of(focus.as_ref(), window, cx);
+        let available = self.available(grid, cx);
         let palette = cx.new(|cx| Palette::new(query, explorer, recent, available, window, cx));
         let events = cx.subscribe_in(&palette, window, Self::chosen);
         let dialog = popup::open_search(&palette, window, cx);
         self.open = Some((dialog, events));
     }
 
-    fn available(&self, rows: bool, cx: &App) -> Available {
+    fn available(&self, grid: Takes, cx: &App) -> Available {
+        let console = self.editors.read(cx).active_console();
         Available {
-            rows,
-            console: self.editors.read(cx).active_console().is_some(),
+            grid,
+            console: console
+                .map_or_else(Default::default, |console| console.read(cx).available(cx)),
+            new: self.explorer.read(cx).offers_new(),
             layouts: self.layouts.read(cx).available(),
             project: self.can_close_project,
+            files: self.files.is_some(),
         }
     }
 
-    /// Whether the palette would offer `command` as enabled now; `rows` says whether
-    /// the focus is in the grid of an open table.
-    pub fn can_run(&self, command: &Command, rows: bool, cx: &App) -> bool {
+    /// Whether the palette would offer `command` as enabled now, with the focus
+    /// in what takes `grid`.
+    pub fn can_run(&self, command: &Command, grid: Takes, cx: &App) -> bool {
         let explorer = self.explorer.read(cx);
         Targets {
             node: explorer.selected_node(cx),
             engine: explorer.engine(),
-            available: self.available(rows, cx),
+            available: self.available(grid, cx),
         }
         .accept(command)
     }
@@ -112,7 +114,9 @@ impl PaletteHost {
         }
         match event {
             PaletteEvent::Run(command) => self.run(command, window, cx),
-            PaletteEvent::Reveal(node) => self.reveal(node, window, cx),
+            PaletteEvent::Reveal(node) => self
+                .editors
+                .update(cx, |editors, cx| editors.reveal_object(node, window, cx)),
             PaletteEvent::OpenData(node) => {
                 self.explorer
                     .update(cx, |explorer, cx| explorer.open_data(node, cx));
@@ -126,28 +130,31 @@ impl PaletteHost {
         self.recent.retain(|id| *id != command.id());
         self.recent.insert(0, command.id());
         match AppCommand::of(command) {
-            Some(AppCommand::Execute) => self.in_console(window, cx, ConsolePanel::execute),
-            Some(AppCommand::ToggleLineComment) => self.in_console(window, cx, |console, w, cx| {
-                console.toggle_line_comment(&ToggleLineComment, w, cx)
-            }),
-            Some(AppCommand::DuplicateLine) => self.in_console(window, cx, |console, w, cx| {
-                console.duplicate(&DuplicateLine, w, cx)
-            }),
-            Some(AppCommand::JoinLines) => self.in_console(window, cx, |console, w, cx| {
-                console.join_lines(&JoinLines, w, cx)
-            }),
-            Some(AppCommand::ToggleCase) => self.in_console(window, cx, |console, w, cx| {
-                console.toggle_case(&ToggleCase, w, cx)
-            }),
-            Some(AppCommand::Find) => {
-                self.in_console(window, cx, |console, w, cx| console.find(&Find, w, cx))
+            Some(AppCommand::Console(command)) => {
+                if let Some(console) = self.editors.read(cx).active_console().cloned() {
+                    console.update(cx, |console, cx| console.run_command(command, window, cx));
+                }
             }
-            Some(AppCommand::Replace) => self.in_console(window, cx, |console, w, cx| {
-                console.replace(&Replace, w, cx)
-            }),
+            Some(AppCommand::New) => {
+                self.editors
+                    .update(cx, |editors, cx| editors.show_explorer(window, cx));
+                self.explorer
+                    .update(cx, |explorer, cx| explorer.open_new(window, cx));
+            }
             Some(AppCommand::Settings) => self
                 .editors
                 .update(cx, |editors, cx| editors.open_settings(window, cx)),
+            Some(AppCommand::DataSources) => self
+                .editors
+                .update(cx, |editors, cx| editors.open_data_sources(window, cx)),
+            Some(AppCommand::NewQueryFile) => self
+                .editors
+                .update(cx, |editors, cx| editors.new_query_file(window, cx)),
+            Some(AppCommand::Files) => {
+                if let Some(panel) = &self.files {
+                    panel.update(cx, |panel, cx| panel.show(window, cx));
+                }
+            }
             Some(AppCommand::CloseProject) => cx.emit(CloseProjectRequested),
             Some(AppCommand::FindObject) => self.open("@", window, cx),
             Some(AppCommand::FindAction) => self.open("", window, cx),
@@ -155,40 +162,13 @@ impl PaletteHost {
                 .layouts
                 .update(cx, |layouts, cx| layouts.run(command, window, cx)),
             // The focus is back in the grid, whose handlers take it from there.
-            Some(AppCommand::Rows(rows)) => window.dispatch_action(rows.action(), cx),
+            Some(AppCommand::Grid(command)) => window.dispatch_action(command.action(), cx),
             None => self.explorer.update(cx, |explorer, cx| {
                 if let Some(node) = explorer.selected_node(cx).cloned() {
                     explorer.run_command(command, &node, window, cx);
                 }
             }),
         }
-    }
-
-    /// Runs `does` on the active console, which takes the focus: the keys that follow,
-    /// such as undo, are meant for it.
-    fn in_console(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        does: impl FnOnce(&mut ConsolePanel, &mut Window, &mut Context<ConsolePanel>),
-    ) {
-        let Some(console) = self.editors.read(cx).active_console().cloned() else {
-            return;
-        };
-        console.focus_handle(cx).focus(window, cx);
-        console.update(cx, |console, cx| does(console, window, cx));
-    }
-
-    fn reveal(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) {
-        self.dock_area.update(cx, |area, cx| {
-            // A zoomed panel covers the docks.
-            area.set_zoomed_out(window, cx);
-            if !area.is_dock_open(DockPlacement::Left) {
-                area.toggle_dock(DockPlacement::Left, window, cx);
-            }
-        });
-        self.explorer
-            .update(cx, |explorer, cx| explorer.reveal(node, window, cx));
     }
 }
 

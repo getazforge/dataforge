@@ -12,7 +12,7 @@ use df_sql::explain::ExplainOptions;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use super::{Core, Reply, answer};
+use super::{Core, Reply, answer, is_connection};
 
 pub enum QueryCommand {
     Run {
@@ -216,10 +216,17 @@ async fn run(
     let run = tab
         .run_script(sql, ScriptMode::PerStatement(OnError::Stop))
         .await;
+    let mut tx_state = tab.tx_state();
+    if run.first_error().is_some_and(is_connection) {
+        // Its session is gone, and what was open on it: the next run opens another.
+        *slot = None;
+        *lock(canceller) = None;
+        tx_state = TxState::Idle;
+    }
     Ok(RunReport {
         started,
         run,
-        tx_state: tab.tx_state(),
+        tx_state,
     })
 }
 

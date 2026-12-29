@@ -1,6 +1,8 @@
 mod closing_window;
 mod connecting;
 mod editing;
+mod labels;
+mod order;
 mod password;
 mod sections;
 mod tab;
@@ -73,7 +75,7 @@ pub(crate) fn click(id: impl Into<ElementId>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-pub(super) fn shows(id: impl Into<ElementId>, cx: &mut VisualTestContext) -> bool {
+pub(crate) fn shows(id: impl Into<ElementId>, cx: &mut VisualTestContext) -> bool {
     let id = id.into();
     cx.run_until_parked();
     cx.update(|window, cx| {
@@ -91,7 +93,7 @@ pub(crate) fn label(id: impl Into<ElementId>, cx: &mut VisualTestContext) -> Opt
     })
 }
 
-pub(super) fn type_text(text: &str, cx: &mut VisualTestContext) {
+pub(crate) fn type_text(text: &str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| window.input(text, cx));
     cx.run_until_parked();
@@ -154,7 +156,7 @@ pub(crate) fn listed(cx: &mut VisualTestContext) -> Vec<String> {
 }
 
 /// The engines the picker offers.
-pub(super) fn offered(cx: &mut VisualTestContext) -> Vec<String> {
+pub(crate) fn offered(cx: &mut VisualTestContext) -> Vec<String> {
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);

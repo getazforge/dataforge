@@ -7,8 +7,6 @@ use gpui_kit::component::{WindowExt, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::GridPanel;
-use super::changes::Next;
-use super::editor::Then;
 use crate::dialog::{DialogBody, open_dialog};
 
 /// A table by schema and name.
@@ -69,14 +67,6 @@ impl GridPanel {
             panel,
         });
         open_dialog("Pending changes".into(), &view, window, cx);
-    }
-
-    /// Submits, then shows `to` once the server has kept the changes.
-    fn submit_then_show(&mut self, to: TableName, window: &mut Window, cx: &mut Context<Self>) {
-        self.commit_editor(Then::Grid, window, cx);
-        self.table.update(cx, |state, cx| {
-            state.delegate_mut().run(Next::Submit(Some(to)), cx);
-        });
     }
 }
 

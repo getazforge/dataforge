@@ -4,10 +4,14 @@ use std::path::Path;
 
 use df_driver_api::Engine;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+use crate::csv_format::CsvFormat;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Format {
     Csv,
     Tsv,
+    /// Delimited text as the user described it.
+    Delimited(CsvFormat),
     /// An array of objects, one per row.
     Json,
     /// A table, to read in a document. Export only.
@@ -21,13 +25,24 @@ pub enum Format {
 }
 
 impl Format {
-    pub fn extension(self) -> &'static str {
+    pub fn extension(&self) -> &'static str {
         match self {
-            Self::Csv => "csv",
+            Self::Csv | Self::Delimited(_) => "csv",
             Self::Tsv => "tsv",
             Self::Json => "json",
             Self::Markdown => "md",
             Self::Insert(_) | Self::Update(_) | Self::Where(_) => "sql",
+        }
+    }
+
+    /// How the fields of a delimited format are written, `None` for the other formats.
+    /// `header` is for CSV and TSV: a described format has its own.
+    pub(crate) fn delimited(&self, header: bool) -> Option<CsvFormat> {
+        match self {
+            Self::Csv => Some(CsvFormat::csv(header)),
+            Self::Tsv => Some(CsvFormat::tsv(header)),
+            Self::Delimited(format) => Some(format.clone()),
+            _ => None,
         }
     }
 

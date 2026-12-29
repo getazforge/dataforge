@@ -33,7 +33,7 @@ impl ConsolePanel {
                 icon_button("run-script", IconName::FastForward, "Run script").on_click(
                     cx.listener(|this, _, window, cx| {
                         this.editor.focus_handle(cx).focus(window, cx);
-                        this.run_script(cx);
+                        this.run_script(window, cx);
                     }),
                 ),
             )

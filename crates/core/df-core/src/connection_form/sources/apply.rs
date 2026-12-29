@@ -3,7 +3,7 @@
 
 use super::edit::new_secret_ref;
 use super::{DataSourceEditor, Source};
-use crate::connection::{ProfileError, ProfileStore, SavedProfile};
+use crate::connection::{Listing, ProfileError, ProfileStore, SavedProfile, SourceLabel};
 
 impl DataSourceEditor {
     /// Writes every change and stops at the first that fails: the ones before it are
@@ -16,7 +16,21 @@ impl DataSourceEditor {
         self.write_copies(store)?;
         self.write_removals(store)?;
         self.write_renames(store)?;
-        self.write_profiles(store)
+        self.write_profiles(store)?;
+        self.write_order(store)
+    }
+
+    /// Last, when every data source has the name it is listed by.
+    fn write_order(&mut self, store: &ProfileStore) -> Result<(), ProfileError> {
+        if self.is_reordered() {
+            let names: Vec<_> = self
+                .sources()
+                .map(|(_, saved)| saved.profile.config.name.as_str())
+                .collect();
+            store.set_order(&names)?;
+        }
+        self.stored_order = self.sources().map(|(id, _)| id).collect();
+        Ok(())
     }
 
     fn write_copies(&mut self, store: &ProfileStore) -> Result<(), ProfileError> {
@@ -33,10 +47,12 @@ impl DataSourceEditor {
             let reference = reference.unwrap_or_else(new_secret_ref);
             let from = original.profile.config.name.clone();
             let copy = original.copy_as(&name, reference.clone());
+            let label = store.label(&from).unwrap_or_default();
 
             let result = store.duplicate(&from, &name, reference);
             if result.is_ok() || landed(store, &copy) {
                 self.sources[index].stored = Some(copy);
+                self.sources[index].stored_label = label;
                 self.sources[index].copy_of = None;
             }
             result?;
@@ -107,7 +123,7 @@ impl DataSourceEditor {
         }
         // A rename that failed halfway left the old profile behind: it is still to remove.
         if result.is_err() && store.contains(from)? {
-            self.push(Some(old), None);
+            self.push(Some(old), None, SourceLabel::default());
         }
         result
     }
@@ -125,9 +141,12 @@ impl DataSourceEditor {
             if new && store.contains(&draft.profile.config.name)? {
                 return Err(ProfileError::NameTaken(draft.profile.config.name.clone()));
             }
-            let result = store.save(draft, source.password.clone());
+            let label = source.label;
+            let labelled = |listing| Listing { label, ..listing };
+            let result = store.save_listed(draft, source.password.clone(), labelled);
             if result.is_ok() || (new && landed(store, draft)) {
                 source.stored = Some(draft.clone());
+                source.stored_label = label;
             }
             result?;
             source.password = None;

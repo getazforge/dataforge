@@ -1,6 +1,6 @@
 //! The tabs closed in this session, last first to come back.
 
-use df_core::workspace::SavedTab;
+use df_core::workspace::OpenTab;
 use gpui_kit::*;
 
 use super::EditorArea;
@@ -10,10 +10,7 @@ use crate::{data_sources, settings_page};
 const KEPT: usize = 20;
 
 pub(super) enum ClosedTab {
-    Console {
-        title: SharedString,
-        saved: SavedTab,
-    },
+    Console { title: SharedString, saved: OpenTab },
     Settings,
     DataSources,
 }
@@ -26,7 +23,7 @@ impl EditorArea {
         let panel = console.panel.read(cx);
         self.remember(ClosedTab::Console {
             title: panel.name(),
-            saved: super::saved::saved_tab(panel, cx),
+            saved: console.saved(cx),
         });
     }
 
@@ -61,13 +58,18 @@ impl EditorArea {
     }
 
     /// A console comes back with its name, text, caret and data source, on a session
-    /// of its own.
+    /// of its own, and one that edited a query file edits it again.
     pub(super) fn reopen_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.last_reopenable() else {
             return;
         };
         match self.closed.remove(index) {
             ClosedTab::Console { title, saved } => {
+                // Its file may have been opened again meanwhile.
+                let open = saved.file.as_ref().and_then(|file| self.console_of(file));
+                if let Some(number) = open {
+                    return self.show_console(number, window, cx);
+                }
                 let number = self.open_tab(Some(title), saved, window, cx);
                 self.focus(number, window, cx);
             }

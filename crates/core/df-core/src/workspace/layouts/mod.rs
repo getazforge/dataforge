@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{SavedDocks, WorkspaceError, file};
+use super::{SavedLayout, WorkspaceError, file};
 
 #[derive(Debug, thiserror::Error)]
 pub enum LayoutError {
@@ -40,7 +40,7 @@ struct LayoutsFile {
 #[derive(Serialize, Deserialize)]
 struct Layout {
     name: String,
-    docks: SavedDocks,
+    docks: SavedLayout,
 }
 
 impl LayoutsFile {
@@ -81,12 +81,12 @@ impl LayoutStore {
     }
 
     /// Adds a layout after the others and makes it current.
-    pub fn save_new(&self, name: &str, docks: SavedDocks) -> Result<(), LayoutError> {
+    pub fn save_new(&self, name: &str, docks: impl Into<SavedLayout>) -> Result<(), LayoutError> {
         self.update(|file| {
             file.check_free(name)?;
             file.layouts.push(Layout {
                 name: name.to_owned(),
-                docks,
+                docks: docks.into(),
             });
             file.current = Some(name.to_owned());
             Ok(())
@@ -94,10 +94,14 @@ impl LayoutStore {
     }
 
     /// Replaces the docks of an existing layout. Which one is current does not change.
-    pub fn save_changes(&self, name: &str, docks: SavedDocks) -> Result<(), LayoutError> {
+    pub fn save_changes(
+        &self,
+        name: &str,
+        docks: impl Into<SavedLayout>,
+    ) -> Result<(), LayoutError> {
         self.update(|file| {
             let position = file.position(name)?;
-            file.layouts[position].docks = docks;
+            file.layouts[position].docks = docks.into();
             Ok(())
         })
     }
@@ -115,7 +119,7 @@ impl LayoutStore {
     }
 
     /// The docks of a layout, with sizes no dock could have brought into range.
-    pub fn restore(&self, name: &str) -> Result<SavedDocks, LayoutError> {
+    pub fn restore(&self, name: &str) -> Result<SavedLayout, LayoutError> {
         let file = self.read()?;
         let position = file.position(name)?;
         Ok(file.layouts[position].docks.within_limits())

@@ -9,6 +9,8 @@ pub mod compare;
 pub mod completion;
 pub mod connection;
 pub mod connection_form;
+pub mod csv_format;
+pub mod definition;
 pub mod diagnostics;
 pub mod diagram;
 pub mod dump;
@@ -24,6 +26,7 @@ pub mod import;
 mod json_file;
 pub mod keymap;
 pub mod keys;
+pub mod new_object;
 pub mod plan;
 pub mod query;
 pub mod schema;
@@ -38,6 +41,7 @@ pub use connection::{
     BundledDriver, ConnectionProfile, OpenSessions, SessionId, SessionInfo, bundled_drivers,
     open_session, test_connection,
 };
+pub use csv_format::{CsvFormat, CsvFormatError};
 pub use df_driver_api::ServerInfo;
 pub use diagram::{
     Diagram, DiagramCloseOutcome, DiscardAnswer, DiscardPrompt, Loss, NodeAction, Note, Position,
@@ -51,6 +55,7 @@ pub use generate::{schema_ddl, table_ddl, view_ddl};
 pub use goto::{ObjectIndex, ObjectKind, ObjectPath};
 pub use grid::TableGrid;
 pub use keys::KeyBrowser;
+pub use new_object::NewObject;
 pub use query::{
     CloseAnswer, CloseOutcome, ClosePrompt, OnError, ParamValues, QueryTab, ScriptMode, ScriptRun,
     StatementResult, TxEnd, TxMode, TxState,

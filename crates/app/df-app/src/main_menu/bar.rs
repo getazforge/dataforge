@@ -16,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::items;
-use crate::grid;
+use crate::grid::Takes;
 use crate::icons::icon_button;
 use crate::palette::PaletteHost;
 
@@ -67,12 +67,10 @@ impl Bar {
             None => window.focused(cx),
         };
         let menu: Menu = commands::main_menu().swap_remove(index);
-        let rows = return_to
-            .as_ref()
-            .is_some_and(|focus| grid::takes_row_commands(focus, window, cx));
+        let grid = Takes::of(return_to.as_ref(), window, cx);
         let submenus = Rc::new(RefCell::new(Vec::new()));
         let popup = PopupMenu::build(window, cx, |popup, window, cx| {
-            items::fill(popup, &menu, rows, palette, &submenus, window, cx)
+            items::fill(popup, &menu, grid, palette, &submenus, window, cx)
         });
         // Escape, a press outside and a chosen item all dismiss the menu.
         let dismissed = cx.subscribe_in(&popup, window, |bar, _, _: &DismissEvent, window, cx| {

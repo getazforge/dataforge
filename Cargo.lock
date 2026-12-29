@@ -1874,6 +1874,7 @@ dependencies = [
  "gpui-kit",
  "jiff 1.1.1",
  "lsp-types",
+ "serde_json",
  "tokio",
 ]
 

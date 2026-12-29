@@ -1,18 +1,19 @@
 //! The consoles as saved tabs, and back.
 
-use df_core::workspace::{Caret, SavedTab};
+use df_core::workspace::{Caret, OpenTab, SavedTab};
 use gpui_kit::component::input::Position;
 use gpui_kit::*;
 
-use super::EditorArea;
-use crate::console::{ConsolePanel, Script};
+use super::files::OpenFile;
+use super::{Console, EditorArea};
+use crate::console::Script;
 
 impl EditorArea {
     /// Opens a console per saved tab, in order, and shows the first; nothing runs. No
     /// saved tabs at all (`None`), like an empty list, is one empty console.
     pub fn open_saved(
         &mut self,
-        tabs: Option<Vec<SavedTab>>,
+        tabs: Option<Vec<OpenTab>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -21,11 +22,11 @@ impl EditorArea {
             return;
         };
         if tabs.is_empty() {
-            tabs.push(SavedTab {
+            tabs.push(OpenTab::from(SavedTab {
                 data_source: self.backend.source_name(),
                 text: String::new(),
                 caret: Caret { line: 1, column: 1 },
-            });
+            }));
         }
         let numbers: Vec<_> = tabs
             .into_iter()
@@ -41,22 +42,32 @@ impl EditorArea {
         self.focus(first, window, cx);
     }
 
-    /// Adds a console holding what `tab` saved, under `title` when it is given one.
+    /// Adds a console holding what `open` saved, under `title` when it is given one. A
+    /// tab with a query file takes the file's text and name, unless it cannot be read.
     pub(super) fn open_tab(
         &mut self,
         title: Option<SharedString>,
-        tab: SavedTab,
+        open: OpenTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> u64 {
-        let script = Script {
-            title,
-            text: tab.text,
+        let OpenTab { tab, file } = open;
+        let read = file.zip(self.files.as_ref()).and_then(|(file, store)| {
+            let text = store.read(&file).ok()?;
+            Some((file, text))
+        });
+        let (title, text, file) = match read {
+            Some((file, text)) => {
+                let title = SharedString::from(file.name().to_owned());
+                (Some(title), text.clone(), Some(OpenFile::new(file, text)))
+            }
+            None => (title, tab.text, None),
         };
-        let number = self.add(Some(script), window, cx);
-        let Some(console) = self.consoles.get(&number) else {
+        let number = self.add(Some(Script { title, text }), window, cx);
+        let Some(console) = self.consoles.get_mut(&number) else {
             return number;
         };
+        console.file = file;
         // Saved carets count from one, the editor from zero; it clamps the column.
         let index = |from_one: usize| u32::try_from(from_one.saturating_sub(1)).unwrap_or(u32::MAX);
         let caret = Position::new(index(tab.caret.line), index(tab.caret.column));
@@ -73,25 +84,42 @@ impl EditorArea {
     }
 
     /// The open consoles in the order of their tabs, group after group.
-    pub fn saved_tabs(&self, cx: &App) -> Vec<SavedTab> {
+    pub fn open_tabs(&self, cx: &App) -> Vec<OpenTab> {
         self.groups(cx)
             .into_iter()
             .flat_map(|group| group.tabs)
             .filter_map(|id| self.consoles.get(&self.number_of(id)?))
-            .map(|console| saved_tab(console.panel.read(cx), cx))
+            .map(|console| console.saved(cx))
             .collect()
+    }
+
+    /// [`Self::open_tabs`] without their query files.
+    #[cfg(test)]
+    pub fn saved_tabs(&self, cx: &App) -> Vec<SavedTab> {
+        let tabs = self.open_tabs(cx);
+        tabs.into_iter().map(|open| open.tab).collect()
     }
 }
 
-pub(super) fn saved_tab(panel: &ConsolePanel, cx: &App) -> SavedTab {
-    let editor = panel.editor().read(cx);
-    let position = editor.cursor_position();
-    SavedTab {
-        data_source: panel.data_source().to_owned(),
-        text: editor.value().to_string(),
-        caret: Caret {
-            line: position.line as usize + 1,
-            column: position.character as usize + 1,
-        },
+impl Console {
+    /// The console as a saved tab. One whose text could not be saved to its query file
+    /// goes without the file, whose text would otherwise replace it.
+    pub(super) fn saved(&self, cx: &App) -> OpenTab {
+        let panel = self.panel.read(cx);
+        let editor = panel.editor().read(cx);
+        let position = editor.cursor_position();
+        let text = editor.value().to_string();
+        let file = self.file.as_ref().filter(|open| open.holds(&text));
+        OpenTab {
+            file: file.map(|open| open.file().clone()),
+            tab: SavedTab {
+                data_source: panel.data_source().to_owned(),
+                text,
+                caret: Caret {
+                    line: position.line as usize + 1,
+                    column: position.character as usize + 1,
+                },
+            },
+        }
     }
 }

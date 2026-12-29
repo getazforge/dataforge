@@ -8,13 +8,14 @@ fn open(folder: &Folder) -> LayoutStore {
     LayoutStore::new(&folder.0)
 }
 
-fn docks(width: f32, open: bool) -> SavedDocks {
-    SavedDocks {
+fn docks(width: f32, open: bool) -> SavedLayout {
+    SavedLayout {
         left: SavedDock { size: width, open },
         bottom: SavedDock {
             size: 250.,
             open: true,
         },
+        right: None,
     }
 }
 

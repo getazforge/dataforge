@@ -11,7 +11,7 @@ use crate::icons::project_badge;
 use crate::main_menu::main_menu;
 use crate::palette::PaletteHost;
 use crate::saved_tabs::MayClose;
-use crate::toolbar::{settings, toolbar};
+use crate::toolbar::{search, settings, toolbar};
 
 /// The window without the system's title bar, except on macOS, whose buttons stay.
 pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
@@ -40,6 +40,11 @@ pub fn title_bar(
     cx: &App,
 ) -> AnyElement {
     let side = || h_flex().flex_1().min_w_0().h_full().gap_1();
+    let end = side()
+        .justify_end()
+        .pr_1()
+        .child(search(palette))
+        .child(settings(editors));
     if system_draws_title(window) {
         // The system's bar names the project and moves the window: this is a toolbar.
         return h_flex()
@@ -51,7 +56,7 @@ pub fn title_bar(
             .border_color(cx.theme().title_bar_border)
             .child(side().child(main_menu(palette, Empty.into_any_element())))
             .child(toolbar(dock_area, editors, cx))
-            .child(side().justify_end().pr_1().child(settings(editors)))
+            .child(end)
             .into_any_element();
     }
     TitleBar::new()
@@ -67,7 +72,7 @@ pub fn title_bar(
         })
         .child(side().child(main_menu(palette, project_name(project, cx))))
         .child(toolbar(dock_area, editors, cx))
-        .child(side().justify_end().pr_1().child(settings(editors)))
+        .child(end)
         .into_any_element()
 }
 

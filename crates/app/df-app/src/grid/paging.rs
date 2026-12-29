@@ -1,5 +1,6 @@
 //! Reading the pages of an open table as the user scrolls.
 
+use df_core::workspace::ColumnLayout;
 use gpui_kit::component::table::{TableSelection, TableState};
 use gpui_kit::*;
 
@@ -12,11 +13,12 @@ impl GridDelegate {
     /// Adds a page read while scrolling to the rows held.
     pub(super) fn hold_page(&mut self, page: Page) {
         let widened = self.schema != page.window.columns;
+        let laid_out = widened.then(|| self.layout.saved(&self.names()));
         if let Source::Table(pages) = &mut self.source {
             if widened {
                 // A page of documents brought fields, or a type, that the held rows were
                 // read without: they are read again as they come on screen.
-                self.columns = columns(&page.window.columns, &page.window.rows);
+                self.columns = columns(&page.window.columns, page.window.rows.iter(), &self.look);
                 self.schema.clone_from(&page.window.columns);
                 self.allowed.clone_from(&page.allowed);
                 pages.forget_windows();
@@ -24,6 +26,10 @@ impl GridDelegate {
             pages.set_changes(&page);
             pages.insert(page.window, self.visible.clone());
             self.pending = page.pending;
+            self.pages_held += 1;
+        }
+        if let Some(laid_out) = laid_out {
+            self.layout = ColumnLayout::of(&laid_out, &self.names());
         }
     }
 
