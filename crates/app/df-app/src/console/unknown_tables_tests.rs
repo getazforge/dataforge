@@ -147,7 +147,7 @@ fn console_on(
     let mut built = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
         let output = cx.new(|cx| OutputPanel::new(listing.clone(), window, cx));
-        let explorer = cx.new(|cx| ExplorerPanel::new(listing, engine, output, cx));
+        let explorer = cx.new(|cx| ExplorerPanel::new(listing, engine, output, window, cx));
         let history = cx.new(|_| QueryHistory::default());
         let console =
             cx.new(|cx| ConsolePanel::new(1, None, backend, history, explorer.clone(), window, cx));

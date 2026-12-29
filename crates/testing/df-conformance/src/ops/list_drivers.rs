@@ -64,23 +64,25 @@ async fn try_driver(env: &Env, case: &Case, driver: BundledDriver) -> Result<()>
         "no driver name or version"
     );
     match driver.engine {
-        Engine::Postgres => query(env, &env.default_profile()).await,
-        Engine::MySql => query(env, &env.profile("mysql")?).await,
-        Engine::MariaDb => query(env, &env.profile("mariadb")?).await,
-        Engine::SqlServer => query(env, &env.profile("mssql")?).await,
+        Engine::Postgres => query(env, &env.default_profile(), "select 1", "1").await,
+        Engine::MySql => query(env, &env.profile("mysql")?, "select 1", "1").await,
+        Engine::MariaDb => query(env, &env.profile("mariadb")?, "select 1", "1").await,
+        Engine::SqlServer => query(env, &env.profile("mssql")?, "select 1", "1").await,
+        Engine::Redis => query(env, &env.profile("redis")?, "PING", "PONG").await,
         Engine::Sqlite => {
             // A new file in the work directory, removed when `file` is dropped.
             let file = env.sqlite_case(&case.id)?;
-            query(&file.env, &file.env.default_profile()).await
+            query(&file.env, &file.env.default_profile(), "select 1", "1").await
         }
         other => bail!("the harness has no local database for {other}"),
     }
 }
 
-async fn query(env: &Env, profile: &ConnectionProfile) -> Result<()> {
+/// Runs `sql`, whose one value is to be `expected`.
+async fn query(env: &Env, profile: &ConnectionProfile, sql: &str, expected: &str) -> Result<()> {
     let mut session = df_core::open_session(profile, env.secrets.as_ref()).await?;
-    match session.execute("select 1", 1).await? {
-        ExecOutcome::Rows(set) if set.rows == [[Some("1".to_owned())]] => Ok(()),
-        other => bail!("`select 1` answered {other:?}"),
+    match session.execute(sql, 1).await? {
+        ExecOutcome::Rows(set) if set.rows == [[Some(expected.to_owned())]] => Ok(()),
+        other => bail!("`{sql}` answered {other:?}"),
     }
 }

@@ -39,6 +39,9 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
             Some(blocked_as_write(&result, &sent))
         }
         "zero rows" => Some(row_values(&result, &[])),
+        "the reply (0 new fields) is shown as a one-row result" => {
+            Some(row_values(&result, &["0"]))
+        }
         "after the run, no log file contains Cf_secret_9! or the connection password" => {
             secrets_kept_out.clone()
         }

@@ -25,6 +25,9 @@ pub(super) const MARIADB_SERVICE: &str = "mariadb";
 /// The compose service and data source for SQL Server, where the cases log in as `sa`.
 pub(super) const MSSQL_SERVICE: &str = "mssql";
 
+/// The compose service and data source for Redis, which asks for no login.
+pub(super) const REDIS_SERVICE: &str = "redis";
+
 /// (name, port, SSL mode) of each PostgreSQL data source; the first is the default.
 const POSTGRES_SOURCES: [(&str, u16, SslMode); 2] = [
     (DEFAULT_SERVICE, 55432, SslMode::Disable),
@@ -40,6 +43,9 @@ pub(super) fn profile(name: &str) -> Result<ConnectionProfile> {
     }
     if name == MSSQL_SERVICE {
         return Ok(mssql());
+    }
+    if name == REDIS_SERVICE {
+        return Ok(redis());
     }
     POSTGRES_SOURCES
         .into_iter()
@@ -81,6 +87,14 @@ pub(super) fn mssql() -> ConnectionProfile {
         "sa",
         SslMode::Disable,
     )
+}
+
+pub(super) fn redis() -> ConnectionProfile {
+    let mut profile = server_profile(REDIS_SERVICE, Engine::Redis, 56379, "", SslMode::Disable);
+    profile.config.database = "0".to_owned();
+    profile.config.user = None;
+    profile.password = None;
+    profile
 }
 
 /// The database file of a SQLite case.

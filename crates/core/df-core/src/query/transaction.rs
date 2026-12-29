@@ -148,6 +148,10 @@ pub(crate) enum TxEffect {
 }
 
 pub(crate) fn effect_of(engine: Engine, statement: &df_sql::Statement<'_>) -> TxEffect {
+    // No Redis command is transaction control in SQL's words, and a key may look like it.
+    if engine == Engine::Redis {
+        return TxEffect::None;
+    }
     let tsql = engine == Engine::SqlServer;
     match statement.first_keyword().as_deref() {
         // In T-SQL `begin` and `end` also delimit blocks, and `start` and `abort` are

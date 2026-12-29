@@ -5,6 +5,7 @@ mod ddl;
 mod edit_table;
 mod engine_picker;
 mod engine_tiles;
+mod keys;
 mod menu;
 mod model;
 #[cfg(test)]
@@ -30,6 +31,7 @@ use actions::OpenConfirmation;
 pub use actions::can_run;
 pub use ddl::DdlAnswered;
 pub use engine_tiles::AddDataSourceRequested;
+use keys::KeysPanel;
 pub use model::{Connection, Node};
 use model::{Kind, TreeModel, Unlisted};
 pub(crate) use row::object_icon;
@@ -56,6 +58,9 @@ pub struct ExplorerPanel {
     /// What replaces the tree's own state since the connection was lost, until the
     /// schemas are listed again.
     lost: Option<Connection>,
+    /// Shown in place of the tree on an engine that has keys instead of tables. The model
+    /// then holds the databases alone.
+    keys: Option<Entity<KeysPanel>>,
     /// The last dialog a command opened.
     confirmation: Option<OpenConfirmation>,
     _tree_events: Subscription,
@@ -69,8 +74,13 @@ impl ExplorerPanel {
         backend: Backend,
         engine: Engine,
         output: Entity<OutputPanel>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let keys = (engine == Engine::Redis).then(|| {
+            let (backend, output) = (backend.clone(), output.clone());
+            cx.new(|cx| KeysPanel::new(backend, output, window, cx))
+        });
         let mut model = match backend.source() {
             Ok(source) => TreeModel::of(&source.name, source.database_node()),
             Err(why) => TreeModel::unavailable(why),
@@ -92,6 +102,7 @@ impl ExplorerPanel {
             filter: None,
             picker: None,
             lost: None,
+            keys,
             confirmation: None,
             _tree_events: tree_events,
         };
@@ -113,6 +124,9 @@ impl ExplorerPanel {
             let schemas = schemas.await;
             this.update(cx, |this, cx| {
                 this.lost = None;
+                if let Some(keys) = &this.keys {
+                    keys.update(cx, |keys, cx| keys.set_databases(schemas.clone(), cx));
+                }
                 this.update_model(cx, |model| model.set_schemas(schemas))
             })
         })
@@ -307,6 +321,12 @@ impl Render for ExplorerPanel {
         .size_full();
         let content = if self.offers_engines {
             self.engine_tiles(cx).into_any_element()
+        } else if let Some(keys) = self.keys.clone() {
+            v_flex()
+                .size_full()
+                .child(self.key_tools(cx))
+                .child(div().flex_1().min_h_0().child(keys))
+                .into_any_element()
         } else {
             v_flex()
                 .size_full()
