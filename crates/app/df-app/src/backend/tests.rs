@@ -33,6 +33,7 @@ pub(crate) fn profile(
             password: Some(SecretRef::new(name)),
             application_name: None,
             ssh: None,
+            ddl: None,
         },
         storage,
     }

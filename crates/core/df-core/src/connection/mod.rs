@@ -12,6 +12,7 @@ use forge_secrets::{Secret, SecretRef, SecretStore};
 use forge_ssh::SshConfig;
 
 use crate::CoreError;
+use crate::ddl_source::{DdlSession, DdlSource};
 use drivers::Driver;
 
 pub use catalog::search_engines;
@@ -37,6 +38,9 @@ pub struct ConnectionProfile {
     pub application_name: Option<String>,
     /// The bastion to go through; `config`'s host and port are then as it sees them.
     pub ssh: Option<SshConfig>,
+    /// Set on a data source that is built from SQL files: nothing is connected to, and
+    /// of `config` only the name and the engine, whose dialect the files are in, count.
+    pub ddl: Option<DdlSource>,
 }
 
 /// Opens a new session for `profile`, resolving its password from `secrets`.
@@ -44,6 +48,9 @@ pub async fn open_session(
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
 ) -> Result<Box<dyn Session>, CoreError> {
+    if let Some(ddl) = &profile.ddl {
+        return Ok(Box::new(DdlSession::open(ddl)?));
+    }
     if let Some(ssh) = &profile.ssh {
         return tunnel::open_tunneled(ssh, profile, secrets).await;
     }
