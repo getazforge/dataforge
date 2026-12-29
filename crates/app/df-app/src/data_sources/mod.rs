@@ -7,6 +7,7 @@ mod edits;
 mod form;
 mod label;
 mod list;
+mod paste;
 mod picker;
 mod sections;
 #[cfg(test)]
@@ -87,6 +88,8 @@ pub struct DataSourcesPanel {
     /// while the one typed is refused.
     name_before: String,
     name_error: Option<SharedString>,
+    /// Why what Host holds is not kept.
+    host_error: Option<SharedString>,
     /// Why the changes could not be written, or a file not chosen.
     failure: Option<SharedString>,
     test: Option<Test>,
@@ -132,6 +135,7 @@ impl DataSourcesPanel {
             ssl_mode,
             name_before: String::new(),
             name_error: None,
+            host_error: None,
             failure: None,
             test: None,
             picker: None,
@@ -151,7 +155,12 @@ impl DataSourcesPanel {
 
     /// Whether applying would write what the tab shows.
     pub fn can_apply(&self) -> bool {
-        self.name_error.is_none() && self.has_unsaved_changes()
+        !self.has_refused_text() && self.has_unsaved_changes()
+    }
+
+    /// Whether a field holds something that is not kept.
+    fn has_refused_text(&self) -> bool {
+        self.name_error.is_some() || self.host_error.is_some()
     }
 
     /// Writes every change. What could not be written stays unsaved, and why shows.
@@ -221,6 +230,7 @@ impl DataSourcesPanel {
         }
         self.name_before = profile.map(|p| p.config.name.clone()).unwrap_or_default();
         self.name_error = None;
+        self.host_error = None;
         self.forget_outcome();
         self.picker = None;
         cx.notify();

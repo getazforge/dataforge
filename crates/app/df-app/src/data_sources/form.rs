@@ -177,6 +177,21 @@ impl Inputs {
         });
     }
 
+    /// Fills the inputs that say where `profile` connects, and as whom.
+    pub fn show_address(&self, profile: &ConnectionProfile, window: &mut Window, cx: &mut App) {
+        for field in [
+            Field::Host,
+            Field::Port,
+            Field::Database,
+            Field::User,
+            Field::RootCert,
+        ] {
+            self.get(field).update(cx, |input, cx| {
+                input.set_value(field.text(profile), window, cx);
+            });
+        }
+    }
+
     /// The bastion the SSH fields describe, whose key is kept in `known_hosts`.
     pub fn ssh(&self, known_hosts: &Path, cx: &App) -> SshConfig {
         SshConfig {

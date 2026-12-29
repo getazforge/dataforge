@@ -65,7 +65,7 @@ impl DataSourcesPanel {
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let editable = self.session.is_ok() && self.name_error.is_none() && self.picker.is_none();
+        let editable = self.session.is_ok() && !self.has_refused_text() && self.picker.is_none();
         let testing = matches!(self.test, Some(Test::Running(_)));
         let trust = matches!(self.test, Some(Test::UnknownHost(_))).then(|| {
             Button::new("source-trust-host")
@@ -97,7 +97,7 @@ impl DataSourcesPanel {
                     .outline()
                     .small()
                     .label("Revert")
-                    .disabled(!self.has_unsaved_changes() && self.name_error.is_none())
+                    .disabled(!self.has_unsaved_changes() && !self.has_refused_text())
                     .on_click(cx.listener(|this, _, window, cx| this.discard(window, cx))),
             )
             .child(
