@@ -1,3 +1,8 @@
+#[cfg(test)]
+pub(crate) mod event_tests;
+mod events;
+mod welcome;
+
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -9,7 +14,8 @@ use gpui_kit::component::dock::{
     DockArea, DockAreaState, DockLayout, DockPlacement, DockSkin, Panel, panel_handle,
     register_panel,
 };
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::backend::{Backend, NO_SOURCE};
@@ -21,8 +27,10 @@ use crate::output::OutputPanel;
 use crate::palette::{
     self, CloseProjectRequested, OpenCommands, OpenObjects, OpenSettings, PaletteHost,
 };
+use crate::production;
 use crate::query_history;
 use crate::saved_tabs::{self, Saving};
+use crate::source_label;
 use crate::start_window;
 use crate::status_bar::StatusLine;
 use crate::stripe::stripe;
@@ -63,6 +71,7 @@ pub struct Workspace {
     _add_data_source: Subscription,
     _ddl: Subscription,
     _close_project: Subscription,
+    _events: events::Events,
     saving: Option<Saving>,
     /// What the project was opened with, to open the next one with.
     setup: Setup,
@@ -122,8 +131,16 @@ impl Workspace {
             window,
             cx,
         );
-        let status_line =
-            cx.new(|cx| StatusLine::new(backend.clone(), explorer.clone(), editors.clone(), cx));
+        let status_line = cx.new(|cx| {
+            let output = output.clone();
+            StatusLine::new(
+                backend.clone(),
+                explorer.clone(),
+                editors.clone(),
+                output,
+                cx,
+            )
+        });
         let new_query = cx.subscribe_in(
             &explorer,
             window,
@@ -162,6 +179,8 @@ impl Workspace {
         });
         let close_project = cx.subscribe_in(&palette, window, Self::close_project);
 
+        let events = events::watch(&setup, &explorer, &editors, window, cx);
+
         window.set_window_title(&project);
         let focus_lost = cx.on_focus_lost(window, Self::keep_focus);
 
@@ -181,6 +200,7 @@ impl Workspace {
             _add_data_source: add_data_source,
             _ddl: ddl,
             _close_project: close_project,
+            _events: events,
             saving,
             setup,
         }
@@ -321,8 +341,13 @@ fn register<P: Panel>(panel: &Entity<P>, cx: &mut App) {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Every part of the window says that a mistake here is expensive.
+        let source = self.setup.backend.source_name();
+        let frame = production::is_production(&source, cx)
+            .then(|| source_label::color_of(&source, cx).unwrap_or(cx.theme().danger));
         v_flex()
             .size_full()
+            .when_some(frame, |this, color| this.border_2().border_color(color))
             .key_context(palette::CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &OpenCommands, window, cx| {
@@ -356,7 +381,9 @@ impl Render for Workspace {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .child(self.dock_area.clone()),
+                            .relative()
+                            .child(self.dock_area.clone())
+                            .children(self.welcome(cx)),
                     ),
             )
             .child(self.status_line.clone())

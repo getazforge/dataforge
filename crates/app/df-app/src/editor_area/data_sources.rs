@@ -15,16 +15,21 @@ use gpui_kit::component::{Disableable, WindowExt, h_flex};
 use gpui_kit::*;
 
 use super::EditorArea;
-use crate::data_sources::{CloseRequested, DataSourcesPanel, PANEL_NAME};
+use crate::data_sources::{Applied, CloseRequested, DataSourcesPanel, PANEL_NAME};
 
 /// What follows Discard, or an Apply that wrote everything.
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Changes to the data sources were written.
+pub struct SourcesApplied;
+
+impl EventEmitter<SourcesApplied> for EditorArea {}
 
 pub(super) struct Tab {
     panel: Entity<DataSourcesPanel>,
     /// The dialog about unsaved changes opened last, which may be closed by now.
     dialog: Option<DialogId>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl EditorArea {
@@ -51,6 +56,10 @@ impl EditorArea {
     #[cfg(test)]
     pub fn set_secret_store(&mut self, secrets: Arc<dyn SecretStore>) {
         self.secrets = secrets;
+    }
+
+    pub fn shows_data_sources(&self) -> bool {
+        self.data_sources.is_some()
     }
 
     #[cfg(test)]
@@ -98,6 +107,7 @@ impl EditorArea {
             cx.subscribe_in(&panel, window, |this, _, _: &CloseRequested, window, cx| {
                 this.close_data_sources(window, cx)
             }),
+            cx.subscribe(&panel, |_, _, _: &Applied, cx| cx.emit(SourcesApplied)),
         ];
         self.data_sources = Some(Tab {
             panel: panel.clone(),
@@ -176,7 +186,10 @@ impl EditorArea {
         };
         let panel = tab.panel.clone();
         let applied = panel.update(cx, |panel, cx| panel.apply(window, cx));
-        if !applied {
+        if applied {
+            // The tab may go before it is heard saying so.
+            cx.emit(SourcesApplied);
+        } else {
             self.show_tab(&panel, window, cx);
         }
         applied
