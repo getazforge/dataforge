@@ -10,7 +10,7 @@ use std::fmt;
 
 use forge_secrets::Secret;
 
-use crate::connection::{ProfileError, ProfileStore, SavedProfile};
+use crate::connection::{ProfileError, ProfileStore, SavedProfile, SourceLabel};
 
 pub use edit::EditError;
 
@@ -40,6 +40,9 @@ struct Source {
     stored: Option<SavedProfile>,
     /// As edited; `None` once removed.
     draft: Option<SavedProfile>,
+    /// As the store has it.
+    stored_label: SourceLabel,
+    label: SourceLabel,
     /// Given and not yet applied. Never written anywhere but to the store.
     password: Option<Secret>,
     /// The saved data source whose password this unwritten copy takes.
@@ -51,7 +54,11 @@ impl Source {
         let (kind, profile) = match (&self.stored, &self.draft) {
             (None, Some(draft)) => (ChangeKind::Added, draft),
             (Some(stored), None) => (ChangeKind::Removed, stored),
-            (Some(stored), Some(draft)) if stored != draft || self.password.is_some() => {
+            (Some(stored), Some(draft))
+                if stored != draft
+                    || self.stored_label != self.label
+                    || self.password.is_some() =>
+            {
                 (ChangeKind::Changed, draft)
             }
             _ => return None,
@@ -65,7 +72,10 @@ impl Source {
 }
 
 pub struct DataSourceEditor {
+    /// As listed.
     sources: Vec<Source>,
+    /// The order the store lists its data sources in.
+    stored_order: Vec<SourceId>,
     ids: u64,
 }
 
@@ -79,19 +89,21 @@ impl fmt::Debug for DataSourceEditor {
 }
 
 impl DataSourceEditor {
-    /// The saved profiles, by name, with nothing changed.
+    /// The saved profiles, as the store lists them, with nothing changed.
     pub fn load(store: &ProfileStore) -> Result<Self, ProfileError> {
         let mut editor = Self {
             sources: Vec::new(),
+            stored_order: Vec::new(),
             ids: 0,
         };
-        for saved in store.load_all()? {
-            editor.push(Some(saved.clone()), Some(saved));
+        for (saved, label) in store.load_listed()? {
+            let id = editor.push(Some(saved.clone()), Some(saved), label);
+            editor.stored_order.push(id);
         }
         Ok(editor)
     }
 
-    /// The list as edited: saved data sources by name, then the added ones.
+    /// The list as edited: new data sources go last until they are moved.
     pub fn sources(&self) -> impl Iterator<Item = (SourceId, &SavedProfile)> {
         self.sources
             .iter()
@@ -103,12 +115,28 @@ impl DataSourceEditor {
             .find_map(|(other, saved)| (other == id).then_some(saved))
     }
 
+    pub fn label(&self, id: SourceId) -> Option<SourceLabel> {
+        let source = self.sources.iter().find(|source| source.id == id)?;
+        Some(source.label)
+    }
+
+    /// The data sources applying would write; moving one changes none.
     pub fn changes(&self) -> Vec<Change> {
         self.sources.iter().filter_map(Source::change).collect()
     }
 
     pub fn has_unsaved_changes(&self) -> bool {
-        self.sources.iter().any(|source| source.change().is_some())
+        self.is_reordered() || self.sources.iter().any(|source| source.change().is_some())
+    }
+
+    /// Whether the list is in another order than the store would give it.
+    fn is_reordered(&self) -> bool {
+        // In the order they were made, so the added ones that nobody moved are in place.
+        let place = |id: SourceId| {
+            let stored = self.stored_order.iter().position(|other| *other == id);
+            (stored.unwrap_or(usize::MAX), id.0)
+        };
+        !self.sources().map(|(id, _)| place(id)).is_sorted()
     }
 
     /// Goes back to what the store holds.
@@ -116,16 +144,29 @@ impl DataSourceEditor {
         self.sources.retain(|source| source.stored.is_some());
         for source in &mut self.sources {
             source.draft = source.stored.clone();
+            source.label = source.stored_label;
             source.password = None;
             source.copy_of = None;
         }
+        let order = &self.stored_order;
+        let place = |id| order.iter().position(|other| *other == id);
+        self.sources
+            .sort_by_key(|source| place(source.id).unwrap_or(usize::MAX));
     }
 
-    fn push(&mut self, stored: Option<SavedProfile>, draft: Option<SavedProfile>) -> SourceId {
+    /// `label` is the stored one of a stored data source.
+    fn push(
+        &mut self,
+        stored: Option<SavedProfile>,
+        draft: Option<SavedProfile>,
+        label: SourceLabel,
+    ) -> SourceId {
         self.ids += 1;
         let id = SourceId(self.ids);
         self.sources.push(Source {
             id,
+            stored_label: stored.as_ref().map(|_| label).unwrap_or_default(),
+            label,
             stored,
             draft,
             password: None,

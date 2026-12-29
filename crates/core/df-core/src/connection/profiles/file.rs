@@ -10,7 +10,7 @@ use forge_secrets::SecretRef;
 use forge_ssh::SshConfig;
 use serde::{Deserialize, Serialize};
 
-use super::{PasswordStorage, ProfileError, SavedProfile};
+use super::{Listing, PasswordStorage, ProfileError, SavedProfile};
 use crate::connection::ConnectionProfile;
 use crate::json_file;
 
@@ -26,6 +26,8 @@ struct ProfileFile {
     application_name: Option<String>,
     #[serde(with = "ssh_option")]
     ssh: Option<SshConfig>,
+    #[serde(flatten)]
+    listing: Listing,
 }
 
 // The serialised shape of the driver contract's types lives here, not in the contract.
@@ -128,7 +130,7 @@ pub(super) fn list(directory: &Path) -> Result<Vec<PathBuf>, ProfileError> {
     Ok(paths)
 }
 
-pub(super) fn read(path: &Path) -> Result<SavedProfile, ProfileError> {
+pub(super) fn read(path: &Path) -> Result<(SavedProfile, Listing), ProfileError> {
     let bytes = fs::read(path).map_err(|source| ProfileError::Io {
         path: path.to_owned(),
         source,
@@ -138,7 +140,7 @@ pub(super) fn read(path: &Path) -> Result<SavedProfile, ProfileError> {
             path: path.to_owned(),
             source,
         })?;
-    Ok(SavedProfile {
+    let saved = SavedProfile {
         profile: ConnectionProfile {
             config: file.config,
             password: file.password_ref.map(SecretRef::new),
@@ -146,7 +148,8 @@ pub(super) fn read(path: &Path) -> Result<SavedProfile, ProfileError> {
             ssh: file.ssh,
         },
         storage: file.password_storage,
-    })
+    };
+    Ok((saved, file.listing))
 }
 
 pub(super) fn exists(path: &Path) -> Result<bool, ProfileError> {
@@ -163,7 +166,11 @@ pub(super) fn remove(path: &Path) -> Result<(), ProfileError> {
     })
 }
 
-pub(super) fn write(path: &Path, saved: &SavedProfile) -> Result<(), ProfileError> {
+pub(super) fn write(
+    path: &Path,
+    saved: &SavedProfile,
+    listing: Listing,
+) -> Result<(), ProfileError> {
     let profile = &saved.profile;
     let file = ProfileFile {
         config: profile.config.clone(),
@@ -174,6 +181,7 @@ pub(super) fn write(path: &Path, saved: &SavedProfile) -> Result<(), ProfileErro
             .map(|reference| reference.id().to_owned()),
         application_name: profile.application_name.clone(),
         ssh: profile.ssh.clone(),
+        listing,
     };
     json_file::replace(path, &file).map_err(|source| ProfileError::Io {
         path: path.to_owned(),
