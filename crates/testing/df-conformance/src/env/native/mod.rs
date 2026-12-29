@@ -1,7 +1,8 @@
 //! A plain `tokio-postgres`, `mysql_async`, `rusqlite`, `tiberius` or `redis` client,
-//! independent of DataForge's drivers, so that setup, teardown and state checks do not depend on the
+//! or MongoDB's own shell, independent of DataForge's drivers, so that setup, teardown and state checks do not depend on the
 //! code under test.
 
+mod mongodb;
 mod mssql;
 mod redis;
 
@@ -34,6 +35,7 @@ pub enum Native {
     Sqlite(Mutex<Connection>),
     Mssql(Box<tokio::sync::Mutex<mssql::Client>>),
     Redis(redis::Client),
+    MongoDb(mongodb::Shell),
 }
 
 impl Native {
@@ -53,6 +55,7 @@ impl Native {
                     .await
                     .map(|client| Self::Mssql(Box::new(tokio::sync::Mutex::new(client)))),
                 Engine::Redis => redis::connect(profile).await.map(Self::Redis),
+                Engine::MongoDb => mongodb::connect(profile, password).await.map(Self::MongoDb),
                 _ => Self::try_postgres(profile, password).await,
             };
             match attempt {
@@ -105,7 +108,8 @@ impl Native {
         Ok(Self::Sqlite(Mutex::new(connection)))
     }
 
-    /// Runs one or more statements separated by semicolons; on Redis, one command.
+    /// Runs one or more statements separated by semicolons; on Redis, one
+    /// command, and on MongoDB one expression.
     pub async fn batch(&self, sql: &str) -> Result<()> {
         match self {
             Self::Postgres(client) => client.batch_execute(sql).await.map_err(anyhow::Error::from),
@@ -117,6 +121,7 @@ impl Native {
                 .map_err(anyhow::Error::from),
             Self::Mssql(client) => mssql::rows(&mut *client.lock().await, sql).await.map(drop),
             Self::Redis(client) => redis::rows(client, sql).await.map(drop),
+            Self::MongoDb(shell) => shell.rows(sql).await.map(drop),
         }
         .with_context(|| format!("running `{sql}`"))
     }
@@ -129,6 +134,7 @@ impl Native {
             Self::Sqlite(connection) => sqlite_rows(&lock(connection), sql),
             Self::Mssql(client) => mssql::rows(&mut *client.lock().await, sql).await,
             Self::Redis(client) => redis::rows(client, sql).await,
+            Self::MongoDb(shell) => shell.rows(sql).await,
         }
         .with_context(|| format!("running `{sql}`"))
     }

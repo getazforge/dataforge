@@ -7,6 +7,7 @@ use gpui_kit::component::table::TableState;
 use gpui_kit::*;
 
 use super::delegate::{Count, GridDelegate, Source, Status};
+use super::editor::Field;
 use super::rows::{Place, clear_lost_selection};
 use super::switch::{Switch, TableName};
 use crate::backend::{CellEdit, Edited, Staging, Submitted};
@@ -32,7 +33,15 @@ pub enum Next {
 impl GridDelegate {
     /// Whether changes would be lost with the table: pending, or on their way.
     pub(super) fn has_unsent_changes(&self) -> bool {
-        matches!(self.source, Source::Table(_)) && (self.pending > 0 || self.writing)
+        matches!(self.source, Source::Table(_))
+            && (self.pending > 0 || self.writing || self.holds_json())
+    }
+
+    /// Whether an array or object is open. Its text would be lost with the rows, so they
+    /// stay until it is closed.
+    pub(super) fn holds_json(&self) -> bool {
+        let editor = self.editor.as_ref();
+        editor.is_some_and(|editor| matches!(editor.field(), Field::Nested(_)))
     }
 
     /// The cell of the column shown at `position`, if the open table can take an edit of
@@ -142,6 +151,10 @@ impl GridDelegate {
 
     /// Does `next`, after the change on its way if there is one.
     pub fn run(&mut self, next: Next, cx: &mut Context<TableState<Self>>) {
+        // Still open after a commit: it is broken.
+        if self.holds_json() {
+            return;
+        }
         if self.writing {
             self.next = Some(next);
             return;
@@ -183,7 +196,10 @@ impl GridDelegate {
                     Some(Next::Submit(then_show)) => then_show,
                     _ => None,
                 };
-                if submitted.is_ok() {
+                if matches!(
+                    submitted,
+                    Ok(Submitted::Reloaded(_) | Submitted::ReloadFailed(_))
+                ) {
                     delegate.switch = then_show.or(queued).map(Switch::Open);
                 }
                 match submitted {
@@ -193,6 +209,13 @@ impl GridDelegate {
                         delegate.show_page(page);
                         state.refresh(cx);
                         state.scroll_to_row(first_row as usize, cx);
+                    }
+                    Ok(Submitted::Partly(page, err)) => {
+                        delegate.reads += 1;
+                        delegate.count = Count::Unknown;
+                        delegate.show_page(page);
+                        delegate.status = Status::Error(err);
+                        state.refresh(cx);
                     }
                     Ok(Submitted::ReloadFailed(err)) => {
                         delegate.reads += 1;

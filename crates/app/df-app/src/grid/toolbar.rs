@@ -297,7 +297,7 @@ impl GridPanel {
         icon_button("export-rows", IconName::Upload, "Export")
             .disabled(!delegate.can_export())
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                formats.into_iter().fold(menu, |menu, (name, format)| {
+                formats.iter().fold(menu, |menu, &(name, format)| {
                     let panel = panel.clone();
                     menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
                         // The panel is gone only with its window.

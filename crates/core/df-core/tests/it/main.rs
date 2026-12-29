@@ -6,6 +6,7 @@
 
 mod failed_commit;
 mod mariadb;
+mod mongodb;
 mod mssql;
 mod mysql;
 mod postgres;

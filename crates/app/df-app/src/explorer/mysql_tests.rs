@@ -16,6 +16,15 @@ use crate::output::OutputPanel;
 /// A window with only an explorer of `engine`, which lists the schema `s` and its table.
 /// The app has no MySQL data source, so the workspace cannot make one.
 pub(super) fn open(engine: Engine, cx: &mut TestAppContext) -> (Commands, &mut VisualTestContext) {
+    open_group(engine, "tables", cx)
+}
+
+/// [`open`] where the explorer calls the tables `group`.
+pub(super) fn open_group<'a>(
+    engine: Engine,
+    group: &str,
+    cx: &'a mut TestAppContext,
+) -> (Commands, &'a mut VisualTestContext) {
     let (backend, mut commands) = Backend::fake();
     cx.update(gpui_kit::init);
     let (_, cx) = cx.add_window_view(|window, cx| {
@@ -33,7 +42,7 @@ pub(super) fn open(engine: Engine, cx: &mut TestAppContext) -> (Commands, &mut V
         panic!("expected the schema's objects");
     };
     reply.send(Ok(objects())).expect("the panel waits");
-    click(format!("g{SEP}s{SEP}tables").into(), cx);
+    click(format!("g{SEP}s{SEP}{group}").into(), cx);
     (commands, cx)
 }
 

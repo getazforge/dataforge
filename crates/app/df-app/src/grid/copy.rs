@@ -3,7 +3,7 @@
 
 use df_core::Format;
 use df_core::export::{ExportOptions, to_insert, to_markdown, to_text};
-use df_driver_api::{Column, Row};
+use df_driver_api::{Column, Engine, Row};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::{TableDelegate, TableSelection, TableState};
@@ -138,27 +138,29 @@ pub(super) fn copy_item(id: &'static str, label: &'static str) -> PopupMenuItem 
 
 pub(super) fn row_menu(
     row: usize,
+    engine: Engine,
     menu: PopupMenu,
     cx: &mut Context<TableState<GridDelegate>>,
 ) -> PopupMenu {
-    ROW_FORMATS
+    let formats = ROW_FORMATS
         .into_iter()
-        .fold(menu, |menu, (id, label, kind)| {
-            let table = cx.weak_entity();
-            menu.item(copy_item(id, label).on_click(move |_, _, cx| {
-                // The table is gone only with its window.
-                let _ = table.update(cx, |state, cx| {
-                    let text = state.delegate().copied(TableSelection::Row(row), kind);
-                    if let Some(text) = text {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    }
-                });
-            }))
-        })
+        .filter(|(.., kind)| engine != Engine::MongoDb || !matches!(kind, CopyAs::SqlInsert));
+    formats.fold(menu, |menu, (id, label, kind)| {
+        let table = cx.weak_entity();
+        menu.item(copy_item(id, label).on_click(move |_, _, cx| {
+            // The table is gone only with its window.
+            let _ = table.update(cx, |state, cx| {
+                let text = state.delegate().copied(TableSelection::Row(row), kind);
+                if let Some(text) = text {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            });
+        }))
+    })
 }
 
-/// The cell of the column shown at `column`, as it can be selected. It opens the row's menu too: the table keeps a right-click on a cell to
-/// itself, so its own row menu never hears it.
+/// The cell of the column shown at `column`, as it can be selected. It opens the row's menu
+/// too: the table keeps a right-click on a cell to itself, so its own row menu never hears it.
 pub(super) fn with_row_menu(
     row: usize,
     column: usize,

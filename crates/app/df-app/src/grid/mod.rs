@@ -17,6 +17,8 @@ mod copy_tests;
 mod count;
 mod delegate;
 #[cfg(test)]
+mod documents_tests;
+#[cfg(test)]
 mod edit_tests;
 mod editor;
 mod export;
@@ -160,9 +162,10 @@ impl Render for GridPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let toolbar = self.toolbar(cx).into_any_element();
         let failure = self.failure(cx);
-        let is_table = self.table.read(cx).delegate().table_rows().is_some();
-        let fields =
-            (is_table && self.fields_shown).then(|| self.fields.render(cx).into_any_element());
+        let delegate = self.table.read(cx).delegate();
+        let (is_table, engine) = (delegate.table_rows().is_some(), delegate.engine);
+        let fields = (is_table && self.fields_shown)
+            .then(|| self.fields.render(engine, cx).into_any_element());
         let grid = div()
             .key_context(editor::CONTEXT)
             .on_action(cx.listener(|this, _: &EditCell, window, cx| {

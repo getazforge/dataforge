@@ -23,6 +23,9 @@ allow = [
 confidence-threshold = 0.9
 # The list covers licences expected as the dependency tree grows.
 unused-allowed-license = "allow"
+# Mozilla's root certificates, which `mongodb` brings with rustls: data, under a permissive
+# licence of its own.
+exceptions = [{ allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" }]
 
 [licenses.private]
 ignore = true

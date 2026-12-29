@@ -5,6 +5,7 @@ use std::borrow::Cow;
 
 use df_driver_api::Engine;
 
+use super::documents;
 use super::quoting::quote_for;
 
 #[derive(Debug)]
@@ -24,6 +25,9 @@ pub(super) struct TableQuery<'a> {
 impl TableQuery<'_> {
     /// `limit` rows starting at `offset` in the tab's order.
     pub fn page(&self, offset: u64, limit: usize) -> String {
+        if self.engine == Engine::MongoDb {
+            return documents::page(self, offset, limit);
+        }
         let mut sql = self.select_page("");
         if self.engine == Engine::SqlServer {
             // T-SQL skips rows only after an order, even one that orders nothing.
@@ -51,6 +55,9 @@ impl TableQuery<'_> {
         if !self.order.trim().is_empty() || self.key.is_empty() {
             return None;
         }
+        if self.engine == Engine::MongoDb {
+            return Some(documents::last(self, limit));
+        }
         let order: Vec<String> = self
             .key
             .iter()
@@ -68,6 +75,9 @@ impl TableQuery<'_> {
 
     /// Every row the tab's filter selects, in the tab's order: what an export writes.
     pub fn all(&self) -> String {
+        if self.engine == Engine::MongoDb {
+            return documents::all(self);
+        }
         match self.order_by() {
             Some(order) => format!("{} order by {order}", self.select()),
             None => self.select(),
@@ -75,6 +85,9 @@ impl TableQuery<'_> {
     }
 
     pub fn count(&self) -> String {
+        if self.engine == Engine::MongoDb {
+            return documents::count(self);
+        }
         // T-SQL's `count` is an `int`, which a large table overflows.
         let count = match self.engine {
             Engine::SqlServer => "count_big(*)",
