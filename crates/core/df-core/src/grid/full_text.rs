@@ -27,7 +27,7 @@ pub struct TextFound {
     pub has_more: bool,
 }
 
-/// The first column of a row that has the text.
+/// A row that has the text: the first column where it is seen, or else the first one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextHit {
     pub column: String,
@@ -127,11 +127,13 @@ impl TextQuery {
             false => text.to_lowercase(),
         };
         let text = folded(&self.text);
-        let mut cells = names.iter().zip(row);
-        let (column, value) = cells.find_map(|(name, cell)| {
-            let value = cell.as_ref()?;
-            folded(value).contains(&text).then_some((name, value))
-        })?;
+        let cells = || {
+            let cells = names.iter().zip(row);
+            cells.filter_map(|(name, cell)| Some((name, cell.as_ref()?)))
+        };
+        let has_text = |(_, value): &(_, &String)| folded(value).contains(&text);
+        // The driver may write a value, such as an array, in another way than the server.
+        let (column, value) = cells().find(has_text).or_else(|| cells().next())?;
         Some(TextHit {
             column: (*column).clone(),
             value: value.clone(),
