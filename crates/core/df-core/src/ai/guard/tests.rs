@@ -67,8 +67,6 @@ fn mysql_is_read_with_its_own_comments_and_strings() {
             "select 'a\\'; delete from t; -- '",
             "select * from t into outfile '/tmp/x'",
             "select * from t into dumpfile '/tmp/x'",
-            "select nextval(s)",
-            "select next value for s",
         ] {
             let kept = statement(engine, sql);
             // The third is one string to MySQL, so it is one statement.

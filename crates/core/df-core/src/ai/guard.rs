@@ -129,15 +129,17 @@ fn check_words(engine: Engine, words: &[String]) -> Result<(), AiError> {
     if has(&["into"]) {
         return Err(AiError::Refused("`into` writes"));
     }
-    // A sequence that has moved does not move back.
-    let next_value = words.windows(2).any(|pair| pair == ["next", "value"]);
-    if engine != Engine::Postgres && (next_value || has(&["nextval", "setval"])) {
-        return Err(AiError::Refused("moving a sequence writes"));
-    }
-    if engine == Engine::SqlServer && has(TSQL_REFUSED) {
-        return Err(AiError::Refused(
-            "on SQL Server only a plain select is allowed",
-        ));
+    if engine == Engine::SqlServer {
+        // A sequence that has moved does not move back, and no rollback or plan tells.
+        // The other servers refuse to move one in a read-only transaction.
+        if words.windows(2).any(|pair| pair == ["next", "value"]) {
+            return Err(AiError::Refused("moving a sequence writes"));
+        }
+        if has(TSQL_REFUSED) {
+            return Err(AiError::Refused(
+                "on SQL Server only a plain select is allowed",
+            ));
+        }
     }
     Ok(())
 }

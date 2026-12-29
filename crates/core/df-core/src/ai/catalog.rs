@@ -4,7 +4,7 @@ use df_driver_api::{RoutineKind, SchemaObjects, Session, TableDetails};
 use serde::Serialize;
 
 use super::limits::fitting;
-use super::read::within;
+use super::read::Bounds;
 use super::{AiError, Assistant};
 
 const DEFAULT_PAGE: usize = 100;
@@ -84,11 +84,9 @@ impl Assistant {
     /// A page of the schemas of the data source `name`, or of the objects of one.
     pub async fn objects(&self, name: &str, filter: ObjectFilter) -> Result<Page, AiError> {
         let mut session = self.open(&self.shared(name)?).await?;
-        let (canceller, closer) = (session.canceller(), session.closer());
+        let bounds = Bounds::of(session.as_ref(), CATALOG_TIMEOUT);
         let work = entries(session.as_mut(), filter.schema.as_deref());
-        let found = within(CATALOG_TIMEOUT, canceller, work).await;
-        closer.close().await;
-        let mut found = found?;
+        let mut found = bounds.run(work).await?;
         if let Some(kind) = &filter.kind {
             found.retain(|entry| entry.kind == kind);
         }
@@ -103,11 +101,9 @@ impl Assistant {
         table: &str,
     ) -> Result<Description, AiError> {
         let mut session = self.open(&self.shared(name)?).await?;
-        let (canceller, closer) = (session.canceller(), session.closer());
+        let bounds = Bounds::of(session.as_ref(), CATALOG_TIMEOUT);
         let work = async { Ok(session.describe_table(schema, table).await?) };
-        let details = within(CATALOG_TIMEOUT, canceller, work).await;
-        closer.close().await;
-        let details = details?;
+        let details = bounds.run(work).await?;
         if details.columns.is_empty() {
             return Err(AiError::Refused("there is no such table or view"));
         }

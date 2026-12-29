@@ -5,7 +5,7 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use df_driver_api::{Canceller, DriverError, Engine, ExecOutcome, RowSet, Session};
+use df_driver_api::{Canceller, Closer, DriverError, Engine, ExecOutcome, RowSet, Session};
 use df_sql::Dialect;
 use df_sql::explain::{ExplainOptions, explain};
 use serde::Serialize;
@@ -84,34 +84,60 @@ impl Assistant {
         // Refused before anything is connected or sent.
         let sql = guard::statement(engine, sql)?;
         let mut session = self.open(&saved).await?;
-        let (canceller, closer) = (session.canceller(), session.closer());
         let limit = timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT);
-        let work = read(session.as_mut(), engine, sql, purpose);
-        let rows = within(limit, canceller, work).await;
-        // Closing rolls back whatever a failure or a cut result left open.
-        closer.close().await;
-        rows
+        let bounds = Bounds::of(session.as_ref(), limit);
+        bounds
+            .run(read(session.as_mut(), engine, sql, purpose))
+            .await
     }
 }
 
-/// `work`, or else a cancel sent to the server and [`AiError::TimedOut`].
-pub(super) async fn within<T>(
+/// How long a call's work on its session may take, and the handles to stop it, taken
+/// before the work borrows the session.
+pub(super) struct Bounds {
     limit: Duration,
     canceller: Arc<dyn Canceller>,
-    work: impl Future<Output = Result<T, AiError>>,
-) -> Result<T, AiError> {
-    let mut work = pin!(work);
-    tokio::select! {
-        done = &mut work => return done,
-        () = tokio::time::sleep(limit) => {}
+    closer: Arc<dyn Closer>,
+}
+
+impl Bounds {
+    pub(super) fn of(session: &dyn Session, limit: Duration) -> Self {
+        Self {
+            limit,
+            canceller: session.canceller(),
+            closer: session.closer(),
+        }
     }
-    let stop = async {
-        // A cancel that fails leaves the closing of the session to stop the statement.
-        let _: Result<(), DriverError> = canceller.cancel().await;
-        let _ = work.await;
-    };
-    let _ = tokio::time::timeout(CANCEL_GRACE, stop).await;
-    Err(AiError::TimedOut(limit))
+
+    /// `work`, or else a cancel sent to the server and [`AiError::TimedOut`]. Either
+    /// way the session is closed, which rolls back whatever a failure or a cut result
+    /// left open.
+    pub(super) async fn run<T>(
+        self,
+        work: impl Future<Output = Result<T, AiError>>,
+    ) -> Result<T, AiError> {
+        let done = self.in_time(work).await;
+        self.closer.close().await;
+        done
+    }
+
+    async fn in_time<T>(
+        &self,
+        work: impl Future<Output = Result<T, AiError>>,
+    ) -> Result<T, AiError> {
+        let mut work = pin!(work);
+        tokio::select! {
+            done = &mut work => return done,
+            () = tokio::time::sleep(self.limit) => {}
+        }
+        let stop = async {
+            // A cancel that fails leaves the closing of the session to stop the statement.
+            let _: Result<(), DriverError> = self.canceller.cancel().await;
+            let _ = work.await;
+        };
+        let _ = tokio::time::timeout(CANCEL_GRACE, stop).await;
+        Err(AiError::TimedOut(self.limit))
+    }
 }
 
 /// What makes the server keep the statements that follow from writing.

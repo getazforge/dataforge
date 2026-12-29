@@ -72,7 +72,10 @@ pub fn refused_by_the_server(engine: Engine) -> &'static [(&'static str, &'stati
             ("select mcp_it_write()", "READ ONLY"),
         ],
         // MariaDB does not read a `with` before a `delete`.
-        Engine::MariaDb => &[("select mcp_it_write()", "READ ONLY")],
+        Engine::MariaDb => &[
+            ("select mcp_it_write()", "READ ONLY"),
+            ("select nextval(mcp_it_seq)", "READ ONLY"),
+        ],
         Engine::Sqlite => &[(
             "with a as (select 1) delete from mcp_it_items",
             "readonly database",

@@ -50,6 +50,12 @@ pub async fn create_data(direct: &mut Direct, engine: Engine) {
             direct
                 .run("grant execute on function shop.mcp_it_write to 'audit'@'%'")
                 .await;
+            if engine == Engine::MariaDb {
+                direct.run("create sequence mcp_it_seq").await;
+                direct
+                    .run("grant select, insert on shop.mcp_it_seq to 'audit'@'%'")
+                    .await;
+            }
         }
         Engine::SqlServer => direct.run("create sequence mcp_it_seq start with 1").await,
         _ => {}
@@ -63,7 +69,10 @@ pub async fn drop_data(direct: &mut Direct, engine: Engine) {
     if matches!(engine, Engine::Postgres | Engine::MySql | Engine::MariaDb) {
         direct.run("drop function if exists mcp_it_write").await;
     }
-    if matches!(engine, Engine::Postgres | Engine::SqlServer) {
+    if matches!(
+        engine,
+        Engine::Postgres | Engine::MariaDb | Engine::SqlServer
+    ) {
         direct.run("drop sequence if exists mcp_it_seq").await;
     }
 }
