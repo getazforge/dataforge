@@ -74,6 +74,7 @@ impl GridPanel {
                 let first = self.table.read(cx).delegate().visible.start as usize;
                 self.show_record(first, window, cx);
             }
+            self.scroll_to_field(cx);
         }
         cx.notify();
     }

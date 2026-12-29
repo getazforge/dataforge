@@ -11,7 +11,7 @@ mod tree;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::actions::{SelectNextColumn, SelectPrevColumn};
-use gpui_kit::component::menu::DropdownMenu;
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::table::{
     DataTable, TableDelegate, TableEvent, TableSelection, TableState,
 };
@@ -22,9 +22,9 @@ use super::delegate::GridDelegate;
 use super::editor::{Then, focus_cells};
 use super::look::row_height;
 use super::navigate::reveal;
+use super::rows::selected;
 use super::{GridPanel, HEADER};
 use crate::icons::icon_button;
-use crate::popup::menu_item;
 use crate::{preferences, theme};
 use text::TextView;
 use transposed::Transposed;
@@ -207,8 +207,10 @@ impl GridPanel {
         self.table.update(cx, |state, cx| {
             let delegate = state.delegate_mut();
             delegate.view_focus = focus;
-            let first = delegate.visible.start as usize;
-            reveal(state, first, cx);
+            let visible = delegate.visible.start as usize..delegate.visible.end as usize;
+            let selected = selected(state.selection()).map(|(row, _)| row);
+            let row = selected.filter(|row| visible.contains(row));
+            reveal(state, row.unwrap_or(visible.start), cx);
             focus_cells(state, window, cx);
         });
         cx.notify();
@@ -273,13 +275,13 @@ impl GridPanel {
                 };
                 let menu = Mode::ALL.into_iter().fold(menu, |menu, (to, id, title)| {
                     menu.item(
-                        menu_item(id, title, Some(to.icon()), None)
+                        option(id, title)
                             .checked(to == mode)
                             .on_click(show(to, transposed)),
                     )
                 });
                 menu.separator().item(
-                    menu_item("view-transpose", "Transpose", None, None)
+                    option("view-transpose", "Transpose")
                         .checked(transposed)
                         // A tree has a line for each value whichever way it is read.
                         .disabled(mode == Mode::Tree)
@@ -287,4 +289,10 @@ impl GridPanel {
                 )
             })
     }
+}
+
+/// An item of the menu with room for its check mark, which an icon would take.
+fn option(id: &'static str, title: &'static str) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, _| div().id(id).test_support().child(title))
+        .accessibility_label(title)
 }

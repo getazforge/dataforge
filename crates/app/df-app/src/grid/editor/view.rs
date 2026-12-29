@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::{Editor, Field, Surface, Then};
-use crate::grid::column::{Holds, PADDING};
+use crate::grid::column::PADDING;
 use crate::grid::delegate::{GridDelegate, Source};
 use crate::grid::gutter::TINT;
 use crate::grid::look::in_cell_font;
@@ -74,18 +74,17 @@ impl GridDelegate {
             .into_any_element()
     }
 
-    /// The text at the side its column's type takes; what is no value is muted.
+    /// The text, at the side the table's column has it; what is no value is muted.
     fn text_cell(&self, column: usize, shown: Shown, cx: &App) -> Div {
         let theme = cx.theme();
-        let number = self.holds(column) == Holds::Number;
+        let line = self.line(column, &shown);
         let cell = in_cell_font(h_flex(), cx)
             .size_full()
             .px(PADDING)
-            .when(number, |cell| cell.justify_end());
-        let line = self.line(column, &shown);
+            .child(div().flex_1().min_w_0().truncate().child(line));
         match shown {
-            Shown::Value(_) => cell.child(div().min_w_0().truncate().child(line)),
-            Shown::Word(_) => cell.italic().text_color(theme.muted_foreground).child(line),
+            Shown::Value(_) => cell,
+            Shown::Word(_) => cell.italic().text_color(theme.muted_foreground),
         }
     }
 }
