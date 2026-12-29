@@ -16,6 +16,7 @@ fn tab(engine: Engine) -> QueryTab {
         database: String::new(),
         read_only: false,
         ssl_mode: SslMode::Disable,
+        properties: Vec::new(),
     };
     QueryTab::new(Box::new(Scripted::default()), &config, TxMode::Manual)
 }

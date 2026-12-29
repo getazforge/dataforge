@@ -1,4 +1,7 @@
+mod dialect;
 mod running;
+#[cfg(test)]
+mod tests;
 
 use df_core::TxState;
 use gpui_kit::component::status_bar::StatusBar;
@@ -168,6 +171,7 @@ impl Render for StatusLine {
             .children(tx_badge(self.tx_state(cx)))
             .children(self.caret(cx))
             .children(separator)
+            .children(self.dialect(cx))
             // The only one an editor holds.
             .children(separator.map(|_| "UTF-8"))
             .children(self.connection(cx))

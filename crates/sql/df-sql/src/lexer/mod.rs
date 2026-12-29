@@ -1,6 +1,6 @@
 //! An error-tolerant lexer: it never fails, so it works on half-typed text. It follows
-//! PostgreSQL unless it is given another dialect, and knows only what statement splitting
-//! and classification need; highlighting and completion come later (P-05).
+//! PostgreSQL unless it is given another dialect, and knows only what statement splitting,
+//! formatting and highlighting need.
 
 mod scan;
 

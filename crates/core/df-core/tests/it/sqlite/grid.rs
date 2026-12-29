@@ -19,6 +19,7 @@ async fn session(path: &str) -> SqliteSession {
         user: None,
         read_only: false,
         ssl_mode: SslMode::Disable,
+        properties: Vec::new(),
     };
     connect(&config).await.unwrap()
 }

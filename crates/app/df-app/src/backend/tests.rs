@@ -29,6 +29,7 @@ pub(crate) fn profile(
                 user: Some("audit".to_owned()),
                 read_only: false,
                 ssl_mode: SslMode::Disable,
+                properties: Vec::new(),
             },
             password: Some(SecretRef::new(name)),
             application_name: None,

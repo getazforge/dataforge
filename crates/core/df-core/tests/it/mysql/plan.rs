@@ -26,6 +26,7 @@ async fn tab() -> Option<QueryTab> {
         user: Some(var("DF_TEST_MYSQL_USER", "root")),
         read_only: false,
         ssl_mode: SslMode::Disable,
+        properties: Vec::new(),
     };
     let password = var("DF_TEST_MYSQL_PASSWORD", "root");
     let session = connect(&config, Some(&password)).await.expect("connects");
@@ -232,10 +233,9 @@ async fn a_second_statement_is_refused_and_not_run() {
     assert_untouched(&mut tab).await;
 }
 
-/// The splitter reads PostgreSQL, where each of these is one statement. The server
-/// prepares the text, and a prepared statement cannot hold a second one.
+/// Each of these is one statement to a reader of PostgreSQL, and two in MySQL's dialect.
 #[tokio::test]
-async fn a_second_statement_the_splitter_cannot_see_is_refused_by_the_server() {
+async fn a_second_statement_only_mysql_sees_is_refused() {
     let _turn = shared_turn().await;
     let Some(mut tab) = tab().await else {
         return;
@@ -251,13 +251,31 @@ async fn a_second_statement_the_splitter_cannot_see_is_refused_by_the_server() {
 
         let refused = plan(&mut tab, hidden).await;
 
-        let code = refused
-            .as_ref()
-            .err()
-            .and_then(CoreError::driver_error)
-            .and_then(|e| e.code.as_deref());
-        assert_eq!(code, Some("1064"), "{hidden}: {refused:?}");
+        let message = refused.expect_err(hidden).to_string();
+        assert_eq!(message, "explain takes one statement: select only one");
     }
 
+    assert_untouched(&mut tab).await;
+}
+
+/// The server runs what a version comment holds, and the splitter reads a comment. The
+/// server prepares the text, and a prepared statement cannot hold a second one.
+#[tokio::test]
+async fn a_second_statement_the_splitter_cannot_see_is_refused_by_the_server() {
+    let _turn = shared_turn().await;
+    let Some(mut tab) = tab().await else {
+        return;
+    };
+    scratch(&mut tab).await;
+
+    let hidden = "select 1 /*!; delete from df_plan_scratch */";
+    let refused = plan(&mut tab, hidden).await;
+
+    let code = refused
+        .as_ref()
+        .err()
+        .and_then(CoreError::driver_error)
+        .and_then(|e| e.code.as_deref());
+    assert_eq!(code, Some("1064"), "{refused:?}");
     assert_untouched(&mut tab).await;
 }

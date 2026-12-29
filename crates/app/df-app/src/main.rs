@@ -14,6 +14,7 @@ mod explorer;
 mod files;
 mod form_layout;
 mod grid;
+mod highlighter;
 mod icons;
 mod key_viewer;
 mod layouts;

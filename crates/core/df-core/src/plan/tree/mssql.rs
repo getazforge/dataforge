@@ -2,6 +2,7 @@
 //! `RelOp` operators.
 
 use df_driver_api::{DriverError, Engine, ErrorKind, ExecOutcome};
+use df_sql::Dialect;
 use df_sql::explain::{SET_MSSQL_SHOWPLAN_OFF, SET_MSSQL_SHOWPLAN_ON};
 use roxmltree::{Document, Node};
 
@@ -39,7 +40,7 @@ fn check(statement: &str) -> Result<(), CoreError> {
             reason,
         )))
     };
-    match df_sql::split(statement).as_slice() {
+    match df_sql::split_as(Dialect::SqlServer, statement).as_slice() {
         // Sent to be explained it neither opens nor ends one, but the tab would believe
         // it did.
         [one] if effect_of(Engine::SqlServer, one) != TxEffect::None => {

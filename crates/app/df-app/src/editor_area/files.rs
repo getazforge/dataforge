@@ -92,6 +92,7 @@ impl EditorArea {
                 caret: Caret { line: 1, column: 1 },
             },
             file: Some(file.clone()),
+            dialect: None,
         };
         let number = self.open_tab(None, open, window, cx);
         self.focus(number, window, cx);

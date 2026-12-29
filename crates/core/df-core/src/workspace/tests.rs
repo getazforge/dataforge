@@ -341,6 +341,7 @@ fn a_tab_keeps_its_query_file_and_one_from_before_them_has_none() {
         OpenTab {
             tab: tab("pg-a", "select 2", 1, 9),
             file: Some(file),
+            dialect: Some(df_sql::Dialect::MySql),
         },
         plain.clone().into(),
     ];
@@ -352,6 +353,7 @@ fn a_tab_keeps_its_query_file_and_one_from_before_them_has_none() {
     store.save("old", std::slice::from_ref(&plain)).unwrap();
     let written = fs::read_to_string(folder.0.join("projects/old.json")).unwrap();
     assert!(!written.contains("file"), "{written}");
+    assert!(!written.contains("dialect"), "{written}");
     assert_eq!(folder.open().load_tabs("old").unwrap(), [plain.into()]);
 }
 

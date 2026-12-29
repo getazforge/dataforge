@@ -10,15 +10,17 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
+use df_sql::format::{ColumnBreaks, KeywordCase, Style};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::csv_format::{self, CsvFormat, CsvFormatError};
 use crate::json_file;
 pub use registry::{
-    APPEARANCE, CSV_FORMATS, DATA_GRID, EDITOR, Kind, QUERY_EXECUTION, RESULTS_TOOLBAR, Setting,
-    settings,
+    APPEARANCE, CODE_STYLE, CSV_FORMATS, DATA_GRID, EDITOR, Kind, QUERY_EXECUTION, RESULTS_TOOLBAR,
+    Setting, settings,
 };
+use values::{ColumnBreaksShape, KeywordCaseShape};
 pub use values::{DateFormat, Density, NumberFormat, ThemeChoice};
 
 /// Every setting. One the file does not name has its default.
@@ -34,6 +36,14 @@ pub struct Settings {
     /// Empty for the platform's monospace font.
     pub editor_font: String,
     pub editor_font_size: u32,
+    /// These five are the [`Settings::code_style`].
+    #[serde(with = "KeywordCaseShape")]
+    pub keyword_case: KeywordCase,
+    #[serde(with = "ColumnBreaksShape")]
+    pub column_breaks: ColumnBreaks,
+    pub break_conditions: bool,
+    pub indent_subqueries: bool,
+    pub indent_size: u32,
     /// Rows a table grid reads per page.
     pub page_size: u32,
     /// How much of a value a cell shows; copying and editing always take all of it.
@@ -53,6 +63,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
+        let style = Style::default();
         Self {
             theme: ThemeChoice::default(),
             ui_font: String::new(),
@@ -60,6 +71,11 @@ impl Default for Settings {
             density: Density::default(),
             editor_font: String::new(),
             editor_font_size: 13,
+            keyword_case: style.keyword_case,
+            column_breaks: style.column_breaks,
+            break_conditions: style.break_conditions,
+            indent_subqueries: style.indent_subqueries,
+            indent_size: 4,
             page_size: 200,
             max_cell_bytes: 1_024,
             null_text: "NULL".to_owned(),
@@ -88,6 +104,17 @@ pub enum InvalidSetting {
 }
 
 impl Settings {
+    /// How the editor's Reformat lays SQL out.
+    pub fn code_style(&self) -> Style {
+        Style {
+            keyword_case: self.keyword_case,
+            column_breaks: self.column_breaks,
+            break_conditions: self.break_conditions,
+            indent_subqueries: self.indent_subqueries,
+            indent: self.indent_size as usize,
+        }
+    }
+
     /// What the setting the file names `key` holds; `None` for an unknown key.
     pub fn value(&self, key: &str) -> Option<Value> {
         self.to_map().remove(key)

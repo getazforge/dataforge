@@ -133,7 +133,8 @@ impl Backend {
     /// A handle on no source, which says `why` to every request. `name` is that of the
     /// source it stands for, if any.
     pub fn refusing(name: String, why: &str) -> Self {
-        // Without a core nothing is ever read, so this engine is never used.
+        // Without a core nothing is ever read: the engine only says how a text is taken
+        // until a dialect is chosen for it.
         let source = DataSource {
             name,
             engine: Engine::Postgres,
