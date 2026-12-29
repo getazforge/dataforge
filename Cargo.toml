@@ -20,6 +20,7 @@ df-driver-postgres = { path = "crates/drivers/df-driver-postgres" }
 df-driver-sqlite = { path = "crates/drivers/df-driver-sqlite" }
 df-driver-redis = { path = "crates/drivers/df-driver-redis" }
 df-sql = { path = "crates/sql/df-sql" }
+forge-files = { path = "crates/shared/forge-files" }
 forge-log = { path = "crates/shared/forge-log" }
 forge-secrets = { path = "crates/shared/forge-secrets" }
 forge-ssh = { path = "crates/shared/forge-ssh" }
