@@ -5,7 +5,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backend;
-mod config_dir;
 mod console;
 mod data_sources;
 mod dialog;
@@ -45,11 +44,13 @@ mod workspace;
 
 use std::sync::Arc;
 
+use df_core::config_dir;
 use forge_secrets::{KeychainStore, SecretStore};
 use gpui_kit::*;
 
 fn main() -> anyhow::Result<()> {
-    let secrets: Arc<dyn SecretStore> = Arc::new(KeychainStore::new("DataForge"));
+    let secrets: Arc<dyn SecretStore> =
+        Arc::new(KeychainStore::new(df_core::connection::KEYCHAIN_SERVICE));
     let config_dir = config_dir::from_env()
         .map_err(|why| {
             eprintln!(
