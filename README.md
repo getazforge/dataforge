@@ -115,7 +115,7 @@ These are a baseline for our own goals, not a benchmark of DataGrip. The two col
 | Engines | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB, Redis | ClickHouse, DuckDB, Oracle and others |
 | Connections | Fields or URL, keychain, TLS, SSH tunnels | Choosing and using several data sources at once, TLS for MySQL and Redis |
 | Editor | Highlighting, completion, run and stop, transactions, reformat, history | Completion beyond PostgreSQL |
-| Data and schema | Grid editing, table editor, explain plans, export | Screens for import, dump and restore, schema comparison, diagrams, value panel; XLSX |
+| Data and schema | Grid editing, table editor, explain plans, export | Screens for import, dump and restore, schema comparison, diagrams, value panel; DDL data sources; XLSX |
 | Distribution | Build from source | Packaged releases |
 
 DataForge uses native Rust drivers instead of JDBC, so engines arrive one at a time; breadth is a long-term goal.
