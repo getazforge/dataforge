@@ -131,6 +131,7 @@ impl Panel for SettingsPanel {
             name: "Settings".into(),
             source: None,
             shown: self.shown,
+            tint: None,
         };
         title.render("close-settings".into(), |cx| cx.emit(CloseRequested), cx)
     }

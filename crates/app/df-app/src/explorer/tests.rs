@@ -13,6 +13,7 @@ use crate::workspace::tests::open_with;
 
 pub(super) mod details;
 mod empty_state;
+mod engine_picker;
 mod routines;
 mod tools;
 

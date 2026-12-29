@@ -1,4 +1,4 @@
-//! How the tab looks: the list on the left, the form (see `sections`) or the engine
+//! How the tab looks: the list (see `list`) on the left, the form (see `sections`) or the engine
 //! picker on the right, over the buttons.
 
 use gpui_kit::assets::IconName;
@@ -6,83 +6,18 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::connection_test::Test;
-use super::{CloseRequested, DataSourcesPanel};
+use super::picker::PICKER_WIDTH;
+use super::{Applied, CloseRequested, DataSourcesPanel};
 use crate::editor_area::{TabTitle, tab_list};
-use crate::engine_icon::engine_icon;
-use crate::form_layout::{line, list_pane, list_row};
-use crate::icons::icon_button;
+use crate::form_layout::line;
 
 /// The name the tab goes by in a captured layout.
 pub const PANEL_NAME: &str = "DataSourcesPanel";
 
-const PICKER_WIDTH: Pixels = px(360.);
-
 impl DataSourcesPanel {
-    fn list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let selected = self.selected.is_some();
-        let tools = h_flex()
-            .gap_1()
-            .child(
-                icon_button("source-add", IconName::Plus, "Add")
-                    .disabled(self.session.is_err())
-                    .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
-            )
-            .child(
-                icon_button("source-delete", IconName::Minus, "Remove")
-                    .disabled(!selected)
-                    .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx))),
-            )
-            .child(
-                icon_button("source-duplicate", IconName::Copy, "Duplicate")
-                    .disabled(!selected)
-                    .on_click(cx.listener(|this, _, window, cx| this.duplicate(window, cx))),
-            );
-        let changes = self
-            .session
-            .as_ref()
-            .map(|session| session.editor.changes());
-        let changes = changes.unwrap_or_default();
-        let rows: Vec<_> = self
-            .session
-            .iter()
-            .flat_map(|session| session.editor.sources())
-            .enumerate()
-            .map(|(row, (id, saved))| {
-                let config = &saved.profile.config;
-                let name = SharedString::from(config.name.clone());
-                let changed = changes.iter().any(|change| change.id == id);
-                let content = h_flex()
-                    .gap_1p5()
-                    .child(engine_icon(config.engine, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .when(changed, |this| this.text_color(cx.theme().info))
-                            .child(name.clone()),
-                    );
-                div()
-                    .id(("data-source", row))
-                    .test_support()
-                    .role(Role::ListItem)
-                    .aria_label(name)
-                    .child(
-                        list_row(("data-source-item", row), self.selected == Some(id))
-                            .child(content)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.select(Some(id), window, cx);
-                            })),
-                    )
-            })
-            .collect();
-        list_pane("data-source-list", tools, rows, cx)
-    }
-
     /// The picker while adding, or else the form of the data source shown.
     fn detail(&self, cx: &mut Context<Self>) -> AnyElement {
         if let Some((picker, _)) = &self.picker {
@@ -190,6 +125,8 @@ impl EventEmitter<PanelEvent> for DataSourcesPanel {}
 
 impl EventEmitter<CloseRequested> for DataSourcesPanel {}
 
+impl EventEmitter<Applied> for DataSourcesPanel {}
+
 impl Focusable for DataSourcesPanel {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -218,6 +155,7 @@ impl Panel for DataSourcesPanel {
             name: "Data sources".into(),
             source: None,
             shown: self.shown,
+            tint: None,
         };
         title.render(
             "close-data-sources".into(),

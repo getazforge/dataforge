@@ -3,6 +3,7 @@ mod column_form;
 mod confirm;
 mod ddl;
 mod edit_table;
+mod engine_picker;
 mod engine_tiles;
 mod menu;
 mod model;
@@ -50,6 +51,11 @@ pub struct ExplorerPanel {
     /// Whether the engine tiles are shown in place of the tree.
     offers_engines: bool,
     filter: Option<tools::Filter>,
+    /// The engine picker, while adding a data source.
+    picker: Option<engine_picker::Open>,
+    /// What replaces the tree's own state since the connection was lost, until the
+    /// schemas are listed again.
+    lost: Option<Connection>,
     /// The last dialog a command opened.
     confirmation: Option<OpenConfirmation>,
     _tree_events: Subscription,
@@ -84,6 +90,8 @@ impl ExplorerPanel {
             engine,
             offers_engines: false,
             filter: None,
+            picker: None,
+            lost: None,
             confirmation: None,
             _tree_events: tree_events,
         };
@@ -104,6 +112,7 @@ impl ExplorerPanel {
         cx.spawn(async move |this, cx| {
             let schemas = schemas.await;
             this.update(cx, |this, cx| {
+                this.lost = None;
                 this.update_model(cx, |model| model.set_schemas(schemas))
             })
         })
@@ -172,7 +181,21 @@ impl ExplorerPanel {
     }
 
     pub fn connection(&self) -> Connection {
-        self.model.connection()
+        self.lost.unwrap_or_else(|| self.model.connection())
+    }
+
+    /// Shows the connection as lost; the tree stays as it was last read.
+    pub fn connection_lost(&mut self, cx: &mut Context<Self>) {
+        self.lost = Some(Connection::Failed);
+        cx.notify();
+    }
+
+    /// Lists the schemas again, on a new session.
+    pub fn reconnect(&mut self, cx: &mut Context<Self>) {
+        self.lost = Some(Connection::Opening);
+        self.backend.reconnect();
+        self.list_schemas(cx);
+        cx.notify();
     }
 
     /// What can be searched without asking the server.

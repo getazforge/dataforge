@@ -91,6 +91,7 @@ impl Core {
             BrowseCommand::RunScript(confirmation, reply) => {
                 answer(reply, self.run_script(confirmation).await)
             }
+            BrowseCommand::Reconnect => self.drop_sessions().await,
             BrowseCommand::StopAction => query::cancel(&self.action_canceller),
             BrowseCommand::GenerateDdl(engine, request, reply) => {
                 answer(reply, self.generate_ddl(engine, request).await)
@@ -116,6 +117,13 @@ impl Core {
 
     pub(super) async fn explorer_session(&self) -> Result<Explorer, CoreError> {
         Ok(Explorer::new(self.session().await?))
+    }
+
+    /// The grid keeps its own: opening a table always starts another.
+    async fn drop_sessions(&self) {
+        *self.explorer.lock().await = None;
+        *self.action_tab.lock().await = None;
+        *self.ddl_session.lock().await = None;
     }
 
     async fn schemas(&self) -> Result<Vec<String>, CoreError> {

@@ -38,6 +38,7 @@ use crate::engine_icon::engine_icon;
 use crate::explorer::ExplorerPanel;
 use crate::output::ConsoleOutput;
 use crate::query_history::{self, HistoryDialog, ShowQueryHistory};
+use crate::source_label;
 use completions::SqlCompletions;
 pub use find::{Find, Replace};
 pub use line_edits::{DuplicateLine, JoinLines, ToggleCase, ToggleLineComment};
@@ -324,6 +325,7 @@ impl Panel for ConsolePanel {
             name: self.name(),
             source: (!source.is_empty()).then(|| source.into()),
             shown: self.shown,
+            tint: source_label::color_of(&self.data_source, cx),
         };
         let close_id = ("close-console", self.number).into();
         title.render(close_id, |cx| cx.emit(CloseRequested), cx)

@@ -5,6 +5,8 @@ mod choices;
 mod connection_test;
 mod edits;
 mod form;
+mod label;
+mod list;
 mod picker;
 mod sections;
 #[cfg(test)]
@@ -22,14 +24,18 @@ use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::*;
 
 use crate::backend::profile_store;
+use crate::source_label;
 use choices::{Section, ssl_mode_name, ssl_modes};
 use connection_test::Test;
 use form::{Field, Inputs};
-use picker::{EnginePicker, PickerEvent};
+pub use picker::{EnginePicker, PICKER_WIDTH, PickerEvent};
 pub use view::PANEL_NAME;
 
 /// The close button of the tab was clicked.
 pub struct CloseRequested;
+
+/// Every change was written.
+pub struct Applied;
 
 /// The saved profiles and the working copy of them.
 struct Session {
@@ -154,6 +160,8 @@ impl DataSourcesPanel {
             return false;
         };
         let applied = session.editor.apply(&session.store);
+        // Also when something failed: the rest is written.
+        source_label::reload(&session.store, cx);
         session.forget_written();
         // A password that is still to write stays in its field.
         let unwritten = self.selected.filter(|selected| {
@@ -169,7 +177,11 @@ impl DataSourcesPanel {
                 .update(cx, |input, cx| input.set_value(typed, window, cx));
         }
         self.failure = applied.err().map(|error| error.to_string().into());
-        self.failure.is_none()
+        let applied = self.failure.is_none();
+        if applied {
+            cx.emit(Applied);
+        }
+        applied
     }
 
     /// Applies, then closes the tab unless something could not be written.
