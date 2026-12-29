@@ -17,6 +17,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
+use df_sql::Dialect;
 use serde::{Deserialize, Serialize};
 
 pub use columns::{ColumnLayout, LaidColumn, SavedColumn, TableKey};
@@ -47,11 +48,17 @@ pub struct SavedTab {
 pub struct OpenTab {
     pub tab: SavedTab,
     pub file: Option<QueryFile>,
+    /// The one chosen for a tab whose data source is not there to say it.
+    pub dialect: Option<Dialect>,
 }
 
 impl From<SavedTab> for OpenTab {
     fn from(tab: SavedTab) -> Self {
-        Self { tab, file: None }
+        Self {
+            tab,
+            file: None,
+            dialect: None,
+        }
     }
 }
 

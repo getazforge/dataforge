@@ -19,6 +19,7 @@ async fn tab(mode: TxMode) -> Option<QueryTab> {
         user: None,
         read_only: false,
         ssl_mode: SslMode::Disable,
+        properties: Vec::new(),
     };
     Some(QueryTab::new(Box::new(session), &config, mode))
 }

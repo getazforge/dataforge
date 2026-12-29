@@ -64,6 +64,28 @@ jobs:
       # Driver tests that need a server skip themselves here; they run in the jobs below.
       - run: cargo test --workspace
 
+  app-performance:
+    name: App start-up, idle memory and CPU
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100
+      - uses: Swatinem/rust-cache@v2
+      # df-app's build libraries, then a display and a software Vulkan driver to run it.
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+          sudo apt-get install -y xvfb libvulkan1 mesa-vulkan-drivers
+      - run: cargo build --release -p df-app
+      # The targets are 300 ms, 150 MB and 0.5 % of a core. A shared runner is slower and
+      # noisier than a workstation and draws in software, so the job fails only far above
+      # them: three times the start-up time, twice the memory, four times the CPU.
+      - run: >-
+          ./scripts/measure-app.py
+          --max-start-ms 900 --max-memory-mb 300 --max-cpu-percent 2
+          | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+
   postgres:
     name: PostgreSQL driver against a live server
     runs-on: ubuntu-latest

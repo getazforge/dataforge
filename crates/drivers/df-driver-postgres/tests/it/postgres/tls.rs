@@ -34,6 +34,7 @@ fn config(port: u16, ssl_mode: SslMode) -> ConnectionConfig {
         user: Some(var("DF_TEST_PG_USER", "postgres")),
         read_only: false,
         ssl_mode,
+        properties: Vec::new(),
     }
 }
 

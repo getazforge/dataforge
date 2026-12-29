@@ -39,3 +39,6 @@ Thumbs.db
 /perf/
 flamegraph.svg
 perf.data*
+
+# Packages built locally
+/dist/

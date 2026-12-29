@@ -1,4 +1,7 @@
+mod dialect;
 mod running;
+#[cfg(test)]
+mod tests;
 
 use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::{Icon, Sizable, h_flex};
@@ -163,6 +166,7 @@ impl Render for StatusLine {
             )
             .children(self.caret(cx))
             .children(separator)
+            .children(self.dialect(cx))
             // The only one an editor holds.
             .children(separator.map(|_| "UTF-8"))
             .children(self.connection(cx))

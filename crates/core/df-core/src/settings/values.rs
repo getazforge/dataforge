@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use df_sql::format::{ColumnBreaks, KeywordCase};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +22,23 @@ pub enum Density {
     #[default]
     Comfortable,
     Compact,
+}
+
+// How the formatter's choices are named in the file.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "KeywordCase", rename_all = "snake_case")]
+pub(super) enum KeywordCaseShape {
+    Lower,
+    Upper,
+    AsWritten,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "ColumnBreaks", rename_all = "snake_case")]
+pub(super) enum ColumnBreaksShape {
+    Never,
+    AfterComma,
+    BeforeComma,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

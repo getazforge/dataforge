@@ -1,6 +1,6 @@
 //! The drivers built into DataForge: one per engine a session can be opened for.
 
-use df_driver_api::Engine;
+use df_driver_api::{Engine, Property};
 
 /// A driver the build bundles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,4 +93,17 @@ impl Driver {
 /// Every driver in this build; none is downloaded.
 pub fn bundled_drivers() -> impl Iterator<Item = BundledDriver> {
     Driver::ALL.into_iter().map(Driver::describe)
+}
+
+/// The properties the driver of `engine` takes.
+pub fn driver_properties(engine: Engine) -> &'static [Property] {
+    match Driver::for_engine(engine) {
+        Some(Driver::Postgres) => df_driver_postgres::PROPERTIES,
+        Some(Driver::MySql | Driver::MariaDb) => df_driver_mysql::PROPERTIES,
+        Some(Driver::Sqlite) => df_driver_sqlite::PROPERTIES,
+        Some(Driver::SqlServer) => df_driver_mssql::PROPERTIES,
+        Some(Driver::MongoDb) => df_driver_mongodb::PROPERTIES,
+        Some(Driver::Redis) => df_driver_redis::PROPERTIES,
+        None => &[],
+    }
 }

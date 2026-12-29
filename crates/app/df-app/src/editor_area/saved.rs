@@ -52,7 +52,7 @@ impl EditorArea {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> u64 {
-        let OpenTab { tab, file } = open;
+        let OpenTab { tab, file, dialect } = open;
         let read = file.zip(self.files.as_ref()).and_then(|(file, store)| {
             let text = store.read(&file).ok()?;
             Some((file, text))
@@ -74,6 +74,9 @@ impl EditorArea {
         let index = |from_one: usize| u32::try_from(from_one.saturating_sub(1)).unwrap_or(u32::MAX);
         let caret = Position::new(index(tab.caret.line), index(tab.caret.column));
         console.panel.update(cx, |panel, cx| {
+            if let Some(dialect) = dialect {
+                panel.choose_dialect(dialect, cx);
+            }
             panel.editor().update(cx, |editor, cx| {
                 editor.set_cursor_position(caret, window, cx);
             });
@@ -110,6 +113,7 @@ impl Console {
         let file = self.file.as_ref().filter(|open| open.holds(&text));
         OpenTab {
             file: file.map(|open| open.file().clone()),
+            dialect: panel.chosen_dialect(),
             tab: SavedTab {
                 data_source: panel.backend().source_name(),
                 text,

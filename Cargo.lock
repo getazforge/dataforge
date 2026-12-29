@@ -1869,10 +1869,13 @@ dependencies = [
  "anyhow",
  "df-core",
  "df-driver-api",
+ "df-icon",
  "df-sql",
+ "embed-resource",
  "forge-files",
  "forge-secrets",
  "gpui-kit",
+ "image",
  "jiff 1.1.1",
  "lsp-types",
  "serde_json",
@@ -2014,6 +2017,13 @@ dependencies = [
  "df-driver-api",
  "rusqlite",
  "tokio",
+]
+
+[[package]]
+name = "df-icon"
+version = "0.0.1"
+dependencies = [
+ "image",
 ]
 
 [[package]]

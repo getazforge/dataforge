@@ -106,7 +106,7 @@ impl QueryTab {
     }
 
     /// [`Self::run_script`] with `script` already split into `statements`, for text the
-    /// splitter's PostgreSQL lexing would misread.
+    /// splitter would misread.
     pub(crate) async fn run_statements(
         &mut self,
         script: &str,

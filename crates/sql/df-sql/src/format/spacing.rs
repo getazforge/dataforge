@@ -2,37 +2,53 @@
 //! lexer emits one symbol per character), so those stay as close as they were written.
 
 use super::Piece;
+use super::clauses::Place;
 use crate::keywords::is_keyword;
 use crate::lexer::TokenKind;
 
-/// The separator in front of `pieces[i]`: nothing, a space or a line break.
-pub(super) fn before(pieces: &[Piece], i: usize, starts_clause: bool) -> &'static str {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Separator {
+    Nothing,
+    Space,
+    Line,
+    /// Nothing but the indentation: a line comment brings its own line break.
+    LineStarted,
+}
+
+/// The separator in front of `pieces[i]`, which goes to `place`.
+pub(super) fn before(pieces: &[Piece], i: usize, place: Place) -> Separator {
     let Some(previous) = i.checked_sub(1).map(|p| &pieces[p]) else {
-        return "";
+        return Separator::Nothing;
     };
     let next = &pieces[i];
-    // A line comment brings its own line break.
     if previous.kind == TokenKind::Comment && previous.text.ends_with('\n') {
-        return "";
+        return Separator::LineStarted;
     }
     // Comments stay on their line, and `'a' 'b'` only concatenates across lines.
     let keeps_lines = previous.kind == TokenKind::Comment
         || next.kind == TokenKind::Comment
         || (previous.kind == TokenKind::String && next.kind == TokenKind::String);
     if keeps_lines && next.gap.contains('\n') {
-        return "\n";
+        return Separator::Line;
     }
     if previous.kind == TokenKind::Semicolon && next.kind != TokenKind::Comment {
-        return "\n";
+        return Separator::Line;
+    }
+    if next.text == "," && place.breaks {
+        return Separator::Line;
     }
     if matches!(next.kind, TokenKind::Semicolon | TokenKind::CloseParen)
         || next.text == ","
         || previous.kind == TokenKind::OpenParen
         || (next.gap.is_empty() && is_glued(pieces, i))
     {
-        return "";
+        return Separator::Nothing;
     }
-    if starts_clause { "\n" } else { " " }
+    if place.breaks {
+        Separator::Line
+    } else {
+        Separator::Space
+    }
 }
 
 /// Whether `pieces[i]`, written right after the token before it, must stay there.
@@ -44,6 +60,10 @@ fn is_glued(pieces: &[Piece], i: usize) -> bool {
         return true;
     }
     if matches!(next.text, "." | ":" | "[" | "]" | "(") {
+        return !is_operator(previous) && previous.text != ",";
+    }
+    // The host of a MySQL account: `'ann'@'localhost'`.
+    if next.text.len() > 1 && next.text.starts_with('@') {
         return !is_operator(previous) && previous.text != ",";
     }
     match (previous.kind, next.kind) {

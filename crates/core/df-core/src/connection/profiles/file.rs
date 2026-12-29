@@ -52,6 +52,9 @@ struct ConfigShape {
     read_only: bool,
     #[serde(with = "SslModeShape")]
     ssl_mode: SslMode,
+    // Absent from the files saved before there were any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    properties: Vec<(String, String)>,
 }
 
 #[derive(Serialize, Deserialize)]
