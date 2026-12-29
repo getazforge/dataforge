@@ -4,11 +4,13 @@ use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 
-use df_core::{CoreError, Explorer, QueryTab, TableGrid, open_session};
+use df_core::{CoreError, Explorer, QueryTab, TableGrid};
 use df_driver_api::{ConnectionConfig, SchemaObjects, Session, TableDetails};
 use tokio::sync::{Mutex, mpsc};
 
-use super::{ActiveSource, BrowseCommand, Command, Reply, default_page_size, query};
+use super::{
+    ActiveSource, BrowseCommand, Command, Reply, default_page_size, password::Passwords, query,
+};
 
 pub(super) async fn serve(core: Arc<Core>, mut commands: mpsc::UnboundedReceiver<Command>) {
     let mut queries = query::QuerySessions::new(core.clone());
@@ -27,7 +29,8 @@ pub(super) async fn serve(core: Arc<Core>, mut commands: mpsc::UnboundedReceiver
 /// The core objects behind the UI, one session each.
 #[derive(Debug)]
 pub(super) struct Core {
-    source: ActiveSource,
+    pub(super) source: ActiveSource,
+    pub(super) passwords: Passwords,
     pub(super) explorer: Mutex<Option<Explorer>>,
     pub(super) grid: Mutex<Option<TableGrid>>,
     /// Rows the grid reads per page.
@@ -45,6 +48,8 @@ impl Core {
     pub(super) fn new(source: ActiveSource) -> Self {
         Self {
             source,
+            // Nobody to ask until the backend puts its own.
+            passwords: Passwords::new().0,
             explorer: Mutex::default(),
             grid: Mutex::default(),
             page_size: default_page_size(),
@@ -100,19 +105,6 @@ impl Core {
                 answer(reply, self.table_definition(&schema, &table).await)
             }
         }
-    }
-
-    /// Opens a session, reading the password from where the source keeps it. Nothing
-    /// asks for one yet: a source that would have to be asked fails instead.
-    pub(super) async fn session(&self) -> Result<Box<dyn Session>, CoreError> {
-        let ActiveSource { store, saved } = &self.source;
-        store
-            .with_password(
-                saved,
-                |_| None,
-                async |secrets| open_session(&saved.profile, &secrets).await,
-            )
-            .await
     }
 
     pub(super) async fn explorer_session(&self) -> Result<Explorer, CoreError> {
