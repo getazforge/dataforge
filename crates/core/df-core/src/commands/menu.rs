@@ -41,31 +41,36 @@ mod tests {
         let cases = [
             (
                 ObjectKind::Table,
-                "open_data new_query edit_table | copy_name copy_qualified_name | generate_ddl \
+                "open_data new_query edit_table | copy_name copy_qualified_name \
+                 | quick_documentation find_usages full_text_search toggle_bookmark | generate_ddl \
                  | export import | refresh rename truncate | drop",
             ),
             (
                 partition,
-                "open_data new_query | copy_name copy_qualified_name | generate_ddl \
+                "open_data new_query | copy_name copy_qualified_name \
+                 | quick_documentation find_usages full_text_search toggle_bookmark | generate_ddl \
                  | export import | refresh rename truncate | drop",
             ),
             (
                 ObjectKind::View,
-                "open_data new_query | copy_name copy_qualified_name | generate_ddl \
+                "open_data new_query | copy_name copy_qualified_name \
+                 | quick_documentation find_usages full_text_search toggle_bookmark | generate_ddl \
                  | export | refresh rename | drop",
             ),
             (
                 ObjectKind::MaterializedView,
-                "open_data new_query | copy_name copy_qualified_name | generate_ddl \
+                "open_data new_query | copy_name copy_qualified_name \
+                 | quick_documentation find_usages full_text_search toggle_bookmark | generate_ddl \
                  | export | refresh rename | drop",
             ),
             (
                 ObjectKind::Routine,
-                "new_query | copy_name copy_qualified_name | generate_ddl | refresh rename | drop",
+                "new_query | copy_name copy_qualified_name \
+                 | quick_documentation find_usages toggle_bookmark | generate_ddl | refresh rename | drop",
             ),
             (
                 ObjectKind::Schema,
-                "new_query new_table | copy_name | generate_ddl | refresh rename | drop",
+                "new_query new_table | copy_name | full_text_search toggle_bookmark | generate_ddl | refresh rename | drop",
             ),
         ];
         for (kind, expected) in cases {

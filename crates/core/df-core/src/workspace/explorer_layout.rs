@@ -100,15 +100,19 @@ impl ExplorerLayout {
         self.relocate(path, parent(path));
     }
 
-    /// Follows a data source that has another name now.
-    pub fn rename_source(&mut self, from: &str, to: &str) {
-        if let Some(folder) = self.placed.remove(from) {
-            self.placed.insert(to.to_owned(), folder);
-        }
+    /// Follows the data sources that have another name now, given as `(from, to)`. All at
+    /// once, as they may have taken each other's.
+    pub fn rename_sources(&mut self, renamed: &[(String, String)]) {
+        let name_now = |name: String| {
+            let to = renamed.iter().find(|(from, _)| *from == name);
+            to.map_or(name, |(_, to)| to.clone())
+        };
+        let placed = std::mem::take(&mut self.placed).into_iter();
+        self.placed = placed
+            .map(|(source, folder)| (name_now(source), folder))
+            .collect();
         for bookmark in &mut self.bookmarks {
-            if bookmark.data_source == from {
-                to.clone_into(&mut bookmark.data_source);
-            }
+            bookmark.data_source = name_now(std::mem::take(&mut bookmark.data_source));
         }
     }
 

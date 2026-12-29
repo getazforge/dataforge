@@ -92,10 +92,21 @@ fn a_data_source_keeps_its_place_and_bookmarks_under_another_name() {
     layout.toggle_bookmark(source);
     assert_eq!(layout.bookmarks(), [table("sales"), table("stock")]);
 
-    layout.rename_source("sales", "shop");
+    layout.rename_sources(&[("sales".into(), "shop".into())]);
     assert_eq!(layout.folder_of("sales"), None);
     assert_eq!(layout.folder_of("shop"), Some("team/reports"));
     assert_eq!(layout.bookmarks(), [table("shop"), table("stock")]);
+
+    layout.rename_sources(&[
+        ("shop".into(), "stock".into()),
+        ("stock".into(), "shop".into()),
+    ]);
+    assert_eq!(layout.bookmarks(), [table("stock"), table("shop")]);
+    assert_eq!(layout.folder_of("stock"), Some("team/reports"));
+    layout.rename_sources(&[
+        ("shop".into(), "stock".into()),
+        ("stock".into(), "shop".into()),
+    ]);
 
     layout.remove_source("shop");
     assert_eq!(layout.folder_of("shop"), None);
