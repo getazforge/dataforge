@@ -11,9 +11,9 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use super::GridPanel;
 use super::copy_tests::{build, copy, pick, select};
 use super::editor::Field;
-use super::export::formats;
 use super::layout_tests::width;
 use crate::backend::{Backend, BrowseCommand, Command, Page};
+use crate::transfer::formats;
 use crate::{preferences, theme};
 
 fn change(change: impl FnOnce(&mut Settings), cx: &mut App) {

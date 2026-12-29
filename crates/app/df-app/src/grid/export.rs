@@ -13,29 +13,7 @@ use gpui_kit::*;
 use super::GridPanel;
 use super::delegate::{GridDelegate, Source, Status};
 use crate::backend::Export;
-use crate::notifications::{Level, Notice, notify};
-use crate::{preferences, tasks};
-
-/// The formats offered, by name.
-pub(super) fn formats(engine: Engine, cx: &App) -> Vec<(SharedString, Format)> {
-    let described = preferences::get(cx).csv_formats.iter();
-    let described = described.map(|format| {
-        (
-            format.name.clone().into(),
-            Format::Delimited(format.clone()),
-        )
-    });
-    let insert = (engine != Engine::MongoDb).then(|| ("SQL INSERT".into(), Format::Insert(engine)));
-    [("CSV".into(), Format::Csv), ("TSV".into(), Format::Tsv)]
-        .into_iter()
-        .chain(described)
-        .chain([
-            ("JSON".into(), Format::Json),
-            ("Markdown".into(), Format::Markdown),
-        ])
-        .chain(insert)
-        .collect()
-}
+use crate::transfer::{self, Transfer};
 
 impl GridDelegate {
     pub(super) fn can_export(&self) -> bool {
@@ -62,25 +40,17 @@ impl GridPanel {
         let table = delegate.table_name.as_ref();
         let name = table.map_or("result", |(_, table)| table);
         let name = format!("{name}.{}", format.extension());
-        let folder = std::env::home_dir().unwrap_or_default();
-        let chosen = cx.prompt_for_new_path(&folder, Some(&name));
         let shown = delegate.opened;
+        let chosen = transfer::new_file(&name, cx);
         cx.spawn(async move |panel, cx| {
-            let chosen = match chosen.await {
-                Ok(Ok(Some(path))) => Ok(path),
-                Ok(Err(error)) => Err(error.to_string()),
-                // Closed without a choice.
-                Ok(Ok(None)) | Err(_) => return,
+            let Some(path) = chosen.await else {
+                return;
             };
             // The panel is gone only with its window.
             let _ = panel.update(cx, |panel, cx| {
                 // Another table took the grid while the dialog was open.
-                if panel.table.read(cx).delegate().opened != shown {
-                    return;
-                }
-                match chosen {
-                    Ok(path) => panel.export_to(path, format, cx),
-                    Err(error) => notify(failed(error), cx),
+                if panel.table.read(cx).delegate().opened == shown {
+                    panel.export_to(path, format, cx);
                 }
             });
         })
@@ -92,8 +62,7 @@ impl GridPanel {
         if !delegate.can_export() {
             return;
         }
-        let file = path.file_name().unwrap_or_default();
-        let file = file.to_string_lossy().into_owned();
+        let file = transfer::file_name(&path);
         let cancel = Arc::new(AtomicBool::new(false));
         let written = match delegate.table_shown() {
             Some(rows) => {
@@ -117,27 +86,13 @@ impl GridPanel {
                 })
             }
         };
-        let stop = cancel.clone();
-        let written = tasks::track(
-            format!("Export {file}"),
-            move |_| stop.store(true, Ordering::Relaxed),
-            written,
-            cx,
-        );
         self.table.update(cx, |state, cx| {
             state.delegate_mut().exporting = Some(cancel.clone());
             cx.notify();
         });
+        let done = transfer::follow(Transfer::Export, file, cancel, written, cx);
         cx.spawn(async move |panel, cx| {
-            let notice = match written.await {
-                Ok(rows) => {
-                    let notice = Notice::new(Level::Success, format!("Exported {file}"));
-                    Some(notice.detail(row_count(rows)))
-                }
-                // The user asked for it to end.
-                Err(_) if cancel.load(Ordering::Relaxed) => None,
-                Err(error) => Some(failed(error)),
-            };
+            done.await;
             // The panel is gone only with its window.
             let _ = panel.update(cx, |panel, cx| {
                 panel.table.update(cx, |state, cx| {
@@ -145,9 +100,6 @@ impl GridPanel {
                     cx.notify();
                 });
             });
-            if let Some(notice) = notice {
-                cx.update(|cx| notify(notice, cx));
-            }
         })
         .detach();
     }
@@ -158,23 +110,6 @@ impl GridPanel {
             cx.notify();
         });
     }
-}
-
-fn failed(error: String) -> Notice {
-    Notice::new(Level::Error, "Export failed").detail(error)
-}
-
-/// `1 row`, `1,234 rows`.
-fn row_count(rows: u64) -> String {
-    let digits = rows.to_string();
-    let mut count = String::new();
-    for (position, digit) in digits.chars().enumerate() {
-        if position > 0 && (digits.len() - position).is_multiple_of(3) {
-            count.push(',');
-        }
-        count.push(digit);
-    }
-    format!("{count} {}", if rows == 1 { "row" } else { "rows" })
 }
 
 /// Writes the file whole, or leaves none it has begun.

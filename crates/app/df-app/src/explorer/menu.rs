@@ -1,17 +1,18 @@
 //! An object's context menu: the registry's commands for its kind, in its order and
 //! groups. The commands the app cannot run yet are disabled.
 
-use df_core::ObjectKind;
 use df_core::commands::{self, Command};
+use df_core::{Format, ObjectKind};
 use df_driver_api::Engine;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
 use super::ExplorerPanel;
-use super::actions::can_run;
+use super::actions::{Run, can_run};
 use super::model::Node;
 use crate::popup::{self, menu_icon};
+use crate::transfer;
 
 #[derive(Debug)]
 pub enum Entry {
@@ -51,6 +52,18 @@ pub fn build(
     for entry in entries(&node.kind) {
         menu = match entry {
             Entry::Separator => menu.separator(),
+            Entry::Item(command)
+                if Run::of(command) == Some(Run::Export) && can_run(command, node, engine) =>
+            {
+                let (node, panel) = (node.clone(), panel.clone());
+                let icon = Some(menu_icon(popup::command_icon(command)));
+                menu.submenu_with_icon(icon, command.title(), window, cx, move |submenu, _, cx| {
+                    let formats = transfer::formats(engine, cx).into_iter();
+                    formats.fold(submenu, |submenu, (name, format)| {
+                        submenu.item(export_item(name, format, &node, &panel))
+                    })
+                })
+            }
             Entry::Item(command) => menu.item(item(command, node, engine, panel)),
             Entry::Submenu(title, commands) => {
                 let (node, panel) = (node.clone(), panel.clone());
@@ -64,6 +77,19 @@ pub fn build(
         };
     }
     menu
+}
+
+fn export_item(
+    name: SharedString,
+    format: Format,
+    node: &Node,
+    panel: &WeakEntity<ExplorerPanel>,
+) -> PopupMenuItem {
+    let (node, panel) = (node.clone(), panel.clone());
+    PopupMenuItem::new(name).on_click(move |_, _, cx| {
+        // The explorer is gone only while the window closes.
+        let _ = panel.update(cx, |panel, cx| panel.export(&node, format.clone(), cx));
+    })
 }
 
 fn item(
@@ -136,14 +162,13 @@ mod tests {
     }
 
     #[test]
-    fn only_the_commands_the_app_lacks_are_disabled() {
-        let mut disabled: Vec<&str> = commands::commands()
+    fn the_app_runs_every_command_of_a_menu() {
+        let missing: Vec<&str> = commands::commands()
             .iter()
             .filter(|command| kinds().iter().any(|kind| command.applies_to(kind)))
             .filter(|command| Run::of(command).is_none())
             .map(|command| command.id())
             .collect();
-        disabled.sort_unstable();
-        assert_eq!(disabled, ["export", "import"]);
+        assert_eq!(missing, [""; 0]);
     }
 }

@@ -63,6 +63,8 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
             "Copy name",
             "Copy qualified name",
             "Generate DDL",
+            "Export",
+            "Import",
             "Refresh",
             "Rename",
             "Truncate",

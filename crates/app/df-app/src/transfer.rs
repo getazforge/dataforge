@@ -1,0 +1,148 @@
+//! What exporting to and importing from a file share: the formats, the file, and what is
+//! told while they run and at their end.
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use df_core::Format;
+use df_driver_api::Engine;
+use gpui_kit::*;
+
+use crate::notifications::{Level, Notice, notify};
+use crate::{preferences, tasks};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transfer {
+    Export,
+    Import,
+}
+
+impl Transfer {
+    /// Under way, done and failed.
+    fn titles(self) -> [&'static str; 3] {
+        match self {
+            Self::Export => ["Export", "Exported", "Export failed"],
+            Self::Import => ["Import", "Imported", "Import failed"],
+        }
+    }
+
+    fn failed(self, error: String) -> Notice {
+        let [_, _, failed] = self.titles();
+        Notice::new(Level::Error, failed).detail(error)
+    }
+}
+
+/// The formats an export offers, by name.
+pub fn formats(engine: Engine, cx: &App) -> Vec<(SharedString, Format)> {
+    let described = preferences::get(cx).csv_formats.iter();
+    let described = described.map(|format| {
+        (
+            format.name.clone().into(),
+            Format::Delimited(format.clone()),
+        )
+    });
+    let insert = (engine != Engine::MongoDb).then(|| ("SQL INSERT".into(), Format::Insert(engine)));
+    [("CSV".into(), Format::Csv), ("TSV".into(), Format::Tsv)]
+        .into_iter()
+        .chain(described)
+        .chain([
+            ("JSON".into(), Format::Json),
+            ("Markdown".into(), Format::Markdown),
+        ])
+        .chain(insert)
+        .collect()
+}
+
+/// Asks where to write a file, proposing `name`; `None` when there is nowhere to.
+pub fn new_file(name: &str, cx: &mut App) -> impl Future<Output = Option<PathBuf>> + use<> {
+    let folder = std::env::home_dir().unwrap_or_default();
+    let chosen = cx.prompt_for_new_path(&folder, Some(name));
+    chosen_in(Transfer::Export, cx, async move {
+        match chosen.await {
+            Ok(Ok(path)) => Ok(path),
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(_) => Ok(None),
+        }
+    })
+}
+
+/// Asks which file to read.
+pub fn existing_file(cx: &mut App) -> impl Future<Output = Option<PathBuf>> + use<> {
+    let chosen = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: None,
+    });
+    chosen_in(Transfer::Import, cx, async move {
+        match chosen.await {
+            Ok(Ok(paths)) => Ok(paths.and_then(|paths| paths.into_iter().next())),
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(_) => Ok(None),
+        }
+    })
+}
+
+/// The file chosen; a dialog that could not be shown is told about.
+fn chosen_in(
+    transfer: Transfer,
+    cx: &mut App,
+    chosen: impl Future<Output = Result<Option<PathBuf>, String>> + 'static,
+) -> Task<Option<PathBuf>> {
+    cx.spawn(async move |cx| {
+        chosen.await.unwrap_or_else(|error| {
+            cx.update(|cx| notify(transfer.failed(error), cx));
+            None
+        })
+    })
+}
+
+pub fn file_name(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
+/// Lists `rows`, the transfer of `file`, among the running tasks, whose Stop sets
+/// `cancel`, and tells how it ended.
+pub fn follow(
+    transfer: Transfer,
+    file: String,
+    cancel: Arc<AtomicBool>,
+    rows: impl Future<Output = Result<u64, String>> + 'static,
+    cx: &mut App,
+) -> Task<()> {
+    let [running, done, _] = transfer.titles();
+    let stop = cancel.clone();
+    let rows = tasks::track(
+        format!("{running} {file}"),
+        move |_| stop.store(true, Ordering::Relaxed),
+        rows,
+        cx,
+    );
+    cx.spawn(async move |cx| {
+        let notice = match rows.await {
+            Ok(rows) => {
+                Notice::new(Level::Success, format!("{done} {file}")).detail(row_count(rows))
+            }
+            // The user asked for it to end.
+            Err(_) if cancel.load(Ordering::Relaxed) => return,
+            Err(error) => transfer.failed(error),
+        };
+        cx.update(|cx| notify(notice, cx));
+    })
+}
+
+/// `1 row`, `1,234 rows`.
+fn row_count(rows: u64) -> String {
+    let digits = rows.to_string();
+    let mut count = String::new();
+    for (position, digit) in digits.chars().enumerate() {
+        if position > 0 && (digits.len() - position).is_multiple_of(3) {
+            count.push(',');
+        }
+        count.push(digit);
+    }
+    format!("{count} {}", if rows == 1 { "row" } else { "rows" })
+}

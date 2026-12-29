@@ -22,6 +22,7 @@ mod shortcuts;
 #[cfg(test)]
 pub(crate) mod tests;
 mod tools;
+mod transfer;
 
 use df_core::ObjectIndex;
 use df_core::keymap::Action;

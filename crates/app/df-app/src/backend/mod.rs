@@ -12,6 +12,7 @@ mod completion;
 mod ddl;
 mod export;
 mod grid;
+mod import;
 mod keys;
 mod password;
 #[cfg(test)]
@@ -40,6 +41,7 @@ use tokio::sync::{Mutex, Notify, mpsc, oneshot};
 pub use ddl::DdlRequest;
 pub use export::Export;
 pub use grid::{CellEdit, Edited, Failure, Page, SubmitFrom, Submitted, TableRows};
+pub use import::Import;
 pub use keys::{KeyAt, KeySearch};
 pub use password::PasswordRequest;
 use password::Passwords;
@@ -84,6 +86,7 @@ pub enum BrowseCommand {
     Preview(Reply<Vec<Dml>>),
     CountRows(Reply<u64>),
     Export(Export, Reply<u64>),
+    Import(Import, Reply<u64>),
     /// Cancels the count on the server.
     StopCount,
     /// Runs the statement the user confirmed.
