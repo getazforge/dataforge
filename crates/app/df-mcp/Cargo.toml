@@ -23,3 +23,12 @@ tokio.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+rmcp = { workspace = true, features = ["client", "transport-child-process"] }
+
+# Its own `main`: it is also the server, with passwords in memory instead of the keychain.
+[[test]]
+name = "stdio"
+path = "tests/stdio/main.rs"
+harness = false
