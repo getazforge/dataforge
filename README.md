@@ -96,6 +96,13 @@ The DataGrip column was measured. A DataForge result is a limit that the named c
 | CSV export, 100,000 rows | 3.1 s (about 32,000 rows/s) | | 500,000 rows/s or more |
 | CSV export, 5,000,000 rows | failed with default settings: the per-connection helper ran out of memory, 0 rows written | completes, memory grows at most 50 MB (`IOX-001`) | |
 
+`scripts/measure-app.py` measures start-up, idle memory and idle CPU of the release app on Linux, on a private Xvfb display with software rendering. It needs Xvfb and a Vulkan driver, and CI runs it on every pull request:
+
+```sh
+cargo build --release -p df-app
+scripts/measure-app.py
+```
+
 How the DataGrip numbers were taken:
 
 - Linux (Ubuntu 26.04), Intel i5-12600K, 62 GB RAM; DataGrip 2026.3 with default heap settings (`-Xmx2048m`), no extra plugins.
