@@ -7,22 +7,17 @@ use super::{Refusal, Reply, arguments};
 
 pub(super) fn create_index(collection: &str, call: &Call) -> Result<(Document, Reply), Refusal> {
     let takes = "a document of fields and directions, and options";
-    let [keys @ Value::Object(fields), options @ ..] = call.args.as_slice() else {
+    let [Value::Object(fields), options @ ..] = call.args.as_slice() else {
         return Err(arguments::wrong(call, takes));
     };
     if fields.is_empty() {
         return Err(arguments::wrong(call, takes));
     }
-    let Bson::Document(keys) = arguments::bson(call, keys)? else {
-        return Err(arguments::wrong(call, takes));
-    };
+    let keys = arguments::object(call, fields)?;
     let mut index = doc! {"name": index_name(&keys), "key": keys};
     let options = match options {
         [] => Document::new(),
-        [options @ Value::Object(_)] => match arguments::bson(call, options)? {
-            Bson::Document(options) => options,
-            _ => return Err(arguments::wrong(call, takes)),
-        },
+        [Value::Object(fields)] => arguments::object(call, fields)?,
         _ => return Err(arguments::wrong(call, takes)),
     };
     // The server refuses what it does not know, and `key` is the first argument's.

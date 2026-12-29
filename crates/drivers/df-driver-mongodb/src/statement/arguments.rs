@@ -37,10 +37,14 @@ pub(super) fn documents(
         return Err(wrong(call, takes));
     }
     let document = |arg: &Value| match arg {
-        Value::Object(fields) => value::document(fields).map_err(|err| Refusal::new(call, err)),
+        Value::Object(fields) => object(call, fields),
         _ => Err(wrong(call, takes)),
     };
     call.args.iter().map(document).collect()
+}
+
+pub(super) fn object(call: &Call, fields: &[(String, Value)]) -> Result<Document, Refusal> {
+    value::document(fields).map_err(|err| Refusal::new(call, err))
 }
 
 pub(super) fn one_document(call: &Call, takes: &str) -> Result<Document, Refusal> {
@@ -54,9 +58,7 @@ pub(super) fn options(call: &Call, args: &[Value], known: &[&str]) -> Result<Doc
     let takes = || wrong(call, &format!("options among {}", known.join(", ")));
     let options = match args {
         [] => return Ok(Document::new()),
-        [Value::Object(fields)] => {
-            value::document(fields).map_err(|err| Refusal::new(call, err))?
-        }
+        [Value::Object(fields)] => object(call, fields)?,
         _ => return Err(takes()),
     };
     match options.keys().all(|name| known.contains(&name.as_str())) {
