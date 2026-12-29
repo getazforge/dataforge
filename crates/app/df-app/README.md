@@ -54,6 +54,11 @@ A grid's columns are moved and resized by their headers, and hidden, pinned or f
 the header's menu or the columns button. A table's layout is kept per data source; a
 result's only while it is shown.
 
+The view button shows the same rows as a table, a tree or CSV text, and transposes the
+table and the text. Switching asks the server for nothing. The text has the page the
+toolbar names, and is read-only; the other views are edited as the table is. The record,
+on Ctrl+Shift+Enter, is the selected row as a form beside any of them.
+
 The output dock shows the focused console: a Messages log with one entry per statement
 (start time in UTC, first line, rows, duration, server notices and error) and a tab per
 result of the last run that returned rows. A table opened from the explorer has a tab of

@@ -17,7 +17,8 @@ actions!(
         DeleteRows,
         RevertSelected,
         PreviewChanges,
-        ManageColumns
+        ManageColumns,
+        RecordView
     ]
 );
 
@@ -31,6 +32,7 @@ pub enum GridCommand {
     Preview,
     Submit,
     ManageColumns,
+    RecordView,
 }
 
 impl GridCommand {
@@ -43,6 +45,7 @@ impl GridCommand {
             ("preview_changes", Self::Preview),
             (Action::Submit.id(), Self::Submit),
             (Action::ManageColumns.id(), Self::ManageColumns),
+            (Action::RecordView.id(), Self::RecordView),
         ]
         .into_iter()
         .find_map(|(id, does)| (command.id() == id).then_some(does))
@@ -58,12 +61,13 @@ impl GridCommand {
             Self::Preview => Box::new(PreviewChanges),
             Self::Submit => Box::new(SubmitChanges),
             Self::ManageColumns => Box::new(ManageColumns),
+            Self::RecordView => Box::new(RecordView),
         }
     }
 }
 
 /// Which commands the grid that has the focus takes. The columns of a console's result
-/// can be managed too, but its rows cannot be changed.
+/// can be managed and its records shown too, but its rows cannot be changed.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Takes {
     rows: bool,
@@ -84,7 +88,7 @@ impl Takes {
 
     pub fn accept(self, command: GridCommand) -> bool {
         match command {
-            GridCommand::ManageColumns => self.columns,
+            GridCommand::ManageColumns | GridCommand::RecordView => self.columns,
             _ => self.rows,
         }
     }
@@ -97,6 +101,7 @@ pub(super) fn bind_keys(cx: &mut App) {
     bind(Action::RevertSelected, RevertSelected, CONTEXT, cx);
     bind(Action::Submit, SubmitChanges, CONTEXT, cx);
     bind(Action::ManageColumns, ManageColumns, CONTEXT, cx);
+    bind(Action::RecordView, RecordView, CONTEXT, cx);
 }
 
 impl GridPanel {

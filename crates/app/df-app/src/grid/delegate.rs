@@ -15,10 +15,10 @@ use super::changes::Next;
 use super::column::columns;
 use super::column_menu;
 use super::copy;
-use super::editor::Editor;
+use super::editor::{Editor, Surface};
 use super::failed::FailedRow;
 use super::look::Look;
-use super::navigate::Going;
+use super::navigate::{Going, reveal};
 use super::pages::Pages;
 use super::range::Extent;
 use super::switch::{Switch, TableName};
@@ -110,6 +110,10 @@ pub struct GridDelegate {
     pub(super) header_menu: Option<Subscription>,
     /// Another table to ask about or to show, until the panel has done so.
     pub(super) switch: Option<Switch>,
+    /// The row to scroll to, until the panel has told the view on screen.
+    pub(super) reveal: Option<usize>,
+    /// The focus of the view that shows the rows, when it is not the table.
+    pub(super) view_focus: Option<FocusHandle>,
     pub status: Status,
 }
 
@@ -148,6 +152,8 @@ impl GridDelegate {
             preview: None,
             header_menu: None,
             switch: None,
+            reveal: None,
+            view_focus: None,
             status: Status::Idle(String::new()),
         }
     }
@@ -191,7 +197,7 @@ impl GridDelegate {
                 let saved = state.delegate().saved_columns(cx);
                 state.delegate_mut().opened(generation, window, &saved);
                 state.refresh(cx);
-                state.scroll_to_row(0, cx);
+                reveal(state, 0, cx);
             })
         })
         .detach();
@@ -225,7 +231,7 @@ impl GridDelegate {
                     state.refresh(cx);
                     if applied {
                         state.delegate_mut().clauses = clauses;
-                        state.scroll_to_row(0, cx);
+                        reveal(state, 0, cx);
                     }
                 }
             })
@@ -392,7 +398,7 @@ impl TableDelegate for GridDelegate {
     ) -> impl IntoElement {
         let cell = self.layout.source(col_ix).map(|column| {
             let shown = self.cell(row_ix, column);
-            self.render_cell(row_ix, column, shown, window, cx)
+            self.render_cell(row_ix, column, shown, Surface::Cells, window, cx)
         });
         copy::with_row_menu(row_ix, col_ix, cell, self, cx)
     }

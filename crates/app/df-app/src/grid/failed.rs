@@ -5,6 +5,7 @@ use gpui_kit::component::table::TableState;
 use gpui_kit::{Context, SharedString};
 
 use super::delegate::{GridDelegate, Source, Status};
+use super::navigate::reveal;
 use crate::backend::{Failure, Place};
 
 #[derive(Debug)]
@@ -52,5 +53,5 @@ pub(super) fn show_failure(
         Place::Held(row) => row,
         Place::New(new) => delegate.known_rows() + new,
     };
-    state.scroll_to_row(row, cx);
+    reveal(state, row, cx);
 }

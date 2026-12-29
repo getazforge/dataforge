@@ -9,6 +9,7 @@ use gpui_kit::*;
 use super::delegate::{Count, GridDelegate, Source, Status};
 use super::editor::Field;
 use super::failed::show_failure;
+use super::navigate::reveal;
 use super::rows::clear_lost_selection;
 use super::switch::{Switch, TableName};
 use crate::backend::{CellEdit, Edited, Place, Staging, SubmitFrom, Submitted};
@@ -213,7 +214,7 @@ impl GridDelegate {
                         delegate.count = Count::Unknown;
                         delegate.show_page(page);
                         state.refresh(cx);
-                        state.scroll_to_row(first_row as usize, cx);
+                        reveal(state, first_row as usize, cx);
                     }
                     Ok(Submitted::Partly(page, err)) => {
                         delegate.reads += 1;
