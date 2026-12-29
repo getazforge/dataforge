@@ -73,3 +73,11 @@ unwrap_used = "warn"
 expect_used = "warn"
 dbg_macro = "warn"
 todo = "warn"
+
+# Full debug info made a debug build several times larger. Backtraces keep their files and lines;
+# `CARGO_PROFILE_DEV_DEBUG=full` brings the rest back for a debugger.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
