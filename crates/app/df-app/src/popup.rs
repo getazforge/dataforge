@@ -61,7 +61,7 @@ pub fn command_item(command: &'static Command) -> PopupMenuItem {
     )
 }
 
-/// An item led by something other than an icon, such as an engine's badge. All the items
+/// An item led by something other than an icon, such as an engine's logo. All the items
 /// of its menu are made here, for their titles to line up.
 pub fn marked_item<E: IntoElement>(
     title: impl Into<SharedString>,

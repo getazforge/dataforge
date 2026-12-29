@@ -7,7 +7,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::component::input::Escape;
 use gpui_kit::*;
 
-use crate::icons::engine_badge;
+use crate::engine_icon::engine_icon;
 use crate::palette::restart_highlight;
 
 const LIST_HEIGHT: Pixels = px(320.);
@@ -77,7 +77,7 @@ impl Render for EnginePicker {
             CommandItem::new().label(name.clone()).child(move |_, cx| {
                 h_flex()
                     .gap_2()
-                    .child(engine_badge(engine, cx))
+                    .child(engine_icon(engine, cx))
                     .child(name.clone())
             })
         });

@@ -18,7 +18,7 @@ mod staging;
 #[cfg(test)]
 mod staging_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod worker;
 
 use std::future::Future;

@@ -12,8 +12,9 @@ use gpui_kit::*;
 use super::connection_test::Test;
 use super::{CloseRequested, DataSourcesPanel};
 use crate::editor_area::{TabTitle, tab_list};
+use crate::engine_icon::engine_icon;
 use crate::form_layout::{line, list_pane, list_row};
-use crate::icons::{engine_badge, icon_button};
+use crate::icons::icon_button;
 
 /// The name the tab goes by in a captured layout.
 pub const PANEL_NAME: &str = "DataSourcesPanel";
@@ -56,7 +57,7 @@ impl DataSourcesPanel {
                 let changed = changes.iter().any(|change| change.id == id);
                 let content = h_flex()
                     .gap_1p5()
-                    .child(engine_badge(config.engine, cx))
+                    .child(engine_icon(config.engine, cx))
                     .child(
                         div()
                             .flex_1()

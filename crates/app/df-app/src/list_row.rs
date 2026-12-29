@@ -1,15 +1,15 @@
-//! The rows to choose from while no project or no data source is open: a badge, a name
+//! The rows to choose from while no project or no data source is open: a mark, a name
 //! and, muted at the far side, a detail.
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::*;
 
-const HEIGHT: Pixels = px(28.);
+const HEIGHT: Pixels = px(40.);
 
 pub fn list_row(
     id: impl Into<ElementId>,
-    badge: impl IntoElement,
+    mark: impl IntoElement,
     name: impl Into<SharedString>,
     detail: Option<SharedString>,
     cx: &App,
@@ -29,9 +29,9 @@ pub fn list_row(
             h_flex()
                 .w_full()
                 .min_w_0()
-                .gap_2()
+                .gap_3()
                 .text_sm()
-                .child(badge)
+                .child(mark)
                 .child(div().flex_1().min_w_0().truncate().child(name))
                 .children(detail.map(|detail| {
                     div()

@@ -6,7 +6,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use super::ExplorerPanel;
-use crate::icons::engine_badge;
+use crate::engine_icon::large_engine_icon;
 use crate::list_row::{list_heading, list_row};
 
 /// An engine's row was clicked.
@@ -18,9 +18,9 @@ impl ExplorerPanel {
             .into_iter()
             .enumerate()
             .map(|(position, driver)| {
-                let badge = engine_badge(driver.engine, cx);
+                let logo = large_engine_icon(driver.engine, cx);
                 let id = ("engine-tile", position);
-                list_row(id, badge, driver.display_name(), None, cx).on_click(cx.listener(
+                list_row(id, logo, driver.display_name(), None, cx).on_click(cx.listener(
                     move |_, _, _, cx| {
                         cx.emit(AddDataSourceRequested(driver));
                     },

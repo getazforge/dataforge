@@ -1,16 +1,22 @@
 use std::fs;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use df_core::commands::commands;
+use df_core::connection::PasswordStorage;
 use df_core::keymap::Action;
 use df_core::workspace::{
     Caret, HistoryEntry, HistoryOutcome, QueryHistory, SavedDock, SavedDocks, SavedTab,
     WorkspaceStore,
 };
+use df_driver_api::Engine;
+use forge_secrets::MemoryStore;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{TestAppContext, VisualTestContext};
 
-use crate::backend::{Backend, Command, QueryCommand};
+use super::engine_of;
+use crate::backend::tests::profile;
+use crate::backend::{Backend, Command, QueryCommand, profile_store};
 use crate::main_menu::tests::open_menu;
 use crate::palette::tests::{chord, keys};
 use crate::saved_tabs::DEFAULT_PROJECT;
@@ -233,4 +239,28 @@ fn unsaved_data_sources_are_asked_about_first(cx: &mut TestAppContext) {
     click("close-sources-discard", cx);
 
     assert_eq!(listed(cx).map(|rows| rows.len()), Some(1));
+}
+
+#[test]
+fn a_projects_engine_is_that_of_its_first_tabs_data_source() {
+    let folder = saved("start-engine", &[tab("select 1")]);
+    let store = WorkspaceStore::new(&folder.0);
+    let profiles = profile_store(&folder.0, Arc::new(MemoryStore::default()));
+    let engine = || {
+        let sources = profiles.load_all().unwrap();
+        engine_of(DEFAULT_PROJECT, &store, &sources)
+    };
+    assert_eq!(engine(), None);
+
+    let save = |name, engine| {
+        let source = profile(name, engine, 1, PasswordStorage::Never);
+        profiles.save(&source, None).unwrap();
+    };
+    save("another", Engine::Postgres);
+    assert_eq!(engine(), None);
+    save("fixture", Engine::MySql);
+    assert_eq!(engine(), Some(Engine::MySql));
+
+    store.save(DEFAULT_PROJECT, &[]).unwrap();
+    assert_eq!(engine(), None);
 }
