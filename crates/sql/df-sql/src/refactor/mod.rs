@@ -10,6 +10,7 @@ mod refs;
 mod rename;
 mod with;
 
+pub use code::Code;
 pub use extract::extract_cte;
 pub use inline::inline_cte;
 pub use rename::rename_cte;

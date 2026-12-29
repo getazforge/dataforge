@@ -29,6 +29,7 @@ fn saved(name: &str, storage: PasswordStorage) -> SavedProfile {
             password: Some(SecretRef::new("ref-1")),
             application_name: Some("reports".into()),
             ssh: None,
+            ddl: None,
         },
         storage,
     }

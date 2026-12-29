@@ -3,6 +3,7 @@
 
 mod choices;
 mod connection_test;
+mod ddl;
 mod edits;
 mod form;
 mod label;
@@ -120,6 +121,8 @@ pub struct DataSourcesPanel {
     section: Section,
     inputs: Inputs,
     ssl_mode: Choice,
+    /// The data source a DDL one is mapped to.
+    mapping: ddl::MappingChoice,
     /// The selected data source's name when the inputs were filled, which it keeps
     /// while the one typed is refused.
     name_before: String,
@@ -165,6 +168,8 @@ impl DataSourcesPanel {
             })
             .into();
         events.push(on_choice(&ssl_mode, Self::choose_ssl_mode, cx));
+        let mapping = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        events.push(cx.subscribe_in(&mapping, window, Self::choose_mapping));
         let mut panel = Self {
             shown: false,
             sources,
@@ -173,6 +178,7 @@ impl DataSourcesPanel {
             section: Section::General,
             inputs,
             ssl_mode,
+            mapping,
             name_before: String::new(),
             name_error: None,
             host_error: None,
@@ -296,6 +302,7 @@ impl DataSourcesPanel {
         self.inputs.show(profile, window, cx);
         if let Some(saved) = &saved {
             self.show_choices(saved, window, cx);
+            self.show_mapping(saved, window, cx);
         }
         self.name_before = profile.map(|p| p.config.name.clone()).unwrap_or_default();
         self.name_error = None;
@@ -360,6 +367,19 @@ impl DataSourcesPanel {
             return;
         };
         let id = session.editor.create(driver);
+        self.added(id, window, cx);
+    }
+
+    /// Adds a DDL data source, selects it and asks for its name.
+    fn create_ddl(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(session) = &mut self.session else {
+            return;
+        };
+        let id = session.editor.create_ddl();
+        self.added(id, window, cx);
+    }
+
+    fn added(&mut self, id: SourceId, window: &mut Window, cx: &mut Context<Self>) {
         self.section = Section::General;
         self.select(Some(id), window, cx);
         self.inputs

@@ -31,6 +31,7 @@ async fn core(folder: &Folder) -> Core {
             password: None,
             application_name: None,
             ssh: None,
+            ddl: None,
         },
         storage: PasswordStorage::Session,
     };

@@ -64,9 +64,14 @@ impl DataSourcesPanel {
                     .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
             )
             .child(
+                icon_button("source-add-ddl", IconName::FileCode, "Add DDL data source")
+                    .disabled(self.session.is_err())
+                    .on_click(cx.listener(|this, _, window, cx| this.create_ddl(window, cx))),
+            )
+            .child(
                 icon_button("source-delete", IconName::Minus, "Remove")
                     .disabled(!selected)
-                    .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_delete(window, cx))),
             )
             .child(
                 icon_button("source-duplicate", IconName::Copy, "Duplicate")

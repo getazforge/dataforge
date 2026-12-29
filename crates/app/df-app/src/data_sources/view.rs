@@ -28,7 +28,7 @@ impl DataSourcesPanel {
                 .into_any_element();
         }
         match self.shown_source() {
-            Some(saved) => self.form(saved, cx).into_any_element(),
+            Some(saved) => self.form(saved, cx),
             None => v_flex()
                 .size_full()
                 .items_center()
