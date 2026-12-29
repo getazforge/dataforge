@@ -104,8 +104,6 @@ impl StartWindow {
             return;
         }
         let mut setup = self.setup.clone();
-        // The settings may have changed while the last project was open.
-        setup.settings = crate::load_settings(setup.config_dir.as_deref());
         // The first data source may have been saved on the way out.
         setup.take_first_source();
         window.replace_root(cx, |window, cx| {

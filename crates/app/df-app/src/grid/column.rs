@@ -8,17 +8,19 @@ use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex};
 use gpui_kit::*;
 
 use super::delegate::GridDelegate;
+use super::look::Look;
 
 /// On each side of a cell's text and of a column's name.
 pub(super) const PADDING: Pixels = px(8.);
-/// Of a character of the cells' font, which has one width for all.
+/// Of a character of the cells' font at its usual size, and of a column's name.
 const CHARACTER: f32 = 7.9;
+const FONT_SIZE: f32 = 13.;
 /// The icon before a column's name, with the space after it.
 const ICON: f32 = 20.;
 pub(super) const MIN_WIDTH: f32 = 72.;
 const MAX_WIDTH: f32 = 320.;
 /// Rows whose values decide a column's width.
-const SAMPLE: usize = 100;
+pub(super) const SAMPLE: usize = 100;
 
 /// What a column's type holds, over the names every engine gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,16 +95,27 @@ impl Holds {
 }
 
 /// The table's columns, each as wide as its name and the values of the first `rows`.
-pub(super) fn columns(columns: &[CoreColumn], rows: &[Row]) -> Vec<Column> {
+pub(super) fn columns<'a>(
+    columns: &[CoreColumn],
+    rows: impl Iterator<Item = &'a Row> + Clone,
+    look: &Look,
+) -> Vec<Column> {
     columns
         .iter()
         .enumerate()
         .map(|(ix, column)| {
             // The cells pad themselves, so that a pending one is coloured to its edges.
+            let holds = Holds::of(&column.type_name);
+            let values = rows.clone().take(SAMPLE).filter_map(|row| row.get(ix));
+            let longest = values.map(|value| match value {
+                Some(value) => look.line(value, holds).chars().count(),
+                None => look.null_text.chars().count(),
+            });
+            let width = needed_width(&column.name, longest.max().unwrap_or_default(), look);
             let shown = Column::new(format!("c{ix}"), column.name.clone())
                 .p_0()
-                .width(width(ix, column, rows));
-            match Holds::of(&column.type_name) {
+                .width(width.clamp(px(MIN_WIDTH), px(MAX_WIDTH)));
+            match holds {
                 Holds::Number => shown.text_right(),
                 _ => shown,
             }
@@ -110,21 +123,10 @@ pub(super) fn columns(columns: &[CoreColumn], rows: &[Row]) -> Vec<Column> {
         .collect()
 }
 
-fn width(ix: usize, column: &CoreColumn, rows: &[Row]) -> Pixels {
-    let longest = rows
-        .iter()
-        .take(SAMPLE)
-        .filter_map(|row| row.get(ix)?.as_ref())
-        .map(|value| value.chars().count())
-        .max()
-        .unwrap_or_default();
-    needed_width(&column.name, longest).clamp(px(MIN_WIDTH), px(MAX_WIDTH))
-}
-
-/// What a column called `name` takes to show values of `longest` characters whole.
-pub(super) fn needed_width(name: &str, longest: usize) -> Pixels {
+/// What a column called `name` takes to show cells of `longest` characters whole.
+pub(super) fn needed_width(name: &str, longest: usize, look: &Look) -> Pixels {
     let name = name.chars().count() as f32 * CHARACTER + ICON;
-    let text = name.max(longest as f32 * CHARACTER);
+    let text = name.max(longest as f32 * CHARACTER * look.font_size / FONT_SIZE);
     px((text + 2. * f32::from(PADDING)).ceil())
 }
 
@@ -157,10 +159,12 @@ pub(super) fn heading(
 
 #[cfg(test)]
 mod tests {
+    use df_core::Settings;
     use df_driver_api::Column as CoreColumn;
     use gpui_kit::px;
 
     use super::{Holds, MAX_WIDTH, MIN_WIDTH, columns};
+    use crate::grid::look::Look;
 
     #[test]
     fn types_are_told_apart_by_the_names_of_every_engine() {
@@ -201,7 +205,7 @@ mod tests {
         ];
         let schema = [named("id"), named("note"), named("body")];
 
-        let widths = columns(&schema, &[row])
+        let widths = columns(&schema, [row].iter(), &Look::of(&Settings::default()))
             .iter()
             .map(|c| c.width)
             .collect::<Vec<_>>();

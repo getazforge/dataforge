@@ -16,6 +16,7 @@ use super::{Editor, Field, Then};
 use crate::grid::column::{Holds, PADDING};
 use crate::grid::delegate::{GridDelegate, Source};
 use crate::grid::gutter::TINT;
+use crate::grid::look::in_cell_font;
 use crate::grid::rows::Place;
 use crate::grid::shown::Shown;
 
@@ -45,7 +46,7 @@ impl GridDelegate {
         cx: &mut Context<TableState<Self>>,
     ) -> AnyElement {
         if let Some(editor) = self.editor_at(row, column) {
-            return editor.render(shown.text(), window, cx);
+            return editor.render(&shown, window, cx);
         }
         let cell = self.text_cell(column, shown, cx);
         // The colour of a new or deleted row is the row's; see `gutter`.
@@ -70,34 +71,37 @@ impl GridDelegate {
     /// The text at the side its column's type takes; what is no value is muted.
     fn text_cell(&self, column: usize, shown: Shown, cx: &App) -> Div {
         let theme = cx.theme();
-        let number = self
-            .schema
-            .get(column)
-            .is_some_and(|column| Holds::of(&column.type_name) == Holds::Number);
-        let cell = h_flex()
+        let number = self.holds(column) == Holds::Number;
+        let cell = in_cell_font(h_flex(), cx)
             .size_full()
             .px(PADDING)
-            .font_family(theme.mono_font_family.clone())
-            .text_size(theme.mono_font_size)
             .when(number, |cell| cell.justify_end());
+        let line = self.line(column, &shown);
         match shown {
-            Shown::Value(_) => cell.child(div().min_w_0().truncate().child(shown.line())),
-            Shown::Word(word) => cell
-                .italic()
-                .text_color(theme.muted_foreground.opacity(0.7))
-                .child(word),
+            Shown::Value(_) => cell.child(div().min_w_0().truncate().child(line)),
+            Shown::Word(_) => cell.italic().text_color(theme.muted_foreground).child(line),
         }
     }
 }
 
 impl Editor {
-    fn render(&self, text: SharedString, window: &mut Window, cx: &mut App) -> AnyElement {
+    fn render(&self, shown: &Shown, window: &mut Window, cx: &mut App) -> AnyElement {
+        let current = match shown {
+            Shown::Value(value) => Some(value.as_ref()),
+            Shown::Word(_) => None,
+        };
         match &self.field {
             Field::Text(input) => self
                 .keys(div().id("grid-editor"), false)
                 .test_support()
                 .size_full()
-                .child(Input::new(input).xsmall().aria_label("Value"))
+                .child(
+                    in_cell_font(Input::new(input).xsmall(), cx)
+                        .h_full()
+                        // Of its font: the field's own is of the window's.
+                        .line_height(relative(1.25))
+                        .aria_label("Value"),
+                )
                 .into_any_element(),
             Field::Nested(input) => {
                 let panel = self.panel.clone();
@@ -135,13 +139,13 @@ impl Editor {
                     .into_any_element()
             }
             Field::Labels(state, labels, placed) => {
-                self.place(state, labels, placed, &text, window, cx);
+                self.place(state, labels, placed, current, window, cx);
                 let panel = self.panel.clone();
                 let outside = self.panel.clone();
                 let items = labels.iter().map(|label| {
                     CommandItem::new()
                         .label(label.clone())
-                        .checked(*label == text.as_ref())
+                        .checked(Some(label.as_str()) == current)
                 });
                 let list = Command::new(state)
                     .max_h(LIST_HEIGHT)
@@ -164,9 +168,9 @@ impl Editor {
                         });
                     })
                     .child(list);
-                div()
+                in_cell_font(div(), cx)
                     .size_full()
-                    .child(text)
+                    .child(shown.text())
                     .child(deferred(anchored().snap_to_window().child(popup)).with_priority(1))
                     .into_any_element()
             }
@@ -179,14 +183,17 @@ impl Editor {
         state: &Entity<CommandState>,
         labels: &[String],
         placed: &Rc<Flag<bool>>,
-        current: &str,
+        current: Option<&str>,
         window: &mut Window,
         cx: &mut App,
     ) {
         if placed.replace(true) {
             return;
         }
-        let Some(row) = labels.iter().position(|label| label == current) else {
+        let Some(row) = labels
+            .iter()
+            .position(|label| Some(label.as_str()) == current)
+        else {
             return;
         };
         let state = state.clone();

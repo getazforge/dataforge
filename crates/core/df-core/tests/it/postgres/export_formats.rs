@@ -41,7 +41,7 @@ async fn run(session: &mut dyn Session, sql: &str) -> ExecOutcome {
     session.execute(sql, 1).await.expect(sql)
 }
 
-fn file(format: Format) -> PathBuf {
+fn file(format: &Format) -> PathBuf {
     let name = format!("df-export-live-{}", std::process::id());
     std::env::temp_dir()
         .join(name)
@@ -70,7 +70,7 @@ async fn the_insert_file_of_a_table_loads_the_same_rows_back() {
     let before = run(session.as_mut(), &digest).await;
 
     let format = Format::Insert(Engine::Postgres);
-    let path = file(format);
+    let path = file(&format);
     let mut grid = TableGrid::open(tab, Engine::Postgres, &schema, "scratch", 10)
         .await
         .expect("opens");
@@ -108,7 +108,7 @@ async fn a_query_exports_to_one_markdown_table() {
     let Some(mut session) = session().await else {
         return;
     };
-    let path = file(Format::Markdown);
+    let path = file(&Format::Markdown);
 
     let written = to_file(
         session.as_mut(),
@@ -162,7 +162,7 @@ async fn the_update_and_where_files_restore_and_find_the_rows_of_a_table() {
 
     let cancel = AtomicBool::new(false);
     let format = Format::Update(Engine::Postgres);
-    let path = file(format);
+    let path = file(&format);
     let mut grid = TableGrid::open(tab, Engine::Postgres, &schema, "scratch", 10)
         .await
         .expect("opens");

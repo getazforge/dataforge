@@ -139,7 +139,13 @@ impl GridPanel {
             // The table is opened again, which would drop what waits.
             .disabled(!delegate.can_reload() || delegate.pending > 0)
             .dropdown_menu(move |menu, _, _| {
-                PAGE_SIZES.into_iter().fold(menu, |menu, size| {
+                let mut sizes = PAGE_SIZES.to_vec();
+                // The settings take any size.
+                if !sizes.contains(&current) {
+                    sizes.push(current);
+                    sizes.sort_unstable();
+                }
+                sizes.into_iter().fold(menu, |menu, size| {
                     let table = table.clone();
                     let item = PopupMenuItem::new(size.to_string()).checked(size == current);
                     menu.item(item.on_click(move |_, _, cx| {
@@ -292,18 +298,20 @@ impl GridPanel {
                 }))
                 .into_any_element();
         }
-        let formats = formats(delegate.engine);
+        let engine = delegate.engine;
         let panel = cx.weak_entity();
         icon_button("export-rows", IconName::Upload, "Export")
             .disabled(!delegate.can_export())
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                formats.iter().fold(menu, |menu, &(name, format)| {
-                    let panel = panel.clone();
-                    menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
-                        // The panel is gone only with its window.
-                        let _ = panel.update(cx, |panel, cx| panel.export(format, cx));
-                    }))
-                })
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                formats(engine, cx)
+                    .into_iter()
+                    .fold(menu, |menu, (name, format)| {
+                        let panel = panel.clone();
+                        menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
+                            // The panel is gone only with its window.
+                            let _ = panel.update(cx, |panel, cx| panel.export(format.clone(), cx));
+                        }))
+                    })
             })
             .into_any_element()
     }

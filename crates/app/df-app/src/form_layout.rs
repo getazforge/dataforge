@@ -6,12 +6,14 @@ use gpui_kit::component::list::ListItem;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::*;
 
+use crate::theme::row_height;
+
 const LIST_WIDTH: Pixels = px(240.);
 /// As the explorer's rows.
 const LIST_ROW: Pixels = px(22.);
 /// The strip on top of a list, which holds its tools.
 const TOOLS: Pixels = px(32.);
-const LABEL_WIDTH: Pixels = px(120.);
+const LABEL_WIDTH: Pixels = px(136.);
 /// A form row's least height, so that rows without an input keep the rhythm.
 const ROW: Pixels = px(24.);
 /// Wider, an input is only harder to read.
@@ -42,10 +44,10 @@ pub fn list_pane(
 }
 
 /// A row of a [`list_pane`].
-pub fn list_row(id: impl Into<ElementId>, selected: bool) -> ListItem {
+pub fn list_row(id: impl Into<ElementId>, selected: bool, cx: &App) -> ListItem {
     ListItem::new(id)
         .selected(selected)
-        .h(LIST_ROW)
+        .h(row_height(LIST_ROW, cx))
         .py_0()
         .px_2()
         .text_sm()

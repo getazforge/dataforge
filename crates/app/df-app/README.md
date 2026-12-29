@@ -24,11 +24,18 @@ badge above the schemas chooses which are shown, per data source; hiding one sen
 to the server.
 
 The colours are in `assets/theme.json`, a dark and a light theme read through gpui-kit's
-theme, and no view names one of its own except the logos'. Settings chooses between them;
-the choice is kept in the `theme` file of the configuration folder below. The icons are
+theme, and no view names one of its own except the logos'. A test holds every text of both
+to WCAG AA. The app follows the desktop's until Settings says otherwise. The icons are
 Lucide's, as gpui-kit bundles them under their ISC licence. A database engine is shown by
 its logo, in its brand's colour, or a lighter tint of it on the dark theme;
 `assets/engines/NOTICE.md` says where the logos come from.
+
+The settings tab lists the settings of `df-core`'s table by page, and finds one by its
+label. A change is saved at once to `settings.json` in the configuration folder below, and
+what is open follows it; `preferences` holds the settings for the whole app. The page size
+is that of the next table opened. The CSV formats described there are offered by name to
+copy and to export. The Passwords page says, per data source, whether its password is kept
+in the OS keychain or not at all; to stop keeping it removes the stored one.
 
 Every console has its own session, opened at its first run and ended when the console
 closes. Run sends the statement under the caret, or the selection; Run script sends the
@@ -85,10 +92,10 @@ Windows. A file that cannot be loaded is reported and never written over.
 The app connects to one data source: the first by name of those saved in the data sources
 tab, read at startup from `profiles/` in that folder. Every console runs on it, even one
 saved under another name. Its password is read from the OS keychain each time a session
-opens; one stored for the session only, or never stored, cannot be asked for yet and the
-connection fails. With no saved data source the explorer says so and Run is refused. A
-data source added or changed in the tab is used after a restart, except a new keychain
-password, which the next session reads.
+opens; one that is never stored is asked for each time, and one kept for the session once.
+With no saved data source the explorer says so and Run is refused. A data source added or
+changed in the tab is used after a restart, except its keychain password and where the
+password is kept, which the next session reads.
 
 ```sh
 cargo run --release -p df-app

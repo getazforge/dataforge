@@ -3,13 +3,14 @@
 
 use gpui_kit::component::Root;
 use gpui_kit::*;
+use tokio::sync::oneshot;
 
 use super::{Setup, Workspace, nothing_saved};
-use crate::backend::{ActiveSource, Backend, profile_store};
+use crate::backend::{ActiveSource, Backend, PasswordRequest, profile_store};
 use crate::editor_area::{EditorArea, SourcesApplied};
 use crate::explorer::{Connection, DataSourcesRequested, ExplorerPanel, NewQueryFileRequested};
 use crate::notifications::{self, Level, Notice, notify};
-use crate::source_label;
+use crate::{password_prompt, source_label};
 
 /// Stop with the workspace.
 pub(super) struct Events {
@@ -18,6 +19,7 @@ pub(super) struct Events {
     _data_sources: Subscription,
     _new_file: Subscription,
     _lost: Task<()>,
+    _passwords: Task<()>,
 }
 
 pub(super) fn watch(
@@ -76,7 +78,29 @@ pub(super) fn watch(
         _data_sources: data_sources,
         _new_file: new_file,
         _lost: lost,
+        _passwords: ask_passwords(setup.backend.clone(), window, cx),
     }
+}
+
+/// Asks for the passwords the sessions need, one at a time.
+fn ask_passwords(backend: Backend, window: &mut Window, cx: &mut Context<Workspace>) -> Task<()> {
+    cx.spawn_in(window, async move |_, cx| {
+        while let Some(PasswordRequest { source, reply }) = backend.password_request().await {
+            let (answer, answered) = oneshot::channel();
+            let asked = cx.update(|window, cx| {
+                let answer = move |password, _: &mut Window, _: &mut App| {
+                    // Not waited for only while the window closes.
+                    let _ = answer.send(password);
+                };
+                password_prompt::ask(source.into(), "Connect", answer, window, cx);
+            });
+            if asked.is_err() {
+                return;
+            }
+            // The session may have been given up meanwhile, with its console.
+            let _ = reply.send(answered.await.ok().flatten());
+        }
+    })
 }
 
 /// Says once that an open connection is gone. A source that never connected says so in
@@ -129,8 +153,7 @@ impl Workspace {
         if let Some(saving) = &self.saving {
             saving.now(cx);
         }
-        let mut setup = self.setup.clone();
-        setup.settings = crate::load_settings(setup.config_dir.as_deref());
+        let setup = self.setup.clone();
         let project = self.project.to_string();
         let shows_data_sources = self.editors.read(cx).shows_data_sources();
         window.replace_root(cx, |window, cx| {

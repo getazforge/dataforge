@@ -10,12 +10,15 @@ use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::oneshot;
 
 use super::Workspace;
 use super::tests::{Folder, SCRIPT, open, open_in, open_with, write};
 use crate::backend::tests::profile;
-use crate::backend::{Backend, BrowseCommand, Command, NO_SOURCE, QueryCommand, profile_store};
-use crate::data_sources::tests::{click, label, shows};
+use crate::backend::{
+    Backend, BrowseCommand, Command, NO_SOURCE, PasswordRequest, QueryCommand, profile_store,
+};
+use crate::data_sources::tests::{click, label, shows, type_text};
 use crate::explorer::Connection;
 use crate::notifications;
 use crate::source_label;
@@ -178,6 +181,29 @@ fn the_first_data_source_connects_without_a_restart(cx: &mut TestAppContext) {
         // The console kept its text.
         assert_eq!(editors.saved_tabs(cx)[0].text, SCRIPT);
     });
+}
+
+#[gpui_kit::test]
+fn passwords_are_asked_for_one_at_a_time(cx: &mut TestAppContext) {
+    let (backend, requests) = Backend::disconnected().asked_by_test();
+    let (_, cx) = open_with(backend, cx);
+    let [mut first, mut second] = ["a", "b"].map(|source| {
+        let (reply, answer) = oneshot::channel();
+        let source = source.to_owned();
+        assert!(requests.send(PasswordRequest { source, reply }).is_ok());
+        answer
+    });
+
+    assert_eq!(label("password-submit", cx).as_deref(), Some("Connect"));
+    type_text("hunter2", cx);
+    click("password-submit", cx);
+
+    let typed = first.try_recv().expect("the first is answered");
+    assert_eq!(typed.as_deref().map(String::as_str), Some("hunter2"));
+    assert!(second.try_recv().is_err());
+
+    click("password-cancel", cx);
+    assert!(second.try_recv().expect("the second is too").is_none());
 }
 
 fn shown_workspace(cx: &mut VisualTestContext) -> Entity<Workspace> {

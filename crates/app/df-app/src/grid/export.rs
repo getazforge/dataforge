@@ -14,20 +14,27 @@ use super::GridPanel;
 use super::delegate::{GridDelegate, Source, Status};
 use crate::backend::Export;
 use crate::notifications::{Level, Notice, notify};
-use crate::tasks;
+use crate::{preferences, tasks};
 
 /// The formats offered, by name.
-pub(super) fn formats(engine: Engine) -> Vec<(&'static str, Format)> {
-    let mut formats = vec![
-        ("CSV", Format::Csv),
-        ("TSV", Format::Tsv),
-        ("JSON", Format::Json),
-        ("Markdown", Format::Markdown),
-    ];
-    if engine != Engine::MongoDb {
-        formats.push(("SQL INSERT", Format::Insert(engine)));
-    }
-    formats
+pub(super) fn formats(engine: Engine, cx: &App) -> Vec<(SharedString, Format)> {
+    let described = preferences::get(cx).csv_formats.iter();
+    let described = described.map(|format| {
+        (
+            format.name.clone().into(),
+            Format::Delimited(format.clone()),
+        )
+    });
+    let insert = (engine != Engine::MongoDb).then(|| ("SQL INSERT".into(), Format::Insert(engine)));
+    [("CSV".into(), Format::Csv), ("TSV".into(), Format::Tsv)]
+        .into_iter()
+        .chain(described)
+        .chain([
+            ("JSON".into(), Format::Json),
+            ("Markdown".into(), Format::Markdown),
+        ])
+        .chain(insert)
+        .collect()
 }
 
 impl GridDelegate {

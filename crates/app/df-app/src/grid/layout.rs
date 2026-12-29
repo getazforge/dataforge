@@ -59,10 +59,13 @@ impl GridDelegate {
         let first = (self.visible.start as usize).saturating_sub(AROUND);
         let rows = first..(self.visible.end as usize + AROUND).min(self.row_count());
         let longest = rows
-            .map(|row| self.cell(row, column).line().chars().count())
+            .map(|row| {
+                let shown = self.cell(row, column);
+                self.line(column, &shown).chars().count()
+            })
             .max();
         let name = &self.schema.get(column)?.name;
-        Some(needed_width(name, longest.unwrap_or_default()))
+        Some(needed_width(name, longest.unwrap_or_default(), &self.look))
     }
 
     fn table_key(&self) -> Option<TableKey> {

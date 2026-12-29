@@ -4,7 +4,7 @@ use gpui_kit::component::dock::{PanelId, panel_handle, register_panel};
 use gpui_kit::*;
 
 use super::EditorArea;
-use crate::settings_page::{CloseRequested, PANEL_NAME, SettingsChanged, SettingsPanel};
+use crate::settings_page::{CloseRequested, PANEL_NAME, SettingsPanel, StorageChanged};
 
 pub(super) struct Tab {
     panel: Entity<SettingsPanel>,
@@ -37,7 +37,7 @@ impl EditorArea {
         });
     }
 
-    /// The tab's panel, showing the current settings when there is none.
+    /// The tab's panel, made when there is none.
     fn settings_panel(
         &mut self,
         window: &mut Window,
@@ -47,16 +47,16 @@ impl EditorArea {
             return tab.panel.clone();
         }
         let config_dir = self.config_dir.as_deref();
-        let settings = self.settings;
-        let panel = cx.new(|cx| SettingsPanel::new(config_dir, settings, window, cx));
+        let secrets = self.secrets.clone();
+        let panel = cx.new(|cx| SettingsPanel::new(config_dir, secrets, window, cx));
         let focus_handle = panel.focus_handle(cx);
         let id = PanelId::from(panel.entity_id());
         let subscriptions = [
             cx.on_focus_in(&focus_handle, window, move |this, _, cx| {
                 this.leave_hidden_console(id, cx)
             }),
-            cx.subscribe(&panel, |this, _, changed: &SettingsChanged, _| {
-                this.settings = changed.0;
+            cx.subscribe(&panel, |this, _, changed: &StorageChanged, cx| {
+                this.storage_changed(changed, cx);
             }),
             cx.subscribe_in(&panel, window, |this, _, _: &CloseRequested, window, cx| {
                 if let Some(tab) = this.settings_tab.take() {

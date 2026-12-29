@@ -18,7 +18,7 @@ impl GridDelegate {
             if widened {
                 // A page of documents brought fields, or a type, that the held rows were
                 // read without: they are read again as they come on screen.
-                self.columns = columns(&page.window.columns, &page.window.rows);
+                self.columns = columns(&page.window.columns, page.window.rows.iter(), &self.look);
                 self.schema.clone_from(&page.window.columns);
                 self.allowed.clone_from(&page.allowed);
                 pages.forget_windows();

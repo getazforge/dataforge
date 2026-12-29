@@ -27,7 +27,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use df_core::Settings;
 use df_core::workspace::{QueryFileStore, QueryHistory};
 use forge_secrets::SecretStore;
 use gpui_kit::component::dock::{
@@ -43,6 +42,7 @@ use crate::console::{
 };
 use crate::explorer::{ExplorerPanel, Node};
 use crate::output::{ConsoleOutput, OutputPanel};
+use crate::preferences;
 
 pub use data_sources::SourcesApplied;
 pub use files::FilesChanged;
@@ -57,8 +57,6 @@ pub struct EditorArea {
     output: Entity<OutputPanel>,
     /// Whose loaded schemas the consoles judge their SQL by.
     explorer: Entity<ExplorerPanel>,
-    /// What new consoles start with.
-    settings: Settings,
     /// What every console records its runs into.
     history: Entity<QueryHistory>,
     consoles: BTreeMap<u64, Console>,
@@ -110,7 +108,6 @@ impl EditorArea {
             output,
             explorer,
             history,
-            settings: Settings::default(),
             consoles: BTreeMap::new(),
             active: None,
             next_number: 1,
@@ -123,12 +120,6 @@ impl EditorArea {
             closed: Vec::new(),
             files: None,
         }
-    }
-
-    /// The settings the consoles opened from now on start with.
-    pub fn with_settings(mut self, settings: Settings) -> Self {
-        self.settings = settings;
-        self
     }
 
     /// Where query files are kept.
@@ -307,7 +298,7 @@ impl EditorArea {
         let explorer = self.explorer.clone();
         let panel =
             cx.new(|cx| ConsolePanel::new(number, script, backend, history, explorer, window, cx));
-        let new_tabs = self.settings.open_results_in_new_tab;
+        let new_tabs = preferences::get(cx).open_results_in_new_tab;
         let output = panel.read(cx).output().clone();
         output.update(cx, |output, cx| {
             output.set_results_in_new_tabs(new_tabs, cx)

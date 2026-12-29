@@ -1,17 +1,15 @@
 //! How the tab looks.
 
-use df_core::settings::settings;
+use df_core::settings::CSV_FORMATS;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::radio::Radio;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, ThemeMode, h_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex};
 use gpui_kit::*;
 
-use super::{APPEARANCE, CloseRequested, SettingsChanged, SettingsPanel, THEME};
+use super::{CloseRequested, PASSWORDS, SettingsPanel, StorageChanged, found_on};
 use crate::editor_area::{TabTitle, tab_list};
-use crate::form_layout::{PAGE_WIDTH, check_row, group, line, list_pane, list_row, row};
+use crate::form_layout::{PAGE_WIDTH, group, list_pane, list_row};
 
 /// The name the tab goes by in a captured layout.
 pub const PANEL_NAME: &str = "SettingsPanel";
@@ -39,7 +37,7 @@ impl SettingsPanel {
             .into_iter()
             .enumerate()
             .map(|(row, page)| {
-                list_row(("settings-page", row), self.page == page)
+                list_row(("settings-page", row), self.page == page, cx)
                     .child(page)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.page = page;
@@ -50,50 +48,26 @@ impl SettingsPanel {
         list_pane("settings-pages", search, rows, cx)
     }
 
-    fn themes(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let current = cx.theme().mode;
-        let modes = [
-            ("theme-dark", "Dark", ThemeMode::Dark),
-            ("theme-light", "Light", ThemeMode::Light),
-        ];
-        row(THEME).gap_4().children(modes.map(|(id, name, mode)| {
-            Radio::new(id)
-                .label(name)
-                .checked(mode == current)
-                .on_change(cx.listener(move |this, _, _, cx| this.choose_theme(mode, cx)))
-        }))
-    }
-
-    /// One box per setting of the chosen page, then why the last change was not saved.
+    /// The settings of the chosen page that the search finds.
     fn page_settings(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let boxes = settings()
-            .iter()
-            .filter(|setting| setting.page == self.page)
-            .map(|setting| {
-                let key = setting.key;
-                let checkbox = Checkbox::new(key)
-                    .label(setting.label)
-                    .checked(self.settings.is_on(key).unwrap_or(setting.default))
-                    .on_click(cx.listener(move |this, &on, _, cx| this.switch(key, on, cx)));
-                check_row(checkbox)
-            })
-            .collect::<Vec<_>>();
-        let error = self.save_error.clone();
-        let error = error.map(|error| line("settings-error", error).text_color(cx.theme().danger));
+        let page = match self.page {
+            CSV_FORMATS => self.csv_page(cx),
+            PASSWORDS => self.passwords_page(cx),
+            page => {
+                let query = self.search.read(cx).value();
+                let fields: Vec<_> = found_on(page, &query)
+                    .map(|setting| self.field(setting, cx))
+                    .collect();
+                group(page, cx).p_3().children(fields).into_any_element()
+            }
+        };
         div()
             .id("settings-page")
             .flex_1()
             .min_w_0()
             .h_full()
             .overflow_y_scroll()
-            .child(
-                group(self.page, cx)
-                    .p_3()
-                    .max_w(PAGE_WIDTH)
-                    .children((self.page == APPEARANCE).then(|| self.themes(cx)))
-                    .children(boxes)
-                    .children(error),
-            )
+            .child(div().max_w(PAGE_WIDTH).child(page))
     }
 }
 
@@ -101,7 +75,7 @@ impl EventEmitter<PanelEvent> for SettingsPanel {}
 
 impl EventEmitter<CloseRequested> for SettingsPanel {}
 
-impl EventEmitter<SettingsChanged> for SettingsPanel {}
+impl EventEmitter<StorageChanged> for SettingsPanel {}
 
 impl Focusable for SettingsPanel {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -116,6 +90,9 @@ impl BasePanel for SettingsPanel {
 
     fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
         self.shown = active;
+        if active {
+            self.passwords.load();
+        }
         cx.notify();
     }
 

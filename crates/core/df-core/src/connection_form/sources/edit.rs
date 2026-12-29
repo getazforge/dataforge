@@ -126,6 +126,22 @@ impl DataSourceEditor {
         Ok(())
     }
 
+    /// Takes a storage mode that was written to the store by other means, as if loaded
+    /// with it. Everything else that is unsaved stays so.
+    pub fn storage_written(&mut self, name: &str, storage: PasswordStorage) {
+        for source in &mut self.sources {
+            let Some(stored) = &mut source.stored else {
+                continue;
+            };
+            if stored.profile.config.name == name {
+                stored.storage = storage;
+                if let Some(draft) = &mut source.draft {
+                    draft.storage = storage;
+                }
+            }
+        }
+    }
+
     /// Adds a copy under a name and a secret reference of its own, with the password.
     pub fn duplicate(&mut self, id: SourceId) -> Result<SourceId, EditError> {
         let source = &self.sources[self.index(id)?];

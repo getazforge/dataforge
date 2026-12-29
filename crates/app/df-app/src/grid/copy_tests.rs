@@ -162,7 +162,7 @@ fn the_menu_of_a_cell_copies_its_row_in_each_format(cx: &mut TestAppContext) {
     assert_eq!(pick("cell-1-1", 0, cx), "id\tname\n2\t\n");
     assert_eq!(pick("cell-1-1", 1, cx), "id,name\n2,\n");
     assert_eq!(
-        pick("cell-1-0", 2, cx),
+        pick("cell-1-0", 4, cx),
         "[\n  {\n    \"id\": 2,\n    \"name\": null\n  }\n]\n"
     );
 }
@@ -185,11 +185,11 @@ fn a_pending_edit_is_copied_with_its_new_value(cx: &mut TestAppContext) {
     select(&panel, TableSelection::Row(1), cx);
     assert_eq!(copy(cx), "id\tname\n2\tamy\n");
     assert_eq!(
-        pick("cell-1-0", 3, cx),
+        pick("cell-1-0", 5, cx),
         "| id | name |\n| --- | --- |\n| 2 | amy |\n"
     );
     assert_eq!(
-        pick("cell-1-0", 4, cx),
+        pick("cell-1-0", 6, cx),
         "insert into s.t (id, name) values ('2', 'amy');\n"
     );
 }
@@ -200,11 +200,11 @@ fn a_table_row_copies_as_markdown_and_as_an_insert_into_its_table(cx: &mut TestA
     select(&panel, TableSelection::Cell(0, 0), cx);
 
     assert_eq!(
-        pick("cell-0-0", 3, cx),
+        pick("cell-0-0", 5, cx),
         "| id | name |\n| --- | --- |\n| 1 | say \"hi\", ñ |\n"
     );
     assert_eq!(
-        pick("cell-1-0", 4, cx),
+        pick("cell-1-0", 6, cx),
         "insert into s.t (id, name) values ('2', null);\n"
     );
 }
@@ -215,7 +215,7 @@ fn an_insert_is_written_for_the_grids_engine(cx: &mut TestAppContext) {
     select(&panel, TableSelection::Cell(0, 0), cx);
 
     assert_eq!(
-        pick("cell-0-0", 4, cx),
+        pick("cell-0-0", 6, cx),
         "insert into [s].[t] ([id], [name]) values (N'1', N'say \"hi\", ñ');\n"
     );
 }
@@ -236,11 +236,11 @@ fn a_result_grid_copies_like_a_table_grid(cx: &mut TestAppContext) {
         "id,name\n1,\"say \"\"hi\"\", ñ\"\n"
     );
     assert_eq!(
-        pick("cell-1-0", 3, cx),
+        pick("cell-1-0", 5, cx),
         "| id | name |\n| --- | --- |\n| 2 |  |\n"
     );
     assert_eq!(
-        pick("cell-1-0", 4, cx),
+        pick("cell-1-0", 6, cx),
         "insert into my_table (id, name) values ('2', null);\n"
     );
 }

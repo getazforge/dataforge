@@ -13,6 +13,9 @@ mod ddl;
 mod export;
 mod grid;
 mod keys;
+mod password;
+#[cfg(test)]
+mod password_tests;
 mod query;
 mod source;
 mod staging;
@@ -32,12 +35,14 @@ use df_driver_api::{
     Engine, ErrorKind, HashFieldEdit, KeyPage, KeyValue, SchemaObjects, TableDefinition,
     TableDetails,
 };
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{Mutex, Notify, mpsc, oneshot};
 
 pub use ddl::DdlRequest;
 pub use export::Export;
 pub use grid::{CellEdit, Edited, Page, Submitted, TableRows};
 pub use keys::{KeyAt, KeySearch};
+pub use password::PasswordRequest;
+use password::Passwords;
 pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
 pub use source::{ActiveSource, DataSource, NO_SOURCE, profile_store};
 pub use staging::{Changed, NewRow, Original, RowAt, Staging};
@@ -108,8 +113,12 @@ pub struct Backend {
     source: Result<DataSource, Arc<str>>,
     /// Rows the table grid reads per page, as the core has it.
     page_size: Arc<AtomicUsize>,
+    /// The setting `page_size` last followed.
+    page_size_setting: Arc<AtomicUsize>,
     /// Told when a request finds the server gone.
     lost: Arc<Notify>,
+    /// The passwords the core waits for; the project on screen takes them.
+    passwords: Arc<Mutex<mpsc::UnboundedReceiver<PasswordRequest>>>,
 }
 
 impl Backend {
@@ -119,6 +128,7 @@ impl Backend {
     pub fn start(active: Result<ActiveSource, String>) -> anyhow::Result<Self> {
         let (commands, receiver) = mpsc::unbounded_channel();
         let page_size = default_page_size();
+        let (passwords, requests) = Passwords::new();
         let source = match active {
             Ok(active) => {
                 let source = DataSource::from(&active);
@@ -129,6 +139,7 @@ impl Backend {
                     .build()?;
                 let mut core = Core::new(active);
                 core.page_size = page_size.clone();
+                core.passwords = passwords;
                 let core = Arc::new(core);
                 std::thread::Builder::new()
                     .name("df-core".into())
@@ -141,12 +152,23 @@ impl Backend {
             commands,
             source,
             page_size,
+            page_size_setting: default_page_size(),
             lost: Arc::default(),
+            passwords: Arc::new(Mutex::new(requests)),
         })
     }
 
     pub fn page_size(&self) -> usize {
         self.page_size.load(Ordering::Relaxed)
+    }
+
+    /// The page size of the next table: `setting` when it has changed, and otherwise the
+    /// size chosen since.
+    pub fn follow_page_size(&self, setting: usize) -> usize {
+        if self.page_size_setting.swap(setting, Ordering::Relaxed) != setting {
+            self.page_size.store(setting, Ordering::Relaxed);
+        }
+        self.page_size()
     }
 
     pub fn source(&self) -> Result<&DataSource, &str> {
@@ -191,7 +213,9 @@ impl Backend {
             commands,
             source,
             page_size: default_page_size(),
+            page_size_setting: default_page_size(),
             lost: Arc::default(),
+            passwords: Arc::new(Mutex::new(Passwords::new().1)),
         };
         (backend, receiver)
     }
