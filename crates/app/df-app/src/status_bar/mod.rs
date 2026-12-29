@@ -1,6 +1,5 @@
 mod running;
 
-use df_core::TxState;
 use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::{Icon, Sizable, h_flex};
 use gpui_kit::*;
@@ -8,7 +7,6 @@ use gpui_kit::*;
 use gpui_kit::assets::IconName;
 
 use crate::backend::{Backend, DataSource};
-use crate::console::tx_badge;
 use crate::editor_area::EditorArea;
 use crate::engine_icon::engine_icon;
 use crate::explorer::{Connection, ExplorerPanel};
@@ -67,12 +65,6 @@ impl StatusLine {
     pub fn console(&self, cx: &App) -> Option<SharedString> {
         let console = self.editors.read(cx).active_console()?;
         Some(console.read(cx).name())
-    }
-
-    /// The active console's transaction, idle without a console.
-    pub fn tx_state(&self, cx: &App) -> TxState {
-        let console = self.editors.read(cx).active_console();
-        console.map_or(TxState::Idle, |console| console.read(cx).tx_state())
     }
 
     /// The active console's caret as `line:column`, both counted from one.
@@ -165,7 +157,10 @@ impl Render for StatusLine {
             .gap_4()
             .children(self.selection(cx))
             .children(running::running(&self.tasks, cx))
-            .children(tx_badge(self.tx_state(cx)))
+            .children(
+                (self.editors.read(cx).active_console())
+                    .and_then(|console| console.read(cx).tx_badge()),
+            )
             .children(self.caret(cx))
             .children(separator)
             // The only one an editor holds.

@@ -107,6 +107,7 @@ impl Panel for SettingsPanel {
             icon: Icon::new(IconName::Settings).small().into_any_element(),
             name: "Settings".into(),
             source: None,
+            mark: None,
             shown: self.shown,
             tint: None,
         };

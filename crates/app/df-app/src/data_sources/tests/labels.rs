@@ -4,6 +4,7 @@ use df_core::connection::{Environment, SourceColor, SourceLabel};
 use gpui_kit::{TestAppContext, VisualTestContext};
 
 use super::{click, label, open, panel, save, shows, store};
+use crate::data_sources::choices::Section;
 use crate::source_label;
 use crate::workspace::tests::Folder;
 
@@ -50,6 +51,19 @@ fn a_color_and_an_environment_are_applied_and_still_there_when_reopened(cx: &mut
     click("source-ok", cx);
     let saved = store(&folder).label("a").expect("it loads");
     assert_eq!(saved, SourceLabel::default());
+}
+
+#[gpui_kit::test]
+fn the_query_history_can_be_turned_off(cx: &mut TestAppContext) {
+    let folder = Folder::new("labels-history");
+    save(&folder, &["a"]);
+    let (_, cx) = open(&folder, cx);
+    click(Section::Options.id(), cx);
+    click("source-history", cx);
+    click("source-apply", cx);
+
+    assert!(store(&folder).label("a").expect("it loads").no_history);
+    assert!(cx.update(|_, cx| source_label::of("a", cx)).no_history);
 }
 
 #[gpui_kit::test]

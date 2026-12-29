@@ -134,7 +134,7 @@ impl DataSourcesPanel {
         let history = Checkbox::new("source-history")
             .label("Query history")
             .checked(!self.shown_label().no_history)
-            .on_click(cx.listener(|this, &on, _, cx| {
+            .on_click(cx.listener(|this, &on: &bool, _, cx| {
                 this.set_label(|label| label.no_history = !on, cx);
             }));
         let mut rows = vec![check_row(read_only), check_row(history)];

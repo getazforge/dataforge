@@ -36,6 +36,8 @@ mod unknown_tables;
 #[cfg(test)]
 mod unknown_tables_tests;
 
+use std::time::SystemTime;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::component::input::{Editor, EditorState};
@@ -62,7 +64,6 @@ pub use find::{Find, Replace};
 pub use line_edits::{DuplicateLine, JoinLines, ToggleCase, ToggleLineComment};
 pub use source::SourceChosen;
 pub(crate) use toolbar::divider;
-pub use transaction::tx_badge;
 
 /// The name the console goes by in a captured layout. Its number, saved next to it,
 /// tells the consoles apart.
@@ -109,6 +110,8 @@ pub struct ConsolePanel {
     /// As the console's session last reported them.
     mode: TxMode,
     tx_state: TxState,
+    /// When the open transaction was first seen.
+    tx_since: Option<SystemTime>,
     /// What its DDL changed and the explorer has not been told.
     changes: Vec<Affected>,
     /// The app's one history.
@@ -177,6 +180,7 @@ impl ConsolePanel {
             running: false,
             mode: TxMode::Auto,
             tx_state: TxState::Idle,
+            tx_since: None,
             changes: Vec::new(),
             history,
             history_dialog: None,
@@ -402,6 +406,7 @@ impl Panel for ConsolePanel {
             tint: source_label::color_of(&source, cx),
             source: (!source.is_empty()).then(|| source.into()),
             shown: self.shown,
+            mark: self.tx_mark(cx),
         };
         let close_id = ("close-console", self.number).into();
         title.render(close_id, |cx| cx.emit(CloseRequested), cx)

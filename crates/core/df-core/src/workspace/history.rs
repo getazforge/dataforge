@@ -97,6 +97,8 @@ impl QueryHistory {
 mod tests {
     use std::time::UNIX_EPOCH;
 
+    use df_driver_api::RowSet;
+
     use super::*;
 
     fn entry(data_source: &str, sql: String) -> HistoryEntry {
@@ -129,17 +131,23 @@ mod tests {
     }
 
     #[test]
-    fn a_password_in_a_statement_is_not_kept() {
+    fn passwords_and_rows_are_not_kept() {
+        let rows = RowSet {
+            rows: vec![vec![Some("row-value".into())]],
+            ..RowSet::default()
+        };
         let result = StatementResult {
             sql: "alter role ann password 'hunter2'".into(),
             span: 0..0,
             line: 1,
-            outcome: Ok(ExecOutcome::Command { rows_affected: 0 }),
+            outcome: Ok(ExecOutcome::Rows(rows)),
             started_at: UNIX_EPOCH,
             elapsed: Duration::ZERO,
             notices: Vec::new(),
         };
         let kept = HistoryEntry::new("a", Engine::Postgres, &result);
         assert_eq!(kept.sql, "alter role ann password '***'");
+        let saved = serde_json::to_string(&kept).unwrap();
+        assert!(!saved.contains("row-value"), "{saved}");
     }
 }
