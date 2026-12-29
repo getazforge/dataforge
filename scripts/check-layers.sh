@@ -13,11 +13,11 @@ for manifest in crates/shared/*/Cargo.toml; do
 done
 # The UI toolkit stays in the app layer: core and below never depend on it.
 for manifest in crates/*/*/Cargo.toml; do
-    [[ $manifest == crates/app/* ]] && continue
+    [[ $manifest == crates/app/df-app/* ]] && continue
     crate=$(basename "$(dirname "$manifest")")
     tree=$(cargo tree -p "$crate" -e normal,build,dev --all-features --prefix none)
     if grep -qE '^gpui-kit ' <<<"$tree"; then
-        echo "error: $crate depends on gpui-kit; only crates/app/ may" >&2
+        echo "error: $crate depends on gpui-kit; only df-app may" >&2
         status=1
     fi
 done

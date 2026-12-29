@@ -35,6 +35,8 @@ impl DataSourcesPanel {
             Section::Options => self.options(saved, cx),
         };
         let label = self.shown_label();
+        let access =
+            df_core::ai::supports(&saved.profile).then(|| self.ai_access_row(saved.ai_access, cx));
         v_flex()
             .child(
                 v_flex()
@@ -45,7 +47,8 @@ impl DataSourcesPanel {
                     .child(self.labelled(Field::Name, engine, false, cx))
                     .children(error)
                     .child(self.color_row(label, cx))
-                    .child(self.environment_row(label, cx)),
+                    .child(self.environment_row(label, cx))
+                    .children(access),
             )
             .children(ddl.is_none().then(|| self.tabs(engine, cx)))
             .child(v_flex().gap_2().p_3().max_w(PAGE_WIDTH).children(fields))

@@ -20,7 +20,7 @@ impl UrlEngine {
     }
 
     /// `None` for an engine no connection URL names.
-    pub(super) fn from_engine(engine: Engine) -> Option<Self> {
+    pub(crate) fn from_engine(engine: Engine) -> Option<Self> {
         match engine {
             Engine::Postgres => Some(Self::Postgres),
             Engine::MySql => Some(Self::MySql),

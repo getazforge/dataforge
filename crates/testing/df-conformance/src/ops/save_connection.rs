@@ -49,7 +49,11 @@ fn check(
     password: &str,
 ) -> Result<Vec<Option<Check>>, OpError> {
     let keychain = Arc::new(MemoryStore::default());
-    let saved = SavedProfile { profile, storage };
+    let saved = SavedProfile {
+        profile,
+        storage,
+        ai_access: Default::default(),
+    };
     ProfileStore::new(&directories.configuration, keychain.clone())
         .save(&saved, Some(Secret::new(password.to_owned())))?;
 

@@ -316,3 +316,36 @@ fn a_password_no_longer_stored_is_gone_and_one_given_is_stored_again() {
     let missing = store.set_storage("gone", PasswordStorage::Never, None);
     assert!(matches!(missing, Err(ProfileError::NotFound(_))));
 }
+
+#[test]
+fn a_rename_keeps_ai_access_and_a_copy_starts_without_it() {
+    let fixture = Fixture::new("ai-access");
+    let store = fixture.open();
+    let mut profile = saved("a", PasswordStorage::Never);
+    profile.ai_access = AiAccess::ReadOnly;
+    store.save(&profile, None).unwrap();
+
+    store
+        .duplicate("a", "copy", SecretRef::new("copy"))
+        .unwrap();
+    store.rename("a", "b", SecretRef::new("renamed")).unwrap();
+
+    let store = fixture.open();
+    assert_eq!(store.load("b").unwrap().ai_access, AiAccess::ReadOnly);
+    assert_eq!(store.load("copy").unwrap().ai_access, AiAccess::Off);
+}
+
+#[test]
+fn a_file_from_before_ai_access_loads_as_off() {
+    let fixture = Fixture::new("before-ai-access");
+    let mut profile = saved("a", PasswordStorage::Never);
+    profile.ai_access = AiAccess::ReadOnly;
+    fixture.open().save(&profile, None).unwrap();
+    let path = file::path(&fixture.open().directory, "a");
+    let written = std::fs::read_to_string(&path).unwrap();
+    let older = written.replace(",\n  \"ai_access\": \"read_only\"", "");
+    assert_ne!(older, written, "{written}");
+    std::fs::write(&path, older).unwrap();
+
+    assert_eq!(fixture.open().load("a").unwrap().ai_access, AiAccess::Off);
+}

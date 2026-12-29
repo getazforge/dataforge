@@ -10,7 +10,7 @@ use forge_secrets::SecretRef;
 use forge_ssh::SshConfig;
 use serde::{Deserialize, Serialize};
 
-use super::{Listing, PasswordStorage, ProfileError, SavedProfile};
+use super::{AiAccess, Listing, PasswordStorage, ProfileError, SavedProfile};
 use crate::connection::ConnectionProfile;
 use crate::ddl_source::DdlSource;
 use crate::json_file;
@@ -27,6 +27,9 @@ struct ProfileFile {
     application_name: Option<String>,
     #[serde(with = "ssh_option")]
     ssh: Option<SshConfig>,
+    /// Absent in the files of before there was AI access, which is off.
+    #[serde(default)]
+    ai_access: AiAccess,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ddl: Option<DdlSource>,
     #[serde(flatten)]
@@ -152,6 +155,7 @@ pub(super) fn read(path: &Path) -> Result<(SavedProfile, Listing), ProfileError>
             ddl: file.ddl,
         },
         storage: file.password_storage,
+        ai_access: file.ai_access,
     };
     Ok((saved, file.listing))
 }
@@ -185,6 +189,7 @@ pub(super) fn write(
             .map(|reference| reference.id().to_owned()),
         application_name: profile.application_name.clone(),
         ssh: profile.ssh.clone(),
+        ai_access: saved.ai_access,
         ddl: profile.ddl.clone(),
         listing,
     };

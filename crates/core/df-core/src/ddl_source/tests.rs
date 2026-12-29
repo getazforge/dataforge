@@ -25,6 +25,7 @@ fn saved(name: &str, ddl: Option<DdlSource>) -> SavedProfile {
             ddl,
         },
         storage: PasswordStorage::Never,
+        ai_access: Default::default(),
     }
 }
 
@@ -221,4 +222,11 @@ fn a_missing_file_is_named() {
     };
     let error = source.load(DEFAULT_SCHEMA).expect_err("no file");
     assert!(error.to_string().contains("no-such-file.sql"), "{error}");
+}
+
+#[test]
+fn an_assistant_is_not_offered_a_source_without_a_server() {
+    assert!(crate::ai::supports(&saved("shop", None).profile));
+    let ddl = saved("files", Some(DdlSource::default()));
+    assert!(!crate::ai::supports(&ddl.profile));
 }

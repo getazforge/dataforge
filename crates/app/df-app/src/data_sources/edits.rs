@@ -1,6 +1,6 @@
 //! What the user does to the data source shown: typing, choosing, testing.
 
-use df_core::connection::{SavedProfile, SourceLabel};
+use df_core::connection::{AiAccess, SavedProfile, SourceLabel};
 use df_core::connection_form::SourceId;
 use forge_secrets::Secret;
 use gpui_kit::*;
@@ -104,6 +104,11 @@ impl DataSourcesPanel {
 
     pub(super) fn set_read_only(&mut self, on: bool, cx: &mut Context<Self>) {
         self.edit(|saved| saved.profile.config.read_only = on);
+        cx.notify();
+    }
+
+    pub(super) fn set_ai_access(&mut self, access: AiAccess, cx: &mut Context<Self>) {
+        self.edit(|saved| saved.ai_access = access);
         cx.notify();
     }
 

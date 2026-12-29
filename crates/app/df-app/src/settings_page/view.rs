@@ -7,7 +7,7 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex};
 use gpui_kit::*;
 
-use super::{CloseRequested, PASSWORDS, SettingsPanel, StorageChanged, found_on};
+use super::{AI_ACCESS, CloseRequested, PASSWORDS, SettingsPanel, StorageChanged, found_on};
 use crate::editor_area::{TabTitle, tab_list};
 use crate::form_layout::{PAGE_WIDTH, group, list_pane, list_row};
 
@@ -53,6 +53,7 @@ impl SettingsPanel {
         let page = match self.page {
             CSV_FORMATS => self.csv_page(cx),
             PASSWORDS => self.passwords_page(cx),
+            AI_ACCESS => self.ai_access_page(cx),
             page => {
                 let query = self.search.read(cx).value();
                 let fields: Vec<_> = found_on(page, &query)
@@ -92,6 +93,7 @@ impl BasePanel for SettingsPanel {
         self.shown = active;
         if active {
             self.passwords.load();
+            self.ai_sources.load();
         }
         cx.notify();
     }

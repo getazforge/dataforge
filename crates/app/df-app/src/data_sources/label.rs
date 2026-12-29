@@ -1,6 +1,7 @@
-//! The rows of the form that tell the data source apart: its colour and its environment.
+//! The rows of the form above its sections: its colour, its environment and whether an AI
+//! assistant may use it.
 
-use df_core::connection::{Environment, SourceColor, SourceLabel};
+use df_core::connection::{AiAccess, Environment, SourceColor, SourceLabel};
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Selectable, Sizable, h_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -35,30 +36,29 @@ impl DataSourcesPanel {
     }
 
     pub(super) fn environment_row(&self, label: SourceLabel, cx: &mut Context<Self>) -> Div {
-        let buttons = ENVIRONMENTS
-            .into_iter()
-            .enumerate()
-            .map(|(position, environment)| {
-                let selected = label.environment == environment;
-                Button::new(("source-environment", position))
-                    .label(environment.map_or("None", environment_name))
-                    .selected(selected)
-                    // The group's own look of a selected one is hard to see.
-                    .when(selected, |button| {
-                        button.bg(cx.theme().primary.opacity(0.3))
-                    })
-            });
-        let group = ButtonGroup::new("source-environments")
-            .outline()
-            .small()
-            .children(buttons)
-            .on_click(cx.listener(|this, clicked: &Vec<usize>, _, cx| {
-                let clicked = clicked.first().and_then(|ix| ENVIRONMENTS.get(*ix));
-                if let Some(environment) = clicked {
-                    this.set_label(|label| label.environment = *environment, cx);
-                }
-            }));
+        let group = segmented(
+            "source-environment",
+            ENVIRONMENTS,
+            label.environment,
+            |environment| environment.map_or("None", environment_name),
+            |this, environment, cx| {
+                this.set_label(|label| label.environment = environment, cx);
+            },
+            cx,
+        );
         row("Environment").child(group)
+    }
+
+    pub(super) fn ai_access_row(&self, access: AiAccess, cx: &mut Context<Self>) -> Div {
+        let group = segmented(
+            "source-ai-access",
+            [AiAccess::Off, AiAccess::ReadOnly],
+            access,
+            ai_access_name,
+            Self::set_ai_access,
+            cx,
+        );
+        row("AI access").child(group)
     }
 
     /// No session depends on the label, so how the last test went still holds.
@@ -77,6 +77,44 @@ impl DataSourcesPanel {
         self.failure = None;
         cx.notify();
     }
+}
+
+pub fn ai_access_name(access: AiAccess) -> &'static str {
+    match access {
+        AiAccess::Off => "Off",
+        AiAccess::ReadOnly => "Read only",
+    }
+}
+
+/// Buttons named `id` and their position, one for each of `values`, of which one is
+/// chosen.
+fn segmented<T: Copy + PartialEq + 'static, const N: usize>(
+    id: &'static str,
+    values: [T; N],
+    chosen: T,
+    name: fn(T) -> &'static str,
+    choose: fn(&mut DataSourcesPanel, T, &mut Context<DataSourcesPanel>),
+    cx: &mut Context<DataSourcesPanel>,
+) -> impl IntoElement + use<T, N> {
+    let buttons = values.into_iter().enumerate().map(|(position, value)| {
+        let selected = value == chosen;
+        Button::new((id, position))
+            .label(name(value))
+            .selected(selected)
+            // The group's own look of a selected one is hard to see.
+            .when(selected, |button| {
+                button.bg(cx.theme().primary.opacity(0.3))
+            })
+    });
+    ButtonGroup::new(SharedString::from(format!("{id}s")))
+        .outline()
+        .small()
+        .children(buttons.collect::<Vec<_>>())
+        .on_click(cx.listener(move |this, clicked: &Vec<usize>, _, cx| {
+            if let Some(value) = clicked.first().and_then(|ix| values.get(*ix)) {
+                choose(this, *value, cx);
+            }
+        }))
 }
 
 fn swatch(position: usize, color: Option<SourceColor>, selected: bool, cx: &App) -> Button {

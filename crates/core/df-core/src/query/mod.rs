@@ -10,7 +10,7 @@ mod script_tx_tests;
 mod scripted;
 mod statements;
 mod tab;
-mod transaction;
+pub(crate) mod transaction;
 #[cfg(test)]
 mod tx_end_tests;
 mod tx_words;

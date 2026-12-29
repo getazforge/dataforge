@@ -4,9 +4,11 @@
 //! The command/event boundary and the session actors arrive with the UI (after O-02);
 //! until then these types are driven directly, as the conformance harness does.
 
+pub mod ai;
 pub mod commands;
 pub mod compare;
 pub mod completion;
+pub mod config_dir;
 pub mod connection;
 pub mod connection_form;
 pub mod csv_format;
