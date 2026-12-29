@@ -58,7 +58,7 @@ impl DataSourcesPanel {
     }
 
     /// Makes `change` to the data source shown, except to its name.
-    fn edit(&mut self, change: impl FnOnce(&mut SavedProfile)) {
+    pub(super) fn edit(&mut self, change: impl FnOnce(&mut SavedProfile)) {
         let (Ok(session), Some(id)) = (&mut self.session, self.selected) else {
             return;
         };
