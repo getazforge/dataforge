@@ -2,7 +2,7 @@
 
 use df_core::completion::complete;
 use df_core::{Explorer, ParamValues, StatementResult, TxMode};
-use df_driver_api::{Engine, ExecOutcome};
+use df_driver_api::ExecOutcome;
 use df_sql::quote;
 
 use super::{
@@ -63,7 +63,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
 async fn native_tables(env: &Env, schema: &str) -> Result<Vec<String>, OpError> {
     let name = quote::literal(schema);
     let sql = match env.default_profile().config.engine {
-        Engine::MySql => format!(
+        engine if engine.speaks_mysql() => format!(
             "select table_name from information_schema.tables \
              where table_schema = {name} and table_type = 'BASE TABLE'"
         ),

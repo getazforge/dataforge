@@ -4,17 +4,10 @@ use df_driver_api::{ConstraintDefinition, DriverError, IndexDefinition, Row, Tab
 use df_sql::ddl::mysql::literal;
 use df_sql::quote::mysql_ident;
 
-use super::expression::as_written;
 use crate::MySqlSession;
 use crate::catalog::{flag, query, text};
 use crate::describe;
-
-const CHECKS: &str = "select c.constraint_name, c.check_clause, t.enforced = 'YES' \
-     from information_schema.table_constraints t \
-     join information_schema.check_constraints c \
-       on c.constraint_schema = t.constraint_schema and c.constraint_name = t.constraint_name \
-     where t.table_schema = ? and t.table_name = ? and t.constraint_type = 'CHECK' \
-     order by c.constraint_name";
+use crate::flavor::Flavor;
 
 /// One index, with its parts written as SQL.
 struct Index {
@@ -36,10 +29,11 @@ pub(super) async fn read(
     table: &str,
     definition: &mut TableDefinition,
 ) -> Result<(), DriverError> {
+    let flavor = session.flavor;
     let params = describe::params(schema, table);
     let mut indexes = Vec::new();
     for row in describe::index_parts(session, &params).await? {
-        add_index_part(&mut indexes, &row);
+        add_index_part(&mut indexes, &row, flavor);
     }
     let keys = describe::keys(session, &params).await?;
     for key in &keys {
@@ -50,19 +44,29 @@ pub(super) async fn read(
         let kind = if key.primary { "PRIMARY KEY" } else { "UNIQUE" };
         definition.constraints.push(ConstraintDefinition {
             name: key.name.clone(),
-            definition: key_definition(kind, index),
+            definition: key_definition(kind, index, flavor),
             references: None,
         });
     }
-    for row in query(session, CHECKS, &params).await? {
+    for row in query(session, flavor.checks(), &params).await? {
+        let name = text(&row, 0);
+        let condition = flavor.expression(&text(&row, 1)).into_owned();
+        // A check that is part of a column has the column's name.
+        if flag(&row, 3) {
+            let column = definition.columns.iter_mut().find(|c| c.name == name);
+            if let Some(column) = column {
+                column.check = Some(condition);
+                continue;
+            }
+        }
         let enforced = if flag(&row, 2) { "" } else { " NOT ENFORCED" };
         definition.constraints.push(ConstraintDefinition {
-            name: text(&row, 0),
-            definition: format!("CHECK ({}){enforced}", as_written(&text(&row, 1))),
+            name,
+            definition: format!("CHECK ({condition}){enforced}"),
             references: None,
         });
     }
-    let foreign_keys = foreign_keys(&describe::foreign_keys(session, &params).await?);
+    let foreign_keys = foreign_keys(&describe::foreign_keys(session, &params).await?, flavor);
     indexes.retain(|index| {
         let key = keys.iter().any(|key| key.name == index.name);
         // MySQL creates an index of a foreign key's name and columns for it.
@@ -76,24 +80,24 @@ pub(super) async fn read(
         .extend(foreign_keys.into_iter().map(|(constraint, _)| constraint));
     definition.indexes = indexes
         .into_iter()
-        .map(|index| index_definition(schema, table, index))
+        .map(|index| index_definition(schema, table, index, flavor))
         .collect();
     Ok(())
 }
 
 /// A key is its index too, so what the index has besides its parts is said here.
-fn key_definition(kind: &str, index: &Index) -> String {
+fn key_definition(kind: &str, index: &Index, flavor: Flavor) -> String {
     let mut definition = format!("{kind} ({})", index.parts.join(", "));
     if let Some(comment) = &index.comment {
         definition += &format!(" COMMENT {}", literal(comment));
     }
     if !index.visible {
-        definition += " INVISIBLE";
+        definition += &format!(" {}", flavor.hidden_index());
     }
     definition
 }
 
-fn add_index_part(indexes: &mut Vec<Index>, row: &Row) {
+fn add_index_part(indexes: &mut Vec<Index>, row: &Row, flavor: Flavor) {
     let name = text(row, 0);
     let method = text(row, 6).to_ascii_lowercase();
     if indexes.last().is_none_or(|index| index.name != name) {
@@ -112,7 +116,7 @@ fn add_index_part(indexes: &mut Vec<Index>, row: &Row) {
     };
     let column = text(row, 2);
     let mut part = if column.is_empty() {
-        format!("({})", as_written(&text(row, 5)))
+        format!("({})", flavor.expression(&text(row, 5)))
     } else {
         index.columns.push(column.clone());
         mysql_ident(&column)
@@ -129,7 +133,7 @@ fn add_index_part(indexes: &mut Vec<Index>, row: &Row) {
 }
 
 /// Each foreign key as a constraint, with its columns.
-fn foreign_keys(rows: &[Row]) -> Vec<(ConstraintDefinition, Vec<String>)> {
+fn foreign_keys(rows: &[Row], flavor: Flavor) -> Vec<(ConstraintDefinition, Vec<String>)> {
     rows.chunk_by(|a, b| text(a, 0) == text(b, 0))
         .map(|key| {
             let first = &key[0];
@@ -144,7 +148,7 @@ fn foreign_keys(rows: &[Row]) -> Vec<(ConstraintDefinition, Vec<String>)> {
                 quoted(&referenced)
             );
             for (event, rule) in [("DELETE", text(first, 5)), ("UPDATE", text(first, 6))] {
-                if rule != "NO ACTION" {
+                if rule != flavor.default_rule() {
                     definition += &format!(" ON {event} {rule}");
                 }
             }
@@ -163,8 +167,12 @@ fn quoted(names: &[String]) -> String {
     names.join(", ")
 }
 
-fn index_definition(schema: &str, table: &str, index: Index) -> IndexDefinition {
-    let visibility = if index.visible { "" } else { " INVISIBLE" };
+fn index_definition(schema: &str, table: &str, index: Index, flavor: Flavor) -> IndexDefinition {
+    let visibility = if index.visible {
+        String::new()
+    } else {
+        format!(" {}", flavor.hidden_index())
+    };
     IndexDefinition {
         schema: schema.to_owned(),
         name: index.name,

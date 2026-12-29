@@ -172,6 +172,10 @@ pub struct ColumnDefinition {
     pub not_null: bool,
     pub default: ColumnDefault,
     pub comment: Option<String>,
+    /// The condition of a check that is part of the column, as SQL. Only MariaDB has
+    /// them: redefining the column without it drops it. Elsewhere every check is one of
+    /// the table's constraints.
+    pub check: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

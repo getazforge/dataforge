@@ -11,7 +11,7 @@ pub(crate) async fn read(session: &mut MySqlSession) -> Result<ServerInfo, Drive
         DriverError::new(ErrorKind::Server, "the server did not report its version")
     })?;
     Ok(ServerInfo {
-        product: "MySQL".to_owned(),
+        product: session.flavor.product().to_owned(),
         version,
     })
 }

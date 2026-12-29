@@ -18,6 +18,10 @@ pub(super) const TLS_SERVICE: &str = "pg-b";
 /// The compose service and data source for MySQL, where the cases log in as `root`.
 pub(super) const MYSQL_SERVICE: &str = "mysql";
 
+/// The compose service and data source for MariaDB. The cases log in as `root` as well:
+/// they create databases, and `audit` has rights on `shop` alone.
+pub(super) const MARIADB_SERVICE: &str = "mariadb";
+
 /// The compose service and data source for SQL Server, where the cases log in as `sa`.
 pub(super) const MSSQL_SERVICE: &str = "mssql";
 
@@ -30,6 +34,9 @@ const POSTGRES_SOURCES: [(&str, u16, SslMode); 2] = [
 pub(super) fn profile(name: &str) -> Result<ConnectionProfile> {
     if name == MYSQL_SERVICE {
         return Ok(mysql());
+    }
+    if name == MARIADB_SERVICE {
+        return Ok(mariadb());
     }
     if name == MSSQL_SERVICE {
         return Ok(mssql());
@@ -51,6 +58,16 @@ pub(super) fn mysql() -> ConnectionProfile {
         MYSQL_SERVICE,
         Engine::MySql,
         53306,
+        "root",
+        SslMode::Disable,
+    )
+}
+
+pub(super) fn mariadb() -> ConnectionProfile {
+    server_profile(
+        MARIADB_SERVICE,
+        Engine::MariaDb,
+        53307,
         "root",
         SslMode::Disable,
     )
@@ -96,7 +113,8 @@ pub(super) fn password() -> String {
 pub(super) fn store_passwords(store: &MemoryStore) -> Result<()> {
     let password = password();
     let postgres = POSTGRES_SOURCES.map(|(name, ..)| name);
-    for name in postgres.into_iter().chain([MYSQL_SERVICE, MSSQL_SERVICE]) {
+    let others = [MYSQL_SERVICE, MARIADB_SERVICE, MSSQL_SERVICE];
+    for name in postgres.into_iter().chain(others) {
         store.set(&SecretRef::new(name), Secret::new(password.clone()))?;
     }
     Ok(())

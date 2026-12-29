@@ -1,4 +1,4 @@
-//! MySQL driver on `mysql_async`, running in-process on the core's Tokio runtime.
+//! The driver of MySQL and MariaDB on `mysql_async`, running in-process on the core's Tokio runtime.
 
 mod cancel;
 mod catalog;
@@ -10,7 +10,9 @@ mod describe;
 mod diagnostics;
 mod error;
 mod execute;
+mod flavor;
 mod link;
+mod sequence;
 mod server_info;
 mod view;
 mod warnings;
@@ -20,10 +22,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use df_driver_api::{
     Canceller, Closer, DriverError, ExecOutcome, Param, RowStream, SchemaDefaults, SchemaObjects,
-    ServerInfo, Session, TableDefinition, TableDetails, ViewDefinition,
+    SequenceDefinition, ServerInfo, Session, TableDefinition, TableDetails, ViewDefinition,
 };
 use mysql_async::Conn;
 
+use flavor::Flavor;
 use link::Link;
 
 pub use connect::connect;
@@ -37,6 +40,7 @@ pub struct MySqlSession {
     conn: Option<Conn>,
     /// What the canceller and the closer share with the session.
     link: Arc<Link>,
+    flavor: Flavor,
     sent: Vec<String>,
     notices: Vec<String>,
 }
@@ -132,6 +136,13 @@ impl Session for MySqlSession {
         table: &str,
     ) -> Result<Option<TableDefinition>, DriverError> {
         definition::table(self, schema, table).await
+    }
+
+    async fn sequence_definitions(
+        &mut self,
+        schema: &str,
+    ) -> Result<Vec<SequenceDefinition>, DriverError> {
+        sequence::definitions(self, schema).await
     }
 
     async fn describe_view(

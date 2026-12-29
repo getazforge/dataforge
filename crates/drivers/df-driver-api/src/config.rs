@@ -16,6 +16,13 @@ pub enum Engine {
     Redis,
 }
 
+impl Engine {
+    /// Whether the engine takes MySQL's protocol and SQL, which MariaDB shares.
+    pub fn speaks_mysql(self) -> bool {
+        matches!(self, Self::MySql | Self::MariaDb)
+    }
+}
+
 impl fmt::Display for Engine {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -108,6 +115,19 @@ impl FromStr for SslMode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_mysql_and_mariadb_speak_mysql() {
+        for (engine, speaks) in [
+            (Engine::MySql, true),
+            (Engine::MariaDb, true),
+            (Engine::Postgres, false),
+            (Engine::Sqlite, false),
+            (Engine::SqlServer, false),
+        ] {
+            assert_eq!(engine.speaks_mysql(), speaks, "{engine}");
+        }
+    }
 
     #[test]
     fn parses_the_supported_ssl_modes() {

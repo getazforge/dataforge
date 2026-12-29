@@ -177,6 +177,14 @@ fn a_mysql_retype_repeats_what_the_column_has(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_mariadb_retype_is_mysqls(cx: &mut TestAppContext) {
+    assert_eq!(
+        retype_and_apply(Engine::MariaDb, cx),
+        "alter table `s`.`t` modify column `note` varchar(80) not null default 'none';"
+    );
+}
+
+#[gpui_kit::test]
 fn a_sql_server_retype_keeps_the_default(cx: &mut TestAppContext) {
     let script = retype_and_apply(Engine::SqlServer, cx);
 

@@ -24,6 +24,7 @@ fn each_engine_has_the_sections_it_can_use(cx: &mut TestAppContext) {
     for (query, engine) in [
         ("postg", Engine::Postgres),
         ("mysql", Engine::MySql),
+        ("maria", Engine::MariaDb),
         ("lite", Engine::Sqlite),
         ("server", Engine::SqlServer),
     ] {
