@@ -7,6 +7,7 @@ use crate::backend::Backend;
 use crate::data_sources::tests::{
     click, label, listed, name_is_focused, offered, shows, type_text,
 };
+use crate::explorer::tests::bundled_engines;
 use crate::workspace::tests::{Folder, open_in};
 
 /// Opens the engine picker from the "+".
@@ -22,17 +23,7 @@ fn the_plus_searches_the_engines_and_enter_opens_the_form_of_the_first(cx: &mut 
     let (workspace, cx) = open_in(Backend::disconnected(), Some(folder.0.clone()), cx);
 
     open_picker(cx);
-    assert_eq!(
-        offered(cx),
-        [
-            "PostgreSQL",
-            "MySQL",
-            "MariaDB",
-            "SQLite",
-            "SQL Server",
-            "Redis"
-        ]
-    );
+    assert_eq!(offered(cx), bundled_engines());
     type_text("lite", cx);
     assert_eq!(offered(cx), ["SQLite"]);
     cx.simulate_keystrokes("enter");
@@ -58,7 +49,8 @@ fn arrows_move_and_escape_closes_the_picker_of_the_plus(cx: &mut TestAppContext)
 
     // It starts over, without the last query.
     open_picker(cx);
-    assert_eq!(offered(cx).len(), 6);
+    let engines = offered(cx);
+    assert_eq!(engines, bundled_engines());
     cx.simulate_keystrokes("down enter");
-    assert_eq!(label("source-engine", cx), Some(Engine::MySql.to_string()));
+    assert_eq!(label("source-engine", cx).as_ref(), engines.get(1));
 }

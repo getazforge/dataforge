@@ -50,6 +50,16 @@ impl ExplorerPanel {
         v_flex().flex_none().child(buttons).children(field)
     }
 
+    /// The buttons over a list of keys, which has its own search.
+    pub(super) fn key_tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex()
+            .flex_none()
+            .gap_0p5()
+            .px_1p5()
+            .py_0p5()
+            .children(self.source_buttons(cx))
+    }
+
     fn source_buttons(&self, cx: &mut Context<Self>) -> [AnyElement; 3] {
         [
             self.new_button(cx).into_any_element(),
@@ -70,16 +80,6 @@ impl ExplorerPanel {
             .on_click(cx.listener(|this, _, _, cx| this.refresh_selected(cx)))
             .into_any_element(),
         ]
-    }
-
-    /// The buttons that also serve a list of keys, which has its own search.
-    pub(super) fn key_tools(&self, cx: &mut Context<Self>) -> Div {
-        h_flex()
-            .flex_none()
-            .gap_0p5()
-            .px_1p5()
-            .py_0p5()
-            .children(self.source_buttons(cx))
     }
 
     /// What is done with the selected object.
