@@ -2,31 +2,99 @@
 
 A native, cross-platform, open-source database IDE written in Rust. Part of the AZForge family, next to FileForge.
 
-DataForge aims to cover the database workflows people use JetBrains DataGrip for — connect, browse, query, edit data, change schemas, import and export — in a single native binary that starts fast and stays small.
+DataForge aims to cover the database workflows people use JetBrains DataGrip for (connect, browse, query, edit data, change schemas, import and export) in a single native binary that starts fast and stays small.
 
-> **Status: research and design.** There is no usable build yet. The figures for DataForge below are design targets, not results. They will be replaced by benchmark numbers as the code lands.
+> **Status: pre-release.** The desktop app builds from source and runs. Do not use it on data you cannot afford to lose. There are no packaged downloads here; build it as described below.
 
-## Why
+## What works
 
-We measured DataGrip 2026.3 on a workstation before writing any code. It is an excellent tool, and its SQL intelligence is the bar to reach. Its cost is the footprint: a JVM for the IDE plus one helper JVM per connected data source.
+Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The drivers are compiled in.
 
-## DataGrip measured, DataForge targeted
+| In the desktop app | Engines and notes |
+|---|---|
+| Saved data sources, connection test, passwords in the OS keychain or not stored | all |
+| TLS | PostgreSQL, SQL Server, MongoDB. **Not MySQL, MariaDB or Redis** |
+| SSH tunnel | all server engines |
+| Explorer: object tree, schema chooser, filter, find object | contents depend on the engine |
+| Consoles: run statement, selection or script, stop, auto or manual commit, history, query files | SQL engines, MongoDB and Redis; some actions are SQL only |
+| Completion of columns, tables and joins; unknown table marks | PostgreSQL (other engines get keywords) |
+| Data grid: paged results, server-side filter and sort, staged edits with preview, follow foreign keys, aggregates | SQL tables; MongoDB collections have their own editing |
+| Redis key viewer | hash fields can be edited, the rest is read-only |
+| Create and alter tables; drop, truncate, rename; generate DDL | SQL engines |
+| Explain plan | tree: PostgreSQL, MySQL, SQL Server; raw text: PostgreSQL, MySQL |
+| Export from the grid: CSV, TSV, custom CSV formats, JSON, Markdown, SQL `INSERT` | no `INSERT` for MongoDB |
+| Command palette, settings, light and dark themes, saved layouts | |
+| Confirmation before writes to a production data source, and before `update` or `delete` without `where` | |
 
-| Metric | DataGrip 2026.3 (measured) | DataForge (target) |
-|---|---|---|
-| Warm start to main window | 2.1–3.7 s | under 300 ms |
-| Idle memory, no connections | 1.8–2.0 GB | under 150 MB |
-| Memory per extra SQL connection | 130–270 MB (a separate JVM each) | under 15 MB (in-process drivers) |
-| Memory with 8 connections open | 6.1 GB across 11 processes | under 400 MB in one process |
-| First 500 rows of a 5 M-row table, warm | 308–323 ms (server time 1–2 ms) | under 50 ms |
-| First page of a 200-column table, warm | 350–438 ms | under 50 ms |
-| One-row result (any engine) | about 300 ms minimum | one frame after the server answers |
-| Large results | pages of 500 rows | continuous scroll over a streamed, bounded window |
-| Drivers | downloaded per engine on first use | compiled in, works offline |
-| Scrolling a 1 M-row result | not measured | 60 fps, memory independent of row count |
-| Completion latency | not measured | p95 under 50 ms |
-| CSV export, 100,000 rows | 3.1 s (about 32,000 rows/s) | 500 000 rows/s or more |
-| CSV export, 5,000,000 rows | failed with default settings: the per-connection helper ran out of memory, 0 rows written | any size, flat memory |
+Known limits of the app today:
+
+- It connects to **one data source**: the first by name of those saved, read at start-up. Restart after adding or changing one.
+- Tab splits and console titles are not restored.
+
+The core also does CSV import, native dump and restore, schema comparison, ER diagrams and a value panel. The conformance suite covers them, but **the app has no screen for them yet**.
+
+## Build and run
+
+Install [rustup](https://rustup.rs); `rust-toolchain.toml` selects the Rust version.
+
+**Linux** (Debian or Ubuntu names), plus a C toolchain:
+
+```sh
+sudo apt-get install -y libfontconfig1-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+cargo run --release -p df-app
+```
+
+**Windows and macOS** need no packages beyond what CI's runners ship with (Visual Studio Build Tools on Windows, Xcode on macOS):
+
+```sh
+cargo run --release -p df-app
+```
+
+CI builds and tests on Linux and Windows. On macOS the code compiles, but some desktop-app tests currently fail and crash the test run, so expect problems there.
+
+To start, open the data sources, add one and restart the app.
+
+## Tests
+
+```sh
+cargo test --workspace
+```
+
+Tests that need a database server skip themselves or are ignored. `.github/workflows/ci.yml` shows how to run each driver's tests against a live server (`DF_TEST_*` variables).
+
+The conformance suite ([`tests/conformance`](tests/conformance/README.md)) runs cases against the core and real servers. It needs Docker with Compose, the PostgreSQL 17 client tools and the MySQL 8.4 client on `PATH`, and a throwaway certificate and SSH key:
+
+```sh
+export DFAUDIT_HOME="$HOME/.cache/dataforge-audit"
+mkdir -p "$DFAUDIT_HOME/certs" "$DFAUDIT_HOME/ssh"
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost \
+  -keyout "$DFAUDIT_HOME/certs/server.key" -out "$DFAUDIT_HOME/certs/server.crt"
+ssh-keygen -q -t ed25519 -N "" -C dfaudit -f "$DFAUDIT_HOME/ssh/id_ed25519"
+cargo run --release -p df-conformance               # all cases
+cargo run --release -p df-conformance -- --case 'GRD*'
+```
+
+It starts the containers it needs, on loopback ports, with synthetic data.
+
+## Performance
+
+The DataGrip column was measured. A DataForge result is a limit that the named conformance case enforces on the core, without painting the window; everything else is still a target.
+
+| Metric | DataGrip 2026.3 (measured) | DataForge result | DataForge target |
+|---|---|---|---|
+| Warm start to main window | 2.1–3.7 s | | under 300 ms |
+| Idle memory, no connections | 1.8–2.0 GB | | under 150 MB |
+| Memory per extra SQL connection | 130–270 MB (a separate JVM each) | ten idle connections add at most 150 MB (`CON-015`) | under 15 MB |
+| Memory with 8 connections open | 6.1 GB across 11 processes | | under 400 MB in one process |
+| First 500 rows of a 5 M-row table, warm | 308–323 ms (server time 1–2 ms) | under 100 ms (`GRD-001`) | under 50 ms |
+| First page of a 200-column table, warm | 350–438 ms | | under 50 ms |
+| One-row result (any engine) | about 300 ms minimum | | one frame after the server answers |
+| Large results | pages of 500 rows | jumping to row 5,000,000 adds at most 50 MB and holds at most 5,000 rows (`GRD-002`) | continuous scroll over a streamed, bounded window |
+| Drivers | downloaded per engine on first use | compiled in, work offline (`CON-007`) | |
+| Scrolling a 1 M-row result | not measured | | 60 fps, memory independent of row count |
+| Completion latency | not measured | p95 under 50 ms (`EDT-004`) | |
+| CSV export, 100,000 rows | 3.1 s (about 32,000 rows/s) | | 500,000 rows/s or more |
+| CSV export, 5,000,000 rows | failed with default settings: the per-connection helper ran out of memory, 0 rows written | completes, memory grows at most 50 MB (`IOX-001`) | |
 
 How the DataGrip numbers were taken:
 
@@ -38,54 +106,40 @@ How the DataGrip numbers were taken:
 - Exports: a 9-column table (17.9 MB as CSV) and a 6-column table of 5 million rows, both to CSV from the table view, helper heap at its default (`-Xmx750m`). DataGrip's error message suggests raising that limit per data source; the large export was not retried with a bigger heap.
 - The machine was under load and the display was software-rendered, so timings are upper bounds. Cold start, CPU use and anything that depends on painting were not measured.
 
-These are a baseline for our own goals, not a benchmark of DataGrip. A fair side-by-side will be published once DataForge can run the same scenarios.
+These are a baseline for our own goals, not a benchmark of DataGrip. The two columns were not measured the same way; a side-by-side will follow once DataForge can run the same scenarios.
 
-## Planned scope
+## Done and next
 
-| Area | First release (MVP) | Later |
+| Area | Done | Next |
 |---|---|---|
-| Engines | PostgreSQL, MySQL / MariaDB, SQLite | SQL Server, MongoDB, Redis, then ClickHouse, DuckDB, Oracle and others |
-| Connections | Fields or URI, OS keychain for secrets, verified TLS, several connections at once | SSH tunnels, more authentication methods |
-| Explorer | Lazy object tree, refresh, object search across connections | Folders, filters, documentation popups |
-| SQL editor | Highlighting, completion for objects and columns, run statement / selection / file, cancel, transactions | Formatter, parameters, history, join suggestions from foreign keys, refactoring |
-| Data grid | Streamed virtualised results, server-side sort and filter, inline editing with staged changes and SQL preview | Value panel, aggregates, column manager, related rows |
-| Schema | Create and modify tables with live DDL preview | Other object editors, schema comparison, ER diagrams |
-| Import / export | CSV, TSV, JSON, SQL inserts | CSV import with mapping, XLSX, native dump and restore |
-| Plans | — | Explain plan tree and raw output |
+| Engines | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB, Redis | ClickHouse, DuckDB, Oracle and others |
+| Connections | Fields or URL, keychain, TLS, SSH tunnels | Choosing and using several data sources at once, TLS for MySQL and Redis |
+| Editor | Highlighting, completion, run and stop, transactions, reformat, history | Completion beyond PostgreSQL |
+| Data and schema | Grid editing, table editor, explain plans, export | Screens for import, dump and restore, schema comparison, diagrams, value panel; XLSX |
+| Distribution | Build from source | Packaged releases |
 
-DataGrip lists 54 engines (31 with complete support, 23 with basic support) because it connects through JDBC. DataForge uses native Rust drivers, so engines arrive one at a time; breadth is a long-term goal, not a launch feature.
+DataForge uses native Rust drivers instead of JDBC, so engines arrive one at a time; breadth is a long-term goal.
 
 ## Design principles
 
-- **The UI thread never waits.** All I/O runs on an async runtime; every long operation shows progress and can be cancelled.
-- **Stream, don't load.** Results flow from the driver into a bounded window; memory does not grow with row count.
-- **Show the SQL first.** Anything that changes data or schema is previewed before it runs.
-- **Safe by default.** Secrets live only in the OS keychain. Connections carry an environment label; writes to production, and an `update` or `delete` without a `where` anywhere, ask for confirmation, and production drops nothing before its name is typed. Open transactions are always visible.
-- **Plain files.** Queries are ordinary `.sql` files; connection definitions contain no secrets and can be shared.
+- **The UI thread never waits.** All I/O runs on an async runtime, and long operations can be cancelled.
+- **Stream, don't load.** Large results are read in pages; memory does not grow with row count.
+- **Show the SQL first.** Drop, truncate and rename show their statement before running it; grid edits are staged and can be previewed before submitting.
+- **Safe by default.** Passwords live only in the OS keychain or are not stored. Production data sources ask before writes.
+- **Plain files.** Queries are ordinary `.sql` files; data source definitions contain no secrets.
 - **No telemetry, no account.**
 
-## Technology (proposed)
+## Technology
 
-Rust · GPUI for the interface · Tokio · native drivers (`tokio-postgres`, `mysql_async`, `rusqlite`, later `tiberius`, `mongodb`, `redis`) · tree-sitter for highlighting · `russh` for tunnels · `keyring` for credentials · SQLite for local state.
-
-The UI toolkit choice will be confirmed by a prototype on Linux, Windows and macOS before feature work starts.
-
-## Roadmap
-
-1. Prototypes: toolkit on three platforms, streaming PostgreSQL driver, UI/core boundary.
-2. Connect and browse.
-3. Query and results.
-4. Edit data and tables — first public release.
-5. SSH, SQL Server, formatter, import, plans — 1.0.
-6. MongoDB, Redis, schema comparison, diagrams.
+Rust, [GPUI](https://www.gpui.rs) through `gpui-kit`, Tokio, native drivers (`tokio-postgres`, `mysql_async`, `rusqlite`, `tiberius`, `mongodb`, `redis`), `russh` for tunnels and `keyring` for credentials. The layout of the workspace is described in [`CLAUDE.md`](CLAUDE.md).
 
 ## Contributing
 
-The project is not ready for outside contributions yet. Watch the repository for the first milestone.
+The project is not ready for outside contributions yet.
 
 ## License
 
-To be decided before the first code is published.
+[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your option.
 
 ---
 
