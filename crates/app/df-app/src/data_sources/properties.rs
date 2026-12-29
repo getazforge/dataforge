@@ -205,7 +205,7 @@ impl DataSourcesPanel {
         let this = cx.weak_entity();
         icon_button("property-add", IconName::Plus, "Add property").dropdown_menu(
             move |menu, _, _| {
-                let item = |title, name: &'static str| {
+                let item = |title: &'static str, name: &'static str| {
                     let this = this.clone();
                     PopupMenuItem::new(title).on_click(move |_, window, cx| {
                         let this = this.clone();
