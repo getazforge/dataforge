@@ -169,7 +169,7 @@ impl DataSourcesPanel {
                 .test_support()
                 .child(Input::new(state).small().aria_label(label))
         };
-        let remove = icon_button(("property-remove", index), IconName::X, "Remove")
+        let remove = icon_button(("property-remove", index), IconName::Minus, "Remove")
             .on_click(cx.listener(move |this, _, _, cx| this.remove_property(index, cx)));
         let fields = h_flex()
             .gap_2()
