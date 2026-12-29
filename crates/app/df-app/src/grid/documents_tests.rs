@@ -2,10 +2,12 @@
 
 use df_core::grid::Window as RowWindow;
 use df_driver_api::{Column, Engine, Row};
-use gpui_kit::TestAppContext;
+use gpui_kit::{Focusable, TestAppContext};
 
+use super::changes::Next;
 use super::delegate::Status;
 use super::edit_tests::{cell, editing, open_on, press, select, staged, submitted};
+use super::editor::Field;
 use super::tests::{click, shown};
 use crate::backend::{BrowseCommand, Edited, Page, Submitted};
 
@@ -103,4 +105,43 @@ fn a_submit_kept_in_part_shows_what_is_left(cx: &mut TestAppContext) {
         assert_eq!(delegate.pending, 1);
         assert!(matches!(&delegate.status, Status::Error(error) if error == "1 of 2 changes"));
     });
+}
+
+#[gpui_kit::test]
+fn an_array_left_open_is_staged_and_a_broken_one_holds_the_rows(cx: &mut TestAppContext) {
+    let (panel, mut commands, cx) = open_on(Engine::MongoDb, tagged(), cx);
+    select(&panel, 0, 1, cx);
+    press("enter", cx);
+    press("ctrl-a", cx);
+    cx.simulate_input("[\"a\", ");
+    cx.update(|window, cx| window.blur(cx));
+    cx.run_until_parked();
+    assert!(shown("grid-editor", cx));
+    panel.update(cx, |panel, cx| {
+        panel.open_table("shop", "other", cx);
+        panel.table.update(cx, |state, cx| {
+            let delegate = state.delegate_mut();
+            delegate.reload(cx);
+            delegate.apply_filter("{}", "", cx);
+            delegate.run(Next::Submit(None), cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(commands.next().is_none(), "nothing replaces the rows");
+    assert!(shown("switch-question", cx));
+    click("switch-cancel", cx);
+
+    let input = panel.read_with(cx, |panel, cx| {
+        let editor = panel.table.read(cx).delegate().editor.as_ref();
+        match editor.map(|editor| editor.field().clone()) {
+            Some(Field::Nested(input)) => input,
+            _ => panic!("expected the array to be open"),
+        }
+    });
+    cx.update(|window, cx| input.focus_handle(cx).focus(window, cx));
+    press("ctrl-a", cx);
+    cx.simulate_input("[]");
+    cx.update(|window, cx| window.blur(cx));
+    let (edit, _) = staged(&mut commands);
+    assert_eq!(edit.value.as_deref(), Some("[]"));
 }

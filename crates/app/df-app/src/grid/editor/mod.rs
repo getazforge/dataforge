@@ -67,7 +67,6 @@ pub struct Editor {
 }
 
 impl Editor {
-    #[cfg(test)]
     pub fn field(&self) -> &Field {
         &self.field
     }
@@ -115,8 +114,12 @@ impl GridPanel {
                         .searchable(false)
                         .default_value(json)
                 });
-                input.focus_handle(cx).focus(window, cx);
-                (Field::Nested(input), None)
+                let focus = input.focus_handle(cx);
+                focus.focus(window, cx);
+                let blur = cx.on_blur(&focus, window, |panel, window, cx| {
+                    panel.commit_editor(Then::Stay, window, cx);
+                });
+                (Field::Nested(input), Some(blur))
             }
             Some(labels) => {
                 let state = cx.new(|cx| CommandState::new(window, cx));
@@ -168,30 +171,23 @@ impl GridPanel {
                     editor.typed = true;
                 }
             }),
-            InputEvent::Blur => {
-                self.commit_editor(Then::Stay, window, cx);
-            }
+            InputEvent::Blur => self.commit_editor(Then::Stay, window, cx),
             _ => {}
         }
     }
 
-    /// Stages what the open editor holds, if it changes the cell, and closes it. False if
-    /// it holds broken JSON, which stays open to be mended.
-    pub fn commit_editor(
-        &mut self,
-        then: Then,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    /// Stages what the open editor holds, if it changes the cell, and closes it. Broken JSON
+    /// stays open to be mended, and holds back what would close it.
+    pub fn commit_editor(&mut self, then: Then, window: &mut Window, cx: &mut Context<Self>) {
         let nested = match self.nested_value(cx) {
             Ok(nested) => nested,
             Err(error) => {
                 self.show_status(Status::Error(error), cx);
-                return false;
+                return;
             }
         };
         let Some(editor) = self.take_editor(cx) else {
-            return true;
+            return;
         };
         let value = match &editor.field {
             Field::Nested(_) => nested,
@@ -205,7 +201,6 @@ impl GridPanel {
         if let Some(value) = value {
             self.stage(editor.cell, Some(value), cx);
         }
-        true
     }
 
     /// What an open editor of an array or object holds, as the cell shows it.
@@ -297,9 +292,7 @@ impl GridPanel {
     }
 
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.commit_editor(Then::Grid, window, cx) {
-            return;
-        }
+        self.commit_editor(Then::Grid, window, cx);
         self.table.update(cx, |state, cx| {
             state.delegate_mut().run(Next::Submit(None), cx);
         });

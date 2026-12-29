@@ -60,7 +60,10 @@ impl GridDelegate {
 
     /// Whether the rows can be read again now.
     pub(super) fn can_reload(&self) -> bool {
-        matches!(self.source, Source::Table(_)) && !self.is_applying() && !self.writing
+        matches!(self.source, Source::Table(_))
+            && !self.is_applying()
+            && !self.writing
+            && !self.holds_json()
     }
 
     /// The rows shown, for a request that reads them on its own.

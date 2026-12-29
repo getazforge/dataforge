@@ -171,7 +171,7 @@ impl GridDelegate {
     /// until the server answers, and stay for good if it refuses.
     pub fn apply_filter(&mut self, filter: &str, order: &str, cx: &mut Context<TableState<Self>>) {
         // One at a time, so that the core's clauses are those of the rows on screen.
-        if self.applying || self.writing || !matches!(self.source, Source::Table(_)) {
+        if !self.can_reload() {
             return;
         }
         self.applying = true;
