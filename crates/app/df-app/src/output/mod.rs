@@ -20,7 +20,8 @@ use gpui_kit::*;
 
 use crate::backend::{Backend, KeyAt, SourceEvent, Sources};
 use crate::engine_icon::engine_icon;
-use crate::grid::{GridPanel, SelectionSummary, TableName};
+pub use crate::grid::TableName;
+use crate::grid::{GridPanel, SelectionSummary};
 use crate::key_viewer::KeyViewer;
 pub use console::{ConsoleOutput, View};
 
@@ -152,6 +153,14 @@ impl OutputPanel {
             table: table.to_owned(),
         };
         self.table.update(cx, |grid, cx| grid.open_table(to, cx));
+        self.shown = Shown::Table;
+        cx.notify();
+    }
+
+    /// Opens the rows of the table that `filter` selects.
+    pub fn open_filtered(&mut self, to: TableName, filter: String, cx: &mut Context<Self>) {
+        self.table
+            .update(cx, |grid, cx| grid.open_filtered(to, filter, cx));
         self.shown = Shown::Table;
         cx.notify();
     }

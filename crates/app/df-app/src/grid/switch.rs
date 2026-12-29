@@ -43,6 +43,17 @@ impl GridPanel {
     /// Shows the table `to`, asking first when that would drop changes. The open table
     /// itself is left as it is while it has any.
     pub fn open_table(&mut self, to: TableName, cx: &mut Context<Self>) {
+        self.first_filter = None;
+        self.switch_to(to, cx);
+    }
+
+    /// [`Self::open_table`], and only the rows that `filter` selects once it is open.
+    pub fn open_filtered(&mut self, to: TableName, filter: String, cx: &mut Context<Self>) {
+        self.first_filter = Some((to.clone(), filter));
+        self.switch_to(to, cx);
+    }
+
+    fn switch_to(&mut self, to: TableName, cx: &mut Context<Self>) {
         let delegate = self.table.read(cx).delegate();
         if !delegate.has_unsent_changes() {
             self.show_table(&to, cx);
@@ -52,6 +63,15 @@ impl GridPanel {
                 cx.notify();
             });
         }
+    }
+
+    /// The filter the open table was asked for with, once it can be applied.
+    pub(super) fn take_first_filter(&mut self, cx: &App) -> Option<String> {
+        let delegate = self.table.read(cx).delegate();
+        let ready =
+            |to: &TableName| delegate.table_name.as_ref() == Some(to) && delegate.can_reload();
+        let (_, filter) = self.first_filter.take_if(|(to, _)| ready(to))?;
+        Some(filter)
     }
 
     pub(super) fn follow(&mut self, switch: Switch, window: &mut Window, cx: &mut Context<Self>) {

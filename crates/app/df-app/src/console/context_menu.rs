@@ -82,7 +82,10 @@ impl Builder {
             ))
             .separator();
         let menu = self
-            .commands(menu, &["go_to_definition", "find_usages"])
+            .commands(
+                menu,
+                &["go_to_definition", "quick_documentation", "find_usages"],
+            )
             .separator();
         let menu = self.commands(
             menu,

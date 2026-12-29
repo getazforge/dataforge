@@ -12,9 +12,13 @@ use crate::backend::{Backend, BrowseCommand, Command};
 use crate::workspace::Workspace;
 use crate::workspace::tests::open_with;
 
+mod bookmarks;
 pub(super) mod details;
+mod documentation;
 mod empty_state;
 mod engine_picker;
+mod folders;
+mod full_text;
 mod new_popup;
 mod production;
 mod routines;

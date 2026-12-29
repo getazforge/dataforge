@@ -26,6 +26,7 @@ mod tab_menu_tests;
 mod tab_title;
 #[cfg(test)]
 mod tests;
+mod usages;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -45,6 +46,7 @@ use crate::console::{
 use crate::explorer::{ExplorerPanel, Node};
 use crate::output::{ConsoleOutput, OutputPanel};
 use crate::preferences;
+use crate::usages::UsagesDialog;
 
 pub use files::FilesChanged;
 pub(crate) use tab_list::tab_list;
@@ -74,6 +76,8 @@ pub struct EditorArea {
     /// The tabs being closed together.
     batch: batch::Batch,
     closed: Vec<reopen::ClosedTab>,
+    /// The last list of usages opened.
+    usages: Option<UsagesDialog>,
     /// The project's query files; `None` without a configuration folder.
     files: Option<QueryFileStore>,
     _source_events: Subscription,
@@ -126,6 +130,7 @@ impl EditorArea {
             settings_tab: None,
             batch: Default::default(),
             closed: Vec::new(),
+            usages: None,
             files: None,
         }
     }
