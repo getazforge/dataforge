@@ -7,7 +7,7 @@ use crate::CoreError;
 
 /// The syntax a change on `engine` is written in. An engine without its own DDL is
 /// refused: PostgreSQL's is never sent to it.
-pub(super) fn of(engine: Engine) -> Result<Dialect, CoreError> {
+pub(crate) fn of(engine: Engine) -> Result<Dialect, CoreError> {
     match engine {
         Engine::Postgres => Ok(Dialect::Postgres),
         Engine::Sqlite => Ok(Dialect::Sqlite),

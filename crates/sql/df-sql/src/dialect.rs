@@ -1,5 +1,5 @@
-//! The SQL dialects DataForge writes, and what their text looks like. Lexing follows
-//! PostgreSQL only.
+//! The SQL dialects DataForge writes, and what their text looks like. Splitting and
+//! refactoring lex every one as PostgreSQL.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dialect {

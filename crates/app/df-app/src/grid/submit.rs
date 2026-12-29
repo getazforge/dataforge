@@ -6,7 +6,7 @@ use super::GridPanel;
 use super::changes::Next;
 use super::editor::Then;
 use super::switch::TableName;
-use crate::production;
+use crate::production::{self, Question};
 
 impl GridPanel {
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -40,7 +40,8 @@ impl GridPanel {
             // The panel is gone only with its window.
             let _ = panel.update(cx, |panel, cx| panel.send_changes(to.clone(), cx));
         };
-        production::confirm(&source, format!("Changes to {table}"), send, window, cx);
+        let question = Question::production(&source, format!("Changes to {table}"));
+        production::ask(question, send, window, cx);
     }
 
     fn send_changes(&mut self, to: Option<TableName>, cx: &mut Context<Self>) {
