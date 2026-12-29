@@ -186,7 +186,9 @@ impl Parameters {
 fn named_mode(value: &str) -> Result<Option<SslMode>, UrlError> {
     let value = value.to_ascii_lowercase().replace('_', "-");
     let mode = match value.as_str() {
-        "allow" | "prefer" | "preferred" => return Ok(None),
+        "allow" => return Ok(None),
+        // It would encrypt whenever it can: a server that cannot is refused, not trusted.
+        "prefer" | "preferred" => "require",
         "disabled" => "disable",
         "required" => "require",
         "verify-identity" => "verify-full",
