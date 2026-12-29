@@ -135,6 +135,86 @@ jobs:
           DF_TEST_MYSQL_USER: audit
           DF_TEST_MYSQL_PASSWORD: mysql
 
+  mariadb:
+    name: MariaDB against a live server
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11.4
+        # The database and the account the tests connect to unless told otherwise.
+        env:
+          MARIADB_DATABASE: shop
+          MARIADB_USER: audit
+          MARIADB_PASSWORD: mysql
+          MARIADB_ROOT_PASSWORD: mysql
+        ports: ["127.0.0.1:3307:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    env:
+      DF_TEST_MARIADB_PORT: "3307"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100
+      - uses: Swatinem/rust-cache@v2
+      # One driver test describes a seeded table.
+      - run: >-
+          docker exec -i ${{ job.services.mariadb.id }} mariadb -uroot -pmysql shop
+          < tests/conformance/env/seed/mysql_shop.sql
+      - run: "cargo test -p df-driver-mysql --test it -- mariadb::"
+      - run: "cargo test -p df-core --test it -- mariadb::"
+
+  redis:
+    name: Redis driver against a live server
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:8-alpine
+        ports: ["127.0.0.1:6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      DF_TEST_REDIS_PORT: "6379"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100
+      - uses: Swatinem/rust-cache@v2
+      # `df-core` has no live Redis tests.
+      - run: cargo test -p df-driver-redis --test it
+
+  mongodb:
+    name: MongoDB driver against a live server
+    runs-on: ubuntu-latest
+    services:
+      mongodb:
+        image: mongo:8
+        env:
+          MONGO_INITDB_ROOT_USERNAME: audit
+          MONGO_INITDB_ROOT_PASSWORD: Audit_pass1!
+        ports: ["127.0.0.1:27017:27017"]
+        # By its network name: the temporary server that creates the account listens on
+        # loopback only.
+        options: >-
+          --health-cmd "mongosh --quiet --host $HOSTNAME --eval 1"
+          --health-interval 2s
+          --health-timeout 10s
+          --health-retries 60
+    env:
+      DF_TEST_MONGO_PORT: "27017"
+      DF_TEST_MONGO_USER: audit
+      DF_TEST_MONGO_PASSWORD: Audit_pass1!
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p df-driver-mongodb --test it
+      - run: "cargo test -p df-core --test it -- mongodb::"
+
   mssql:
     name: SQL Server driver against a live server
     runs-on: ubuntu-latest
