@@ -10,6 +10,7 @@ mod complete;
 mod connect;
 mod connection_form;
 mod create_table;
+mod ddl_source;
 mod diagram;
 mod disconnect;
 mod drop_object;
@@ -132,6 +133,9 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "complete" => complete::run(env, case, &params).await,
         "connect" => connect::run(env, case, &params).await,
         "create_table" => create_table::run(env, case, &params).await,
+        "ddl_source_introspect" => ddl_source::introspect(env, case, &params).await,
+        "apply_ddl" => ddl_source::apply(env, case, &params).await,
+        "delete_ddl_source" => ddl_source::delete(env, case, &params),
         "diagram_close" => diagram::close(case, &params),
         "diagram_new_column" => diagram::new_column(env, case, &params).await,
         "diagram_remove_node" => diagram::remove_node(env, case, &params).await,
