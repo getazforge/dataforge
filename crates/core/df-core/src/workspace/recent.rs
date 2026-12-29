@@ -72,15 +72,5 @@ impl WorkspaceStore {
 /// The project a file of the projects folder belongs to; `None` when the store would not
 /// have given a file that name.
 fn project_name(file_name: &str) -> Option<String> {
-    let escaped = file_name.strip_suffix(".json")?;
-    let mut parts = escaped.split('%');
-    let mut name = parts.next()?.as_bytes().to_vec();
-    for part in parts {
-        let (hex, plain) = part.split_at_checked(2)?;
-        name.push(u8::from_str_radix(hex, 16).ok()?);
-        name.extend_from_slice(plain.as_bytes());
-    }
-    let name = String::from_utf8(name).ok()?;
-    // Escaping it again tells apart names the store never writes, such as `Shop.json`.
-    (json_file::escape(&name) == escaped).then_some(name)
+    json_file::unescape(file_name.strip_suffix(".json")?)
 }

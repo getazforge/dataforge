@@ -8,6 +8,7 @@ mod file;
 mod history;
 mod layouts;
 mod local_history;
+mod query_files;
 mod recent;
 #[cfg(test)]
 mod tests;
@@ -20,6 +21,7 @@ pub use columns::{ColumnLayout, LaidColumn, SavedColumn, TableKey};
 pub use history::{HistoryEntry, HistoryOutcome, QueryHistory};
 pub use layouts::{LayoutError, LayoutStore, ListedLayout};
 pub use local_history::{DiffLine, LocalHistory, REVISIONS_PER_CONSOLE, Revision};
+pub use query_files::{QueryFile, QueryFileError, QueryFileStore, QueryFolder};
 pub use recent::{AfterClose, RecentProject, after_close};
 
 /// Where the caret of a tab is, both counted from 1; the column counts characters.
@@ -36,6 +38,19 @@ pub struct SavedTab {
     pub data_source: String,
     pub text: String,
     pub caret: Caret,
+}
+
+/// A query tab with the query file it edits, if any.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenTab {
+    pub tab: SavedTab,
+    pub file: Option<QueryFile>,
+}
+
+impl From<SavedTab> for OpenTab {
+    fn from(tab: SavedTab) -> Self {
+        Self { tab, file: None }
+    }
 }
 
 /// The range a loaded dock size is brought into: under the first a dock cannot be
@@ -60,19 +75,40 @@ impl SavedDock {
     }
 }
 
-/// The docks around the editor area, as they were left.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+/// The docks every layout has, as they were left.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SavedDocks {
     pub left: SavedDock,
     pub bottom: SavedDock,
 }
 
-impl SavedDocks {
+/// All the docks around the editor area, as they were left.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedLayout {
+    pub left: SavedDock,
+    pub bottom: SavedDock,
+    /// Absent in layouts saved before there was a dock on the right.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right: Option<SavedDock>,
+}
+
+impl From<SavedDocks> for SavedLayout {
+    fn from(SavedDocks { left, bottom }: SavedDocks) -> Self {
+        Self {
+            left,
+            bottom,
+            right: None,
+        }
+    }
+}
+
+impl SavedLayout {
     /// The docks with sizes no dock could have brought into range.
     fn within_limits(self) -> Self {
         Self {
             left: self.left.within_limits(),
             bottom: self.bottom.within_limits(),
+            right: self.right.map(SavedDock::within_limits),
         }
     }
 }
@@ -106,8 +142,14 @@ impl WorkspaceStore {
 
     /// Replaces the project's open tabs, given in their order. A file that cannot be
     /// loaded is left as it is and reported: replacing it would lose its content.
-    pub fn save(&self, project: &str, tabs: &[SavedTab]) -> Result<(), WorkspaceError> {
+    pub fn save_tabs(&self, project: &str, tabs: &[OpenTab]) -> Result<(), WorkspaceError> {
         self.update(project, |file| file.set_tabs(tabs))
+    }
+
+    /// [`Self::save_tabs`] for tabs that edit no query file.
+    pub fn save(&self, project: &str, tabs: &[SavedTab]) -> Result<(), WorkspaceError> {
+        let tabs: Vec<_> = tabs.iter().cloned().map(OpenTab::from).collect();
+        self.save_tabs(project, &tabs)
     }
 
     /// Whether the project has a saved workspace, which may hold no tabs.
@@ -116,24 +158,35 @@ impl WorkspaceStore {
     }
 
     /// The project's tabs in their order. A project never saved has none.
-    pub fn load(&self, project: &str) -> Result<Vec<SavedTab>, WorkspaceError> {
+    pub fn load_tabs(&self, project: &str) -> Result<Vec<OpenTab>, WorkspaceError> {
         let file: file::WorkspaceFile = file::read(&file::path(&self.directory, project))?;
         Ok(file.tabs())
     }
 
-    /// Replaces how the project's docks were left, with the same care as [`Self::save`].
-    pub fn save_docks(&self, project: &str, docks: SavedDocks) -> Result<(), WorkspaceError> {
-        self.update(project, |file| file.docks = Some(docks))
+    /// [`Self::load_tabs`] without the query files they edit.
+    pub fn load(&self, project: &str) -> Result<Vec<SavedTab>, WorkspaceError> {
+        let tabs = self.load_tabs(project)?;
+        Ok(tabs.into_iter().map(|open| open.tab).collect())
+    }
+
+    /// Replaces how the project's docks were left, with the same care as [`Self::save_tabs`].
+    pub fn save_docks(
+        &self,
+        project: &str,
+        docks: impl Into<SavedLayout>,
+    ) -> Result<(), WorkspaceError> {
+        self.update(project, |file| file.docks = Some(docks.into()))
     }
 
     /// How the project's docks were left, with sizes no dock could have brought into
     /// range. `None` when they were never saved.
-    pub fn load_docks(&self, project: &str) -> Result<Option<SavedDocks>, WorkspaceError> {
+    pub fn load_docks(&self, project: &str) -> Result<Option<SavedLayout>, WorkspaceError> {
         let file: file::WorkspaceFile = file::read(&file::path(&self.directory, project))?;
-        Ok(file.docks.map(SavedDocks::within_limits))
+        Ok(file.docks.map(SavedLayout::within_limits))
     }
 
-    /// Replaces the project's query history, with the same care as [`Self::save`].
+    /// Replaces the project's query history, with the same care as
+    /// [`Self::save_tabs`].
     pub fn save_history(
         &self,
         project: &str,
@@ -149,7 +202,7 @@ impl WorkspaceStore {
     }
 
     /// Replaces the revisions of the project's console `console`, with the same care as
-    /// [`Self::save`].
+    /// [`Self::save_tabs`].
     pub fn save_local_history(
         &self,
         project: &str,
