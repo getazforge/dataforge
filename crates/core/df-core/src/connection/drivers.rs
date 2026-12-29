@@ -22,16 +22,18 @@ pub(super) enum Driver {
     MariaDb,
     Sqlite,
     SqlServer,
+    MongoDb,
     Redis,
 }
 
 impl Driver {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Postgres,
         Self::MySql,
         Self::MariaDb,
         Self::Sqlite,
         Self::SqlServer,
+        Self::MongoDb,
         Self::Redis,
     ];
 
@@ -68,6 +70,11 @@ impl Driver {
                 Engine::SqlServer,
                 df_driver_mssql::NAME,
                 df_driver_mssql::VERSION,
+            ),
+            Self::MongoDb => (
+                Engine::MongoDb,
+                df_driver_mongodb::NAME,
+                df_driver_mongodb::VERSION,
             ),
             Self::Redis => (
                 Engine::Redis,

@@ -51,6 +51,7 @@ impl FromStr for ConnectionFields {
         let (scheme, rest) = text.split_once("://").ok_or(UrlError::NotAUrl)?;
         let engine = UrlEngine::from_scheme(scheme)
             .ok_or_else(|| UrlError::UnsupportedScheme(scheme.to_owned()))?;
+        let rest = without_defaults(engine, rest);
         if rest.contains(['?', '#']) {
             return Err(UrlError::Parameters);
         }
@@ -90,6 +91,22 @@ impl ConnectionFields {
             write_host(&self.host),
             self.port
         ))
+    }
+}
+
+/// `rest` without its parameters when they only ask for what DataForge does anyway, as
+/// most MongoDB connection strings do.
+fn without_defaults(engine: UrlEngine, rest: &str) -> &str {
+    match rest.split_once('?') {
+        Some((before, parameters))
+            if engine == UrlEngine::MongoDb
+                && parameters
+                    .split('&')
+                    .all(|p| matches!(p, "" | "authSource=admin" | "directConnection=true")) =>
+        {
+            before
+        }
+        _ => rest,
     }
 }
 
