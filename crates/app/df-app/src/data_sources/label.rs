@@ -1,0 +1,99 @@
+//! The rows of the form that tell the data source apart: its colour and its environment.
+
+use df_core::connection::{Environment, SourceColor, SourceLabel};
+use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants};
+use gpui_kit::component::{ActiveTheme, Selectable, Sizable, h_flex};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+use super::DataSourcesPanel;
+use crate::form_layout::row;
+use crate::source_label::{color_name, dot, environment_name, shade};
+
+const SWATCH: Pixels = px(22.);
+const SWATCH_DOT: Pixels = px(12.);
+
+const ENVIRONMENTS: [Option<Environment>; 4] = [
+    None,
+    Some(Environment::Development),
+    Some(Environment::Staging),
+    Some(Environment::Production),
+];
+
+impl DataSourcesPanel {
+    pub(super) fn color_row(&self, label: SourceLabel, cx: &mut Context<Self>) -> Div {
+        let colors = std::iter::once(None).chain(SourceColor::ALL.map(Some));
+        let swatches: Vec<_> = colors
+            .enumerate()
+            .map(|(position, color)| {
+                swatch(position, color, label.color == color, cx).on_click(cx.listener(
+                    move |this, _, _, cx| this.set_label(|label| label.color = color, cx),
+                ))
+            })
+            .collect();
+        row("Color").child(h_flex().gap_0p5().children(swatches))
+    }
+
+    pub(super) fn environment_row(&self, label: SourceLabel, cx: &mut Context<Self>) -> Div {
+        let buttons = ENVIRONMENTS
+            .into_iter()
+            .enumerate()
+            .map(|(position, environment)| {
+                let selected = label.environment == environment;
+                Button::new(("source-environment", position))
+                    .label(environment.map_or("None", environment_name))
+                    .selected(selected)
+                    // The group's own look of a selected one is hard to see.
+                    .when(selected, |button| {
+                        button.bg(cx.theme().primary.opacity(0.3))
+                    })
+            });
+        let group = ButtonGroup::new("source-environments")
+            .outline()
+            .small()
+            .children(buttons)
+            .on_click(cx.listener(|this, clicked: &Vec<usize>, _, cx| {
+                let clicked = clicked.first().and_then(|ix| ENVIRONMENTS.get(*ix));
+                if let Some(environment) = clicked {
+                    this.set_label(|label| label.environment = *environment, cx);
+                }
+            }));
+        row("Environment").child(group)
+    }
+
+    /// No session depends on the label, so how the last test went still holds.
+    fn set_label(&mut self, change: impl FnOnce(&mut SourceLabel), cx: &mut Context<Self>) {
+        let (Ok(session), Some(id)) = (&mut self.session, self.selected) else {
+            return;
+        };
+        let mut label = session.editor.label(id).unwrap_or_default();
+        change(&mut label);
+        // The data source is in the list, so it is not refused.
+        let _ = session.editor.set_label(id, label);
+        self.failure = None;
+        cx.notify();
+    }
+}
+
+fn swatch(position: usize, color: Option<SourceColor>, selected: bool, cx: &App) -> Button {
+    let name = color.map_or("None", color_name);
+    let theme = cx.theme();
+    let mark = match color {
+        Some(color) => dot(shade(color, cx)),
+        None => dot(transparent_black())
+            .border_1()
+            .border_color(theme.muted_foreground),
+    };
+    Button::new(("source-color", position))
+        .ghost()
+        .size(SWATCH)
+        .p_0()
+        .tooltip(name)
+        .accessibility_label(name)
+        .toggled(selected)
+        .selected(selected)
+        .when(selected, |this| {
+            this.border_1().border_color(theme.foreground)
+        })
+        .child(mark.size(SWATCH_DOT))
+}

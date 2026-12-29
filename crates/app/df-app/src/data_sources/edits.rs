@@ -1,6 +1,6 @@
 //! What the user does to the data source shown: typing, choosing, testing.
 
-use df_core::connection::SavedProfile;
+use df_core::connection::{SavedProfile, SourceLabel};
 use df_core::connection_form::SourceId;
 use forge_secrets::Secret;
 use gpui_kit::*;
@@ -200,5 +200,13 @@ impl DataSourcesPanel {
 
     pub(super) fn shown_source(&self) -> Option<&SavedProfile> {
         self.session.as_ref().ok()?.editor.get(self.selected?)
+    }
+
+    pub(super) fn shown_label(&self) -> SourceLabel {
+        let session = self.session.as_ref().ok();
+        session
+            .zip(self.selected)
+            .and_then(|(session, id)| session.editor.label(id))
+            .unwrap_or_default()
     }
 }

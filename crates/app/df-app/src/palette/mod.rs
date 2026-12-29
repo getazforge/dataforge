@@ -148,6 +148,9 @@ impl PaletteHost {
             Some(AppCommand::Settings) => self
                 .editors
                 .update(cx, |editors, cx| editors.open_settings(window, cx)),
+            Some(AppCommand::DataSources) => self
+                .editors
+                .update(cx, |editors, cx| editors.open_data_sources(window, cx)),
             Some(AppCommand::CloseProject) => cx.emit(CloseProjectRequested),
             Some(AppCommand::FindObject) => self.open("@", window, cx),
             Some(AppCommand::FindAction) => self.open("", window, cx),

@@ -1,17 +1,12 @@
 //! The buttons above the tree, and the filter they open.
 
-use df_core::connection::search_engines;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::component::{Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::{AddDataSourceRequested, ExplorerPanel};
-use crate::engine_icon::engine_icon;
+use super::ExplorerPanel;
 use crate::icons::icon_button;
-use crate::popup::marked_item;
 
 /// The field that filters the tree, while it is open.
 pub(super) struct Filter {
@@ -72,24 +67,6 @@ impl ExplorerPanel {
                     .disabled(self.backend.source().is_err())
                     .on_click(cx.listener(|this, _, _, cx| this.refresh_all(cx))),
             )
-    }
-
-    /// Asks which engine, as the tiles of an empty explorer do.
-    fn new_data_source(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let this = cx.weak_entity();
-        let button: Button = icon_button("explorer-add", IconName::Plus, "New data source");
-        button.dropdown_menu(move |menu, _, _| {
-            search_engines("").into_iter().fold(menu, |menu, driver| {
-                let this = this.clone();
-                let item = marked_item(driver.display_name(), move |cx| {
-                    engine_icon(driver.engine, cx)
-                });
-                menu.item(item.on_click(move |_, _, cx| {
-                    // The explorer is gone only while the window closes.
-                    let _ = this.update(cx, |_, cx| cx.emit(AddDataSourceRequested(driver)));
-                }))
-            })
-        })
     }
 
     /// Lists the schemas again, and the objects of those that were listed.

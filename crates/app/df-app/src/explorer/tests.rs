@@ -1,4 +1,5 @@
 use df_core::commands::{self, Group};
+use df_core::connection::{BundledDriver, search_engines};
 use df_core::{CoreError, ObjectKind};
 use df_driver_api::{Engine, RoutineEntry, RoutineKind, SchemaObjects, TableEntry};
 use gpui_kit::component::WindowExt;
@@ -13,12 +14,21 @@ use crate::workspace::tests::open_with;
 
 pub(super) mod details;
 mod empty_state;
+mod engine_picker;
 mod routines;
 mod tools;
 
 pub(crate) type Commands = UnboundedReceiver<Command>;
 
 pub(crate) const SEP: char = '\u{1f}';
+
+/// The names of the engines with a bundled driver, in the order of the catalogue.
+fn bundled_engines() -> Vec<String> {
+    search_engines("")
+        .iter()
+        .map(BundledDriver::display_name)
+        .collect()
+}
 
 /// A window whose explorer lists the schema `s`, expanded, with one object of each kind.
 fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &mut VisualTestContext) {

@@ -148,6 +148,7 @@ pub fn command_icon(command: &Command) -> Option<IconName> {
         "toggle_case" => IconName::CaseSensitive,
         "save_layout_changes" => IconName::Save,
         "layouts" => IconName::LayoutPanelLeft,
+        "data_sources" => IconName::Database,
         "settings" => IconName::Settings,
         "close_project" => IconName::FolderX,
         "revert_selected" => IconName::Undo2,

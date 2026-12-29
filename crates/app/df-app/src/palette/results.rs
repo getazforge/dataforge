@@ -30,6 +30,7 @@ pub enum AppCommand {
     Find,
     Replace,
     Settings,
+    DataSources,
     CloseProject,
     FindObject,
     FindAction,
@@ -53,7 +54,11 @@ impl AppCommand {
         ]
         .into_iter()
         .find_map(|(action, app)| (command.id() == action.id()).then_some(app))
-        .or_else(|| (command.id() == "close_project").then_some(Self::CloseProject))
+        .or_else(|| match command.id() {
+            "close_project" => Some(Self::CloseProject),
+            "data_sources" => Some(Self::DataSources),
+            _ => None,
+        })
         .or_else(|| LayoutCommand::of(command).map(Self::Layout))
         .or_else(|| RowCommand::of(command).map(Self::Rows))
     }
@@ -93,7 +98,10 @@ impl Targets<'_> {
                 AppCommand::Layout(command) => self.available.layouts.accepts(command),
                 AppCommand::CloseProject => self.available.project,
                 AppCommand::Rows(_) => self.available.rows,
-                AppCommand::Settings | AppCommand::FindObject | AppCommand::FindAction => true,
+                AppCommand::Settings
+                | AppCommand::DataSources
+                | AppCommand::FindObject
+                | AppCommand::FindAction => true,
             })
         } else {
             self.node

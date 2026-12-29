@@ -19,7 +19,11 @@ pub use drivers::{BundledDriver, bundled_drivers};
 pub use open_sessions::{OpenSessions, SessionId, SessionInfo};
 #[cfg(test)]
 pub(crate) use profiles::Fixture;
-pub use profiles::{PasswordStorage, ProfileError, ProfileStore, SavedProfile};
+pub(crate) use profiles::Listing;
+pub use profiles::{
+    Environment, PasswordStorage, ProfileError, ProfileStore, SavedProfile, SourceColor,
+    SourceLabel,
+};
 pub use test_connection::test_connection;
 pub(crate) use tunnel::through;
 

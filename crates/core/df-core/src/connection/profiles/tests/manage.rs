@@ -229,3 +229,62 @@ fn a_password_that_cannot_be_forgotten_keeps_its_profile() {
     assert!(matches!(store.delete("prod"), Err(ProfileError::Secret(_))));
     assert_eq!(store.load("prod").unwrap(), profile);
 }
+
+#[test]
+fn a_label_survives_a_restart_and_what_is_done_to_its_profile() {
+    let fixture = Fixture::new("label");
+    let store = fixture.open();
+    let profile = saved("a", PasswordStorage::Never);
+    let label = SourceLabel {
+        color: Some(SourceColor::Red),
+        environment: Some(Environment::Production),
+    };
+    store
+        .save_listed(&profile, None, |listing| Listing { label, ..listing })
+        .unwrap();
+    assert_eq!(fixture.open().label("a").unwrap(), label);
+    assert_eq!(fixture.open().load("a").unwrap(), profile);
+
+    store.save(&profile, None).unwrap();
+    store
+        .duplicate("a", "copy", SecretRef::new("copy"))
+        .unwrap();
+    store.rename("a", "b", SecretRef::new("renamed")).unwrap();
+    let store = fixture.open();
+    assert_eq!(store.label("b").unwrap(), label);
+    assert_eq!(store.label("copy").unwrap(), label);
+}
+
+#[test]
+fn a_file_without_a_label_or_a_place_still_loads() {
+    let fixture = Fixture::new("no-label");
+    let store = fixture.open();
+    store
+        .save(&saved("a", PasswordStorage::Never), None)
+        .unwrap();
+    let file = &fixture.files()[0];
+    for key in ["color", "environment", "position"] {
+        assert!(!file.contains(key), "{file}");
+    }
+    assert_eq!(store.label("a").unwrap(), SourceLabel::default());
+}
+
+#[test]
+fn profiles_keep_the_order_they_are_given() {
+    let fixture = Fixture::new("order");
+    let store = fixture.open();
+    for name in ["a", "b", "c", "d"] {
+        store
+            .save(&saved(name, PasswordStorage::Never), None)
+            .unwrap();
+    }
+    let names = || -> Vec<String> {
+        let saved = fixture.open().load_all().unwrap();
+        saved.into_iter().map(|s| s.profile.config.name).collect()
+    };
+    store.set_order(&["c", "b"]).unwrap();
+    assert_eq!(names(), ["c", "b", "a", "d"]);
+    store.rename("c", "z", SecretRef::new("z")).unwrap();
+    store.duplicate("b", "e", SecretRef::new("e")).unwrap();
+    assert_eq!(names(), ["z", "b", "a", "d", "e"]);
+}

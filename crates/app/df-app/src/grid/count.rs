@@ -5,6 +5,7 @@ use gpui_kit::*;
 
 use super::delegate::{Count, GridDelegate, Status};
 use super::navigate::go_on;
+use crate::tasks;
 
 impl GridDelegate {
     /// Counts the rows that match the filter, unless a count or a filter is running.
@@ -15,7 +16,13 @@ impl GridDelegate {
         self.count = Count::Running;
         self.status = Status::Busy("counting".into());
         cx.notify();
-        let answer = self.backend.count_rows();
+        let backend = self.backend.clone();
+        let answer = tasks::track(
+            "Count rows",
+            move |_| backend.stop_count(),
+            self.backend.count_rows(),
+            cx,
+        );
         let generation = self.generation;
         cx.spawn(async move |state, cx| {
             let total = answer.await;

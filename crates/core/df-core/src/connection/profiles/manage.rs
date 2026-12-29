@@ -2,7 +2,7 @@
 
 use forge_secrets::SecretRef;
 
-use super::{ProfileError, ProfileStore, SavedProfile, file};
+use super::{Listing, ProfileError, ProfileStore, SavedProfile, file};
 
 impl SavedProfile {
     /// The same profile as `name`. One that uses a password gets `reference`.
@@ -17,7 +17,7 @@ impl SavedProfile {
 impl ProfileStore {
     /// Forgets the profile's password and removes its file.
     pub fn delete(&self, name: &str) -> Result<(), ProfileError> {
-        let saved = self.existing(name)?;
+        let (saved, _) = self.existing(name)?;
         // The password goes first: a crash in between leaves a profile that can be
         // deleted again, never a password that no profile points to.
         if let Some(reference) = &saved.profile.password {
@@ -36,20 +36,34 @@ impl ProfileStore {
         new_name: &str,
         new_reference: SecretRef,
     ) -> Result<(), ProfileError> {
-        self.duplicate(name, new_name, new_reference)?;
+        self.copy(name, new_name, new_reference, |listing| listing)?;
         self.delete(name)
     }
 
     /// Saves a copy of the profile as `new_name`. The copy of a profile that uses a
     /// password keeps it under `new_reference`, which no other profile may hold, and
-    /// gets the one remembered for the original, if any.
+    /// gets the one remembered for the original, if any. It is listed among the new ones.
     pub fn duplicate(
         &self,
         name: &str,
         new_name: &str,
         new_reference: SecretRef,
     ) -> Result<(), ProfileError> {
-        let original = self.existing(name)?;
+        self.copy(name, new_name, new_reference, |listing| Listing {
+            position: None,
+            ..listing
+        })
+    }
+
+    /// Saves the copy with what `listing` makes of the original's label and place.
+    fn copy(
+        &self,
+        name: &str,
+        new_name: &str,
+        new_reference: SecretRef,
+        listing: impl FnOnce(Listing) -> Listing,
+    ) -> Result<(), ProfileError> {
+        let (original, listed) = self.existing(name)?;
         if self.contains(new_name)? {
             return Err(ProfileError::NameTaken(new_name.to_owned()));
         }
@@ -60,7 +74,8 @@ impl ProfileStore {
             Some(reference) => self.remembered(reference)?,
             None => None,
         };
-        self.save(&original.copy_as(new_name, new_reference), password)
+        let copy = original.copy_as(new_name, new_reference);
+        self.save_listed(&copy, password, |_| listing(listed))
     }
 
     /// Whether a profile is saved as `name`, readable or not.
@@ -68,10 +83,10 @@ impl ProfileStore {
         file::exists(&file::path(&self.directory, name))
     }
 
-    fn existing(&self, name: &str) -> Result<SavedProfile, ProfileError> {
+    fn existing(&self, name: &str) -> Result<(SavedProfile, Listing), ProfileError> {
         if !self.contains(name)? {
             return Err(ProfileError::NotFound(name.to_owned()));
         }
-        self.load(name)
+        file::read(&file::path(&self.directory, name))
     }
 }

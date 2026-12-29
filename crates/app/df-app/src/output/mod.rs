@@ -7,6 +7,8 @@ mod plan;
 #[cfg(test)]
 mod result_tabs_tests;
 #[cfg(test)]
+mod selection_tests;
+#[cfg(test)]
 pub(crate) mod tests;
 
 use gpui_kit::assets::IconName;
@@ -17,7 +19,7 @@ use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex
 use gpui_kit::*;
 
 use crate::backend::{Backend, KeyAt};
-use crate::grid::GridPanel;
+use crate::grid::{GridPanel, SelectionSummary};
 use crate::key_viewer::KeyViewer;
 pub use console::{ConsoleOutput, View};
 
@@ -42,10 +44,12 @@ pub struct OutputPanel {
 impl OutputPanel {
     pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let engine = backend.engine();
+        let table = cx.new(|cx| GridPanel::new(backend.clone(), engine, window, cx));
+        cx.observe(&table, |_, _, cx| cx.notify()).detach();
         Self {
             focus_handle: cx.focus_handle(),
             console: None,
-            table: cx.new(|cx| GridPanel::new(backend.clone(), engine, window, cx)),
+            table,
             key: cx.new(|cx| KeyViewer::new(backend, window, cx)),
             shown: Shown::Console,
         }
@@ -70,6 +74,18 @@ impl OutputPanel {
     #[cfg(test)]
     pub fn key(&self) -> Option<&Entity<KeyViewer>> {
         (self.shown == Shown::Key).then_some(&self.key)
+    }
+
+    /// The selected cells of the grid on screen in numbers, when they are several.
+    pub fn selection_summary(&self, cx: &App) -> Option<SelectionSummary> {
+        match self.shown {
+            Shown::Table => self.table.read(cx).selection_summary().cloned(),
+            Shown::Key => None,
+            Shown::Console => {
+                let (console, _) = self.console.as_ref()?;
+                console.read(cx).selection_summary(cx)
+            }
+        }
     }
 
     /// Follows the focus: another console's output replaces what is on screen.

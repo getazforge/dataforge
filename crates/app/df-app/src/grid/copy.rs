@@ -3,7 +3,7 @@
 
 use df_core::Format;
 use df_core::export::{ExportOptions, to_insert, to_markdown, to_text};
-use df_driver_api::Row;
+use df_driver_api::{Column, Row};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::{TableDelegate, TableSelection, TableState};
@@ -12,6 +12,7 @@ use gpui_kit::*;
 use super::GridPanel;
 use super::column_copy::lines;
 use super::delegate::{GridDelegate, Source};
+use super::range::selectable;
 use crate::popup::menu_item;
 
 actions!(grid, [CopySelection]);
@@ -51,16 +52,22 @@ impl GridPanel {
 }
 
 impl GridDelegate {
-    /// The selection as clipboard text: a cell's value alone, a row as `kind`, or a
-    /// column's values one per line.
+    /// The selection as clipboard text: a cell's value alone, a range or a row as `kind`,
+    /// or a column's values one per line.
     fn copied(&self, selection: TableSelection, kind: CopyAs) -> Option<String> {
         match selection {
-            TableSelection::Cell(row, column) => Some(
-                self.shown_row(row)?
-                    .get(column)?
-                    .clone()
-                    .unwrap_or_default(),
-            ),
+            TableSelection::Cell(row, column) => match self.range(selection) {
+                Some(area) => {
+                    let (columns, rows) = self.part(&area)?;
+                    Some(self.text_of(&columns, &rows, kind))
+                }
+                None => Some(
+                    self.shown_row(row)?
+                        .get(column)?
+                        .clone()
+                        .unwrap_or_default(),
+                ),
+            },
             TableSelection::Row(row) => Some(self.row_text(&[self.shown_row(row)?], kind)),
             TableSelection::Column(column) => self.column_values(column).map(|v| lines(&v)),
             TableSelection::None => None,
@@ -68,19 +75,23 @@ impl GridDelegate {
     }
 
     fn row_text(&self, rows: &[Row], kind: CopyAs) -> String {
+        self.text_of(&self.schema, rows, kind)
+    }
+
+    fn text_of(&self, columns: &[Column], rows: &[Row], kind: CopyAs) -> String {
         match kind {
             CopyAs::File(format) => {
                 let options = ExportOptions {
                     format,
                     header: true,
                 };
-                to_text(&self.schema, rows, options)
+                to_text(columns, rows, options)
             }
-            CopyAs::Markdown => to_markdown(&self.schema, rows),
+            CopyAs::Markdown => to_markdown(columns, rows),
             CopyAs::SqlInsert => {
                 let table = self.table_name.as_ref();
                 let table = table.map(|(schema, name)| (schema.as_str(), name.as_str()));
-                to_insert(self.engine, table, &self.schema, rows)
+                to_insert(self.engine, table, columns, rows)
             }
         }
     }
@@ -143,20 +154,22 @@ pub(super) fn row_menu(
         })
 }
 
-/// Opens the row's menu from a cell too: the table keeps a right-click on a cell to
+/// The cell as it can be selected. It opens the row's menu too: the table keeps a right-click on a cell to
 /// itself, so its own row menu never hears it.
 pub(super) fn with_row_menu(
     row: usize,
     column: usize,
     cell: AnyElement,
+    delegate: &GridDelegate,
     cx: &mut Context<TableState<GridDelegate>>,
 ) -> impl IntoElement + use<> {
     let table = cx.weak_entity();
-    div()
+    let cell = div()
         .id(SharedString::from(format!("cell-{row}-{column}")))
-        .test_support()
         .size_full()
-        .child(cell)
+        .child(cell);
+    selectable(cell, (row, column), delegate, cx)
+        .test_support()
         .context_menu(move |menu, window, cx| {
             let Some(table) = table.upgrade() else {
                 return menu;

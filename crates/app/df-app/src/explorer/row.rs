@@ -12,10 +12,13 @@ use gpui_kit::*;
 
 use super::model::{Kind, PartKind};
 use crate::engine_icon::engine_icon;
+use crate::source_label;
 
 const HEIGHT: Pixels = px(22.);
 /// What each level is moved in by; the chevron takes as much.
 const STEP: Pixels = px(16.);
+/// How much of the data source's colour is behind its row.
+const TINT: f32 = 0.14;
 
 /// `open` runs on a click right of the chevron, in place of expanding the node.
 pub(super) fn row(
@@ -71,6 +74,14 @@ pub(super) fn row(
                 .text_color(theme.muted_foreground)
                 .child(note)
         }));
+    // Only the root is a data source.
+    let (tint, environment) = match kind {
+        Kind::Source => (
+            source_label::color_of(&item.label, cx),
+            source_label::of(&item.label, cx).environment,
+        ),
+        _ => (None, None),
+    };
     let content = h_flex()
         .id("content")
         .flex_1()
@@ -86,6 +97,11 @@ pub(super) fn row(
                 .child(icon)
         }))
         .child(name)
+        .children(environment.map(|environment| {
+            div()
+                .ml_1p5()
+                .child(source_label::environment_tag(environment))
+        }))
         .when_some(open, |content, open| {
             content.on_click(move |_, _, cx| {
                 // The tree would expand the node too.
@@ -96,6 +112,7 @@ pub(super) fn row(
     ListItem::new(ix).h(HEIGHT).p_0().text_sm().child(
         h_flex()
             .h(HEIGHT)
+            .when_some(tint, |row, tint| row.bg(tint.opacity(TINT)))
             .px_1()
             .whitespace_nowrap()
             .children(guides)

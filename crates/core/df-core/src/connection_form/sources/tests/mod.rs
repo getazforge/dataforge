@@ -3,7 +3,9 @@ mod apply;
 use forge_secrets::{Secret, SecretRef, SecretStore};
 
 use super::*;
-use crate::connection::{BundledDriver, Fixture, PasswordStorage, search_engines};
+use crate::connection::{
+    BundledDriver, Environment, Fixture, PasswordStorage, SourceColor, search_engines,
+};
 
 fn driver(name: &str) -> BundledDriver {
     search_engines(name)[0]

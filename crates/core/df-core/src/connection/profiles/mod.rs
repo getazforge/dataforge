@@ -4,6 +4,7 @@
 mod file;
 #[cfg(test)]
 mod fixture;
+mod label;
 mod manage;
 #[cfg(test)]
 mod tests;
@@ -18,6 +19,8 @@ use super::ConnectionProfile;
 use crate::CoreError;
 #[cfg(test)]
 pub(crate) use fixture::Fixture;
+pub(crate) use label::Listing;
+pub use label::{Environment, SourceColor, SourceLabel};
 
 /// How long a profile's password is remembered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,12 +87,25 @@ impl ProfileStore {
 
     /// Writes the profile, replacing one of the same name, and puts its password where
     /// the storage mode says. With no `password`, the one already remembered follows the
-    /// profile to its new mode.
+    /// profile to its new mode. Its label and its place in the list stay.
     pub fn save(&self, saved: &SavedProfile, password: Option<Secret>) -> Result<(), ProfileError> {
+        self.save_listed(saved, password, |listing| listing)
+    }
+
+    /// [`Self::save`], with what `listing` makes of the label and place the profile had.
+    pub(crate) fn save_listed(
+        &self,
+        saved: &SavedProfile,
+        password: Option<Secret>,
+        listing: impl FnOnce(Listing) -> Listing,
+    ) -> Result<(), ProfileError> {
         let name = &saved.profile.config.name;
         let path = file::path(&self.directory, name);
         // A file that cannot be read is replaced all the same.
-        let previous = file::read(&path).ok().and_then(|old| old.profile.password);
+        let (previous, listed) = match file::read(&path) {
+            Ok((old, listed)) => (old.profile.password, listed),
+            Err(_) => Default::default(),
+        };
         let reference = saved.profile.password.as_ref();
         let password = match (reference, password) {
             (None, Some(_)) => return Err(ProfileError::NoSecretReference(name.clone())),
@@ -111,7 +127,7 @@ impl ProfileStore {
         {
             self.keychain.set(reference, password.clone())?;
         }
-        file::write(&path, saved)?;
+        file::write(&path, saved, listing(listed))?;
         if let Some(previous) = previous.as_ref().filter(|old| Some(*old) != reference) {
             self.forget(previous)?;
         }
@@ -132,17 +148,31 @@ impl ProfileStore {
     }
 
     pub fn load(&self, name: &str) -> Result<SavedProfile, ProfileError> {
-        file::read(&file::path(&self.directory, name))
+        let (saved, _) = file::read(&file::path(&self.directory, name))?;
+        Ok(saved)
     }
 
-    /// Every saved profile, by name. A directory that does not exist yet has none.
+    /// Every saved profile, in the order they were given, then by name. A directory that
+    /// does not exist yet has none.
     pub fn load_all(&self) -> Result<Vec<SavedProfile>, ProfileError> {
+        let listed = self.load_listed()?;
+        Ok(listed.into_iter().map(|(saved, _)| saved).collect())
+    }
+
+    /// [`Self::load_all`], with the label of each.
+    pub fn load_listed(&self) -> Result<Vec<(SavedProfile, SourceLabel)>, ProfileError> {
         let mut profiles = file::list(&self.directory)?
             .iter()
             .map(|path| file::read(path))
             .collect::<Result<Vec<_>, _>>()?;
-        profiles.sort_by(|a, b| a.profile.config.name.cmp(&b.profile.config.name));
-        Ok(profiles)
+        profiles.sort_by(|(a, a_listing), (b, b_listing)| {
+            a_listing
+                .sort_key()
+                .cmp(&b_listing.sort_key())
+                .then_with(|| a.profile.config.name.cmp(&b.profile.config.name))
+        });
+        let labelled = |(saved, listing): (SavedProfile, Listing)| (saved, listing.label);
+        Ok(profiles.into_iter().map(labelled).collect())
     }
 
     /// The password to connect with, or `None` for a profile that uses none. `prompt`

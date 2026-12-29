@@ -33,10 +33,11 @@ use gpui_kit::component::{Placement, WindowExt};
 use gpui_kit::*;
 
 use crate::backend::Backend;
-use crate::console::{CloseRequested, ConsolePanel, Displayed, Script, ShowOutput};
+use crate::console::{CloseRequested, ConsolePanel, Displayed, Reveal, Script, ShowOutput};
 use crate::explorer::ExplorerPanel;
 use crate::output::{ConsoleOutput, OutputPanel};
 
+pub use data_sources::SourcesApplied;
 pub(crate) use tab_list::tab_list;
 pub(crate) use tab_title::TabTitle;
 
@@ -70,7 +71,7 @@ pub struct EditorArea {
 
 struct Console {
     panel: Entity<ConsolePanel>,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 7],
 }
 
 /// A tab group as the dock area holds it.
@@ -115,6 +116,11 @@ impl EditorArea {
     pub fn with_settings(mut self, settings: Settings) -> Self {
         self.settings = settings;
         self
+    }
+
+    /// Whether no tab of any kind is open.
+    pub fn is_empty(&self, cx: &App) -> bool {
+        self.groups(cx).iter().all(|group| group.tabs.is_empty())
     }
 
     pub fn history(&self) -> &Entity<QueryHistory> {
@@ -309,6 +315,9 @@ impl EditorArea {
                 window,
                 move |this, _, _: &ShowOutput, window, cx| this.show_output(number, window, cx),
             ),
+            cx.subscribe_in(&panel, window, move |this, _, _: &Reveal, window, cx| {
+                this.reveal(number, window, cx)
+            }),
         ];
         let console = Console {
             panel: panel.clone(),
@@ -324,6 +333,17 @@ impl EditorArea {
         if let Some(console) = self.consoles.get(&number) {
             console.panel.focus_handle(cx).focus(window, cx);
         }
+    }
+
+    /// Brings a console's tab to the front of its group, and its output on screen.
+    fn reveal(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.panel_id(number) else {
+            return;
+        };
+        self.reveal_output(window, cx);
+        self.dock_area
+            .update(cx, |area, cx| area.select_panel(id, window, cx));
+        self.focus(number, window, cx);
     }
 
     /// Puts a console's output on screen, opening the output dock when it is closed.

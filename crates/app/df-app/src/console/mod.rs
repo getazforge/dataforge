@@ -1,3 +1,6 @@
+mod background;
+#[cfg(test)]
+mod background_tests;
 mod completions;
 #[cfg(test)]
 mod completions_tests;
@@ -40,7 +43,9 @@ use crate::editor_area::{TabTitle, tab_list};
 use crate::engine_icon::engine_icon;
 use crate::explorer::ExplorerPanel;
 use crate::output::ConsoleOutput;
+use crate::production;
 use crate::query_history::{self, HistoryDialog, ShowQueryHistory};
+use crate::source_label;
 use completions::SqlCompletions;
 pub use find::{Find, Replace};
 pub use line_edits::{DuplicateLine, JoinLines, ToggleCase, ToggleLineComment};
@@ -56,6 +61,9 @@ pub struct CloseRequested;
 
 /// The console has something new in its output to put on screen.
 pub struct ShowOutput;
+
+/// The console's tab is wanted on screen, with its output.
+pub struct Reveal;
 
 /// The console's tab came on screen.
 pub struct Displayed;
@@ -188,12 +196,12 @@ impl ConsolePanel {
         // Buttons take no focus, and the console that runs is the one the status bar
         // and a new tab should follow.
         self.editor.focus_handle(cx).focus(window, cx);
-        self.run_at_caret(cx);
+        self.run_at_caret(window, cx);
     }
 
-    fn run_at_caret(&mut self, cx: &mut Context<Self>) {
+    fn run_at_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((offset, sql)) = self.statement_at_caret(cx) {
-            self.run(sql, offset, cx);
+            self.run(sql, offset, window, cx);
         }
     }
 
@@ -211,19 +219,39 @@ impl ConsolePanel {
         }
     }
 
-    fn run_script(&mut self, cx: &mut Context<Self>) {
+    fn run_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let script = self.editor.read(cx).value();
         if !script.trim().is_empty() {
-            self.run(script.to_string(), 0, cx);
+            self.run(script.to_string(), 0, window, cx);
         }
     }
 
-    /// `offset` is the byte of the editor's text where `sql` starts.
-    fn run(&mut self, sql: String, offset: usize, cx: &mut Context<Self>) {
+    /// Runs `sql`, which starts at byte `offset` of the editor's text; a write to a
+    /// production source once the user agreed.
+    fn run(&mut self, sql: String, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // Where the run goes, whatever the tab is bound to.
+        let source = self.backend.source_name();
+        if !production::is_production(&source, cx) || !production::may_write(&sql) {
+            return self.send(sql, offset, window, cx);
+        }
+        let console = cx.weak_entity();
+        let what = sql.clone();
+        let run = move |window: &mut Window, cx: &mut App| {
+            // A console closed meanwhile runs nothing.
+            let _ = console.update(cx, |console, cx| {
+                console.send(sql.clone(), offset, window, cx)
+            });
+        };
+        production::confirm(&source, what, run, window, cx);
+    }
+
+    fn send(&mut self, sql: String, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
         let answer = self.backend.run(self.number, &sql);
+        let answer = self.listing(&sql, answer, cx);
         let answer = self.learning_tx_state(answer, |report| report.tx_state, cx);
         let answer = self.recording(answer, cx);
         let answer = self.marking(&sql, offset, answer, cx);
+        let answer = self.announcing(answer, window, cx);
         self.output
             .update(cx, |output, cx| output.await_run(sql, answer, cx));
         cx.emit(ShowOutput);
@@ -280,6 +308,7 @@ impl ConsolePanel {
             return;
         };
         let answer = self.backend.explain(self.number, &sql);
+        let answer = self.listing(&sql, answer, cx);
         let answer = self.learning_tx_state(answer, |report| report.tx_state, cx);
         self.output
             .update(cx, |output, cx| output.await_plan(sql, answer, window, cx));
@@ -292,6 +321,8 @@ impl EventEmitter<PanelEvent> for ConsolePanel {}
 impl EventEmitter<CloseRequested> for ConsolePanel {}
 
 impl EventEmitter<ShowOutput> for ConsolePanel {}
+
+impl EventEmitter<Reveal> for ConsolePanel {}
 
 impl EventEmitter<Displayed> for ConsolePanel {}
 
@@ -338,6 +369,7 @@ impl Panel for ConsolePanel {
             name: self.name(),
             source: (!source.is_empty()).then(|| source.into()),
             shown: self.shown,
+            tint: source_label::color_of(&self.data_source, cx),
         };
         let close_id = ("close-console", self.number).into();
         title.render(close_id, |cx| cx.emit(CloseRequested), cx)
