@@ -12,14 +12,22 @@ use super::ExplorerPanel;
 use super::actions::OpenConfirmation;
 use super::confirm::ConfirmEvent;
 use super::model::Node;
+use crate::backend::Backend;
 use crate::dialog::open_dialog;
 use view::EditTableView;
 
 impl ExplorerPanel {
     /// Opens the dialog on the table of `node` and reads its columns.
-    pub(super) fn edit_table(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) {
-        let (schema, table, engine) = (node.schema.clone(), node.name.clone(), self.engine);
-        let definition = self.backend.table_definition(&schema, &table);
+    pub(super) fn edit_table(
+        &mut self,
+        node: &Node,
+        backend: Backend,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (source, engine) = (node.source, backend.engine());
+        let (schema, table) = (node.schema.clone(), node.name.clone());
+        let definition = backend.table_definition(&schema, &table);
         let title = SharedString::from(table.clone());
         let view = cx.new(|_| EditTableView::new(schema.clone(), table, engine));
         let dialog = open_dialog(title, &view, window, cx);
@@ -27,12 +35,12 @@ impl ExplorerPanel {
             &view,
             window,
             move |this, view, event: &ConfirmEvent, window, cx| match event {
-                ConfirmEvent::Stop => this.backend.stop_action(),
+                ConfirmEvent::Stop => backend.stop_action(),
                 ConfirmEvent::Run => {
                     // The button is disabled while there is no script to run.
                     if let Some(Ok(confirmation)) = view.read(cx).script() {
-                        let answer = this.backend.run_script(confirmation);
-                        let changed = Some(schema.clone());
+                        let answer = backend.run_script(confirmation);
+                        let changed = (source, Some(schema.clone()));
                         this.await_action(answer, view.clone(), dialog, changed, window, cx);
                     }
                 }

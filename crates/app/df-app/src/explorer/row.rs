@@ -5,12 +5,14 @@ use df_core::ObjectKind;
 use df_driver_api::Engine;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::list::ListItem;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::TreeEntry;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::model::{Kind, PartKind};
+use super::{Connection, ExplorerPanel};
 use crate::engine_icon::engine_icon;
 use crate::source_label;
 use crate::theme::row_height;
@@ -21,19 +23,66 @@ const STEP: Pixels = px(16.);
 /// How much of the data source's colour is behind its row.
 const TINT: f32 = 0.14;
 
+/// What a row says of its node.
+pub(super) struct Shown {
+    pub kind: Kind,
+    engine: Engine,
+    connection: Connection,
+    /// Why the source is not connected, if it should be.
+    failure: Option<SharedString>,
+}
+
+impl Shown {
+    /// `None` for a row that is of no data source.
+    pub fn of(explorer: &Entity<ExplorerPanel>, id: &str, cx: &App) -> Option<Self> {
+        let (root, id) = explorer.read(cx).located(id)?;
+        Some(Self {
+            kind: root.model.kind(&id),
+            engine: root.backend.engine(),
+            connection: root.connection,
+            failure: root.failure().map(|why| why.to_owned().into()),
+        })
+    }
+
+    /// The state of the source, on its root alone.
+    fn state(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        if self.kind != Kind::Source {
+            return None;
+        }
+        let name = SharedString::from(self.connection.name());
+        let text = self.failure.clone().unwrap_or(name);
+        let tooltip = text.clone();
+        Some(
+            div()
+                .id("source-state")
+                .test_support()
+                .role(Role::Label)
+                .aria_label(text)
+                .flex_none()
+                .p_1()
+                .child(self.connection.dot(cx))
+                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
+        )
+    }
+}
+
 /// `open` runs on a click right of the chevron, in place of expanding the node. `badge`
 /// goes after the name.
 pub(super) fn row(
     ix: usize,
     entry: &TreeEntry,
-    kind: &Kind,
-    engine: Engine,
+    shown: Option<Shown>,
     open: Option<impl Fn(&mut App) + 'static>,
     badge: Option<impl IntoElement>,
     cx: &App,
 ) -> ListItem {
     let theme = cx.theme();
     let item = entry.item();
+    let state = shown.as_ref().and_then(|shown| shown.state(cx));
+    let (kind, engine) = match &shown {
+        Some(shown) => (&shown.kind, Some(shown.engine)),
+        None => (&Kind::Waiting, None),
+    };
     let guides = (0..entry.depth()).map(|_| {
         div().flex_none().w(STEP).h_full().child(
             div()
@@ -90,16 +139,21 @@ pub(super) fn row(
         .flex_1()
         .min_w_0()
         .h_full()
-        .children(icon(kind, engine, cx).map(|icon| {
-            // As wide as the engine's logo, so the names of a level line up.
-            h_flex()
-                .flex_none()
-                .w(STEP)
-                .mr_1p5()
-                .justify_center()
-                .child(icon)
-        }))
+        .children(
+            engine
+                .and_then(|engine| icon(kind, engine, cx))
+                .map(|icon| {
+                    // As wide as the engine's logo, so the names of a level line up.
+                    h_flex()
+                        .flex_none()
+                        .w(STEP)
+                        .mr_1p5()
+                        .justify_center()
+                        .child(icon)
+                }),
+        )
         .child(name)
+        .children(state)
         .children(badge.map(|badge| div().flex_none().ml_1p5().child(badge)))
         .children(environment.map(|environment| {
             div()

@@ -28,15 +28,11 @@ const ONE_ROW: HistoryOutcome = HistoryOutcome::Succeeded {
     has_more: false,
 };
 
-/// The data source the first console is bound to.
+/// The data source the first console is on.
 fn source(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
     workspace.read_with(cx, |workspace, cx| {
         let console = workspace.editors().read(cx).active_console();
-        console
-            .expect("a console")
-            .read(cx)
-            .data_source()
-            .to_owned()
+        console.expect("a console").read(cx).backend().source_name()
     })
 }
 

@@ -2,12 +2,12 @@ mod running;
 
 use df_core::TxState;
 use gpui_kit::component::status_bar::StatusBar;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex};
+use gpui_kit::component::{Icon, Sizable, h_flex};
 use gpui_kit::*;
 
 use gpui_kit::assets::IconName;
 
-use crate::backend::Backend;
+use crate::backend::{Backend, DataSource};
 use crate::console::tx_badge;
 use crate::editor_area::EditorArea;
 use crate::engine_icon::engine_icon;
@@ -21,7 +21,6 @@ use crate::tasks::{self, Tasks};
 /// The bar under the docks: where the active console is, and its transaction, caret and
 /// text format, then whether the data source is connected.
 pub struct StatusLine {
-    backend: Backend,
     explorer: Entity<ExplorerPanel>,
     editors: Entity<EditorArea>,
     output: Entity<OutputPanel>,
@@ -32,7 +31,6 @@ pub struct StatusLine {
 
 impl StatusLine {
     pub fn new(
-        backend: Backend,
         explorer: Entity<ExplorerPanel>,
         editors: Entity<EditorArea>,
         output: Entity<OutputPanel>,
@@ -47,7 +45,6 @@ impl StatusLine {
             cx.observe(&notices, |_, _, cx| cx.notify()),
         ];
         Self {
-            backend,
             explorer,
             editors,
             output,
@@ -57,16 +54,13 @@ impl StatusLine {
         }
     }
 
-    /// `None` without a data source.
-    pub fn data_source(&self) -> Option<SharedString> {
-        let source = self.backend.source().ok()?;
-        Some(source.name.clone().into())
+    /// The one the window is on; `None` without a data source.
+    pub fn data_source(&self, cx: &App) -> Option<DataSource> {
+        self.source(cx).source().ok()
     }
 
-    /// The database the sessions open on, when the data source names one.
-    fn database(&self) -> Option<SharedString> {
-        let database = &self.backend.source().ok()?.database;
-        (!database.is_empty()).then(|| database.clone().into())
+    fn source(&self, cx: &App) -> Backend {
+        self.editors.read(cx).source(cx)
     }
 
     /// The active console's name, when one is open.
@@ -103,15 +97,19 @@ impl StatusLine {
     }
 
     fn breadcrumb(&self, cx: &App) -> impl IntoElement + use<> {
-        let places = [self.data_source(), self.database(), self.console(cx)];
+        let mut places = Vec::new();
         let mut trail = h_flex().gap_1();
-        if let Ok(source) = self.backend.source() {
+        if let Some(source) = self.data_source(cx) {
             let color = source_label::color_of(&source.name, cx);
             trail = trail
                 .children(color.map(source_label::dot))
                 .child(engine_icon(source.engine, cx));
+            places.push(SharedString::from(source.name));
+            // The one the sessions open on, when the source names it.
+            places.extend((!source.database.is_empty()).then(|| source.database.into()));
         }
-        for (position, place) in places.into_iter().flatten().enumerate() {
+        places.extend(self.console(cx));
+        for (position, place) in places.into_iter().enumerate() {
             if position > 0 {
                 trail = trail.child(Icon::new(IconName::ChevronRight).xsmall());
             }
@@ -136,28 +134,23 @@ impl StatusLine {
     }
 
     fn connection(&self, cx: &App) -> Option<impl IntoElement + use<>> {
-        let theme = cx.theme();
-        let (text, color) = match self.explorer.read(cx).connection() {
-            Connection::None => return None,
-            Connection::Opening => ("Connecting", theme.warning),
-            Connection::Open => ("Connected", theme.success),
-            Connection::Failed => ("Not connected", theme.danger),
-        };
+        let source = self.source(cx).key();
+        let connection = self.explorer.read(cx).connection(source)?;
+        let text = connection.name();
         let state = h_flex()
             .id("connection")
             .test_support()
             .role(Role::Label)
             .aria_label(text)
             .gap_1p5()
-            .child(div().size_1p5().rounded_full().bg(color))
+            .child(connection.dot(cx))
             .child(text);
-        let failed = self.explorer.read(cx).connection() == Connection::Failed;
         let explorer = self.explorer.clone();
-        let reconnect = failed.then(|| {
+        let reconnect = (connection == Connection::Failed).then(|| {
             icon_button("reconnect", IconName::RefreshCw, "Reconnect")
                 .xsmall()
                 .on_click(move |_, _, cx| {
-                    explorer.update(cx, |explorer, cx| explorer.reconnect(cx))
+                    explorer.update(cx, |explorer, cx| explorer.connect(source, cx))
                 })
         });
         Some(h_flex().gap_1().child(state).children(reconnect))
@@ -167,7 +160,7 @@ impl StatusLine {
 impl Render for StatusLine {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let separator = self.line_separator(cx);
-        let environment = source_label::of(&self.backend.source_name(), cx).environment;
+        let environment = source_label::of(&self.source(cx).source_name(), cx).environment;
         let state = h_flex()
             .gap_4()
             .children(self.selection(cx))

@@ -16,6 +16,9 @@ mod reopen;
 mod restore;
 mod saved;
 mod settings_tab;
+mod sources;
+#[cfg(test)]
+mod sources_tests;
 mod tab_list;
 mod tab_menu;
 #[cfg(test)]
@@ -26,10 +29,8 @@ mod tests;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use df_core::workspace::{QueryFileStore, QueryHistory};
-use forge_secrets::SecretStore;
 use gpui_kit::component::dock::{
     DockArea, DockPlacement, InsertTarget, NodeId, PaneRef, Panel, PanelId, panel_handle,
 };
@@ -37,15 +38,14 @@ use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::{Placement, WindowExt};
 use gpui_kit::*;
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Sources};
 use crate::console::{
-    CloseRequested, ConsolePanel, Displayed, Reveal, Script, ShowObject, ShowOutput,
+    CloseRequested, ConsolePanel, Displayed, Reveal, Script, ShowObject, ShowOutput, SourceChosen,
 };
 use crate::explorer::{ExplorerPanel, Node};
 use crate::output::{ConsoleOutput, OutputPanel};
 use crate::preferences;
 
-pub use data_sources::SourcesApplied;
 pub use files::FilesChanged;
 pub(crate) use tab_list::tab_list;
 pub(crate) use tab_title::TabTitle;
@@ -54,7 +54,7 @@ pub(crate) use tab_title::TabTitle;
 /// had focus last. The output dock shows the active console's output.
 pub struct EditorArea {
     dock_area: Entity<DockArea>,
-    backend: Backend,
+    sources: Entity<Sources>,
     output: Entity<OutputPanel>,
     /// Whose loaded schemas the consoles judge their SQL by.
     explorer: Entity<ExplorerPanel>,
@@ -65,10 +65,10 @@ pub struct EditorArea {
     next_number: u64,
     /// Listens to the dialog asking about a console's open transaction.
     closing: Option<Subscription>,
+    /// Listens to the dialog asking whether to disconnect a source.
+    disconnecting: Option<Subscription>,
     /// Where the data sources are saved; without it they are read-only.
     config_dir: Option<PathBuf>,
-    /// Where their passwords are kept.
-    secrets: Arc<dyn SecretStore>,
     data_sources: Option<data_sources::Tab>,
     settings_tab: Option<settings_tab::Tab>,
     /// The tabs being closed together.
@@ -76,16 +76,17 @@ pub struct EditorArea {
     closed: Vec<reopen::ClosedTab>,
     /// The project's query files; `None` without a configuration folder.
     files: Option<QueryFileStore>,
+    _source_events: Subscription,
 }
 
 struct Console {
     panel: Entity<ConsolePanel>,
     /// The query file it edits.
     file: Option<files::OpenFile>,
-    _subscriptions: [Subscription; 9],
+    _subscriptions: [Subscription; 10],
 }
 
-/// The text of a console changed.
+/// The text of a console changed, or its data source.
 pub struct TextEdited;
 
 impl EventEmitter<TextEdited> for EditorArea {}
@@ -101,16 +102,17 @@ impl EditorArea {
     /// Starts without consoles: see [`Self::open_saved`].
     pub fn new(
         dock_area: Entity<DockArea>,
-        backend: Backend,
+        sources: Entity<Sources>,
         output: Entity<OutputPanel>,
         explorer: Entity<ExplorerPanel>,
         config_dir: Option<PathBuf>,
-        secrets: Arc<dyn SecretStore>,
         history: Entity<QueryHistory>,
+        cx: &mut Context<Self>,
     ) -> Self {
         Self {
+            _source_events: cx.subscribe(&sources, Self::follow_sources),
             dock_area,
-            backend,
+            sources,
             output,
             explorer,
             history,
@@ -118,8 +120,8 @@ impl EditorArea {
             active: None,
             next_number: 1,
             closing: None,
+            disconnecting: None,
             config_dir,
-            secrets,
             data_sources: None,
             settings_tab: None,
             batch: Default::default(),
@@ -154,15 +156,32 @@ impl EditorArea {
             .is_some_and(|group| group.tabs.len() > 1)
     }
 
-    /// Adds a console as the last tab of the active group.
+    /// Adds a console as the last tab of the active group, on the source selected in the
+    /// explorer.
     pub fn open_console(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let number = self.add(None, window, cx);
+        let source = self.explorer.read(cx).current(cx);
+        self.open_console_on(source, window, cx);
+    }
+
+    pub fn open_console_on(
+        &mut self,
+        source: Backend,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let number = self.add(None, source, window, cx);
         self.focus(number, window, cx);
     }
 
-    /// Adds a console that holds `script`; nothing runs.
-    pub fn open_script(&mut self, script: Script, window: &mut Window, cx: &mut Context<Self>) {
-        let number = self.add(Some(script), window, cx);
+    /// Adds a console on `source` that holds `script`; nothing runs.
+    pub fn open_script(
+        &mut self,
+        script: Script,
+        source: Backend,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let number = self.add(Some(script), source, window, cx);
         // A script arrives on its own time, and must not take the keyboard from a
         // dialog opened meanwhile.
         if window.has_active_dialog(cx) {
@@ -185,7 +204,7 @@ impl EditorArea {
             Some(console) => console.read(cx).output().clone(),
             // With every console closed, a log of its own until one is opened.
             None => {
-                let backend = self.backend.clone();
+                let backend = self.source(cx);
                 let output = cx.new(|cx| ConsoleOutput::new(backend, window, cx));
                 self.output
                     .update(cx, |panel, cx| panel.show_console(Some(output.clone()), cx));
@@ -199,9 +218,15 @@ impl EditorArea {
     }
 
     /// Creates a console in the active group, without activating it.
-    fn add(&mut self, script: Option<Script>, window: &mut Window, cx: &mut Context<Self>) -> u64 {
+    fn add(
+        &mut self,
+        script: Option<Script>,
+        source: Backend,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> u64 {
         let number = self.next_number;
-        let panel = self.create(number, script, window, cx);
+        let panel = self.create(number, script, source, window, cx);
         self.dock_tab(panel, window, cx);
         number
     }
@@ -264,14 +289,6 @@ impl EditorArea {
         self.focus(number, window, cx);
     }
 
-    /// Ends every console's session, rolling back what is open on it, before the
-    /// area is dropped: the backend outlives it, and numbers the next consoles alike.
-    pub fn end_sessions(&self) {
-        for number in self.consoles.keys() {
-            self.backend.close(*number);
-        }
-    }
-
     /// Removes a console and ends its session; a group left without tabs goes, and
     /// its split with it.
     fn remove(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -283,7 +300,7 @@ impl EditorArea {
         let Some(console) = self.consoles.remove(&number) else {
             return;
         };
-        self.backend.close(number);
+        console.panel.read(cx).end();
         self.dock_area
             .update(cx, |area, cx| area.remove_panel(console.panel, window, cx));
         if self.active == Some(number) {
@@ -296,14 +313,16 @@ impl EditorArea {
         &mut self,
         number: u64,
         script: Option<Script>,
+        source: Backend,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<ConsolePanel> {
-        let backend = self.backend.clone();
+        self.explorer
+            .update(cx, |explorer, cx| explorer.touch(source.key(), cx));
         let history = self.history.clone();
         let explorer = self.explorer.clone();
         let panel =
-            cx.new(|cx| ConsolePanel::new(number, script, backend, history, explorer, window, cx));
+            cx.new(|cx| ConsolePanel::new(number, script, source, history, explorer, window, cx));
         let new_tabs = preferences::get(cx).open_results_in_new_tab;
         let output = panel.read(cx).output().clone();
         output.update(cx, |output, cx| {
@@ -343,6 +362,13 @@ impl EditorArea {
             cx.subscribe_in(&panel, window, move |this, _, _: &Reveal, window, cx| {
                 this.reveal(number, window, cx)
             }),
+            cx.subscribe_in(
+                &panel,
+                window,
+                move |this, _, chosen: &SourceChosen, window, cx| {
+                    this.choose_source(number, &chosen.0, window, cx)
+                },
+            ),
         ];
         let console = Console {
             panel: panel.clone(),

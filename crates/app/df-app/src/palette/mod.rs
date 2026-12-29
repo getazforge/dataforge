@@ -85,7 +85,7 @@ impl PaletteHost {
             grid,
             console: console
                 .map_or_else(Default::default, |console| console.read(cx).available(cx)),
-            new: self.explorer.read(cx).offers_new(),
+            new: self.explorer.read(cx).offers_new(cx),
             layouts: self.layouts.read(cx).available(),
             project: self.can_close_project,
             files: self.files.is_some(),
@@ -98,7 +98,7 @@ impl PaletteHost {
         let explorer = self.explorer.read(cx);
         Targets {
             node: explorer.selected_node(cx),
-            engine: explorer.engine(),
+            explorer,
             available: self.available(grid, cx),
         }
         .accept(command)

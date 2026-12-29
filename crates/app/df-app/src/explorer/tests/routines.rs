@@ -8,8 +8,9 @@ use gpui_kit::{TestAppContext, VisualTestContext};
 use super::{
     Commands, browse, choose, label, objects, open_listing, press, routine, routine_id, run_request,
 };
-use crate::backend::BrowseCommand;
-use crate::explorer::{Node, can_run};
+use crate::backend::{BrowseCommand, SourceKey};
+use crate::explorer::Node;
+use crate::explorer::actions::can_run;
 
 /// A window whose schema `s` holds two overloads of the function `add`.
 fn open_overloads(cx: &mut TestAppContext) -> (Commands, &mut VisualTestContext) {
@@ -65,6 +66,7 @@ fn a_routine_rename_names_its_overload_and_the_typed_name(cx: &mut TestAppContex
 #[test]
 fn a_routine_found_by_name_cannot_be_dropped_or_renamed() {
     let node = Node {
+        source: SourceKey::default(),
         kind: ObjectKind::Routine,
         schema: "s".into(),
         name: "f".into(),

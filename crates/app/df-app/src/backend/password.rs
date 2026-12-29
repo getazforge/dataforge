@@ -6,7 +6,7 @@ use df_driver_api::Session;
 use forge_secrets::Secret;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
-use super::{ActiveSource, Backend, Core};
+use super::{ActiveSource, Core};
 
 /// The core waits for the user to type a password. A reply dropped is a refusal.
 pub struct PasswordRequest {
@@ -14,7 +14,7 @@ pub struct PasswordRequest {
     pub reply: oneshot::Sender<Option<Secret>>,
 }
 
-/// The core's way to ask the UI.
+/// A core's way to ask the UI.
 #[derive(Debug)]
 pub(super) struct Passwords {
     requests: mpsc::UnboundedSender<PasswordRequest>,
@@ -23,10 +23,19 @@ pub(super) struct Passwords {
 }
 
 impl Passwords {
-    pub(super) fn new() -> (Self, mpsc::UnboundedReceiver<PasswordRequest>) {
-        let (requests, receiver) = mpsc::unbounded_channel();
+    pub(super) fn new(requests: mpsc::UnboundedSender<PasswordRequest>) -> Self {
         let turn = Mutex::default();
-        (Self { requests, turn }, receiver)
+        Self { requests, turn }
+    }
+
+    /// Nobody to ask: every question is refused.
+    pub(super) fn nobody() -> Self {
+        Self::new(mpsc::unbounded_channel().0)
+    }
+
+    /// For a core that takes the place of this one's.
+    pub(super) fn renewed(&self) -> Self {
+        Self::new(self.requests.clone())
     }
 
     /// `None` when the user cancels, or there is no UI to ask.
@@ -38,48 +47,35 @@ impl Passwords {
     }
 }
 
-impl Backend {
-    /// Waits until a session needs a password typed. `None` when none ever will.
-    pub async fn password_request(&self) -> Option<PasswordRequest> {
-        self.passwords.lock().await.recv().await
-    }
-
-    /// Has the test ask for the passwords, in place of the core.
-    #[cfg(test)]
-    pub fn asked_by_test(mut self) -> (Self, mpsc::UnboundedSender<PasswordRequest>) {
-        let (requests, receiver) = mpsc::unbounded_channel();
-        self.passwords = std::sync::Arc::new(Mutex::new(receiver));
-        (self, requests)
-    }
-}
-
 impl Core {
     /// Opens a session, asking the user for a password that is not kept.
     pub(super) async fn session(&self) -> Result<Box<dyn Session>, CoreError> {
-        let saved = self.source.current();
-        if !self.source.must_ask(&saved) {
-            return self.source.open(&saved, None).await;
+        let source = self.source();
+        let saved = source.current();
+        if !source.must_ask(&saved) {
+            return source.open(&saved, None).await;
         }
         // One question at a time. The turn lasts until the session is open, so that a
         // password kept for the session also serves those waiting, once it is accepted.
         let _turn = self.passwords.turn.lock().await;
-        let typed = if self.source.must_ask(&saved) {
+        let typed = if source.must_ask(&saved) {
             self.passwords.ask(&saved.profile.config.name).await
         } else {
             None
         };
-        self.source.open(&saved, typed).await
+        source.open(&saved, typed).await
     }
 
     /// [`Self::session`] for work the user did not ask for: it fails instead of asking.
     pub(super) async fn session_without_asking(&self) -> Result<Box<dyn Session>, CoreError> {
-        self.source.open(&self.source.current(), None).await
+        let source = self.source();
+        source.open(&source.current(), None).await
     }
 }
 
 impl ActiveSource {
-    /// The source with its password kept as the file says now. The rest of a changed
-    /// file waits for a restart, and so does one that cannot be read or was renamed.
+    /// The source with its password kept as the file says now, which the settings change
+    /// too.
     fn current(&self) -> SavedProfile {
         let mut saved = self.saved.clone();
         if let Ok(now) = self.store.load(&saved.profile.config.name) {

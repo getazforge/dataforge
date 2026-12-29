@@ -3,6 +3,7 @@
 
 mod choices;
 mod connection_test;
+mod ddl;
 mod edits;
 mod form;
 mod label;
@@ -19,12 +20,12 @@ use std::sync::Arc;
 
 use df_core::connection::{BundledDriver, ProfileStore, SavedProfile};
 use df_core::connection_form::{DataSourceEditor, SourceId};
-use forge_secrets::{Secret, SecretStore};
+use forge_secrets::Secret;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::*;
 
-use crate::backend::profile_store;
+use crate::backend::Sources;
 use crate::source_label;
 use choices::{Section, ssl_mode_name, ssl_modes};
 use connection_test::Test;
@@ -58,11 +59,10 @@ struct Session {
 type Choice = Entity<SelectState<Vec<&'static str>>>;
 
 impl Session {
-    fn load(config_dir: &Path, secrets: Arc<dyn SecretStore>) -> Result<Self, SharedString> {
-        let store = profile_store(config_dir, secrets);
+    fn load(config_dir: &Path, store: Arc<ProfileStore>) -> Result<Self, SharedString> {
         let editor = DataSourceEditor::load(&store).map_err(|error| error.to_string())?;
         Ok(Self {
-            store: Arc::new(store),
+            store,
             known_hosts: config_dir.join("known_hosts"),
             editor,
             typed_passwords: Vec::new(),
@@ -79,15 +79,50 @@ impl Session {
     }
 }
 
+/// What came of writing the changes.
+struct Written {
+    /// As writing left it.
+    editor: DataSourceEditor,
+    /// The names that were changed, as they were and as they are, also when something
+    /// else failed.
+    renamed: Vec<(String, String)>,
+    applied: Result<(), String>,
+}
+
+impl Written {
+    fn new(mut editor: DataSourceEditor, store: &ProfileStore) -> Self {
+        let names = |editor: &DataSourceEditor| -> Vec<_> {
+            let names = editor.stored_names();
+            names.map(|(id, name)| (id, name.to_owned())).collect()
+        };
+        let before = names(&editor);
+        let applied = editor.apply(store).map_err(|error| error.to_string());
+        let after = names(&editor);
+        let renamed = before.into_iter().filter_map(|(id, from)| {
+            let (_, to) = after.iter().find(|(other, _)| *other == id)?;
+            (from != *to).then(|| (from, to.clone()))
+        });
+        Self {
+            renamed: renamed.collect(),
+            editor,
+            applied,
+        }
+    }
+}
+
 pub struct DataSourcesPanel {
     /// Its tab is the one its group shows.
     shown: bool,
+    /// What the app connects to, which follows what is written.
+    sources: Entity<Sources>,
     /// Or why nothing can be edited or saved.
     session: Result<Session, SharedString>,
     selected: Option<SourceId>,
     section: Section,
     inputs: Inputs,
     ssl_mode: Choice,
+    /// The data source a DDL one is mapped to.
+    mapping: ddl::MappingChoice,
     /// The selected data source's name when the inputs were filled, which it keeps
     /// while the one typed is refused.
     name_before: String,
@@ -108,12 +143,13 @@ pub struct DataSourcesPanel {
 impl DataSourcesPanel {
     pub fn new(
         config_dir: Option<&Path>,
-        secrets: Arc<dyn SecretStore>,
+        sources: Entity<Sources>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let session = match config_dir {
-            Some(config_dir) => Session::load(config_dir, secrets),
+        let store = sources.read(cx).store().cloned();
+        let session = match config_dir.zip(store) {
+            Some((config_dir, store)) => Session::load(config_dir, store),
             None => Err("No configuration folder: can't save".into()),
         };
         let inputs = Inputs::new(window, cx);
@@ -132,13 +168,17 @@ impl DataSourcesPanel {
             })
             .into();
         events.push(on_choice(&ssl_mode, Self::choose_ssl_mode, cx));
+        let mapping = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        events.push(cx.subscribe_in(&mapping, window, Self::choose_mapping));
         let mut panel = Self {
             shown: false,
+            sources,
             session,
             selected: None,
             section: Section::General,
             inputs,
             ssl_mode,
+            mapping,
             name_before: String::new(),
             name_error: None,
             host_error: None,
@@ -181,37 +221,31 @@ impl DataSourcesPanel {
         let (Ok(session), None) = (&self.session, &self.applying) else {
             return;
         };
-        let (mut editor, store) = (session.editor.clone(), session.store.clone());
-        let written = cx.background_spawn(async move {
-            let applied = editor.apply(&store).map_err(|error| error.to_string());
-            (editor, applied)
-        });
+        let (editor, store) = (session.editor.clone(), session.store.clone());
+        let written = cx.background_spawn(async move { Written::new(editor, &store) });
         self.failure = None;
         self.applying = Some(cx.spawn_in(window, async move |this, cx| {
-            let (editor, applied) = written.await;
+            let written = written.await;
             // The window may be gone.
             let _ = this.update_in(cx, |this, window, cx| {
                 this.applying = None;
-                this.applied(editor, applied, window, cx);
+                this.written(written, window, cx);
             });
         }));
         cx.notify();
     }
 
-    /// Takes the editor back as writing left it. What could not be written stays unsaved, and why shows.
-    fn applied(
-        &mut self,
-        editor: DataSourceEditor,
-        applied: Result<(), String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Takes the editor back as writing left it. What could not be written stays unsaved,
+    /// and why shows.
+    fn written(&mut self, written: Written, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(session) = &mut self.session else {
             return;
         };
-        session.editor = editor;
+        session.editor = written.editor;
         // Also when something failed: the rest is written.
         source_label::reload(&session.store, cx);
+        self.sources
+            .update(cx, |sources, cx| sources.reload(&written.renamed, cx));
         session.forget_written();
         // A password that is still to write stays in its field.
         let unwritten = self.selected.filter(|selected| {
@@ -226,7 +260,7 @@ impl DataSourcesPanel {
                 .get(Field::Password)
                 .update(cx, |input, cx| input.set_value(typed, window, cx));
         }
-        self.failure = applied.err().map(Into::into);
+        self.failure = written.applied.err().map(Into::into);
         cx.emit(match self.failure {
             None => Applied::Written,
             Some(_) => Applied::Refused,
@@ -268,6 +302,7 @@ impl DataSourcesPanel {
         self.inputs.show(profile, window, cx);
         if let Some(saved) = &saved {
             self.show_choices(saved, window, cx);
+            self.show_mapping(saved, window, cx);
         }
         self.name_before = profile.map(|p| p.config.name.clone()).unwrap_or_default();
         self.name_error = None;
@@ -285,6 +320,20 @@ impl DataSourcesPanel {
         }
         let mode = ssl_mode_name(&config.ssl_mode);
         choose(&self.ssl_mode, ssl_modes(config.engine), mode, window, cx);
+    }
+
+    /// Shows the data source saved as `name`, unless it is to be removed.
+    pub fn edit_saved(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(session) = &self.session else {
+            return;
+        };
+        let mut names = session.editor.stored_names();
+        let saved = names.find_map(|(id, stored)| (stored == name).then_some(id));
+        drop(names);
+        let saved = saved.filter(|id| session.editor.get(*id).is_some());
+        if saved.is_some() && saved != self.selected {
+            self.select(saved, window, cx);
+        }
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -318,6 +367,19 @@ impl DataSourcesPanel {
             return;
         };
         let id = session.editor.create(driver);
+        self.added(id, window, cx);
+    }
+
+    /// Adds a DDL data source, selects it and asks for its name.
+    fn create_ddl(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(session) = &mut self.session else {
+            return;
+        };
+        let id = session.editor.create_ddl();
+        self.added(id, window, cx);
+    }
+
+    fn added(&mut self, id: SourceId, window: &mut Window, cx: &mut Context<Self>) {
         self.section = Section::General;
         self.select(Some(id), window, cx);
         self.inputs

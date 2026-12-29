@@ -29,7 +29,8 @@ impl EditorArea {
         }
         for &number in &numbers {
             if !self.consoles.contains_key(&number) {
-                self.create(number, None, window, cx);
+                let source = self.explorer.read(cx).current(cx);
+                self.create(number, None, source, window, cx);
             }
         }
         if holds(&layout.center, data_sources::PANEL_NAME) {
@@ -38,11 +39,10 @@ impl EditorArea {
         if holds(&layout.center, settings_page::PANEL_NAME) {
             self.register_settings(window, cx);
         }
-        let backend = &self.backend;
-        self.consoles.retain(|&number, _| {
+        self.consoles.retain(|&number, console| {
             let kept = numbers.contains(&number);
             if !kept {
-                backend.close(number);
+                console.panel.read(cx).end();
             }
             kept
         });

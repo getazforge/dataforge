@@ -81,11 +81,9 @@ impl EditorArea {
                 IconName::Settings
             });
         };
-        match self.backend.source() {
-            Ok(source) if source.name == console.panel.read(cx).data_source() => {
-                Mark::Engine(source.engine)
-            }
-            _ => Mark::Icon(IconName::SquareTerminal),
+        match console.panel.read(cx).backend().source() {
+            Ok(source) => Mark::Engine(source.engine),
+            Err(_) => Mark::Icon(IconName::SquareTerminal),
         }
     }
 

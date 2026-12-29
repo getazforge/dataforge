@@ -9,9 +9,9 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::actions::can_run;
 use super::model::{Node, TreeModel};
-use super::{DataSourcesRequested, ExplorerPanel, NewQueryRequested};
+use super::{Connection, DataSourcesRequested, ExplorerPanel, NewQueryRequested};
+use crate::backend::SourceKey;
 use crate::icons::{action_button, icon_button};
 
 /// The field that filters the tree, while it is open.
@@ -51,16 +51,6 @@ impl ExplorerPanel {
         v_flex().flex_none().child(buttons).children(field)
     }
 
-    /// The buttons over a list of keys, which has its own search.
-    pub(super) fn key_tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .flex_none()
-            .gap_0p5()
-            .px_1p5()
-            .py_0p5()
-            .children(self.source_buttons(cx))
-    }
-
     fn source_buttons(&self, cx: &mut Context<Self>) -> [AnyElement; 3] {
         [
             self.new_button(cx).into_any_element(),
@@ -69,7 +59,9 @@ impl ExplorerPanel {
                 IconName::SlidersHorizontal,
                 "Data source properties",
             )
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(DataSourcesRequested)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.emit(DataSourcesRequested(this.current(cx).source_name()));
+            }))
             .into_any_element(),
             action_button(
                 "explorer-refresh",
@@ -89,7 +81,9 @@ impl ExplorerPanel {
         [
             icon_button("explorer-new-query", IconName::SquareTerminal, "New query")
                 .disabled(!self.connects())
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(NewQueryRequested))),
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.emit(NewQueryRequested(this.current(cx)));
+                })),
             action_button(
                 "explorer-open-data",
                 IconName::Table2,
@@ -126,7 +120,7 @@ impl ExplorerPanel {
             icon_button("explorer-expand", IconName::ChevronsUpDown, "Expand all")
                 .disabled(!connects)
                 .on_click(
-                    cx.listener(|this, _, _, cx| this.update_model(cx, TreeModel::expand_all)),
+                    cx.listener(|this, _, _, cx| this.update_models(cx, TreeModel::expand_all)),
                 ),
             icon_button(
                 "explorer-collapse",
@@ -134,7 +128,9 @@ impl ExplorerPanel {
                 "Collapse all",
             )
             .disabled(!connects)
-            .on_click(cx.listener(|this, _, _, cx| this.update_model(cx, TreeModel::collapse_all))),
+            .on_click(
+                cx.listener(|this, _, _, cx| this.update_models(cx, TreeModel::collapse_all)),
+            ),
             icon_button("explorer-filter", IconName::Funnel, "Filter")
                 .disabled(!connects)
                 .selected(self.filter.is_some())
@@ -142,21 +138,23 @@ impl ExplorerPanel {
         ]
     }
 
+    /// Whether there is a source to ask.
     pub(super) fn connects(&self) -> bool {
-        self.backend.source().is_ok()
+        !self.roots.is_empty()
     }
 
     /// The node of the table open in the output dock, while its schema is listed.
     fn open_table(&self, cx: &App) -> Option<Node> {
-        let (schema, table) = self.output.read(cx).table_opened()?;
-        self.model.relation(schema, table)
+        let open = self.output.read(cx).table_opened(cx)?;
+        let root = self.root(open.source.key())?;
+        root.model.relation(&open.schema, &open.table)
     }
 
     /// The command `id` and the selected object, when it can run on it.
     fn runnable(&self, id: &str, cx: &App) -> Option<(&'static Command, &Node)> {
         let command = commands().iter().find(|command| command.id() == id)?;
         let node = self.selected_node(cx)?;
-        can_run(command, node, self.engine).then_some((command, node))
+        self.accepts(command, node).then_some((command, node))
     }
 
     /// Opens the selected table's columns to change them.
@@ -176,46 +174,55 @@ impl ExplorerPanel {
         }
     }
 
-    /// Lists the schema of the selected node again; everything when it is in none.
+    /// Lists the schema of the selected node again; all of its source when it is in none.
     pub(super) fn refresh_selected(&mut self, cx: &mut Context<Self>) {
-        if !self.connects() {
+        let schema = self.selected(cx).and_then(|(root, id)| {
+            let schema = root.model.schema_of(&id)?.to_owned();
+            Some((root.backend.key(), schema))
+        });
+        if let Some((key, schema)) = schema {
+            self.list_schema(key, schema, cx);
+        } else if let Some(root) = self.current_root(cx) {
+            self.refresh(root.backend.key(), cx);
+        }
+    }
+
+    /// Lists the schemas of the source again, and the objects of those that were listed,
+    /// or connects it.
+    pub(super) fn refresh(&mut self, key: SourceKey, cx: &mut Context<Self>) {
+        match self.connection(key) {
+            Some(Connection::Closed) => return self.touch(key, cx),
+            Some(Connection::Failed) => return self.connect(key, cx),
+            _ => self.list_schemas(key, cx),
+        }
+        let listed: Vec<String> = self.listed(key).map(|(name, _)| name.to_owned()).collect();
+        for schema in listed {
+            self.list_schema(key, schema, cx);
+        }
+    }
+
+    /// Lists again what `changes` may have changed, of what is listed of the source. One
+    /// that is not connected lists everything when it is.
+    pub fn follow_changes(&mut self, key: SourceKey, changes: &[Affected], cx: &mut Context<Self>) {
+        if let None | Some(Connection::Closed | Connection::Failed) = self.connection(key) {
             return;
         }
-        let selected = self.tree.read(cx).selected_item();
-        let schema = selected.and_then(|item| self.model.schema_of(&item.id));
-        match schema.map(str::to_owned) {
-            Some(schema) => self.list_schema(schema, cx),
-            None => self.refresh_all(cx),
-        }
-    }
-
-    /// Lists the schemas again, and the objects of those that were listed.
-    fn refresh_all(&mut self, cx: &mut Context<Self>) {
-        self.list_schemas(cx);
-        let listed: Vec<String> = self.listed().map(|(schema, _)| schema.to_owned()).collect();
-        for schema in listed {
-            self.list_schema(schema, cx);
-        }
-    }
-
-    /// Lists again what `changes` may have changed, of what is listed.
-    pub fn follow_changes(&mut self, changes: &[Affected], cx: &mut Context<Self>) {
         let mut named = Vec::new();
         for change in changes {
             match change {
                 Affected::Schemas(schemas) => named.extend(schemas),
-                Affected::Unknown => return self.refresh_all(cx),
+                Affected::Unknown => return self.refresh(key, cx),
             }
         }
         let changed: Vec<String> = self
-            .listed()
+            .listed(key)
             .map(|(schema, _)| schema)
             // An unquoted name is written in any case.
             .filter(|schema| named.iter().any(|name| name.eq_ignore_ascii_case(schema)))
             .map(str::to_owned)
             .collect();
         for schema in changed {
-            self.list_schema(schema, cx);
+            self.list_schema(key, schema, cx);
         }
     }
 
@@ -228,7 +235,7 @@ impl ExplorerPanel {
         let typed = cx.subscribe(&input, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 let text = input.read(cx).value();
-                this.update_model(cx, |model| model.set_filter(&text));
+                this.update_models(cx, |model| model.set_filter(&text));
             }
         });
         input.update(cx, |input, cx| input.focus(window, cx));
@@ -242,7 +249,7 @@ impl ExplorerPanel {
     /// Shows the whole tree again.
     pub(super) fn close_filter(&mut self, cx: &mut Context<Self>) {
         if self.filter.take().is_some() {
-            self.update_model(cx, |model| model.set_filter(""));
+            self.update_models(cx, |model| model.set_filter(""));
         }
     }
 }

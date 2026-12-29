@@ -10,6 +10,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use super::EditorArea;
+use super::closing::After;
 use super::data_sources::Then;
 use crate::dialog::{DialogBody, open_dialog};
 
@@ -42,7 +43,12 @@ impl EditorArea {
     }
 
     /// Closes the window, or asks about the next thing that would be lost.
-    fn close_window(&mut self, close: Then, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_window(
+        &mut self,
+        close: Then,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.work_lets_close(close.clone(), window, cx) {
             // It reads the editor area, which is being updated.
             window.defer(cx, move |window, cx| close(window, cx));
@@ -59,7 +65,7 @@ impl EditorArea {
             let open = console.panel.read(cx).tx_state().is_open();
             open.then_some(*number)
         });
-        let pending = self.output.read(cx).pending_changes(cx);
+        let pending = self.output.read(cx).unsent_table(cx).cloned();
         if in_transaction.is_none() && pending.is_none() {
             return true;
         }
@@ -69,10 +75,7 @@ impl EditorArea {
         }
         if let Some(number) = in_transaction {
             self.reveal(number, window, cx);
-            let then = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                this.close_window(close.clone(), window, cx);
-            };
-            self.ask_about_transaction(number, then, window, cx);
+            self.end_session(number, After::CloseWindow(close), window, cx);
         } else if let Some(table) = pending {
             let question = format!("{table} has pending changes").into();
             let view = cx.new(|_| PendingView { question, close });
@@ -86,13 +89,6 @@ impl DialogBody for PendingView {
     fn first_input(&self) -> Option<&Entity<InputState>> {
         None
     }
-
-    fn is_running(&self) -> bool {
-        false
-    }
-
-    // Neither answer runs anything that could fail.
-    fn failed(&mut self, _: String, _: &mut Context<Self>) {}
 }
 
 impl Render for PendingView {

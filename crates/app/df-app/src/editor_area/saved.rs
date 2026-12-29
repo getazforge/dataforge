@@ -23,7 +23,8 @@ impl EditorArea {
         };
         if tabs.is_empty() {
             tabs.push(OpenTab::from(SavedTab {
-                data_source: self.backend.source_name(),
+                // The first one.
+                data_source: String::new(),
                 text: String::new(),
                 caret: Caret { line: 1, column: 1 },
             }));
@@ -63,7 +64,8 @@ impl EditorArea {
             }
             None => (title, tab.text, None),
         };
-        let number = self.add(Some(Script { title, text }), window, cx);
+        let source = self.sources.read(cx).named(&tab.data_source);
+        let number = self.add(Some(Script { title, text }), source, window, cx);
         let Some(console) = self.consoles.get_mut(&number) else {
             return number;
         };
@@ -72,10 +74,6 @@ impl EditorArea {
         let index = |from_one: usize| u32::try_from(from_one.saturating_sub(1)).unwrap_or(u32::MAX);
         let caret = Position::new(index(tab.caret.line), index(tab.caret.column));
         console.panel.update(cx, |panel, cx| {
-            // A tab saved while there was no data source takes the active one.
-            if !tab.data_source.is_empty() {
-                panel.bind(tab.data_source);
-            }
             panel.editor().update(cx, |editor, cx| {
                 editor.set_cursor_position(caret, window, cx);
             });
@@ -113,7 +111,7 @@ impl Console {
         OpenTab {
             file: file.map(|open| open.file().clone()),
             tab: SavedTab {
-                data_source: panel.data_source().to_owned(),
+                data_source: panel.backend().source_name(),
                 text,
                 caret: Caret {
                     line: position.line as usize + 1,

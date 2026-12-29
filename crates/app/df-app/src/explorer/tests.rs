@@ -56,7 +56,7 @@ pub(crate) fn open_listing(
     };
     reply.send(Ok(objects)).expect("the panel waits");
     for group in ["tables", "views", "materialized views", "routines"] {
-        click(format!("g{SEP}s{SEP}{group}").into(), cx);
+        click(format!("0{SEP}g{SEP}s{SEP}{group}").into(), cx);
     }
     (workspace, commands, cx)
 }
@@ -85,28 +85,40 @@ fn routine(name: &str, kind: RoutineKind, arguments: &str) -> RoutineEntry {
 }
 
 pub(super) fn routine_id(position: usize) -> SharedString {
-    format!("r{SEP}s{SEP}{position}").into()
+    format!("0{SEP}r{SEP}s{SEP}{position}").into()
 }
 
 pub(super) fn schema_id() -> SharedString {
-    format!("s{SEP}s").into()
+    format!("0{SEP}s{SEP}s").into()
 }
 
 pub(crate) fn table_id() -> SharedString {
-    format!("t{SEP}s{SEP}t").into()
+    format!("0{SEP}t{SEP}s{SEP}t").into()
 }
 
 pub(super) fn view_id() -> SharedString {
-    format!("t{SEP}s{SEP}My View").into()
+    format!("0{SEP}t{SEP}s{SEP}My View").into()
 }
 
 /// The next command the explorer sent, skipping the consoles'.
 pub(crate) fn browse(commands: &mut Commands) -> BrowseCommand {
     loop {
-        match commands.try_recv().expect("the explorer sent a command") {
-            Command::Browse(command) => return command,
-            Command::Query(_) => {}
+        let command = commands.try_recv().expect("the explorer sent a command");
+        if let Command::Browse(command) = command {
+            return command;
         }
+    }
+}
+
+/// Answers with [`objects`] for every schema the explorer lists by itself, until it asks
+/// for no more.
+pub(crate) fn list_in_background(commands: &mut Commands, cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    while let Ok(command) = commands.try_recv() {
+        if let Command::Browse(BrowseCommand::Schema(_, reply)) = command {
+            reply.send(Ok(objects())).expect("the explorer waits");
+        }
+        cx.run_until_parked();
     }
 }
 
@@ -134,7 +146,7 @@ pub(super) fn open_menu(node: SharedString, cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.render_frame(cx));
 }
 
-pub(super) fn choose(node: SharedString, command: &'static str, cx: &mut VisualTestContext) {
+pub(crate) fn choose(node: SharedString, command: &'static str, cx: &mut VisualTestContext) {
     open_menu(node, cx);
     press(command, cx);
 }
@@ -172,7 +184,7 @@ fn each_nodes_menu_draws_its_kinds_commands_in_order(cx: &mut TestAppContext) {
         (table_id(), ObjectKind::Table),
         (view_id(), ObjectKind::View),
         (
-            format!("t{SEP}s{SEP}m").into(),
+            format!("0{SEP}t{SEP}s{SEP}m").into(),
             ObjectKind::MaterializedView,
         ),
         (routine_id(0), ObjectKind::Routine),
@@ -376,9 +388,7 @@ fn a_servers_error_stays_in_the_dialog_and_cancel_stops_a_run(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn an_option_the_engine_lacks_is_refused_and_cannot_run(cx: &mut TestAppContext) {
-    let (workspace, mut commands, cx) = open(cx);
-    let explorer = workspace.read_with(cx, |workspace, _| workspace.explorer().clone());
-    explorer.update(cx, |explorer, _| explorer.engine = Engine::Sqlite);
+    let (mut commands, cx) = super::mysql_tests::open(Engine::Sqlite, cx);
 
     choose(table_id(), "drop", cx);
     press("cascade", cx);

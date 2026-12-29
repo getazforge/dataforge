@@ -11,6 +11,7 @@ use super::column;
 use super::column_copy::lines;
 use super::copy::copy_item;
 use super::delegate::GridDelegate;
+use super::editor::focus_cells;
 use super::layout::{fit_to_window, lay_out};
 use super::manage_columns;
 use crate::popup::{MENU_WIDTH, menu_item};
@@ -153,7 +154,7 @@ fn on_table(
     let table = table.downgrade();
     item.on_click(move |_, window, cx| {
         if let Some(table) = table.upgrade() {
-            table.focus_handle(cx).focus(window, cx);
+            table.update(cx, |state, cx| focus_cells(state, window, cx));
             does(&table, window, cx);
         }
     })

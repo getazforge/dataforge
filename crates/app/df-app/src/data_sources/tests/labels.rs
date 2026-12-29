@@ -1,13 +1,9 @@
 //! The colour and the environment of a data source.
 
-use std::cell::Cell;
-use std::rc::Rc;
-
 use df_core::connection::{Environment, SourceColor, SourceLabel};
 use gpui_kit::{TestAppContext, VisualTestContext};
 
 use super::{click, label, open, panel, save, shows, store};
-use crate::data_sources::Applied;
 use crate::source_label;
 use crate::workspace::tests::Folder;
 
@@ -28,14 +24,6 @@ fn a_color_and_an_environment_are_applied_and_still_there_when_reopened(cx: &mut
     let folder = Folder::new("labels-apply");
     save(&folder, &["a"]);
     let (workspace, cx) = open(&folder, cx);
-    let applied = Rc::new(Cell::new(0));
-    let sources = panel(&workspace, cx);
-    let count = applied.clone();
-    let _applied = cx.update(|_, cx| {
-        cx.subscribe(&sources, move |_, _: &Applied, _| {
-            count.set(count.get() + 1);
-        })
-    });
     assert_eq!(dot(cx), None);
 
     click(YELLOW, cx);
@@ -47,7 +35,6 @@ fn a_color_and_an_environment_are_applied_and_still_there_when_reopened(cx: &mut
 
     assert_eq!(store(&folder).label("a").expect("it loads"), LABEL);
     assert_eq!(cx.update(|_, cx| source_label::of("a", cx)), LABEL);
-    assert_eq!(applied.get(), 1);
 
     // Nothing is unsaved, so it closes without asking.
     click("close-data-sources", cx);

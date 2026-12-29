@@ -13,6 +13,8 @@ use gpui_kit::*;
 
 use super::GridPanel;
 use super::delegate::{GridDelegate, Source};
+use super::editor::Surface;
+use super::views::View;
 use crate::backend::Place;
 
 actions!(grid, [ExtendUp, ExtendDown, ExtendLeft, ExtendRight]);
@@ -75,7 +77,7 @@ impl Summary {
     /// Adds the cells up again if they are others, or their values may have changed.
     pub fn follow(&mut self, table: &TableState<GridDelegate>, cx: &App) {
         let delegate = table.delegate();
-        let versions = [delegate.generation, delegate.reads, delegate.pages_held];
+        let versions = delegate.versions();
         let area = delegate.area(table.selection(), cx);
         let of = area.as_ref().and_then(|area| {
             let columns = delegate.sources(area.columns.clone())?.to_vec();
@@ -89,6 +91,11 @@ impl Summary {
 }
 
 impl GridDelegate {
+    /// What changes when the values held may have.
+    pub(super) fn versions(&self) -> [u64; 3] {
+        [self.generation, self.reads, self.pages_held]
+    }
+
     /// The ends of the range that reaches the selected cell.
     fn ends(&self, selection: TableSelection) -> Option<(At, At)> {
         let TableSelection::Cell(row, column) = selection else {
@@ -207,7 +214,7 @@ pub(super) fn selectable(
 ) -> Stateful<Div> {
     // Its editor takes the mouse.
     let column = delegate.layout.source(at.1);
-    if column.is_some_and(|column| delegate.editor_at(at.0, column).is_some()) {
+    if column.is_some_and(|column| delegate.editor_at(at.0, column, Surface::Cells).is_some()) {
         return cell;
     }
     // The table itself colours the cell a range reaches: it is the selected one.
@@ -295,6 +302,12 @@ impl GridPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // On its side, the rows are across.
+        let (down, right) = match (&self.view, self.surface(window)) {
+            (View::Table, Surface::Cells) => (down, right),
+            (View::Transposed(_), Surface::Cells) => (right, down),
+            _ => return,
+        };
         let stepped = self.table.update(cx, |state, cx| {
             let (row, column) = state.selected_cell()?;
             let head = (

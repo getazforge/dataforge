@@ -32,6 +32,7 @@ fn profile() -> (ConnectionProfile, MemoryStore) {
         password: Some(reference),
         application_name: None,
         ssh: None,
+        ddl: None,
     };
     (profile, secrets)
 }

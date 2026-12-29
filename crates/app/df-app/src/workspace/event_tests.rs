@@ -6,17 +6,15 @@ use df_core::CoreError;
 use df_core::connection::{Environment, PasswordStorage, SourceColor, SourceLabel};
 use df_driver_api::{DriverError, Engine, ErrorKind};
 use forge_secrets::MemoryStore;
-use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{TestAppContext, VisualTestContext};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::oneshot;
 
-use super::Workspace;
 use super::tests::{Folder, SCRIPT, open, open_in, open_with, write};
 use crate::backend::tests::profile;
 use crate::backend::{
-    Backend, BrowseCommand, Command, NO_SOURCE, PasswordRequest, QueryCommand, profile_store,
+    Backend, BrowseCommand, Command, PasswordRequest, QueryCommand, Sources, profile_store,
 };
 use crate::data_sources::tests::{click, label, shows, type_text};
 use crate::explorer::Connection;
@@ -82,7 +80,10 @@ fn a_lost_connection_is_announced_once_and_reconnects(cx: &mut TestAppContext) {
     lose_connection(&mut commands, cx);
     lose_connection(&mut commands, cx);
 
-    assert_eq!(label("connection", cx).as_deref(), Some("Not connected"));
+    assert_eq!(
+        label("connection", cx).as_deref(),
+        Some("Connection failed")
+    );
     assert_eq!(titles(cx), ["Connection lost"]);
 
     act_on_last(cx);
@@ -153,40 +154,42 @@ fn the_search_button_opens_the_commands(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_first_data_source_connects_without_a_restart(cx: &mut TestAppContext) {
+fn the_first_data_source_saved_takes_the_console_that_had_none(cx: &mut TestAppContext) {
     let folder = Folder::new("first-source-connects");
-    let backend = Backend::start(Err(NO_SOURCE.to_owned())).expect("it needs no core");
-    let (workspace, cx) = open_in(backend, Some(folder.0.clone()), cx);
+    let store = || profile_store(&folder.0, Arc::new(MemoryStore::default()));
+    let sources = Sources::unserved(Some(store()));
+    let (workspace, cx) = open_in(sources, Some(folder.0.clone()), cx);
     write(&workspace, SCRIPT, cx);
     click("open-data-sources", cx);
 
-    let store = profile_store(&folder.0, Arc::new(MemoryStore::default()));
-    // Nothing listens there, so the source is taken and fails to connect.
-    let saved = profile("first", Engine::Postgres, 1, PasswordStorage::Session);
-    store.save(&saved, None).expect("the folder is writable");
-    cx.update(|window, cx| {
-        workspace.update(cx, |workspace, cx| {
-            workspace.connect_first_source(window, cx)
-        });
-    });
+    let saved = profile("first", Engine::MySql, 1, PasswordStorage::Session);
+    store().save(&saved, None).expect("the folder is writable");
+    let sources = workspace.read_with(cx, |workspace, _| workspace.sources().clone());
+    sources.update(cx, |sources, cx| sources.reload(&[], cx));
     cx.run_until_parked();
 
-    let opened = shown_workspace(cx);
-    assert_ne!(opened.entity_id(), workspace.entity_id());
-    opened.read_with(cx, |workspace, cx| {
-        assert_eq!(workspace.setup.backend.source_name(), "first");
-        assert_ne!(workspace.explorer.read(cx).connection(), Connection::None);
+    workspace.read_with(cx, |workspace, cx| {
+        let first = sources.read(cx).first();
         let editors = workspace.editors.read(cx);
-        assert!(editors.shows_data_sources());
+        assert_eq!(editors.source(cx), first);
+        // It had a console waiting, so it connects.
+        let connection = workspace.explorer.read(cx).connection(first.key());
+        assert_eq!(connection, Some(Connection::Opening));
         // The console kept its text.
-        assert_eq!(editors.saved_tabs(cx)[0].text, SCRIPT);
+        let tab = &editors.saved_tabs(cx)[0];
+        assert_eq!(
+            (tab.data_source.as_str(), tab.text.as_str()),
+            ("first", SCRIPT)
+        );
     });
+    assert!(shows("data-sources", cx));
 }
 
 #[gpui_kit::test]
 fn passwords_are_asked_for_one_at_a_time(cx: &mut TestAppContext) {
-    let (backend, requests) = Backend::disconnected().asked_by_test();
-    let (_, cx) = open_with(backend, cx);
+    let sources = Sources::from(Backend::disconnected());
+    let requests = sources.asks();
+    let (_, cx) = open_with(sources, cx);
     let [mut first, mut second] = ["a", "b"].map(|source| {
         let (reply, answer) = oneshot::channel();
         let source = source.to_owned();
@@ -204,17 +207,6 @@ fn passwords_are_asked_for_one_at_a_time(cx: &mut TestAppContext) {
 
     click("password-cancel", cx);
     assert!(second.try_recv().expect("the second is too").is_none());
-}
-
-fn shown_workspace(cx: &mut VisualTestContext) -> Entity<Workspace> {
-    cx.update(|window, cx| {
-        let root = window
-            .root::<Root>()
-            .flatten()
-            .expect("the window has a root");
-        let view = root.read(cx).view().clone();
-        view.downcast().expect("it shows a workspace")
-    })
 }
 
 /// Labels the fake backend's source.

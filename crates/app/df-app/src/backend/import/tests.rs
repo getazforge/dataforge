@@ -31,11 +31,15 @@ async fn core(folder: &Folder) -> Core {
             password: None,
             application_name: None,
             ssh: None,
+            ddl: None,
         },
         storage: PasswordStorage::Session,
     };
     let store = ProfileStore::new(Path::new("unused"), Arc::new(MemoryStore::default()));
-    let core = Core::new(ActiveSource { store, saved });
+    let core = Core::new(ActiveSource {
+        store: store.into(),
+        saved,
+    });
     let mut session = core.session().await.expect("the file opens");
     let table = "create table t (id integer primary key, name text)";
     session.execute(table, 0).await.expect("valid SQL");

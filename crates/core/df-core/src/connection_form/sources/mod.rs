@@ -122,6 +122,14 @@ impl DataSourceEditor {
         Some(source.label)
     }
 
+    /// The names the store has the data sources under.
+    pub fn stored_names(&self) -> impl Iterator<Item = (SourceId, &str)> {
+        self.sources.iter().filter_map(|source| {
+            let stored = source.stored.as_ref()?;
+            Some((source.id, stored.profile.config.name.as_str()))
+        })
+    }
+
     /// The data sources applying would write; moving one changes none.
     pub fn changes(&self) -> Vec<Change> {
         self.sources.iter().filter_map(Source::change).collect()

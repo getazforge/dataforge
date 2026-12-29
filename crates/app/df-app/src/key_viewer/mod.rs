@@ -72,7 +72,13 @@ impl KeyViewer {
         Some(command_line::shown(&at.key).into_owned().into())
     }
 
-    pub fn open(&mut self, at: KeyAt, cx: &mut Context<Self>) {
+    /// The source of the key.
+    pub fn source(&self) -> &Backend {
+        &self.backend
+    }
+
+    pub fn open(&mut self, source: Backend, at: KeyAt, cx: &mut Context<Self>) {
+        self.backend = source;
         self.at = Some(at);
         self.show(None, cx);
         self.table.update(cx, |table, cx| {
@@ -80,6 +86,16 @@ impl KeyViewer {
             table.scroll_to_row(0, cx);
         });
         self.read(cx);
+    }
+
+    /// The session the key was read on ended: it has to be read again.
+    pub fn disconnected(&mut self, cx: &mut Context<Self>) {
+        self.generation += 1;
+        self.loading = false;
+        self.saving = false;
+        self.close_editor(cx);
+        self.show(None, cx);
+        self.error = Some("Disconnected".into());
     }
 
     /// Reads the key, leaving what is shown of it until the answer.

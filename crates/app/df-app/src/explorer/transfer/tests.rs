@@ -3,18 +3,19 @@ use std::path::PathBuf;
 use df_core::Format;
 use df_core::commands::commands;
 use df_driver_api::Engine;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{TestAppContext, VisualTestContext};
 
-use super::{ExplorerPanel, Node};
-use crate::backend::BrowseCommand;
+use super::{Node, export_to, import_from};
+use crate::backend::{Backend, BrowseCommand, SourceKey};
 use crate::data_sources::tests::label;
-use crate::explorer::can_run;
+use crate::explorer::actions::can_run;
 use crate::explorer::tests::{Commands, browse, objects, open_listing, press};
 use crate::notifications;
 use crate::workspace::event_tests::{PRODUCTION, label_source};
 
 fn table() -> Node {
     Node {
+        source: SourceKey::default(),
         kind: df_core::ObjectKind::Table,
         schema: "s".into(),
         name: "t".into(),
@@ -22,17 +23,18 @@ fn table() -> Node {
     }
 }
 
-fn open(cx: &mut TestAppContext) -> (Entity<ExplorerPanel>, Commands, &mut VisualTestContext) {
+/// The source of the table, and what is asked of it.
+fn open(cx: &mut TestAppContext) -> (Backend, Commands, &mut VisualTestContext) {
     let (workspace, commands, cx) = open_listing(objects(), cx);
-    let explorer = workspace.read_with(cx, |workspace, _| workspace.explorer().clone());
-    (explorer, commands, cx)
+    let source = workspace.read_with(cx, |workspace, cx| {
+        workspace.explorer().read(cx).current(cx)
+    });
+    (source, commands, cx)
 }
 
-fn import(file: &str, explorer: &Entity<ExplorerPanel>, cx: &mut VisualTestContext) {
+fn import(file: &str, source: &Backend, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
-        explorer.update(cx, |explorer, cx| {
-            explorer.import_from(PathBuf::from(file), &table(), window, cx);
-        });
+        import_from(PathBuf::from(file), &table(), source.clone(), window, cx);
     });
     cx.run_until_parked();
 }
@@ -69,9 +71,9 @@ fn a_table_is_exported_and_imported_where_the_core_can() {
 
 #[gpui_kit::test]
 fn an_export_writes_the_whole_table_and_says_how_many_rows(cx: &mut TestAppContext) {
-    let (explorer, mut commands, cx) = open(cx);
-    explorer.update(cx, |explorer, cx| {
-        explorer.export_to(PathBuf::from("t.json"), &table(), Format::Json, cx);
+    let (source, mut commands, cx) = open(cx);
+    cx.update(|_, cx| {
+        export_to(PathBuf::from("t.json"), &table(), &source, Format::Json, cx);
     });
     let BrowseCommand::Export(export, reply) = browse(&mut commands) else {
         panic!("expected an export");
@@ -88,8 +90,8 @@ fn an_export_writes_the_whole_table_and_says_how_many_rows(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn an_import_reads_the_format_from_the_file_s_name(cx: &mut TestAppContext) {
-    let (explorer, mut commands, cx) = open(cx);
-    import("rows.TSV", &explorer, cx);
+    let (source, mut commands, cx) = open(cx);
+    import("rows.TSV", &source, cx);
     let BrowseCommand::Import(sent, reply) = browse(&mut commands) else {
         panic!("expected an import");
     };
@@ -98,7 +100,7 @@ fn an_import_reads_the_format_from_the_file_s_name(cx: &mut TestAppContext) {
     reply.send(Ok(1)).expect("it is waited for");
     assert_eq!(told(cx), Some(("Imported rows.TSV".into(), "1 row".into())));
 
-    import("rows.pdf", &explorer, cx);
+    import("rows.pdf", &source, cx);
     assert!(commands.try_recv().is_err());
     let refused = ("Import failed", "rows.pdf is not CSV, TSV or JSON");
     assert_eq!(told(cx), Some((refused.0.into(), refused.1.into())));
@@ -106,9 +108,9 @@ fn an_import_reads_the_format_from_the_file_s_name(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn production_is_asked_about_before_an_import(cx: &mut TestAppContext) {
-    let (explorer, mut commands, cx) = open(cx);
+    let (source, mut commands, cx) = open(cx);
     label_source(PRODUCTION, cx);
-    import("rows.csv", &explorer, cx);
+    import("rows.csv", &source, cx);
     assert!(commands.try_recv().is_err());
     assert_eq!(
         label("production-statement", cx).as_deref(),
