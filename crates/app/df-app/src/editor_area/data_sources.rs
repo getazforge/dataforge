@@ -2,12 +2,8 @@
 //! With unsaved changes, closing it or the window first asks what to do with them.
 
 use std::rc::Rc;
-#[cfg(test)]
-use std::sync::Arc;
 
 use df_core::connection::BundledDriver;
-#[cfg(test)]
-use forge_secrets::SecretStore;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::dock::{PanelId, panel_handle, register_panel};
@@ -15,22 +11,17 @@ use gpui_kit::component::{Disableable, WindowExt, h_flex};
 use gpui_kit::*;
 
 use super::EditorArea;
-use crate::data_sources::{Applied, CloseRequested, DataSourcesPanel, PANEL_NAME};
+use crate::data_sources::{CloseRequested, DataSourcesPanel, PANEL_NAME};
 use crate::settings_page::StorageChanged;
 
 /// What follows Discard, or an Apply that wrote everything.
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Changes to the data sources were written.
-pub struct SourcesApplied;
-
-impl EventEmitter<SourcesApplied> for EditorArea {}
-
 pub(super) struct Tab {
     panel: Entity<DataSourcesPanel>,
     /// The dialog about unsaved changes opened last, which may be closed by now.
     dialog: Option<DialogId>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 2],
 }
 
 impl EditorArea {
@@ -53,14 +44,11 @@ impl EditorArea {
         panel.update(cx, |panel, cx| panel.create(driver, window, cx));
     }
 
-    /// The store the tab is to be opened on.
-    #[cfg(test)]
-    pub fn set_secret_store(&mut self, secrets: Arc<dyn SecretStore>) {
-        self.secrets = secrets;
-    }
-
-    pub fn shows_data_sources(&self) -> bool {
-        self.data_sources.is_some()
+    /// Shows the data sources tab with the one saved as `name` in its form.
+    pub fn edit_data_source(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let panel = self.data_sources_panel(window, cx);
+        self.show_tab(&panel, window, cx);
+        panel.update(cx, |panel, cx| panel.edit_saved(name, window, cx));
     }
 
     #[cfg(test)]
@@ -97,8 +85,8 @@ impl EditorArea {
             return tab.panel.clone();
         }
         let config_dir = self.config_dir.as_deref();
-        let secrets = self.secrets.clone();
-        let panel = cx.new(|cx| DataSourcesPanel::new(config_dir, secrets, window, cx));
+        let sources = self.sources.clone();
+        let panel = cx.new(|cx| DataSourcesPanel::new(config_dir, sources, window, cx));
         let focus_handle = panel.focus_handle(cx);
         let id = PanelId::from(panel.entity_id());
         let subscriptions = [
@@ -108,7 +96,6 @@ impl EditorArea {
             cx.subscribe_in(&panel, window, |this, _, _: &CloseRequested, window, cx| {
                 this.close_data_sources(window, cx)
             }),
-            cx.subscribe(&panel, |_, _, _: &Applied, cx| cx.emit(SourcesApplied)),
         ];
         self.data_sources = Some(Tab {
             panel: panel.clone(),
@@ -195,10 +182,7 @@ impl EditorArea {
         };
         let panel = tab.panel.clone();
         let applied = panel.update(cx, |panel, cx| panel.apply(window, cx));
-        if applied {
-            // The tab may go before it is heard saying so.
-            cx.emit(SourcesApplied);
-        } else {
+        if !applied {
             self.show_tab(&panel, window, cx);
         }
         applied

@@ -58,8 +58,10 @@ impl KeysPanel {
                 this.search(cx);
             }
         });
-        let database = backend.source().map_or("", |source| &source.database);
-        let database = initial_database(database).to_owned();
+        let database = backend
+            .source()
+            .map_or(String::new(), |source| source.database);
+        let database = initial_database(&database).to_owned();
         Self {
             backend,
             output,
@@ -147,7 +149,9 @@ impl KeysPanel {
             key: entry.key.clone(),
         };
         self.selected = Some(entry.key.clone());
-        self.output.update(cx, |output, cx| output.open_key(at, cx));
+        self.output.update(cx, |output, cx| {
+            output.open_key(self.backend.clone(), at, cx)
+        });
         cx.notify();
     }
 }

@@ -19,12 +19,12 @@ use std::sync::Arc;
 
 use df_core::connection::{BundledDriver, ProfileStore, SavedProfile};
 use df_core::connection_form::{DataSourceEditor, SourceId};
-use forge_secrets::{Secret, SecretStore};
+use forge_secrets::Secret;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::*;
 
-use crate::backend::profile_store;
+use crate::backend::Sources;
 use crate::source_label;
 use choices::{Section, ssl_mode_name, ssl_modes};
 use connection_test::Test;
@@ -34,9 +34,6 @@ pub use view::PANEL_NAME;
 
 /// The close button of the tab was clicked.
 pub struct CloseRequested;
-
-/// Every change was written.
-pub struct Applied;
 
 /// The saved profiles and the working copy of them.
 struct Session {
@@ -54,16 +51,33 @@ struct Session {
 type Choice = Entity<SelectState<Vec<&'static str>>>;
 
 impl Session {
-    fn load(config_dir: &Path, secrets: Arc<dyn SecretStore>) -> Result<Self, SharedString> {
-        let store = profile_store(config_dir, secrets);
+    fn load(config_dir: &Path, store: Arc<ProfileStore>) -> Result<Self, SharedString> {
         let editor = DataSourceEditor::load(&store).map_err(|error| error.to_string())?;
         Ok(Self {
-            store: Arc::new(store),
+            store,
             known_hosts: config_dir.join("known_hosts"),
             editor,
             typed_passwords: Vec::new(),
             copies: Vec::new(),
         })
+    }
+
+    /// Writes every change. Answers with the names that were changed, as they were and as
+    /// they are, also when something else failed.
+    fn apply(&mut self) -> (Vec<(String, String)>, Result<(), String>) {
+        let names = |editor: &DataSourceEditor| -> Vec<_> {
+            let names = editor.stored_names();
+            names.map(|(id, name)| (id, name.to_owned())).collect()
+        };
+        let before = names(&self.editor);
+        let applied = self.editor.apply(&self.store);
+        let after = names(&self.editor);
+        let renamed = before.into_iter().filter_map(|(id, from)| {
+            let (_, to) = after.iter().find(|(other, _)| *other == id)?;
+            (from != *to).then(|| (from, to.clone()))
+        });
+        let applied = applied.map_err(|error| error.to_string());
+        (renamed.collect(), applied)
     }
 
     /// Lets go of the passwords that are written, or dropped.
@@ -78,6 +92,8 @@ impl Session {
 pub struct DataSourcesPanel {
     /// Its tab is the one its group shows.
     shown: bool,
+    /// What the app connects to, which follows what is written.
+    sources: Entity<Sources>,
     /// Or why nothing can be edited or saved.
     session: Result<Session, SharedString>,
     selected: Option<SourceId>,
@@ -102,12 +118,13 @@ pub struct DataSourcesPanel {
 impl DataSourcesPanel {
     pub fn new(
         config_dir: Option<&Path>,
-        secrets: Arc<dyn SecretStore>,
+        sources: Entity<Sources>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let session = match config_dir {
-            Some(config_dir) => Session::load(config_dir, secrets),
+        let store = sources.read(cx).store().cloned();
+        let session = match config_dir.zip(store) {
+            Some((config_dir, store)) => Session::load(config_dir, store),
             None => Err("No configuration folder: can't save".into()),
         };
         let inputs = Inputs::new(window, cx);
@@ -130,6 +147,7 @@ impl DataSourcesPanel {
         events.push(cx.subscribe_in(&mapping, window, Self::choose_mapping));
         let mut panel = Self {
             shown: false,
+            sources,
             session,
             selected: None,
             section: Section::General,
@@ -165,9 +183,11 @@ impl DataSourcesPanel {
         let Ok(session) = &mut self.session else {
             return false;
         };
-        let applied = session.editor.apply(&session.store);
+        let (renamed, applied) = session.apply();
         // Also when something failed: the rest is written.
         source_label::reload(&session.store, cx);
+        self.sources
+            .update(cx, |sources, cx| sources.reload(&renamed, cx));
         session.forget_written();
         // A password that is still to write stays in its field.
         let unwritten = self.selected.filter(|selected| {
@@ -182,12 +202,8 @@ impl DataSourcesPanel {
                 .get(Field::Password)
                 .update(cx, |input, cx| input.set_value(typed, window, cx));
         }
-        self.failure = applied.err().map(|error| error.to_string().into());
-        let applied = self.failure.is_none();
-        if applied {
-            cx.emit(Applied);
-        }
-        applied
+        self.failure = applied.err().map(SharedString::from);
+        self.failure.is_none()
     }
 
     /// Applies, then closes the tab unless something could not be written.
@@ -241,6 +257,20 @@ impl DataSourcesPanel {
         }
         let mode = ssl_mode_name(&config.ssl_mode);
         choose(&self.ssl_mode, ssl_modes(config.engine), mode, window, cx);
+    }
+
+    /// Shows the data source saved as `name`, unless it is to be removed.
+    pub fn edit_saved(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(session) = &self.session else {
+            return;
+        };
+        let mut names = session.editor.stored_names();
+        let saved = names.find_map(|(id, stored)| (stored == name).then_some(id));
+        drop(names);
+        let saved = saved.filter(|id| session.editor.get(*id).is_some());
+        if saved.is_some() && saved != self.selected {
+            self.select(saved, window, cx);
+        }
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {

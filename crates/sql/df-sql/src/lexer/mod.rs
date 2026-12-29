@@ -1,12 +1,14 @@
-//! An error-tolerant PostgreSQL lexer: it never fails, so it works on half-typed text.
-//! It knows only what statement splitting and classification need; highlighting and
-//! completion come later (P-05).
+//! An error-tolerant lexer: it never fails, so it works on half-typed text. It follows
+//! PostgreSQL unless it is given another dialect, and knows only what statement splitting
+//! and classification need; highlighting and completion come later (P-05).
 
 mod scan;
 
 use std::ops::Range;
 
 pub use scan::is_word_continue;
+
+use crate::Dialect;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TokenKind {
@@ -47,9 +49,14 @@ impl Token {
     }
 }
 
-/// Splits `source` into tokens that cover it completely and in order.
+/// Splits `source` into tokens that cover it completely and in order, as PostgreSQL does.
 pub fn tokenize(source: &str) -> Vec<Token> {
-    let mut scanner = scan::Scanner::new(source);
+    tokenize_as(Dialect::Postgres, source)
+}
+
+/// [`tokenize`] with the comments and quotes of `dialect`.
+pub fn tokenize_as(dialect: Dialect, source: &str) -> Vec<Token> {
+    let mut scanner = scan::Scanner::new(dialect, source);
     let mut tokens = Vec::new();
     while let Some(token) = scanner.next_token() {
         tokens.push(token);
@@ -63,7 +70,11 @@ mod tests {
     use super::*;
 
     fn kinds(source: &str) -> Vec<(TokenKind, &str)> {
-        tokenize(source)
+        kinds_as(Dialect::Postgres, source)
+    }
+
+    fn kinds_as(dialect: Dialect, source: &str) -> Vec<(TokenKind, &str)> {
+        tokenize_as(dialect, source)
             .into_iter()
             .filter(|t| t.kind != Whitespace)
             .map(|t| (t.kind, &source[t.span]))
@@ -110,5 +121,39 @@ mod tests {
         assert_eq!(kinds("'abc"), vec![(String, "'abc")]);
         assert_eq!(kinds("/* abc"), vec![(Comment, "/* abc")]);
         assert_eq!(kinds("$$ abc"), vec![(String, "$$ abc")]);
+    }
+
+    #[test]
+    fn each_dialect_has_its_own_comments_and_quotes() {
+        assert_eq!(
+            kinds_as(
+                Dialect::MySql,
+                "`a``b` 'it\\'s' # it's\n--1 -- c\n/* /* */ x"
+            ),
+            vec![
+                (QuotedIdent, "`a``b`"),
+                (String, "'it\\'s'"),
+                (Comment, "# it's\n"),
+                (Symbol, "-"),
+                (Symbol, "-"),
+                (Number, "1"),
+                (Comment, "-- c\n"),
+                (Comment, "/* /* */"),
+                (Word, "x"),
+            ]
+        );
+        assert_eq!(
+            kinds_as(Dialect::SqlServer, "[a]]b] #t 'a\\'"),
+            vec![
+                (QuotedIdent, "[a]]b]"),
+                (Symbol, "#"),
+                (Word, "t"),
+                (String, "'a\\'"),
+            ]
+        );
+        assert_eq!(
+            kinds_as(Dialect::Sqlite, "[a] `b`"),
+            vec![(QuotedIdent, "[a]"), (QuotedIdent, "`b`")]
+        );
     }
 }

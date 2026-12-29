@@ -10,7 +10,7 @@ use gpui_kit::*;
 
 use super::connection_test::Test;
 use super::picker::PICKER_WIDTH;
-use super::{Applied, CloseRequested, DataSourcesPanel};
+use super::{CloseRequested, DataSourcesPanel};
 use crate::editor_area::{TabTitle, tab_list};
 use crate::form_layout::line;
 
@@ -124,8 +124,6 @@ impl DataSourcesPanel {
 impl EventEmitter<PanelEvent> for DataSourcesPanel {}
 
 impl EventEmitter<CloseRequested> for DataSourcesPanel {}
-
-impl EventEmitter<Applied> for DataSourcesPanel {}
 
 impl Focusable for DataSourcesPanel {
     fn focus_handle(&self, _: &App) -> FocusHandle {

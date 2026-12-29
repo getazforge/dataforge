@@ -6,7 +6,7 @@ mod row;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use df_core::workspace::{QueryFile, QueryFileStore, QueryFolder};
 use gpui_kit::assets::IconName;
@@ -17,7 +17,7 @@ use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{ActiveTheme, Disableable, h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::backend::Backend;
+use crate::backend::Sources;
 use crate::dialog::message;
 use crate::editor_area::{EditorArea, FilesChanged};
 use crate::icons::icon_button;
@@ -28,7 +28,8 @@ const CONTEXT: &str = "Files";
 
 pub struct FilesPanel {
     store: QueryFileStore,
-    backend: Backend,
+    /// Whose logos the folders have.
+    sources: Entity<Sources>,
     /// Both hold this panel, one through the other.
     editors: WeakEntity<EditorArea>,
     area: WeakEntity<DockArea>,
@@ -48,14 +49,14 @@ pub struct FilesPanel {
 /// Adds the dock to the right of the area, closed.
 pub fn add_dock(
     store: QueryFileStore,
-    backend: Backend,
+    sources: Entity<Sources>,
     editors: &Entity<EditorArea>,
     area: &Entity<DockArea>,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<FilesPanel> {
     let right = DockPlacement::Right;
-    let panel = cx.new(|cx| FilesPanel::new(store, backend, editors, area, cx));
+    let panel = cx.new(|cx| FilesPanel::new(store, sources, editors, area, cx));
     area.update(cx, |area, cx| {
         let layout = DockLayout::tabs().panel_view(panel_handle(panel.clone()), cx);
         area.set_dock(right, layout, window, cx);
@@ -71,7 +72,7 @@ pub fn add_dock(
 impl FilesPanel {
     fn new(
         store: QueryFileStore,
-        backend: Backend,
+        sources: Entity<Sources>,
         editors: &Entity<EditorArea>,
         area: &Entity<DockArea>,
         cx: &mut Context<Self>,
@@ -97,7 +98,7 @@ impl FilesPanel {
         ];
         Self {
             store,
-            backend,
+            sources,
             editors: editors.downgrade(),
             area: area.downgrade(),
             tree,
@@ -270,11 +271,13 @@ impl FilesPanel {
 
     fn rows(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = cx.entity().downgrade();
-        let source = self.backend.source().ok();
-        let active = source.map(|source| (source.name.clone(), source.engine));
+        let sources = self.sources.read(cx).iter();
+        let engines: HashMap<_, _> = sources
+            .map(|source| (source.source_name(), source.engine()))
+            .collect();
         let menu_panel = panel.clone();
         tree(&self.tree, move |ix, entry, selected, _, cx| {
-            row::row(ix, entry, active.as_ref(), &panel, cx).selected(selected)
+            row::row(ix, entry, &engines, &panel, cx).selected(selected)
         })
         .context_menu(move |_, entry, menu, _, cx| {
             let file = menu_panel

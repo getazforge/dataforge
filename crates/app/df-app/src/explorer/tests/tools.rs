@@ -54,7 +54,7 @@ fn refresh_lists_the_selections_schema_and_everything_for_the_source(cx: &mut Te
     cx.run_until_parked();
     assert!(commands.try_recv().is_err());
 
-    for node in ["source", "database"] {
+    for node in ["0\u{1f}source", "0\u{1f}database"] {
         press(node, cx);
         cx.simulate_keystrokes("ctrl-f5");
         cx.run_until_parked();

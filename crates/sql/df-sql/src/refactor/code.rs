@@ -4,7 +4,8 @@
 use std::ops::Range;
 
 use super::RefactorError;
-use crate::lexer::{Token, TokenKind, tokenize};
+use crate::Dialect;
+use crate::lexer::{Token, TokenKind, tokenize_as};
 
 #[derive(Debug)]
 pub struct Code<'a> {
@@ -28,7 +29,12 @@ impl<'a> Code<'a> {
     /// The tokens of a text that may be half-typed, and whether its parentheses all pair.
     /// A `(` left open closes after the last token.
     pub fn read(sql: &'a str) -> (Self, bool) {
-        let mut tokens = tokenize(sql);
+        Self::read_as(Dialect::Postgres, sql)
+    }
+
+    /// [`Self::read`] with the comments and quotes of `dialect`.
+    pub fn read_as(dialect: Dialect, sql: &'a str) -> (Self, bool) {
+        let mut tokens = tokenize_as(dialect, sql);
         tokens.retain(|t| !t.kind.is_trivia());
         let mut closing = vec![tokens.len(); tokens.len()];
         let mut open = Vec::new();
@@ -98,11 +104,26 @@ impl<'a> Code<'a> {
     /// The name token `i` stands for, as the server would read it: unquoted words are
     /// folded to lower case.
     pub fn name(&self, i: usize) -> Option<String> {
+        let name = self.identifier(i)?;
+        let folds = self.kind(i) == Some(TokenKind::Word);
+        Some(if folds {
+            name.to_ascii_lowercase()
+        } else {
+            name
+        })
+    }
+
+    /// The identifier token `i` as it is written, without its quotes.
+    pub fn identifier(&self, i: usize) -> Option<String> {
+        let text = self.text(i);
         match self.kind(i)? {
-            TokenKind::Word => Some(self.text(i).to_ascii_lowercase()),
+            TokenKind::Word => Some(text.to_owned()),
             TokenKind::QuotedIdent => {
-                let text = self.text(i);
-                Some(text.get(1..text.len() - 1)?.replace("\"\"", "\""))
+                let quote = text.chars().next_back()?;
+                let doubled = format!("{quote}{quote}");
+                // One left open has no closing quote to take off.
+                let inner = text.get(1..text.len() - 1)?;
+                Some(inner.replace(&doubled, &quote.to_string()))
             }
             _ => None,
         }

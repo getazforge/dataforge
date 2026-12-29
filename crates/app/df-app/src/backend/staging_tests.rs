@@ -47,7 +47,10 @@ async fn open_with(folder: &Folder, columns: &str) -> (Core, Page) {
         storage: PasswordStorage::Session,
     };
     let store = ProfileStore::new(Path::new("unused"), Arc::new(MemoryStore::default()));
-    let core = Core::new(ActiveSource { store, saved });
+    let core = Core::new(ActiveSource {
+        store: Arc::new(store),
+        saved,
+    });
     let mut session = core.session().await.expect("the file opens");
     for sql in [
         format!("create table t ({columns})"),

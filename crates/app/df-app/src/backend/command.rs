@@ -1,0 +1,68 @@
+//! What a source's core is asked for.
+
+use df_core::grid::Dml;
+use df_core::{Confirmation, CoreError, ScriptConfirmation};
+use df_driver_api::{
+    Engine, HashFieldEdit, KeyPage, KeyValue, SchemaObjects, TableDefinition, TableDetails,
+};
+use tokio::sync::oneshot;
+
+use super::completion::CompletionRequest;
+use super::{
+    ActiveSource, CellEdit, Changed, DdlRequest, Edited, Export, KeyAt, KeySearch, Page,
+    QueryCommand, Staging, Submitted, TableRows,
+};
+
+pub(super) type Reply<T> = oneshot::Sender<Result<T, CoreError>>;
+
+pub enum Command {
+    Browse(BrowseCommand),
+    Query(QueryCommand),
+    /// Opens the next sessions as the source is saved now.
+    Take(Box<ActiveSource>),
+    /// Ends every session, whatever runs on it; the next request opens others.
+    EndSessions,
+}
+
+/// What the explorer and the table grid ask for.
+pub enum BrowseCommand {
+    Schemas(Reply<Vec<String>>),
+    Complete(CompletionRequest),
+    Schema(String, Reply<SchemaObjects>),
+    /// Reads a table's columns, keys and indexes; kept until its schema is listed again.
+    TableDetails(String, String, Reply<TableDetails>),
+    OpenTable(String, String, Reply<Page>),
+    /// Opens the table again with pages of this many rows.
+    ResizePages(usize, TableRows, Reply<Page>),
+    /// Moves the open table's window to a 1-based row.
+    GotoRow(u64, Reply<Page>),
+    /// Applies a WHERE and ORDER BY to the open table.
+    ApplyFilter(String, String, Reply<Page>),
+    EditCell(CellEdit, Reply<Edited>),
+    /// Sends the pending changes; the number is the first row on screen.
+    Submit(u64, Reply<Submitted>),
+    Revert(Reply<()>),
+    /// Changes what is pending: a new or deleted row, or one change reverted.
+    Stage(Staging, Reply<Changed>),
+    Preview(Reply<Vec<Dml>>),
+    CountRows(Reply<u64>),
+    Export(Export, Reply<u64>),
+    /// Cancels the count on the server.
+    StopCount,
+    /// Runs the statement the user confirmed.
+    RunAction(Confirmation, Reply<()>),
+    /// Runs a confirmed script, such as a new table's, on the same session.
+    RunScript(ScriptConfirmation, Reply<()>),
+    /// Cancels either on the server.
+    StopAction,
+    /// Reads a DDL script, in the syntax of the engine.
+    GenerateDdl(Engine, DdlRequest, Reply<String>),
+    /// Reads what the server has of one table.
+    TableDefinition(String, String, Reply<TableDefinition>),
+    /// Drops the sessions a lost connection left behind; the next request opens others.
+    Reconnect,
+    Keys(KeySearch, Reply<KeyPage>),
+    OpenKey(KeyAt, Reply<KeyValue>),
+    /// Saves a hash field and reads the hash again.
+    EditField(KeyAt, HashFieldEdit, Reply<KeyValue>),
+}

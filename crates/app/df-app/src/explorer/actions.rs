@@ -13,7 +13,9 @@ use gpui_kit::*;
 use super::confirm::{ConfirmEvent, ConfirmView};
 use super::model::Node;
 use super::{ExplorerPanel, NewQueryRequested, ddl};
+use crate::backend::{Backend, SourceKey};
 use crate::dialog::{DialogBody, open_dialog};
+use crate::production;
 
 pub(super) struct OpenConfirmation {
     pub(super) _events: Subscription,
@@ -21,7 +23,7 @@ pub(super) struct OpenConfirmation {
 
 impl DialogBody for ConfirmView {
     fn first_input(&self) -> Option<&Entity<InputState>> {
-        self.name_input()
+        self.first_input()
     }
 
     fn is_running(&self) -> bool {
@@ -74,9 +76,8 @@ impl Run {
     }
 }
 
-/// Whether [`ExplorerPanel::run_command`] does anything with `command` on `node` of an
-/// `engine` data source.
-pub fn can_run(command: &Command, node: &Node, engine: Engine) -> bool {
+/// Whether the app can run `command` on `node` of an `engine` data source.
+pub(super) fn can_run(command: &Command, node: &Node, engine: Engine) -> bool {
     command.applies_to(&node.kind)
         && match Run::of(command) {
             // Their statements are SQL.
@@ -107,12 +108,13 @@ fn object_action(command: &Command, node: &Node) -> Option<ObjectAction> {
 }
 
 impl ExplorerPanel {
-    /// The engine [`can_run`] takes.
-    pub fn engine(&self) -> Engine {
-        self.engine
+    /// Whether [`Self::run_command`] does anything with `command` on `node`.
+    pub fn accepts(&self, command: &Command, node: &Node) -> bool {
+        self.backend_of(node)
+            .is_some_and(|backend| can_run(command, node, backend.engine()))
     }
 
-    /// Runs a command on an object. Does nothing unless [`can_run`].
+    /// Runs a command on an object. Does nothing unless it [accepts](Self::accepts) it.
     pub fn run_command(
         &mut self,
         command: &'static Command,
@@ -120,20 +122,20 @@ impl ExplorerPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let run = Run::of(command).filter(|_| can_run(command, node, self.engine));
-        let Some(run) = run else {
+        let run = Run::of(command).filter(|_| self.accepts(command, node));
+        let (Some(run), Some(backend)) = (run, self.backend_of(node).cloned()) else {
             return;
         };
         match run {
             Run::OpenData => self.open_data(node, cx),
-            Run::NewQuery => cx.emit(NewQueryRequested),
+            Run::NewQuery => cx.emit(NewQueryRequested(backend)),
             Run::CopyName => copy(node.name.clone(), cx),
             Run::CopyQualifiedName => copy(quote::qualified(&node.schema, &node.name), cx),
-            Run::Refresh => self.list_schema(node.schema.clone(), cx),
+            Run::Refresh => self.list_schema(node.source, node.schema.clone(), cx),
             Run::GenerateDdl => self.generate_ddl(node, cx),
-            Run::Confirm => self.confirm(command, node, window, cx),
-            Run::NewTable => self.new_table(command, node, window, cx),
-            Run::EditTable => self.edit_table(node, window, cx),
+            Run::Confirm => self.confirm(command, node, backend, window, cx),
+            Run::NewTable => self.new_table(command, node, backend, window, cx),
+            Run::EditTable => self.edit_table(node, backend, window, cx),
         }
     }
 
@@ -142,26 +144,30 @@ impl ExplorerPanel {
         &mut self,
         command: &'static Command,
         node: &Node,
+        backend: Backend,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(action) = object_action(command, node) else {
             return;
         };
-        let engine = self.engine;
-        let view = cx.new(|cx| ConfirmView::new(action, &node.name, engine, window, cx));
+        let (engine, source) = (backend.engine(), node.source);
+        let production = production::is_production(&backend.source_name(), cx);
+        let view =
+            cx.new(|cx| ConfirmView::new(action, &node.name, engine, production, window, cx));
         let title = SharedString::from(command.title());
         let dialog = open_dialog(title, &view, window, cx);
         let events = cx.subscribe_in(
             &view,
             window,
             move |this, view, event: &ConfirmEvent, window, cx| match event {
-                ConfirmEvent::Stop => this.backend.stop_action(),
+                ConfirmEvent::Stop => backend.stop_action(),
                 ConfirmEvent::Run => {
                     // The button is disabled while there is no statement to run.
                     if let Ok(confirmation) = view.read(cx).statement() {
-                        let answer = this.backend.run_action(confirmation);
+                        let answer = backend.run_action(confirmation);
                         let changed = changed_schema(view.read(cx).action()).map(str::to_owned);
+                        let changed = (source, changed);
                         this.await_action(answer, view.clone(), dialog, changed, window, cx);
                     }
                 }
@@ -170,14 +176,14 @@ impl ExplorerPanel {
         self.confirmation = Some(OpenConfirmation { _events: events });
     }
 
-    /// Closes the dialog and lists again what the statement changed: the `changed`
+    /// Closes the dialog and lists again what the statement `changed` in its source: a
     /// schema's objects, or the schemas. A failure stays in the dialog.
     pub(super) fn await_action<V: DialogBody>(
         &mut self,
         answer: impl Future<Output = Result<(), String>> + 'static,
         view: Entity<V>,
         dialog: DialogId,
-        changed: Option<String>,
+        changed: (SourceKey, Option<String>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -187,8 +193,8 @@ impl ExplorerPanel {
                 Ok(()) => {
                     window.close_dialog_by_id(dialog, cx);
                     match changed {
-                        Some(schema) => this.list_schema(schema, cx),
-                        None => this.list_schemas(cx),
+                        (source, Some(schema)) => this.list_schema(source, schema, cx),
+                        (source, None) => this.list_schemas(source, cx),
                     }
                 }
                 Err(error) => view.update(cx, |view, cx| view.failed(error, cx)),

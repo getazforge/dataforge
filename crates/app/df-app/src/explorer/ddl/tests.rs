@@ -34,11 +34,11 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &mut VisualTes
 }
 
 fn matview_id() -> SharedString {
-    format!("t{SEP}s{SEP}m").into()
+    format!("0{SEP}t{SEP}s{SEP}m").into()
 }
 
 fn routine_id() -> SharedString {
-    format!("r{SEP}s{SEP}0").into()
+    format!("0{SEP}r{SEP}s{SEP}0").into()
 }
 
 /// Opens the menu of `node` and its Generate SQL submenu, and chooses Generate DDL.
@@ -163,10 +163,10 @@ fn the_palette_generates_the_selected_objects_script(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_partition_and_a_routine_have_no_ddl_to_generate(cx: &mut TestAppContext) {
     let (_, mut commands, cx) = open(cx);
-    toggle(format!("t{SEP}s{SEP}p").into(), cx);
-    click(format!("g{SEP}s{SEP}p{SEP}partitions").into(), cx);
+    toggle(format!("0{SEP}t{SEP}s{SEP}p").into(), cx);
+    click(format!("0{SEP}g{SEP}s{SEP}p{SEP}partitions").into(), cx);
 
-    for node in [format!("t{SEP}s{SEP}p1").into(), routine_id()] {
+    for node in [format!("0{SEP}t{SEP}s{SEP}p1").into(), routine_id()] {
         click(node.clone(), cx);
         while commands.try_recv().is_ok() {}
         assert!(!crate::palette::tests::command_enabled("Generate DDL", cx));

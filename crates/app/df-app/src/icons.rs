@@ -69,6 +69,7 @@ icon_assets!(
         ToggleLeft,
         Trash,
         Type,
+        Unplug,
         Upload,
         User,
         Users,

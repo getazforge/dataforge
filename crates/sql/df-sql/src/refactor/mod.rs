@@ -3,7 +3,7 @@
 //! a typed error rather than guess when a name could mean two things. [`cte_names`] only
 //! lists the expressions, for completion.
 
-mod code;
+pub(crate) mod code;
 mod extract;
 mod inline;
 mod refs;

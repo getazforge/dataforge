@@ -7,11 +7,11 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::GridPanel;
 use super::row_tests::{add_row, cells, open, page, select};
-use super::tests::{Commands, click, label, sent, shown};
+use super::tests::{Commands, click, label, sent, shown, table_named};
 use crate::backend::{BrowseCommand, Edited, Submitted};
 
 fn open_other(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) {
-    panel.update(cx, |panel, cx| panel.open_table("s", "u", cx));
+    panel.update(cx, |panel, cx| panel.open_table(table_named("u"), cx));
     cx.run_until_parked();
 }
 
@@ -177,7 +177,7 @@ fn opening_the_same_table_keeps_its_changes_without_asking(cx: &mut TestAppConte
     let (panel, mut commands, cx) = open(cx);
     add_row(&mut commands, cx);
 
-    panel.update(cx, |panel, cx| panel.open_table("s", "t", cx));
+    panel.update(cx, |panel, cx| panel.open_table(table_named("t"), cx));
 
     assert!(!asked(cx));
     assert!(commands.next().is_none());

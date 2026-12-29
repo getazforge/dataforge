@@ -1,8 +1,10 @@
 //! The query tabs, the dock layout and the query history kept from one run of the app
-//! to the next: restored when the window is built, saved when it closes or the app
-//! quits. The window does not close over unsaved data source changes without asking.
+//! to the next: restored when the window is built, saved shortly after they change and when
+//! the window closes or the app quits. The window does not close over unsaved data source
+//! changes without asking.
 
 pub(crate) mod docks;
+mod keeper;
 #[cfg(test)]
 mod tests;
 
@@ -14,6 +16,7 @@ use gpui_kit::component::dock::DockArea;
 use gpui_kit::*;
 
 use crate::editor_area::EditorArea;
+use keeper::Keeper;
 
 /// The project the app starts on.
 pub const DEFAULT_PROJECT: &str = "default";
@@ -52,8 +55,8 @@ fn unreadable_message(error: WorkspaceError) -> String {
 }
 
 /// Lays out the docks as saved for `project`, opens its saved tabs, or the first
-/// console, and fills the history; the returned [`Saving`] saves all three, as does
-/// closing the window.
+/// console, and fills the history; while the returned [`Saving`] lives, all three are saved
+/// as they change, and when the window closes.
 pub fn restore<T: 'static>(
     config_dir: Option<PathBuf>,
     project: String,
@@ -85,32 +88,23 @@ pub fn restore<T: 'static>(
         }
     });
 
+    let closing_editors = editors.downgrade();
+    let keeper = match unreadable {
+        None => Some(cx.new(|cx| Keeper::new(store, project, editors, dock_area, cx))),
+        // A file that did not load stays untouched, even if it can be read by now:
+        // what is open did not come from it.
+        Some(error) => {
+            eprintln!("workspace not saved: {error}");
+            None
+        }
+    };
     let editors = editors.downgrade();
-    let closing_editors = editors.clone();
-    let dock_area = dock_area.downgrade();
     let save = Rc::new(move |cx: &mut App| {
         if let Some(editors) = editors.upgrade() {
             editors.update(cx, |editors, cx| editors.save_files(cx));
         }
-        // A file that did not load stays untouched, even if it can be read by now:
-        // what is open did not come from it.
-        if let Some(error) = &unreadable {
-            eprintln!("workspace not saved: {error}");
-            return;
-        }
-        let (Some(editors), Some(dock_area)) = (editors.upgrade(), dock_area.upgrade()) else {
-            return;
-        };
-        if let Err(error) = store.save_tabs(&project, &editors.read(cx).open_tabs(cx)) {
-            eprintln!("open tabs not saved: {error}");
-        }
-        if let Err(error) = store.save_history(&project, editors.read(cx).history().read(cx)) {
-            eprintln!("query history not saved: {error}");
-        }
-        if let Some(docks) = docks::read(dock_area.read(cx))
-            && let Err(error) = store.save_docks(&project, docks)
-        {
-            eprintln!("dock sizes not saved: {error}");
+        if let Some(keeper) = &keeper {
+            keeper.update(cx, |keeper, cx| keeper.save(cx));
         }
     });
     let save_on_close = save.clone();

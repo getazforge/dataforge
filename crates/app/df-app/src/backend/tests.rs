@@ -1,4 +1,4 @@
-//! Which saved source is used, and how the core opens its sessions on it.
+//! How a core opens its sessions on a saved source.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -8,9 +8,7 @@ use df_core::{ConnectionProfile, CoreError};
 use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::{MemoryStore, Secret, SecretRef, SecretStore};
 
-use super::source::NO_SOURCE;
-use super::{ActiveSource, Core, DataSource, profile_store};
-use crate::workspace::tests::Folder;
+use super::{ActiveSource, Core, DataSource};
 
 /// A profile of the `shop` database on this machine, as the test containers serve it.
 pub(crate) fn profile(
@@ -53,39 +51,20 @@ pub(super) fn container(engine: Engine, port: u16) -> ActiveSource {
         )
         .expect("a memory store takes any secret");
     let store = ProfileStore::new(Path::new("unused"), Arc::new(secrets));
-    ActiveSource { store, saved }
-}
-
-fn first_saved(config_dir: Option<&Path>) -> Result<String, String> {
-    ActiveSource::first_saved(config_dir, Arc::new(MemoryStore::default()))
-        .map(|source| source.saved.profile.config.name)
-}
-
-#[test]
-fn the_first_saved_source_by_name_is_the_one_used() {
-    let folder = Folder::new("first-source");
-    let store = profile_store(&folder.0, Arc::new(MemoryStore::default()));
-    for name in ["second", "first"] {
-        let saved = profile(name, Engine::Postgres, 5432, PasswordStorage::Session);
-        store.save(&saved, None).expect("the folder is writable");
+    ActiveSource {
+        store: Arc::new(store),
+        saved,
     }
-
-    assert_eq!(first_saved(Some(&folder.0)).as_deref(), Ok("first"));
-}
-
-#[test]
-fn without_a_folder_or_a_saved_source_there_is_none() {
-    let folder = Folder::new("no-source");
-
-    assert_eq!(first_saved(None), Err(NO_SOURCE.to_owned()));
-    assert_eq!(first_saved(Some(&folder.0)), Err(NO_SOURCE.to_owned()));
 }
 
 #[tokio::test]
 async fn a_password_that_would_have_to_be_asked_for_fails_the_session() {
     let saved = profile("asked", Engine::Postgres, 5432, PasswordStorage::Session);
     let store = ProfileStore::new(Path::new("unused"), Arc::new(MemoryStore::default()));
-    let core = Core::new(ActiveSource { store, saved });
+    let core = Core::new(ActiveSource {
+        store: Arc::new(store),
+        saved,
+    });
 
     let error = core.session().await.expect_err("no password is known");
 

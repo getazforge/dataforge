@@ -1,26 +1,42 @@
 //! The core thread: takes the commands and owns the sessions they run on.
 
 use std::future::Future;
-use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use df_core::{CoreError, Explorer, KeyBrowser, QueryTab, TableGrid};
 use df_driver_api::{ConnectionConfig, SchemaObjects, Session, TableDetails};
 use tokio::sync::{Mutex, mpsc};
+use tokio::task::JoinSet;
 
 use super::{
     ActiveSource, BrowseCommand, Command, Reply, default_page_size, password::Passwords, query,
 };
 
-pub(super) async fn serve(core: Arc<Core>, mut commands: mpsc::UnboundedReceiver<Command>) {
+pub(super) async fn serve(core: Core, mut commands: mpsc::UnboundedReceiver<Command>) {
+    let mut core = Arc::new(core);
     let mut queries = query::QuerySessions::new(core.clone());
+    let mut browsing = JoinSet::new();
     while let Some(command) = commands.recv().await {
+        // Those that ended since the last command.
+        while browsing.try_join_next().is_some() {}
         match command {
             // Taken in order, so that a run never reopens a session closed after it.
             Command::Query(command) => queries.handle(command),
             Command::Browse(command) => {
                 let core = core.clone();
-                tokio::spawn(async move { core.handle(command).await });
+                browsing.spawn(async move { core.handle(command).await });
+            }
+            Command::Take(source) => core.take(*source),
+            Command::EndSessions => {
+                // Nothing is waited for: a server that does not answer has the locks. The
+                // sessions go with the core once their tasks are dropped, and what runs is
+                // cancelled over connections of its own.
+                core.stop_all();
+                queries.close_all();
+                browsing = JoinSet::new();
+                core = Arc::new(core.renewed());
+                queries = query::QuerySessions::new(core.clone());
             }
         }
     }
@@ -29,7 +45,7 @@ pub(super) async fn serve(core: Arc<Core>, mut commands: mpsc::UnboundedReceiver
 /// The core objects behind the UI, one session each.
 #[derive(Debug)]
 pub(super) struct Core {
-    pub(super) source: ActiveSource,
+    source: RwLock<ActiveSource>,
     pub(super) passwords: Passwords,
     pub(super) explorer: Mutex<Option<Explorer>>,
     pub(super) grid: Mutex<Option<TableGrid>>,
@@ -48,9 +64,9 @@ pub(super) struct Core {
 impl Core {
     pub(super) fn new(source: ActiveSource) -> Self {
         Self {
-            source,
-            // Nobody to ask until the backend puts its own.
-            passwords: Passwords::new().0,
+            source: RwLock::new(source),
+            // Nobody to ask until the sources put their own.
+            passwords: Passwords::nobody(),
             explorer: Mutex::default(),
             grid: Mutex::default(),
             page_size: default_page_size(),
@@ -62,8 +78,32 @@ impl Core {
         }
     }
 
-    pub(super) fn config(&self) -> &ConnectionConfig {
-        &self.source.saved.profile.config
+    /// The same source, with no session open.
+    fn renewed(&self) -> Self {
+        let mut core = Self::new(self.source());
+        core.passwords = self.passwords.renewed();
+        core.page_size = self.page_size.clone();
+        core
+    }
+
+    pub(super) fn source(&self) -> ActiveSource {
+        // Replaced whole, so a poisoned lock holds a consistent value.
+        let source = self.source.read().unwrap_or_else(PoisonError::into_inner);
+        source.clone()
+    }
+
+    fn take(&self, source: ActiveSource) {
+        *self.source.write().unwrap_or_else(PoisonError::into_inner) = source;
+    }
+
+    pub(super) fn config(&self) -> ConnectionConfig {
+        self.source().saved.profile.config
+    }
+
+    /// Cancels the statements that can take long, on the server.
+    fn stop_all(&self) {
+        self.stop_grid();
+        query::cancel(&self.action_canceller);
     }
 
     async fn handle(&self, command: BrowseCommand) {

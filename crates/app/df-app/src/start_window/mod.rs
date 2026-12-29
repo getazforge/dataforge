@@ -6,7 +6,6 @@ mod tests;
 
 use std::time::SystemTime;
 
-use df_core::connection::SavedProfile;
 use df_core::workspace::{AfterClose, RecentProject, WorkspaceStore, after_close};
 use df_driver_api::Engine;
 use gpui_kit::component::button::Button;
@@ -15,7 +14,7 @@ use gpui_kit::*;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use crate::backend::profile_store;
+use crate::backend::Sources;
 use crate::engine_icon::{LARGE, large_engine_icon};
 use crate::icons::project_badge;
 use crate::list_row::{list_heading, list_row};
@@ -48,11 +47,11 @@ pub fn follow_close(setup: Setup, store: &WorkspaceStore, window: &mut Window, c
     let AfterClose::StartWindow { recent } = after_close(1, recent) else {
         return;
     };
-    let sources = saved_sources(&setup);
+    let sources = setup.sources.read(cx);
     let recent = recent
         .into_iter()
         .map(|project| Recent {
-            engine: engine_of(&project.name, store, &sources),
+            engine: engine_of(&project.name, store, sources),
             project,
         })
         .collect();
@@ -72,24 +71,14 @@ pub fn follow_close(setup: Setup, store: &WorkspaceStore, window: &mut Window, c
     });
 }
 
-/// Empty when they cannot be read, which the data sources tab reports.
-fn saved_sources(setup: &Setup) -> Vec<SavedProfile> {
-    let Some(config_dir) = setup.config_dir.as_deref() else {
-        return Vec::new();
-    };
-    profile_store(config_dir, setup.secrets.clone())
-        .load_all()
-        .unwrap_or_default()
-}
-
-fn engine_of(project: &str, store: &WorkspaceStore, sources: &[SavedProfile]) -> Option<Engine> {
+fn engine_of(project: &str, store: &WorkspaceStore, sources: &Sources) -> Option<Engine> {
     // Opening a project that cannot be read says why.
     let tabs = store.load(project).ok()?;
     let name = &tabs.first()?.data_source;
     let source = sources
         .iter()
-        .find(|source| source.profile.config.name == *name)?;
-    Some(source.profile.config.engine)
+        .find(|source| source.source_name() == *name)?;
+    Some(source.engine())
 }
 
 impl StartWindow {
@@ -103,9 +92,7 @@ impl StartWindow {
             cx.notify();
             return;
         }
-        let mut setup = self.setup.clone();
-        // The first data source may have been saved on the way out.
-        setup.take_first_source();
+        let setup = self.setup.clone();
         window.replace_root(cx, |window, cx| {
             let view = cx.new(|cx| Workspace::new(setup, project, window, cx));
             Root::new(view, window, cx)

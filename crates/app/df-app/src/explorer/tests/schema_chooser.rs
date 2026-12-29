@@ -3,8 +3,8 @@
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, SharedString, TestAppContext, VisualTestContext};
 
-use super::{Commands, SEP, browse, objects, press};
-use crate::backend::{Backend, BrowseCommand};
+use super::{Commands, SEP, browse, list_in_background, press};
+use crate::backend::{Backend, BrowseCommand, SourceKey};
 use crate::data_sources::tests::{click, label, shows, type_text};
 use crate::explorer::Node;
 use crate::workspace::Workspace;
@@ -20,6 +20,7 @@ fn open<'a>(
     let (backend, mut commands) = Backend::fake();
     let (workspace, cx) = open_in(backend, Some(folder.0.clone()), cx);
     answer_schemas(&NAMES, &mut commands, cx);
+    list_in_background(&mut commands, cx);
     (workspace, commands, cx)
 }
 
@@ -34,7 +35,7 @@ fn answer_schemas(names: &[&str], commands: &mut Commands, cx: &mut VisualTestCo
 }
 
 fn schema(name: &str) -> SharedString {
-    format!("s{SEP}{name}").into()
+    format!("0{SEP}s{SEP}{name}").into()
 }
 
 fn checkbox(name: &str) -> SharedString {
@@ -76,7 +77,7 @@ fn a_schema_hides_and_shows_at_once_and_nothing_is_sent(cx: &mut TestAppContext)
 
     click("schemas-all", cx);
     assert_eq!(shown(cx), [""; 0]);
-    assert!(shows("hidden", cx));
+    assert!(shows(SharedString::from(format!("0{SEP}hidden")), cx));
     click("schemas-all", cx);
     assert_eq!(shown(cx), NAMES);
 
@@ -118,11 +119,7 @@ fn hidden_schemas_stay_hidden_in_the_next_window_until_one_is_revealed(cx: &mut 
     press("schema-chooser", window);
     click(checkbox("sales"), window);
     window.simulate_keystrokes("escape");
-    click(schema("sales"), window);
-    let BrowseCommand::Schema(_, reply) = browse(&mut commands) else {
-        panic!("expected the schema's objects");
-    };
-    reply.send(Ok(objects())).expect("the panel waits");
+    list_in_background(&mut commands, window);
     press("schema-chooser", window);
     click(checkbox("sales"), window);
     window.simulate_keystrokes("escape");
@@ -130,6 +127,7 @@ fn hidden_schemas_stay_hidden_in_the_next_window_until_one_is_revealed(cx: &mut 
     window.update(|window, cx| {
         let explorer = workspace.read(cx).explorer().clone();
         let node = Node {
+            source: SourceKey::default(),
             kind: ObjectKind::Table,
             schema: "sales".into(),
             name: "t".into(),
@@ -138,7 +136,7 @@ fn hidden_schemas_stay_hidden_in_the_next_window_until_one_is_revealed(cx: &mut 
         explorer.update(cx, |explorer, cx| explorer.reveal(&node, window, cx));
     });
     assert!(shows(
-        SharedString::from(format!("t{SEP}sales{SEP}t")),
+        SharedString::from(format!("0{SEP}t{SEP}sales{SEP}t")),
         window
     ));
 

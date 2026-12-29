@@ -11,7 +11,7 @@ use tokio::sync::oneshot;
 
 use super::reformat_tests::select;
 use super::tests::sent;
-use super::unknown_tables_tests::{load_catalog, marks, open};
+use super::unknown_tables_tests::{catalog_request, list_catalog, marks, open};
 use crate::backend::{QueryCommand, RunReport};
 use crate::explorer::tests::Commands;
 use crate::workspace::tests::click;
@@ -208,6 +208,7 @@ fn a_failure_without_a_position_marks_nothing(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_unknown_table_and_the_error_are_marked_together(cx: &mut TestAppContext) {
     let (editor, mut commands, cx) = open(cx);
+    let catalog = catalog_request(&mut commands);
     let text = "selec 1;\nselect * from catalog.nope;";
     write(text, &editor, cx);
     select(0..0, &editor, cx);
@@ -216,7 +217,7 @@ fn the_unknown_table_and_the_error_are_marked_together(cx: &mut TestAppContext) 
     let error = marked(at(text, "selec"))[0].clone();
 
     // Reading the schema marks the unknown table after the error.
-    load_catalog(&mut commands, cx);
+    list_catalog(catalog, cx);
 
     let found = marks(&editor, cx);
     assert_eq!(found.len(), 2, "{found:?}");

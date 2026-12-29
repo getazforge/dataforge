@@ -161,7 +161,7 @@ fn the_console_items_are_disabled_without_a_console(cx: &mut TestAppContext) {
 fn an_object_item_follows_the_explorers_selection(cx: &mut TestAppContext) {
     let (_, mut commands, cx) = open_listing(cx);
     // A folder is not an object.
-    click(format!("g{SEP}sales{SEP}tables").into(), cx);
+    click(format!("0{SEP}g{SEP}sales{SEP}tables").into(), cx);
     open_menu("Object", cx);
     for title in ["Open data", "Copy name", "Drop"] {
         assert!(!enabled(title, cx), "{title}");
@@ -169,7 +169,7 @@ fn an_object_item_follows_the_explorers_selection(cx: &mut TestAppContext) {
     close_menu(cx);
 
     // Selecting the table also opens its data.
-    click(format!("t{SEP}sales{SEP}orders").into(), cx);
+    click(format!("0{SEP}t{SEP}sales{SEP}orders").into(), cx);
     assert!(matches!(
         browse(&mut commands),
         BrowseCommand::OpenTable(..)

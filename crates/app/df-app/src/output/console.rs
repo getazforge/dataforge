@@ -37,8 +37,7 @@ pub struct ConsoleOutput {
 
 impl ConsoleOutput {
     pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let engine = backend.engine();
-        let grid = cx.new(|cx| GridPanel::new(backend, engine, window, cx));
+        let grid = cx.new(|cx| GridPanel::new(backend, window, cx));
         // Its selection is summed up outside the dock.
         cx.observe(&grid, |_, _, cx| cx.notify()).detach();
         Self {
@@ -51,6 +50,12 @@ impl ConsoleOutput {
             list: ListState::new(0, ListAlignment::Top, px(200.)),
             grid,
         }
+    }
+
+    /// The console goes on with another source.
+    pub fn follow_source(&mut self, backend: &Backend, cx: &mut Context<Self>) {
+        self.grid
+            .update(cx, |grid, cx| grid.follow_source(backend, cx));
     }
 
     #[cfg(test)]

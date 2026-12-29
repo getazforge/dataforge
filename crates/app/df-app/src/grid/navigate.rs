@@ -7,6 +7,7 @@ use gpui_kit::component::table::TableState;
 use gpui_kit::*;
 
 use super::delegate::{Count, GridDelegate, Source, Status};
+use super::switch::TableName;
 use crate::backend::{Page, TableRows};
 use crate::preferences;
 
@@ -69,7 +70,7 @@ impl GridDelegate {
 
     /// The rows shown, for a request that reads them on its own.
     pub(super) fn table_shown(&self) -> Option<TableRows> {
-        let (schema, table) = self.table_name.clone()?;
+        let TableName { schema, table, .. } = self.table_name.clone()?;
         let (filter, order) = self.clauses.clone();
         Some(TableRows {
             schema,

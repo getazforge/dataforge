@@ -79,10 +79,10 @@ impl Palette {
         let explorer = self.explorer.read(cx);
         let targets = Targets {
             node: explorer.selected_node(cx),
-            engine: explorer.engine(),
+            explorer,
             available: self.available,
         };
-        self.results = Results::search(&self.query, &self.recent, &targets, explorer.index());
+        self.results = Results::search(&self.query, &self.recent, &targets);
         cx.notify();
     }
 
@@ -92,7 +92,9 @@ impl Palette {
                 .get(row)
                 .filter(|found| found.enabled)
                 .map(|found| PaletteEvent::Run(found.command)),
-            Results::Objects(found) => found.get(row).cloned().map(PaletteEvent::Reveal),
+            Results::Objects(found) => found
+                .get(row)
+                .map(|found| PaletteEvent::Reveal(found.node.clone())),
         };
         if let Some(event) = event {
             cx.emit(event);
@@ -109,7 +111,7 @@ impl Palette {
         }
         cx.stop_propagation();
         let selected = self.state.read(cx).selected_index();
-        let node = selected.and_then(|index| found.get(index.row));
+        let node = selected.and_then(|index| Some(&found.get(index.row)?.node));
         if let Some(node) = node.filter(|node| node.opens()) {
             cx.emit(PaletteEvent::OpenData(node.clone()));
         }

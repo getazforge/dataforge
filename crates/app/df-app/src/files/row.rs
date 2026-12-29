@@ -1,6 +1,8 @@
 //! A row of the files: a guide down to its depth, a chevron when it opens, an icon and its
 //! name, spaced as the explorer's rows are.
 
+use std::collections::HashMap;
+
 use df_driver_api::Engine;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::list::ListItem;
@@ -17,12 +19,12 @@ const HEIGHT: Pixels = px(22.);
 /// What each level is moved in by; the chevron takes as much.
 const STEP: Pixels = px(16.);
 
-/// `active` is the data source whose engine is known; the others get a folder's icon. A
-/// double click on a file opens it.
+/// A folder has the logo of its data source's engine among `engines`, or a folder's icon
+/// when that is not saved any more. A double click on a file opens it.
 pub(super) fn row(
     ix: usize,
     entry: &TreeEntry,
-    active: Option<&(String, Engine)>,
+    engines: &HashMap<String, Engine>,
     panel: &WeakEntity<FilesPanel>,
     cx: &App,
 ) -> ListItem {
@@ -45,9 +47,10 @@ pub(super) fn row(
         };
         Icon::new(icon).xsmall().text_color(muted)
     });
-    let engine = active
-        .filter(|(name, _)| entry.is_folder() && *name == *item.label)
-        .map(|(_, engine)| *engine);
+    let engine = engines
+        .get(item.label.as_ref())
+        .filter(|_| entry.is_folder())
+        .copied();
     let icon = match engine {
         Some(engine) => engine_icon(engine, cx),
         None if entry.is_folder() => Icon::new(IconName::Folder).small().text_color(muted),

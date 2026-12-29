@@ -44,10 +44,12 @@ impl ConsolePanel {
             .child(
                 icon_button("stop", IconName::Square, "Stop")
                     .icon(Icon::new(IconName::Square).text_color(danger))
-                    .on_click(cx.listener(|this, _, _, _| this.backend.stop(this.number))),
+                    .on_click(cx.listener(|this, _, _, _| this.stop())),
             )
+            .child(divider(cx))
+            .child(self.source_menu(cx))
             .when(self.takes_sql(), |bar| {
-                bar.child(divider(cx)).child(self.transaction_controls(cx))
+                bar.child(self.transaction_controls(cx))
             })
     }
 }
