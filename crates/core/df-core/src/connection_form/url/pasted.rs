@@ -2,7 +2,6 @@
 //! a form. [`ConnectionFields`]' own parser refuses both, since what it reads is shown and
 //! copied.
 
-use std::fmt;
 use std::path::PathBuf;
 
 use df_driver_api::{Engine, SslMode};
@@ -12,22 +11,12 @@ use super::{UrlError, decode, parse_database, parse_host_port, strip_jdbc};
 use crate::connection_form::{ConnectionFields, UrlEngine};
 
 /// What a pasted connection URI says.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PastedUrl {
     /// SQLite's file is in `path`.
     pub fields: ConnectionFields,
     pub password: Option<Secret>,
     pub ssl_mode: SslMode,
-}
-
-impl fmt::Debug for PastedUrl {
-    // A `Secret` prints its value.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PastedUrl")
-            .field("fields", &self.fields)
-            .field("ssl_mode", &self.ssl_mode)
-            .finish_non_exhaustive()
-    }
 }
 
 impl PastedUrl {
