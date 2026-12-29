@@ -84,6 +84,11 @@ struct Console {
     _subscriptions: [Subscription; 9],
 }
 
+/// The text of a console changed.
+pub struct TextEdited;
+
+impl EventEmitter<TextEdited> for EditorArea {}
+
 /// A tab group as the dock area holds it.
 struct Group {
     node: NodeId,
@@ -315,6 +320,7 @@ impl EditorArea {
             cx.observe(&editor, |_, _, cx| cx.notify()),
             cx.subscribe(&editor, move |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
+                    cx.emit(TextEdited);
                     this.file_edited(number, cx);
                 }
             }),
