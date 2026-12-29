@@ -46,6 +46,12 @@ impl TableGrid {
         &self.pending
     }
 
+    /// Where [`Self::pending`] holds the change whose statement the last submit failed at.
+    /// Only until another change is staged or reverted.
+    pub fn failed_change(&self) -> Option<usize> {
+        self.failed
+    }
+
     /// The value waiting to be submitted for the cell at the window's row `row` and
     /// column `column` (both 0-based), for the grid to mark it.
     pub fn pending_value(&self, row: usize, column: usize) -> Option<&Value> {
@@ -279,6 +285,7 @@ mod tests {
             shown_query: String::new(),
             locators: Vec::new(),
             pending: Vec::new(),
+            failed: None,
             mode: TxMode::Auto,
             state: TxState::Idle,
         }

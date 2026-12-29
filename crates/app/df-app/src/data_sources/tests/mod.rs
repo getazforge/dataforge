@@ -1,3 +1,4 @@
+mod ai_access;
 mod closing_window;
 mod connecting;
 mod ddl;
@@ -5,6 +6,7 @@ mod editing;
 mod labels;
 mod order;
 mod password;
+mod paste;
 mod properties;
 mod sections;
 mod tab;
@@ -207,6 +209,7 @@ pub(super) fn save(folder: &Folder, names: &[&str]) {
                 ddl: None,
             },
             storage: PasswordStorage::Never,
+            ai_access: Default::default(),
         };
         store.save(&saved, None).expect("the profile is written");
     }

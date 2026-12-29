@@ -1,10 +1,12 @@
-//! Copying a column of a table grid and of a console's result grid.
+//! Copying a column of a table grid and of a console's result grid, from its header's menu.
+
+use std::time::Duration;
 
 use df_core::grid::Window;
 use df_driver_api::Engine;
 use gpui_kit::component::table::TableSelection;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 
 use super::GridPanel;
 use super::copy_tests::{build, clipboard, copy, pick, rows, select, table, table_of};
@@ -116,4 +118,33 @@ fn a_table_that_dropped_rows_copies_no_column(cx: &mut TestAppContext) {
     hold(&panel, page(12, false), cx);
 
     assert_copies_nothing(&panel, cx);
+}
+
+/// Moves the mouse over the first header, `by` pixels from its left, and waits there.
+fn rest_on_header(by: f32, cx: &mut VisualTestContext) -> bool {
+    let at = cx.update(|window, cx| {
+        window.render_frame(cx);
+        let bounds = window.find("column-0").bounds();
+        point(bounds.left() + px(by), bounds.center().y)
+    });
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.try_find("column-type").is_some()
+    })
+}
+
+#[gpui_kit::test]
+fn a_header_s_type_stays_away_from_its_menu(cx: &mut TestAppContext) {
+    let (_panel, _commands, cx) = table(cx);
+    assert!(rest_on_header(10., cx));
+
+    cx.update(|window, cx| window.right_click("column-0", cx));
+    cx.run_until_parked();
+    assert!(!rest_on_header(4., cx));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(rest_on_header(12., cx));
 }

@@ -1,12 +1,15 @@
 //! Connection URLs: `scheme://[user@]host[:port][/database]`, read in the native or
 //! JDBC form and written in the native one.
 
+mod pasted;
+
 use std::net::Ipv6Addr;
 use std::str::FromStr;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 use super::{ConnectionFields, UrlEngine};
+pub use pasted::PastedUrl;
 
 /// Everything but the unreserved characters of RFC 3986 is escaped.
 const ESCAPED: &AsciiSet = &NON_ALPHANUMERIC
@@ -37,6 +40,10 @@ pub enum UrlError {
     InvalidUser,
     #[error("the database name in the URL is not valid")]
     InvalidDatabase,
+    #[error("special characters in the URL's password must be percent-encoded")]
+    InvalidPassword,
+    #[error("the TLS mode in the URL is not supported")]
+    InvalidTlsMode,
 }
 
 impl FromStr for ConnectionFields {

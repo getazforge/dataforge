@@ -1,6 +1,6 @@
 //! What the user does to the data source shown: typing, choosing, testing.
 
-use df_core::connection::{SavedProfile, SourceLabel};
+use df_core::connection::{AiAccess, SavedProfile, SourceLabel};
 use df_core::connection_form::SourceId;
 use forge_secrets::Secret;
 use gpui_kit::*;
@@ -16,6 +16,7 @@ impl DataSourcesPanel {
         match field {
             Field::Name => self.typed_name(text),
             Field::Password => self.typed_password(text),
+            Field::Host => self.typed_host(text),
             _ => self.edit(|saved| set_field(&mut saved.profile, field, text)),
         }
         cx.notify();
@@ -40,7 +41,16 @@ impl DataSourcesPanel {
         self.forget_outcome();
     }
 
-    fn typed_password(&mut self, text: &str) {
+    /// A URI is refused, as it may hold a password and the host is saved in a file.
+    fn typed_host(&mut self, text: &str) {
+        let is_uri = text.contains("://");
+        self.host_error = is_uri.then(|| "Not a host name".into());
+        if !is_uri {
+            self.edit(|saved| set_field(&mut saved.profile, Field::Host, text));
+        }
+    }
+
+    pub(super) fn typed_password(&mut self, text: &str) {
         let (Ok(session), Some(id)) = (&mut self.session, self.selected) else {
             return;
         };
@@ -94,6 +104,11 @@ impl DataSourcesPanel {
 
     pub(super) fn set_read_only(&mut self, on: bool, cx: &mut Context<Self>) {
         self.edit(|saved| saved.profile.config.read_only = on);
+        cx.notify();
+    }
+
+    pub(super) fn set_ai_access(&mut self, access: AiAccess, cx: &mut Context<Self>) {
+        self.edit(|saved| saved.ai_access = access);
         cx.notify();
     }
 

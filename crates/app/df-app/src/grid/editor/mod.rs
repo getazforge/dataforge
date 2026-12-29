@@ -19,7 +19,7 @@ use super::delegate::{GridDelegate, Status};
 use super::navigate::reveal;
 use super::range::{ExtendDown, ExtendLeft, ExtendRight, ExtendUp};
 use super::record;
-use super::rows::Place;
+use crate::backend::Place;
 
 mod view;
 

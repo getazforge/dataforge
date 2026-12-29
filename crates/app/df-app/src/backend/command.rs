@@ -9,8 +9,8 @@ use tokio::sync::oneshot;
 
 use super::completion::CompletionRequest;
 use super::{
-    ActiveSource, CellEdit, Changed, DdlRequest, Edited, Export, KeyAt, KeySearch, Page,
-    QueryCommand, Staging, Submitted, TableRows,
+    ActiveSource, CellEdit, Changed, DdlRequest, Edited, Export, Import, KeyAt, KeySearch, Page,
+    QueryCommand, Staging, SubmitFrom, Submitted, TableRows,
 };
 
 pub(super) type Reply<T> = oneshot::Sender<Result<T, CoreError>>;
@@ -39,14 +39,14 @@ pub enum BrowseCommand {
     /// Applies a WHERE and ORDER BY to the open table.
     ApplyFilter(String, String, Reply<Page>),
     EditCell(CellEdit, Reply<Edited>),
-    /// Sends the pending changes; the number is the first row on screen.
-    Submit(u64, Reply<Submitted>),
+    Submit(SubmitFrom, Reply<Submitted>),
     Revert(Reply<()>),
     /// Changes what is pending: a new or deleted row, or one change reverted.
     Stage(Staging, Reply<Changed>),
     Preview(Reply<Vec<Dml>>),
     CountRows(Reply<u64>),
     Export(Export, Reply<u64>),
+    Import(Import, Reply<u64>),
     /// Cancels the count on the server.
     StopCount,
     /// Runs the statement the user confirmed.

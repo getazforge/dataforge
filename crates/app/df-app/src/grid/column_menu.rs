@@ -33,9 +33,25 @@ pub(super) fn header(
         .size_full()
         .children(heading)
         .context_menu(move |menu, _, cx| match (table.upgrade(), column) {
-            (Some(table), Some(column)) => fill(menu, column, &table, cx),
+            (Some(table), Some(column)) => {
+                hold_tooltips(&table, cx);
+                fill(menu, column, &table, cx)
+            }
             _ => menu,
         })
+}
+
+/// Keeps the headers without tooltips until the menu being built is dismissed.
+fn hold_tooltips(table: &Table, cx: &mut Context<PopupMenu>) {
+    let menu = cx.entity();
+    table.update(cx, |state, cx| {
+        let closed = cx.subscribe(&menu, |state, _, _: &DismissEvent, cx| {
+            state.delegate_mut().header_menu = None;
+            cx.notify();
+        });
+        state.delegate_mut().header_menu = Some(closed);
+        cx.notify();
+    });
 }
 
 fn fill(menu: PopupMenu, column: usize, table: &Table, cx: &App) -> PopupMenu {

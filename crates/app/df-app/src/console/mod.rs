@@ -26,6 +26,7 @@ mod redis_tests;
 mod reformat;
 #[cfg(test)]
 mod reformat_tests;
+mod schema_changes;
 mod source;
 #[cfg(test)]
 mod tests;
@@ -46,6 +47,7 @@ use gpui_kit::*;
 use df_core::workspace::{HistoryEntry, QueryHistory};
 use df_core::{TxMode, TxState, query};
 use df_sql::Dialect;
+use df_sql::affected::Affected;
 
 use crate::backend::{Backend, RunReport};
 use crate::editor_area::{TabTitle, tab_list};
@@ -104,9 +106,13 @@ pub struct ConsolePanel {
     /// Bumped when its session ends, so that what is still to be heard of it is dropped.
     session: u64,
     output: Entity<ConsoleOutput>,
+    /// As the output last said.
+    running: bool,
     /// As the console's session last reported them.
     mode: TxMode,
     tx_state: TxState,
+    /// What its DDL changed and the explorer has not been told.
+    changes: Vec<Affected>,
     /// The app's one history.
     history: Entity<QueryHistory>,
     /// The last history popup opened from this console.
@@ -146,6 +152,13 @@ impl ConsolePanel {
         });
         source::set_language(&editor, &backend, backend.engine(), &explorer, cx);
         let output = cx.new(|cx| ConsoleOutput::new(backend.clone(), window, cx));
+        cx.observe(&output, |this, output, cx| {
+            let running = output.read(cx).is_running();
+            if std::mem::replace(&mut this.running, running) != running {
+                cx.notify();
+            }
+        })
+        .detach();
         reformat::bind_keys(cx);
         line_edits::bind_keys(cx);
         find::bind_keys(cx);
@@ -160,8 +173,10 @@ impl ConsolePanel {
             chosen: None,
             session: 0,
             output,
+            running: false,
             mode: TxMode::Auto,
             tx_state: TxState::Idle,
+            changes: Vec::new(),
             history,
             history_dialog: None,
             runs: 0,
@@ -261,6 +276,7 @@ impl ConsolePanel {
         let answer = self.backend.run(self.number, &sql);
         let answer = self.listing(&sql, answer, cx);
         let answer = self.learning_tx_state(answer, |report| report.tx_state, cx);
+        let answer = self.noting_changes(answer, cx);
         let answer = self.recording(answer, cx);
         let answer = self.marking(&sql, offset, answer, cx);
         let answer = self.announcing(answer, window, cx);

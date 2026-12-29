@@ -37,6 +37,7 @@ pub(crate) fn profile(
             ddl: None,
         },
         storage,
+        ai_access: Default::default(),
     }
 }
 

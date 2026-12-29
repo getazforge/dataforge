@@ -119,6 +119,7 @@ async fn creates_the_table_with_its_keys_index_and_check() {
         indexes: vec![Index {
             name: "cf_child_parent_idx".to_owned(),
             columns: vec!["parent_id".to_owned()],
+            unique: false,
         }],
         checks: vec!["qty >= 0".to_owned()],
         constraints: Vec::new(),
@@ -262,6 +263,7 @@ async fn creates_and_alters_a_table_named_with_sqlite_keywords() {
         indexes: vec![Index {
             name: "add".to_owned(),
             columns: vec!["set".to_owned()],
+            unique: false,
         }],
         checks: Vec::new(),
         constraints: vec![Constraint {

@@ -22,11 +22,14 @@ pub use open_sessions::{OpenSessions, SessionId, SessionInfo};
 pub(crate) use profiles::Fixture;
 pub(crate) use profiles::Listing;
 pub use profiles::{
-    Environment, PasswordStorage, ProfileError, ProfileStore, SavedProfile, SourceColor,
+    AiAccess, Environment, PasswordStorage, ProfileError, ProfileStore, SavedProfile, SourceColor,
     SourceLabel,
 };
 pub use test_connection::test_connection;
 pub(crate) use tunnel::through;
+
+/// The name DataForge's passwords go by in the OS keychain.
+pub const KEYCHAIN_SERVICE: &str = "DataForge";
 
 /// A saved connection: the configuration plus a reference to its password, never the
 /// password itself (P-06).

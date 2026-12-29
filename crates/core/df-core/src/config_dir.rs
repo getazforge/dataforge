@@ -1,5 +1,5 @@
-//! The user's DataForge configuration folder. Only the app resolves it; the core is
-//! given the path.
+//! The user's DataForge configuration folder. Only the binaries resolve it; the rest of
+//! the core is given the path.
 
 use std::ffi::OsString;
 use std::path::PathBuf;

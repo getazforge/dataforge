@@ -12,11 +12,11 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::{Editor, Field, Surface, Then};
+use crate::backend::Place;
 use crate::grid::column::PADDING;
 use crate::grid::delegate::{GridDelegate, Source};
 use crate::grid::gutter::TINT;
 use crate::grid::look::in_cell_font;
-use crate::grid::rows::Place;
 use crate::grid::shown::Shown;
 
 const LIST_WIDTH: Pixels = px(220.);

@@ -1,5 +1,5 @@
-//! The "+" above the tree: what can be created, to search and choose from. A table has a
-//! dialog; the rest starts from a script in a new console.
+//! The "+" above the tree: what can be created, to search and choose from. A table and
+//! an index have a dialog; the rest starts from a script in a new console.
 
 use df_core::commands::commands;
 use df_core::{NewObject, ObjectKind};
@@ -163,7 +163,14 @@ impl ExplorerPanel {
             }
             return;
         }
-        let table = self.target_table(cx).map(|node| node.name.as_str());
+        let table = self.target_table(cx);
+        if let (NewObject::Index, Some(node)) = (kind, table)
+            && matches!(node.kind, ObjectKind::Table | ObjectKind::MaterializedView)
+        {
+            let node = node.clone();
+            return self.new_index(&node, source, window, cx);
+        }
+        let table = table.map(|node| node.name.as_str());
         let Some(script) = kind.template(source.engine(), schema.as_deref(), table) else {
             return;
         };
