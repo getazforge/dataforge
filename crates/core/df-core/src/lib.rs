@@ -24,6 +24,7 @@ pub mod grid;
 pub mod import;
 mod json_file;
 pub mod keymap;
+pub mod new_object;
 pub mod plan;
 pub mod query;
 pub mod schema;
@@ -50,6 +51,7 @@ pub use format::Format;
 pub use generate::{schema_ddl, table_ddl, view_ddl};
 pub use goto::{ObjectIndex, ObjectKind, ObjectPath};
 pub use grid::TableGrid;
+pub use new_object::NewObject;
 pub use query::{
     CloseAnswer, CloseOutcome, ClosePrompt, OnError, ParamValues, QueryTab, ScriptMode, ScriptRun,
     StatementResult, TxEnd, TxMode, TxState,
