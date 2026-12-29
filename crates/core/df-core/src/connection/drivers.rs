@@ -19,12 +19,19 @@ pub struct BundledDriver {
 pub(super) enum Driver {
     Postgres,
     MySql,
+    MariaDb,
     Sqlite,
     SqlServer,
 }
 
 impl Driver {
-    const ALL: [Self; 4] = [Self::Postgres, Self::MySql, Self::Sqlite, Self::SqlServer];
+    const ALL: [Self; 5] = [
+        Self::Postgres,
+        Self::MySql,
+        Self::MariaDb,
+        Self::Sqlite,
+        Self::SqlServer,
+    ];
 
     pub(super) fn for_engine(engine: Engine) -> Option<Self> {
         Self::ALL
@@ -41,6 +48,12 @@ impl Driver {
             ),
             Self::MySql => (
                 Engine::MySql,
+                df_driver_mysql::NAME,
+                df_driver_mysql::VERSION,
+            ),
+            // The same driver: the two servers share their protocol.
+            Self::MariaDb => (
+                Engine::MariaDb,
                 df_driver_mysql::NAME,
                 df_driver_mysql::VERSION,
             ),

@@ -1,8 +1,8 @@
 //! The script of a MySQL database, against a scripted session.
 
 use df_driver_api::{
-    ColumnDefinition, ConstraintDefinition, Engine, SchemaDefaults, TableDefinition, TableEntry,
-    ViewDefinition,
+    ColumnDefault, ColumnDefinition, ConstraintDefinition, Engine, SchemaDefaults,
+    SequenceDefinition, TableDefinition, TableEntry, ViewDefinition,
 };
 
 use super::schema_ddl;
@@ -102,6 +102,36 @@ async fn a_database_that_is_not_there_is_refused() {
     assert!(
         matches!(refused, Err(CoreError::SchemaNotFound(_))),
         "{refused:?}"
+    );
+}
+
+#[tokio::test]
+async fn sequences_come_before_the_tables_that_read_them() {
+    let mut numbered = table("t", &[]);
+    numbered.1.columns[0].default = ColumnDefault::Expression("nextval(`a`.`s`)".to_owned());
+    let mut session = database(vec![numbered], Vec::new());
+    session.sequences = vec![SequenceDefinition {
+        schema: "a".to_owned(),
+        name: "s".to_owned(),
+        data_type: "bigint".to_owned(),
+        start: 5,
+        increment: 2,
+        min_value: 1,
+        max_value: 99,
+        cache: 0,
+        cycle: true,
+        comment: Some("ids".to_owned()),
+        owned_by: None,
+    }];
+    let script = schema_ddl(Engine::MariaDb, &mut session, "a").await;
+    assert_eq!(
+        script.expect("scripts"),
+        format!(
+            "{DATABASE}\
+             create sequence `a`.`s` start with 5 minvalue 1 maxvalue 99 increment by 2 \
+             nocache cycle comment = 'ids';\n\
+             create table `a`.`t` (\n    `id` int default nextval(`a`.`s`)\n);\n"
+        )
     );
 }
 

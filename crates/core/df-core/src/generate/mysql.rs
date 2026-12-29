@@ -98,5 +98,6 @@ pub(crate) fn attributes(column: &ColumnDefinition) -> ColumnAttributes {
             ColumnDefault::Identity { .. } => ColumnValue::AutoIncrement,
         },
         comment: column.comment.clone(),
+        check: column.check.clone(),
     }
 }
