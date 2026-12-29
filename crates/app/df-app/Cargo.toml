@@ -22,6 +22,7 @@ identifier = "io.github.getazforge.dataforge"
 publisher = "AZForge"
 homepage = "https://github.com/getazforge/dataforge"
 copyright = "The DataForge authors, MIT OR Apache-2.0"
+long-description = "Connects to PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis to browse, query and edit data and schemas."
 category = "DeveloperTool"
 before-packaging-command = "cargo run --release --locked -p df-icon -- ../../../target/package-icons"
 icons = ["../../../target/package-icons/*"]
@@ -30,7 +31,7 @@ resources = ["../../../LICENSE-APACHE", "../../../LICENSE-MIT"]
 [package.metadata.packager.deb]
 package-name = "dataforge"
 section = "database"
-# What the binary links, then what it opens at run time.
+# What the binary links, then what it opens at run time: it stops without a font it knows.
 depends = [
     "libc6 (>= 2.35)",
     "libgcc-s1",
@@ -42,6 +43,7 @@ depends = [
     "libwayland-client0",
     "libwayland-egl1",
     "mesa-vulkan-drivers | vulkan-icd",
+    "fonts-dejavu-core",
 ]
 
 [package.metadata.packager.deb.files]
