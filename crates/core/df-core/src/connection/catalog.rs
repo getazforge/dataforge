@@ -41,6 +41,7 @@ mod tests {
                 Engine::MariaDb,
                 Engine::Sqlite,
                 Engine::SqlServer,
+                Engine::MongoDb,
                 Engine::Redis
             ]
         );

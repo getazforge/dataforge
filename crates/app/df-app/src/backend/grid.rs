@@ -63,6 +63,9 @@ pub enum Submitted {
     Reloaded(Page),
     /// The changes are kept on the server, but the rows could not be read again.
     ReloadFailed(String),
+    /// Only some changes were kept, where the server takes them one by one; the page has
+    /// the rest pending.
+    Partly(Page, String),
 }
 
 impl Backend {
@@ -218,6 +221,9 @@ impl Core {
             Ok(()) => Ok(Submitted::Reloaded(page(grid))),
             // The core forgets the changes only once the server has kept them.
             Err(err) if grid.pending().is_empty() => Ok(Submitted::ReloadFailed(err.to_string())),
+            Err(err @ CoreError::PartlySubmitted { .. }) => {
+                Ok(Submitted::Partly(page(grid), err.to_string()))
+            }
             Err(err) => Err(err),
         }
     }
@@ -237,7 +243,8 @@ impl Core {
 
 /// Brings the table's 0-based `row` into the core's window and returns its place
 /// there, unless it no longer is the row `shown`. The core changes only rows of its
-/// window, which paging may have left elsewhere.
+/// window, which paging may have left elsewhere. Documents read since may have added columns
+/// to the end of every row.
 pub(super) async fn locate(
     grid: &mut TableGrid,
     row: u64,
@@ -247,7 +254,7 @@ pub(super) async fn locate(
         grid.goto_row(row + 1).await?;
     }
     let window = grid.window();
-    Ok(index_in(window, row).filter(|&ix| window.rows[ix] == *shown))
+    Ok(index_in(window, row).filter(|&ix| window.rows[ix].starts_with(shown)))
 }
 
 /// Where the table's 0-based `row` is in `window`, if it is there.

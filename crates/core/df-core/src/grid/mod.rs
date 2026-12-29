@@ -6,6 +6,7 @@ mod aggregate;
 pub(crate) mod bytes;
 mod compared;
 mod dml;
+pub mod documents;
 mod edit;
 pub mod find;
 pub(crate) mod quoting;
@@ -27,7 +28,7 @@ use df_driver_api::{
 };
 pub use dml::Dml;
 pub use edit::{Change, RowId, Value};
-use quoting::quote_for;
+use quoting::qualified;
 use sql::TableQuery;
 
 /// The rows currently held by a table tab.
@@ -108,10 +109,7 @@ impl TableGrid {
         let mut grid = Self {
             session,
             engine,
-            table: {
-                let quote = quote_for(engine);
-                format!("{}.{}", quote(schema), quote(table))
-            },
+            table: qualified(engine, schema, table),
             key,
             columns: details.columns,
             foreign_keys: details.foreign_keys,
@@ -282,7 +280,10 @@ impl TableGrid {
         }
     }
 
-    fn show(&mut self, page: Page) {
+    fn show(&mut self, mut page: Page) {
+        if self.engine == Engine::MongoDb {
+            documents::lay_out(&mut self.columns, &mut page.window, &mut self.pending);
+        }
         self.window = page.window;
         self.shown_query = page.query;
         self.locators = page.locators;

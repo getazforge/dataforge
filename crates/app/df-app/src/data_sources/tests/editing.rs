@@ -23,6 +23,7 @@ fn the_picker_searches_the_engines_and_its_choice_fills_the_form(cx: &mut TestAp
             "MariaDB",
             "SQLite",
             "SQL Server",
+            "MongoDB",
             "Redis"
         ]
     );

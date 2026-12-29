@@ -1,5 +1,6 @@
 //! The WHERE and ORDER BY fields of an open table. Enter in either one applies both.
 
+use df_driver_api::Engine;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Sizable, h_flex};
 use gpui_kit::*;
@@ -40,15 +41,19 @@ impl FilterFields {
         }
     }
 
-    pub fn render(&self, cx: &App) -> impl IntoElement {
+    pub fn render(&self, engine: Engine, cx: &App) -> impl IntoElement {
+        let (filter, order) = match engine {
+            Engine::MongoDb => ("Filter", "Sort"),
+            _ => ("WHERE", "ORDER BY"),
+        };
         let border = cx.theme().border;
         h_flex()
             .flex_none()
             .border_b_1()
             .border_color(border)
-            .child(field("grid-where", "WHERE", &self.filter, cx))
+            .child(field("grid-where", filter, &self.filter, cx))
             .child(
-                field("grid-order", "ORDER BY", &self.order, cx)
+                field("grid-order", order, &self.order, cx)
                     .border_l_1()
                     .border_color(border),
             )

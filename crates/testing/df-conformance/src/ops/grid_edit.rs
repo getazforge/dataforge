@@ -32,6 +32,7 @@ enum Target {
 pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     params.only(&[
         "table",
+        "collection",
         "row",
         "key",
         "row_index",
@@ -51,7 +52,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     let mut grid = open_grid(
         env,
         open_session(env, None).await?,
-        params.str("table")?,
+        &table(env, params)?,
         DEFAULT_PAGE_SIZE,
     )
     .await?;
@@ -115,6 +116,15 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
         report,
         ..OpOutcome::default()
     })
+}
+
+/// The table the tab opens; a `collection` is of the data source's database.
+fn table(env: &Env, params: &Params<'_>) -> Result<String, OpError> {
+    if params.has("collection") {
+        let database = env.default_profile().config.database;
+        return Ok(format!("{database}.{}", params.str("collection")?));
+    }
+    Ok(params.str("table")?.to_owned())
 }
 
 /// `set` on one row (`row`, `key` or `row_index`), then each of `changes`.

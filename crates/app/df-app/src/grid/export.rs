@@ -11,7 +11,7 @@ use df_driver_api::Engine;
 use gpui_kit::*;
 
 use super::GridPanel;
-use super::delegate::{GridDelegate, Source};
+use super::delegate::{GridDelegate, Source, Status};
 use crate::backend::Export;
 use crate::notifications::{Level, Notice, notify};
 use crate::{preferences, tasks};
@@ -25,20 +25,27 @@ pub(super) fn formats(engine: Engine, cx: &App) -> Vec<(SharedString, Format)> {
             Format::Delimited(format.clone()),
         )
     });
+    let insert = (engine != Engine::MongoDb).then(|| ("SQL INSERT".into(), Format::Insert(engine)));
     [("CSV".into(), Format::Csv), ("TSV".into(), Format::Tsv)]
         .into_iter()
         .chain(described)
         .chain([
             ("JSON".into(), Format::Json),
             ("Markdown".into(), Format::Markdown),
-            ("SQL INSERT".into(), Format::Insert(engine)),
         ])
+        .chain(insert)
         .collect()
 }
 
 impl GridDelegate {
     pub(super) fn can_export(&self) -> bool {
-        self.exporting.is_none() && !matches!(self.source, Source::Empty)
+        let readable = match self.source {
+            Source::Empty => false,
+            // The fields of a whole collection are not known before it is read.
+            Source::Table(_) => self.engine != Engine::MongoDb,
+            Source::Result(_) => true,
+        };
+        self.exporting.is_none() && readable
     }
 
     pub(super) fn stop_export(&self) {
@@ -143,6 +150,13 @@ impl GridPanel {
             }
         })
         .detach();
+    }
+
+    pub(super) fn show_status(&self, status: Status, cx: &mut Context<Self>) {
+        self.table.update(cx, |state, cx| {
+            state.delegate_mut().status = status;
+            cx.notify();
+        });
     }
 }
 

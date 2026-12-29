@@ -3,7 +3,7 @@
 
 use df_core::Format;
 use df_core::export::{ExportOptions, to_insert, to_markdown, to_text};
-use df_driver_api::{Column, Row};
+use df_driver_api::{Column, Engine, Row};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::{TableDelegate, TableSelection, TableState};
@@ -142,6 +142,7 @@ pub(super) fn copy_item(id: &'static str, label: &'static str) -> PopupMenuItem 
 
 pub(super) fn row_menu(
     row: usize,
+    engine: Engine,
     menu: PopupMenu,
     cx: &mut Context<TableState<GridDelegate>>,
 ) -> PopupMenu {
@@ -151,11 +152,14 @@ pub(super) fn row_menu(
             .icon(menu_icon(Some(IconName::Copy)));
         (item, CopyAs::File(Format::Delimited(format.clone())))
     });
+    let others = OTHERS
+        .into_iter()
+        .filter(|(.., kind)| engine != Engine::MongoDb || !matches!(kind, CopyAs::SqlInsert));
     DELIMITED
         .into_iter()
         .map(own)
         .chain(described)
-        .chain(OTHERS.into_iter().map(own))
+        .chain(others.map(own))
         .fold(menu, |menu, (item, kind)| {
             let table = cx.weak_entity();
             menu.item(item.on_click(move |_, _, cx| {
@@ -172,8 +176,8 @@ pub(super) fn row_menu(
         })
 }
 
-/// The cell of the column shown at `column`, as it can be selected. It opens the row's menu too: the table keeps a right-click on a cell to
-/// itself, so its own row menu never hears it.
+/// The cell of the column shown at `column`, as it can be selected. It opens the row's menu
+/// too: the table keeps a right-click on a cell to itself, so its own row menu never hears it.
 pub(super) fn with_row_menu(
     row: usize,
     column: usize,

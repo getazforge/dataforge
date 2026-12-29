@@ -149,7 +149,8 @@ pub(crate) enum TxEffect {
 
 pub(crate) fn effect_of(engine: Engine, statement: &df_sql::Statement<'_>) -> TxEffect {
     // No Redis command is transaction control in SQL's words, and a key may look like it.
-    if engine == Engine::Redis {
+    // A MongoDB expression starts with `db`.
+    if matches!(engine, Engine::Redis | Engine::MongoDb) {
         return TxEffect::None;
     }
     let tsql = engine == Engine::SqlServer;

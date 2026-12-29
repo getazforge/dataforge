@@ -150,6 +150,7 @@ fn dates_and_numbers_are_drawn_and_not_copied_or_edited_as_the_settings_say(
         match editor.expect("the editor is open").field() {
             Field::Text(input) => input.read(cx).value().to_string(),
             Field::Labels(..) => panic!("a date has no labels"),
+            Field::Nested(_) => panic!("a date has no nested value"),
         }
     });
     assert_eq!(editing, "2026-12-31");

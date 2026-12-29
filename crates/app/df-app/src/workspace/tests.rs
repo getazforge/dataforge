@@ -1,11 +1,14 @@
+use std::cell::Cell;
 use std::fs;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use forge_secrets::MemoryStore;
 use gpui_kit::component::Root;
 use gpui_kit::component::dock::DockPlacement;
-use gpui_kit::component::input::Position;
+use gpui_kit::component::input::{EditorState, Position};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{App, AppContext, Entity, TestAppContext, VisualTestContext, px};
 
@@ -48,16 +51,20 @@ pub(crate) fn open_with(
     (workspace, cx)
 }
 
-/// Replaces the active console's text, leaving the caret at its start.
-pub(crate) fn write(workspace: &Entity<Workspace>, text: &str, cx: &mut VisualTestContext) {
-    let editor = workspace.read_with(cx, |workspace, cx| {
+fn active_editor(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<EditorState> {
+    workspace.read_with(cx, |workspace, cx| {
         let console = workspace.editors.read(cx).active_console();
         console
             .expect("a console is open")
             .read(cx)
             .editor()
             .clone()
-    });
+    })
+}
+
+/// Replaces the active console's text, leaving the caret at its start.
+pub(crate) fn write(workspace: &Entity<Workspace>, text: &str, cx: &mut VisualTestContext) {
+    let editor = active_editor(workspace, cx);
     cx.update(|window, cx| {
         editor.update(cx, |editor, cx| {
             editor.set_value(text.to_owned(), window, cx);
@@ -290,4 +297,38 @@ fn without_a_data_source_run_is_refused_in_the_output(cx: &mut TestAppContext) {
     click("run", cx);
 
     assert_eq!(logged(&workspace, cx), [r#"Failed("No data sources")"#]);
+}
+
+#[gpui_kit::test]
+fn an_idle_or_inactive_window_draws_no_caret_blinks(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    let editor = active_editor(&workspace, cx);
+    let blinks = Rc::new(Cell::new(0));
+    let count = Rc::clone(&blinks);
+    let _observed = cx.update(|window, cx| {
+        editor.update(cx, |editor, cx| editor.focus(window, cx));
+        cx.observe(&editor, move |_, _| count.set(count.get() + 1))
+    });
+    cx.run_until_parked();
+    let blinks_in = |seconds, cx: &mut VisualTestContext| {
+        blinks.set(0);
+        for _ in 0..seconds * 4 {
+            cx.executor().advance_clock(Duration::from_millis(250));
+            cx.run_until_parked();
+        }
+        blinks.get()
+    };
+
+    assert!(blinks_in(5, cx) > 0, "the caret of a console in use blinks");
+    blinks_in(6, cx);
+    assert_eq!(blinks_in(5, cx), 0, "idle");
+
+    cx.deactivate_window();
+    assert_eq!(blinks_in(5, cx), 0, "inactive");
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert!(blinks_in(5, cx) > 0, "active again");
+
+    cx.deactivate_window();
+    assert_eq!(blinks_in(5, cx), 0, "inactive before it was idle");
 }

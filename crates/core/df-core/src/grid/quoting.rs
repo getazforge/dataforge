@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use df_driver_api::Engine;
-use df_sql::quote;
+use df_sql::{mongo, quote};
 
 /// SQL Server's row locator, a pseudo-column: in brackets it would name a column.
 pub(super) const PHYSLOC: &str = "%%physloc%%";
@@ -17,6 +17,15 @@ pub(crate) fn quote_for(engine: Engine) -> Quote {
         Engine::SqlServer => mssql,
         _ => quote::ident,
     }
+}
+
+/// The name statements give `schema.table`; on MongoDB, the collection's expression.
+pub(crate) fn qualified(engine: Engine, schema: &str, table: &str) -> String {
+    if engine == Engine::MongoDb {
+        return mongo::collection(schema, table);
+    }
+    let quote = quote_for(engine);
+    format!("{}.{}", quote(schema), quote(table))
 }
 
 fn mysql(name: &str) -> Cow<'_, str> {

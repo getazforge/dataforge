@@ -31,7 +31,7 @@ pub(super) enum Holds {
     Flag,
     Document,
     Bytes,
-    /// An enum, an array or another type of the server's own.
+    /// An enum, a typed array or another type of the server's own.
     Other,
 }
 
@@ -43,20 +43,25 @@ impl Holds {
             Self::Other
         } else if name.contains("blob")
             || name.contains("binary")
-            || starts(&["bytea", "image", "rowversion"])
+            || starts(&["bytea", "bindata", "image", "rowversion"])
         {
             Self::Bytes
-        } else if name.contains("char") || name.contains("text") || starts(&["name", "uuid"]) {
+        } else if name.contains("char")
+            || name.contains("text")
+            || starts(&["name", "uuid", "string"])
+        {
             Self::Text
         // Before the numbers: an interval starts as an int does.
         } else if starts(&["date", "time", "interval", "smalldatetime", "year"]) {
             Self::Time
         } else if starts(&["bool", "bit"]) {
             Self::Flag
-        } else if starts(&["json", "xml", "hstore"]) {
+        } else if starts(&["json", "xml", "hstore"]) || matches!(name.as_str(), "array" | "object")
+        {
             Self::Document
         } else if starts(&[
             "int",
+            "long",
             "bigint",
             "smallint",
             "tinyint",

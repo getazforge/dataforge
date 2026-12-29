@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 async-trait.workspace = true
 df-driver-api.workspace = true
+df-driver-mongodb.workspace = true
 df-driver-mssql.workspace = true
 df-driver-mysql.workspace = true
 df-driver-postgres.workspace = true
@@ -28,6 +29,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
+mongodb.workspace = true
 
 [lints]
 workspace = true

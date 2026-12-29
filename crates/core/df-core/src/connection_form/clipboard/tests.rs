@@ -314,12 +314,7 @@ fn a_ca_file_that_would_not_paste_back_is_not_copied() {
 
 #[test]
 fn engines_without_a_url_are_not_copied() {
-    for engine in [
-        Engine::Sqlite,
-        Engine::SqlServer,
-        Engine::MongoDb,
-        Engine::Redis,
-    ] {
+    for engine in [Engine::Sqlite, Engine::SqlServer, Engine::Redis] {
         assert_eq!(
             copy_data_source(&profile(config(engine, None))),
             None,
