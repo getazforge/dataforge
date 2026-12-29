@@ -8,6 +8,7 @@ pub mod explain;
 pub mod format;
 pub mod keywords;
 pub mod lexer;
+pub mod mongo;
 pub mod params;
 pub mod quote;
 pub mod refactor;
