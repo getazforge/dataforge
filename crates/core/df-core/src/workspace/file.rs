@@ -1,7 +1,7 @@
 //! The workspace file, its JSON shape and its name, and how the files of this module
 //! are read and written.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -32,6 +32,9 @@ pub(super) struct WorkspaceFile {
     /// that was kept.
     #[serde(default)]
     pub(super) columns: Vec<TableColumns>,
+    /// By data source name. Absent in files written before schemas could be hidden.
+    #[serde(default)]
+    pub(super) hidden_schemas: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl WorkspaceFile {

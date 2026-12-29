@@ -193,6 +193,13 @@ fn a_file_from_before_the_history_loads_with_an_empty_one() {
     .unwrap();
 
     assert_eq!(folder.open().load_history("shop").unwrap().entries(), []);
+    assert!(
+        folder
+            .open()
+            .load_hidden_schemas("shop", "pg-a")
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         folder.open().load("shop").unwrap(),
         [tab("pg-a", "select 1", 1, 1)]
@@ -211,6 +218,31 @@ fn tabs_come_back_in_order_with_their_text() {
     folder.open().save("shop", &tabs).unwrap();
 
     assert_eq!(folder.open().load("shop").unwrap(), tabs);
+}
+
+#[test]
+fn each_data_source_keeps_its_own_hidden_schemas() {
+    let folder = Folder::new("hidden-schemas");
+    let hidden = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+    let store = folder.open();
+    store
+        .save("shop", &[tab("pg-a", "select 1", 1, 1)])
+        .unwrap();
+    store
+        .save_hidden_schemas("shop", "pg-a", &hidden(&["audit", "Año 1"]))
+        .unwrap();
+    store
+        .save_hidden_schemas("shop", "pg-b", &hidden(&["perf"]))
+        .unwrap();
+    store
+        .save_hidden_schemas("shop", "pg-b", &hidden(&[]))
+        .unwrap();
+
+    let load = |source| folder.open().load_hidden_schemas("shop", source).unwrap();
+    assert_eq!(load("pg-a"), hidden(&["audit", "Año 1"]));
+    assert_eq!(load("pg-b"), hidden(&[]));
+    assert_eq!(load("never"), hidden(&[]));
+    assert_eq!(folder.open().load("shop").unwrap().len(), 1);
 }
 
 #[test]

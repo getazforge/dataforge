@@ -13,6 +13,7 @@ mod recent;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -223,6 +224,31 @@ impl WorkspaceStore {
     ) -> Result<LocalHistory, WorkspaceError> {
         let mut file: file::WorkspaceFile = file::read(&file::path(&self.directory, project))?;
         Ok(file.local_history.remove(console).unwrap_or_default())
+    }
+
+    /// Replaces the schemas the explorer leaves out of the tree of `data_source`, with
+    /// the same care as [`Self::save`]. The hidden ones are kept, and not the shown, so
+    /// that a schema created later shows up.
+    pub fn save_hidden_schemas(
+        &self,
+        project: &str,
+        data_source: &str,
+        hidden: &BTreeSet<String>,
+    ) -> Result<(), WorkspaceError> {
+        self.update(project, |file| {
+            file.hidden_schemas
+                .insert(data_source.to_owned(), hidden.clone());
+        })
+    }
+
+    /// The schemas hidden in the tree of `data_source`; none until one is.
+    pub fn load_hidden_schemas(
+        &self,
+        project: &str,
+        data_source: &str,
+    ) -> Result<BTreeSet<String>, WorkspaceError> {
+        let mut file: file::WorkspaceFile = file::read(&file::path(&self.directory, project))?;
+        Ok(file.hidden_schemas.remove(data_source).unwrap_or_default())
     }
 
     fn update(
