@@ -13,6 +13,7 @@ use crate::workspace::tests::{open, write};
 const FILE: &str = "settings";
 const EDIT: &str = "toggle_line_comment";
 const OBJECT: &str = "drop";
+const HELP: &str = "about";
 
 fn hover_title(title: &'static str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
@@ -123,7 +124,7 @@ fn the_arrows_move_between_menus_and_wrap(cx: &mut TestAppContext) {
     keys("left", cx);
     assert!(shows(FILE, cx));
     keys("left", cx);
-    assert!(shows(OBJECT, cx));
+    assert!(shows(HELP, cx));
     keys("right", cx);
     assert!(shows(FILE, cx));
     assert_eq!(menus(cx), 1);

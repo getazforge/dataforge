@@ -4,6 +4,7 @@
 // Without this, Windows opens a console beside the window. Debug builds keep it for messages.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod about;
 mod backend;
 mod console;
 mod data_sources;

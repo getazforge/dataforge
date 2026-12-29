@@ -30,6 +30,7 @@ pub enum AppCommand {
     Files,
     CloseProject,
     Quit,
+    About,
     FindObject,
     FindAction,
     Layout(LayoutCommand),
@@ -52,6 +53,7 @@ impl AppCommand {
             "new_query_file" => Some(Self::NewQueryFile),
             "files" => Some(Self::Files),
             "data_sources" => Some(Self::DataSources),
+            "about" => Some(Self::About),
             _ => None,
         })
         .or_else(|| ConsoleCommand::of(command).map(Self::Console))
@@ -96,6 +98,7 @@ impl Targets<'_> {
                 AppCommand::Settings
                 | AppCommand::DataSources
                 | AppCommand::Quit
+                | AppCommand::About
                 | AppCommand::FindObject
                 | AppCommand::FindAction => true,
             })

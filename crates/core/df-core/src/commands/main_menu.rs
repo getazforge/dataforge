@@ -16,7 +16,7 @@ type Layout = (&'static str, &'static [&'static [&'static str]]);
 
 /// The menus of the application's own commands, left to right.
 #[rustfmt::skip]
-const APP_MENUS: [Layout; 5] = [
+const APP_MENUS: [Layout; 6] = [
     ("File", &[
         &["new", "new_query_file"],
         &["data_sources", "settings", "close_project"],
@@ -33,9 +33,10 @@ const APP_MENUS: [Layout; 5] = [
     ("View", &[&["files", "record_view"], &["save_layout_as", "save_layout_changes", "restore_layout", "layouts"]]),
     ("Navigate", &[&["find_action", "find_object", "go_to_definition", "find_usages"]]),
     ("Run", &[&["execute", "run_script", "explain"]]),
+    ("Help", &[&["about"]]),
 ];
 
-/// The last menu: the commands on an object, in the groups of its context menu.
+/// The menu before Help: the commands on an object, in the groups of its context menu.
 const OBJECT_MENU: &str = "Object";
 
 /// The menus of the menu bar, left to right.
@@ -56,7 +57,9 @@ pub fn main_menu() -> Vec<Menu> {
                 .filter(|command| command.group() != Group::App),
         ),
     };
-    of_application.chain([of_objects]).collect()
+    let mut menus: Vec<_> = of_application.collect();
+    menus.insert(menus.len() - 1, of_objects);
+    menus
 }
 
 #[cfg(test)]
@@ -68,7 +71,7 @@ mod tests {
         let titles: Vec<_> = main_menu().iter().map(|menu| menu.title).collect();
         assert_eq!(
             titles,
-            ["File", "Edit", "View", "Navigate", "Run", "Object"]
+            ["File", "Edit", "View", "Navigate", "Run", "Object", "Help"]
         );
     }
 
