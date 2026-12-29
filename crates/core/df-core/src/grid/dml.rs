@@ -58,7 +58,7 @@ pub(super) fn statement(
         }
         Change::Insert { values } if values.is_empty() => match engine {
             // MySQL has no `default values`.
-            Engine::MySql => format!("insert into {table} () values ()"),
+            Engine::MySql | Engine::MariaDb => format!("insert into {table} () values ()"),
             _ => format!("insert into {table} default values"),
         },
         Change::Insert { values } => {
@@ -98,7 +98,7 @@ impl<'c> Binder<'c> {
     fn new(engine: Engine, columns: &'c [ColumnInfo]) -> Self {
         let (sigil, numbered) = match engine {
             Engine::Sqlite => ('?', true),
-            Engine::MySql | Engine::SqlServer => ('?', false),
+            Engine::MySql | Engine::MariaDb | Engine::SqlServer => ('?', false),
             _ => ('$', true),
         };
         Self {

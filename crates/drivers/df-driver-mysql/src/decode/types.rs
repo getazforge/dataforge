@@ -61,7 +61,20 @@ pub(crate) fn type_name(column: &Column) -> String {
         }
         other => return format!("{other:?}"),
     };
-    if flags.contains(ColumnFlags::UNSIGNED_FLAG) && column.column_type() != MYSQL_TYPE_YEAR {
+    // Years are flagged too, and on MariaDB so are `timestamp`, `uuid` and `inet6`.
+    let is_number = matches!(
+        column.column_type(),
+        MYSQL_TYPE_TINY
+            | MYSQL_TYPE_SHORT
+            | MYSQL_TYPE_INT24
+            | MYSQL_TYPE_LONG
+            | MYSQL_TYPE_LONGLONG
+            | MYSQL_TYPE_FLOAT
+            | MYSQL_TYPE_DOUBLE
+            | MYSQL_TYPE_DECIMAL
+            | MYSQL_TYPE_NEWDECIMAL
+    );
+    if is_number && flags.contains(ColumnFlags::UNSIGNED_FLAG) {
         format!("{name} unsigned")
     } else {
         name.to_owned()

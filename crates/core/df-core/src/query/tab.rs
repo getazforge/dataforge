@@ -62,7 +62,7 @@ impl QueryTab {
             state: TxState::Idle,
             // A MySQL session starts in the database it connects to.
             current_schema: Some(connection.database.clone())
-                .filter(|name| connection.engine == Engine::MySql && !name.is_empty()),
+                .filter(|name| connection.engine.speaks_mysql() && !name.is_empty()),
         }
     }
 
@@ -286,7 +286,7 @@ impl QueryTab {
         let rolled_back =
             none_left && was_open && !matches!(&outcome, Err(err) if leaves_outcome_unknown(err));
         if outcome.is_ok()
-            && self.engine == Engine::MySql
+            && self.engine.speaks_mysql()
             && statement.first_keyword().as_deref() == Some("use")
         {
             self.read_database().await;

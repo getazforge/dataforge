@@ -59,9 +59,9 @@ async fn defines_a_table_by_what_recreates_it() {
         &[
             "create table {s}.p (id int primary key)",
             "create table {s}.t (id serial primary key, always int generated always as identity, \
-             n int not null default 7, twice int generated always as (n * 2) stored, \
+             n int not null default 7 check (n > 0), twice int generated always as (n * 2) stored, \
              label text collate \"C\", p int references {s}.p on delete cascade, \
-             loose serial, check (n > 0), unique (label))",
+             loose serial, unique (label))",
             "alter table {s}.t alter column loose drop not null",
             "create index t_lower_idx on {s}.t (lower(label)) where n > 1",
             "create table {s}.parts (at date) partition by range (at)",
@@ -106,7 +106,9 @@ async fn defines_a_table_by_what_recreates_it() {
     // A serial column that lost `not null` cannot become an identity column.
     assert!(matches!(defaults[6], ColumnDefault::Expression(e) if e.starts_with("nextval(")));
     let names: Vec<&str> = table.constraints.iter().map(|c| c.name.as_str()).collect();
+    // A check written on a column is the table's too, and is listed once.
     assert_eq!(names, ["t_pkey", "t_label_key", "t_n_check", "t_p_fkey"]);
+    assert!(table.columns.iter().all(|c| c.check.is_none()));
     assert_eq!(
         table.constraints[3].references,
         Some((schema.clone(), "p".to_owned()))

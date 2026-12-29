@@ -1,6 +1,6 @@
 //! The test environment: the `dfaudit` containers, the data sources the cases name,
-//! the database a MySQL, SQL Server or SQLite case runs on, and an independent native client for
-//! setup, teardown and state checks.
+//! the database a MySQL, MariaDB, SQL Server or SQLite case runs on, and an independent
+//! native client for setup, teardown and state checks.
 
 mod compose;
 pub mod fixtures;
@@ -43,6 +43,19 @@ pub const MYSQL_OPS: &[&str] = &[
     "switch_schema",
 ];
 
+pub const MARIADB_ENGINE: &str = "mariadb";
+
+/// The operations that work on MariaDB, which are MySQL's without the dumps: they need
+/// MariaDB's own tools. Its other cases are reported pending.
+pub const MARIADB_OPS: &[&str] = &[
+    "connect",
+    "create_table",
+    "grid_edit",
+    "modify_table",
+    "run_script",
+    "switch_schema",
+];
+
 pub const MSSQL_ENGINE: &str = "mssql";
 
 /// The operations that work on SQL Server; its other cases are reported pending.
@@ -59,6 +72,7 @@ pub const SUPPORTED_ENGINES: &[&str] = &[
     "postgres",
     "postgres-tls",
     MYSQL_ENGINE,
+    MARIADB_ENGINE,
     MSSQL_ENGINE,
     SQLITE_ENGINE,
     NO_ENGINE,
@@ -68,6 +82,7 @@ pub const SUPPORTED_ENGINES: &[&str] = &[
 #[derive(Clone, Copy, Debug)]
 pub struct Servers {
     pub mysql: bool,
+    pub mariadb: bool,
     pub mssql: bool,
 }
 
@@ -85,8 +100,8 @@ pub struct Env {
 }
 
 impl Env {
-    /// Starts the PostgreSQL container if needed and connects the native client. MySQL
-    /// and SQL Server are started and waited for only when `servers` asks for them.
+    /// Starts the PostgreSQL container if needed and connects the native client. MySQL,
+    /// MariaDB and SQL Server are started and waited for only when `servers` asks for them.
     pub async fn start(
         repo_root: &Path,
         manage_containers: bool,
@@ -108,7 +123,13 @@ impl Env {
             if manage_containers {
                 compose::start(&compose_file(repo_root), sources::MYSQL_SERVICE).await?;
             }
-            mysql::wait_for_seed(secrets.as_ref()).await?;
+            mysql::wait_for_seed(&sources::mysql(), secrets.as_ref()).await?;
+        }
+        if servers.mariadb {
+            if manage_containers {
+                compose::start(&compose_file(repo_root), sources::MARIADB_SERVICE).await?;
+            }
+            mysql::wait_for_seed(&sources::mariadb(), secrets.as_ref()).await?;
         }
         if servers.mssql {
             if manage_containers {

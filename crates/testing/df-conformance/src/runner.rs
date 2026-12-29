@@ -3,8 +3,8 @@
 use crate::case::Case;
 use crate::check;
 use crate::env::{
-    Env, MSSQL_ENGINE, MSSQL_OPS, MYSQL_ENGINE, MYSQL_OPS, NO_ENGINE, SQLITE_ENGINE, SQLITE_OPS,
-    SUPPORTED_ENGINES, SqliteCase, mssql_skipped,
+    Env, MARIADB_ENGINE, MARIADB_OPS, MSSQL_ENGINE, MSSQL_OPS, MYSQL_ENGINE, MYSQL_OPS, NO_ENGINE,
+    SQLITE_ENGINE, SQLITE_OPS, SUPPORTED_ENGINES, SqliteCase, mssql_skipped,
 };
 use crate::ops::{self, OpError};
 
@@ -79,6 +79,13 @@ pub fn needs_mysql(case: &Case) -> bool {
         || (case.engine == MYSQL_ENGINE && unsupported_on(case).is_none())
 }
 
+/// Whether the run reaches the MariaDB server.
+pub fn needs_mariadb(case: &Case) -> bool {
+    // As `needs_mysql`: `list_drivers` also proves the driver on MariaDB.
+    case.action.op == "list_drivers"
+        || (case.engine == MARIADB_ENGINE && unsupported_on(case).is_none())
+}
+
 /// Whether the run reaches SQL Server, unless it is skipped.
 pub fn needs_mssql(case: &Case) -> bool {
     // As `needs_mysql`: `list_drivers` also proves the SQL Server driver.
@@ -90,6 +97,7 @@ pub fn needs_mssql(case: &Case) -> bool {
 fn unsupported_on(case: &Case) -> Option<&'static str> {
     let (name, ops) = match case.engine.as_str() {
         MYSQL_ENGINE => ("MySQL", MYSQL_OPS),
+        MARIADB_ENGINE => ("MariaDB", MARIADB_OPS),
         MSSQL_ENGINE => ("SQL Server", MSSQL_OPS),
         SQLITE_ENGINE => ("SQLite", SQLITE_OPS),
         _ => return None,
@@ -99,7 +107,7 @@ fn unsupported_on(case: &Case) -> Option<&'static str> {
 
 /// A case's environment when it is not the shared PostgreSQL one.
 enum OwnEnv {
-    /// MySQL or SQL Server.
+    /// MySQL, MariaDB or SQL Server.
     Server(Env),
     Sqlite(SqliteCase),
 }
@@ -107,6 +115,7 @@ enum OwnEnv {
 async fn own_env(env: &Env, case: &Case) -> anyhow::Result<Option<OwnEnv>> {
     Ok(match case.engine.as_str() {
         MYSQL_ENGINE => Some(OwnEnv::Server(env.mysql_case().await?)),
+        MARIADB_ENGINE => Some(OwnEnv::Server(env.mariadb_case().await?)),
         MSSQL_ENGINE => Some(OwnEnv::Server(env.mssql_case().await?)),
         SQLITE_ENGINE => Some(OwnEnv::Sqlite(env.sqlite_case(&case.id)?)),
         _ => None,
@@ -169,7 +178,7 @@ async fn setup_and_run(env: &Env, case: &Case) -> Verdict {
 
 #[cfg(test)]
 mod tests {
-    use super::{database_use_without_engine, needs_mssql, needs_mysql};
+    use super::{database_use_without_engine, needs_mariadb, needs_mssql, needs_mysql};
     use crate::case::Case;
 
     fn case(engine: &str, extra: &str) -> Case {
@@ -209,6 +218,19 @@ mod tests {
         assert!(needs("none", "list_drivers"));
         assert!(!needs("mysql", "export"), "pending, so never run");
         assert!(!needs("postgres", "connect"));
+    }
+
+    #[test]
+    fn mariadb_is_needed_only_by_cases_that_reach_it() {
+        let needs = |engine: &str, op: &str| {
+            let mut case = case(engine, "expect: {}");
+            case.action.op = op.to_owned();
+            needs_mariadb(&case)
+        };
+        assert!(needs("mariadb", "create_table"));
+        assert!(needs("none", "list_drivers"));
+        assert!(!needs("mariadb", "dump"), "pending, so never run");
+        assert!(!needs("mysql", "create_table"));
     }
 
     #[test]

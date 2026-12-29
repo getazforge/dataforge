@@ -18,11 +18,11 @@ pub async fn view_ddl(
     schema: &str,
     name: &str,
 ) -> Result<String, CoreError> {
-    if engine != Engine::MySql {
+    if !engine.speaks_mysql() {
         postgres_only(engine)?;
     }
     let (view, indexes) = read(session, schema, name).await?;
-    if engine == Engine::MySql {
+    if engine.speaks_mysql() {
         return Ok(script(&[mysql_view::statement(&view)?]));
     }
     Ok(script(&statements(&view, &indexes)))

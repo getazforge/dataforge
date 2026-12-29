@@ -1,20 +1,22 @@
-//! A MySQL database as the script that creates it on a server that does not have it: the
-//! database with its default character set and collation, its tables, so that no foreign
-//! key points to a table created later, the foreign keys that close a cycle, then its
-//! views, each after the ones of the database it reads.
+//! A MySQL or MariaDB database as the script that creates it on a server that does not
+//! have it: the database with its default character set and collation, MariaDB's
+//! sequences, so that column defaults can read them, its tables, so that no foreign key
+//! points to a table created later, the foreign keys that close a cycle, then its views,
+//! each after the ones of the database it reads.
 //!
 //! A partitioned table, a view the server cannot show whole and every view that reads
-//! one of those are left out, each with a note. Routines, triggers, events, grants and
-//! definers are not part of it, so a view that calls a function needs it there first.
-//! What a table or a view leaves out of its own script is left out here too. A foreign
-//! key to another database needs that table to be there.
+//! one of those are left out, each with a note. Routines, triggers, events, the current
+//! values of sequences, grants and definers are not part of it, so a view that calls a
+//! function needs it there first. What a table or a view leaves out of its own script is
+//! left out here too. A foreign key to another database needs that table to be there.
 
 use df_driver_api::{ConstraintDefinition, ErrorKind, Session, TableDefinition, ViewDefinition};
 use df_sql::ddl::Constraint;
-use df_sql::ddl::mysql::{add_constraint, create_database};
+use df_sql::ddl::mysql::{add_constraint, create_database, create_sequence};
 use df_sql::quote::mysql_ident;
 
 use super::order::dependency_order;
+use super::sequences::options as sequence_options;
 use super::{comment, mysql, mysql_view, read, script, view};
 use crate::CoreError;
 
@@ -32,6 +34,7 @@ pub(super) async fn script_of(
         .schema_defaults(database)
         .await?
         .ok_or_else(|| CoreError::SchemaNotFound(database.to_owned()))?;
+    let sequences = session.sequence_definitions(database).await?;
     let objects = session.list_schema(database).await?;
     let (tables, partitioned) = read::read_ordinary(session, database, &objects.tables).await?;
     let views = read_views(session, database, &objects.views).await?;
@@ -41,6 +44,14 @@ pub(super) async fn script_of(
         &defaults.character_set,
         &defaults.collation,
     )];
+    statements.extend(sequences.iter().map(|found| {
+        create_sequence(
+            database,
+            &found.name,
+            &sequence_options(found),
+            found.comment.as_deref(),
+        )
+    }));
     statements.extend(table_statements(database, &tables)?);
 
     let mut unscripted = partitioned.clone();

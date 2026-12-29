@@ -13,7 +13,7 @@ pub(crate) type Quote = fn(&str) -> Cow<'_, str>;
 /// The rule for `engine`'s identifiers: MySQL reads a name in double quotes as a string.
 pub(crate) fn quote_for(engine: Engine) -> Quote {
     match engine {
-        Engine::MySql => mysql,
+        Engine::MySql | Engine::MariaDb => mysql,
         Engine::SqlServer => mssql,
         _ => quote::ident,
     }
@@ -30,7 +30,7 @@ fn mssql(name: &str) -> Cow<'_, str> {
 /// `text` as a string literal, which the server converts to its column's type.
 pub(crate) fn literal(engine: Engine, text: &str) -> String {
     match engine {
-        Engine::MySql => df_sql::ddl::mysql::literal(text),
+        Engine::MySql | Engine::MariaDb => df_sql::ddl::mysql::literal(text),
         Engine::SqlServer => quote::mssql_literal(text),
         _ => quote::literal(text),
     }

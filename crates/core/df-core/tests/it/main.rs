@@ -5,6 +5,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 mod failed_commit;
+mod mariadb;
 mod mssql;
 mod mysql;
 mod postgres;
