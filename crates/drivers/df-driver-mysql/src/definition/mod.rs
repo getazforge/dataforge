@@ -3,7 +3,6 @@
 
 mod column;
 mod constraint;
-mod expression;
 
 use df_driver_api::{DriverError, TableDefinition};
 

@@ -26,13 +26,6 @@ const VIEW: &str = "select database(), view_definition from information_schema.v
 /// use. `show create view` still answers with its text, and warns.
 const VIEW_INVALID: u16 = 1356;
 
-const READS: &str = "select table_schema, table_name from information_schema.view_table_usage \
-     where view_schema = ? and view_name = ? \
-     order by table_schema, table_name";
-
-const CALLS: &str = "select specific_schema from information_schema.view_routine_usage \
-     where table_schema = ? and table_name = ?";
-
 pub(crate) async fn describe_view(
     session: &mut MySqlSession,
     schema: &str,
@@ -42,12 +35,16 @@ pub(crate) async fn describe_view(
     let Some(row) = query(session, VIEW, &params).await?.pop() else {
         return Ok(None);
     };
-    let reads: Vec<(String, String)> = query(session, READS, &params)
+    let reads: Vec<(String, String)> = query(session, session.flavor.view_tables(), &params)
         .await?
         .iter()
         .map(|row| (text(row, 0), text(row, 1)))
         .collect();
-    let calls = query(session, CALLS, &params).await?;
+    let calls = match session.flavor.view_routines() {
+        Some(sql) => query(session, sql, &params).await?,
+        // The view's text names their databases too.
+        None => Vec::new(),
+    };
     let named = Named {
         definition: text(&row, 1),
         used: reads

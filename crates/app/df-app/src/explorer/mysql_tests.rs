@@ -80,7 +80,16 @@ fn a_mysql_table_drop_offers_no_cascade(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_mysql_database_drop_warns_of_what_goes_with_it(cx: &mut TestAppContext) {
-    let (_commands, cx) = open(Engine::MySql, cx);
+    assert_database_drop_warns(Engine::MySql, cx);
+}
+
+#[gpui_kit::test]
+fn a_mariadb_database_drop_warns_as_mysqls_does(cx: &mut TestAppContext) {
+    assert_database_drop_warns(Engine::MariaDb, cx);
+}
+
+fn assert_database_drop_warns(engine: Engine, cx: &mut TestAppContext) {
+    let (_commands, cx) = open(engine, cx);
 
     choose(schema_id(), "drop", cx);
 

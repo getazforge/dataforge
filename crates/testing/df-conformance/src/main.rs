@@ -49,6 +49,7 @@ async fn main() -> Result<ExitCode> {
     }
     let servers = env::Servers {
         mysql: cases.iter().any(runner::needs_mysql),
+        mariadb: cases.iter().any(runner::needs_mariadb),
         mssql: !env::mssql_skipped() && cases.iter().any(runner::needs_mssql),
     };
     let env = env::Env::start(&root, args.manage_containers, servers).await?;

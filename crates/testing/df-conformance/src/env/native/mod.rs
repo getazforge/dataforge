@@ -46,7 +46,7 @@ impl Native {
         let started = Instant::now();
         loop {
             let attempt = match profile.config.engine {
-                Engine::MySql => Self::try_mysql(profile, password).await,
+                engine if engine.speaks_mysql() => Self::try_mysql(profile, password).await,
                 Engine::SqlServer => mssql::connect(profile, password)
                     .await
                     .map(|client| Self::Mssql(Box::new(tokio::sync::Mutex::new(client)))),

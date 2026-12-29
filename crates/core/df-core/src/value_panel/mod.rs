@@ -38,7 +38,7 @@ pub struct ValuePanel {
 /// Where the value is.
 #[derive(Debug)]
 struct Cell {
-    /// PostgreSQL or MySQL, checked on opening.
+    /// PostgreSQL, MySQL or MariaDB, checked on opening.
     engine: Engine,
     /// Already quoted.
     table: String,
@@ -60,7 +60,7 @@ impl Cell {
         // Positions in SQL start at 1.
         let from = offset + 1;
         match self.engine {
-            Engine::MySql => format!("substring({column}, {from}, {CHUNK_SIZE})"),
+            Engine::MySql | Engine::MariaDb => format!("substring({column}, {from}, {CHUNK_SIZE})"),
             _ if self.binary => format!("substring({column} from {from} for {CHUNK_SIZE})"),
             _ => format!("substr({column}::text, {from}, {CHUNK_SIZE})"),
         }
@@ -71,7 +71,7 @@ impl Cell {
         let column = self.quoted_column();
         let size = match self.engine {
             _ if self.binary => format!("octet_length({column})"),
-            Engine::MySql => format!("char_length({column})"),
+            Engine::MySql | Engine::MariaDb => format!("char_length({column})"),
             _ => format!("length({column}::text)"),
         };
         self.select(&format!("{size}, {}", self.chunk(0)))
@@ -89,7 +89,7 @@ impl Cell {
     /// PostgreSQL's `\x` hex from a `bytea`.
     fn bytes_of(&self, text: &str) -> Result<Vec<u8>, CoreError> {
         match self.engine {
-            Engine::MySql => bytes::from_shown(text),
+            Engine::MySql | Engine::MariaDb => bytes::from_shown(text),
             _ => text.strip_prefix("\\x").and_then(bytes::decode_hex),
         }
         .ok_or_else(|| CoreError::UnexpectedResult("a binary value is not in hex form".to_owned()))
@@ -107,7 +107,7 @@ impl ValuePanel {
         row: RowId,
         column: &str,
     ) -> Result<Self, CoreError> {
-        if !matches!(engine, Engine::Postgres | Engine::MySql) {
+        if !matches!(engine, Engine::Postgres | Engine::MySql | Engine::MariaDb) {
             return Err(CoreError::UnsupportedEngine(engine));
         }
         let details = session.describe_table(schema, table).await?;
@@ -120,7 +120,9 @@ impl ValuePanel {
             .find(|c| c.name == column)
             .ok_or_else(|| CoreError::UnknownColumn(column.to_owned()))?;
         let binary = match engine {
-            Engine::MySql => bytes::byte_type(engine, &details.columns, column).is_some(),
+            Engine::MySql | Engine::MariaDb => {
+                bytes::byte_type(engine, &details.columns, column).is_some()
+            }
             _ => info.type_name == "bytea",
         };
         let quote = quote_for(engine);

@@ -11,9 +11,9 @@ pub(super) fn of(engine: Engine) -> Result<Dialect, CoreError> {
     match engine {
         Engine::Postgres => Ok(Dialect::Postgres),
         Engine::Sqlite => Ok(Dialect::Sqlite),
-        Engine::MySql => Ok(Dialect::MySql),
+        Engine::MySql | Engine::MariaDb => Ok(Dialect::MySql),
         Engine::SqlServer => Ok(Dialect::SqlServer),
-        Engine::MariaDb | Engine::MongoDb | Engine::Redis => Err(CoreError::UnsupportedDdl(engine)),
+        Engine::MongoDb | Engine::Redis => Err(CoreError::UnsupportedDdl(engine)),
     }
 }
 
@@ -41,11 +41,7 @@ mod tests {
 
     #[test]
     fn refuses_every_change_on_an_engine_without_ddl_and_names_it() {
-        let cases = [
-            (Engine::MariaDb, "MariaDB"),
-            (Engine::MongoDb, "MongoDB"),
-            (Engine::Redis, "Redis"),
-        ];
+        let cases = [(Engine::MongoDb, "MongoDB"), (Engine::Redis, "Redis")];
         let rename = ObjectAction::Rename {
             object: DbObject::Schema {
                 name: "s".to_owned(),
@@ -165,6 +161,8 @@ mod tests {
         ];
         for (action, statement) in cases {
             assert_eq!(mysql(&action), Ok(statement.to_owned()));
+            let mariadb = action.preview(Engine::MariaDb).expect("the same statement");
+            assert_eq!(mariadb.statement(), statement);
         }
     }
 
@@ -233,9 +231,9 @@ mod tests {
                     .err(),
             ];
             let message = format!("DataForge cannot change the structure of {name} databases yet");
-            // MySQL's tables, views and databases have scripts of their own.
+            // MySQL's and MariaDB's tables, views and databases have scripts of their own.
             let scripts = match engine {
-                Engine::MySql => Vec::new(),
+                Engine::MySql | Engine::MariaDb => Vec::new(),
                 _ => vec![
                     schema_ddl(engine, &mut session, "a").await.err(),
                     table_ddl(engine, &mut session, "a", "t", "b").await.err(),

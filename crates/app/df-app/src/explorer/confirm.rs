@@ -32,7 +32,7 @@ fn fit(engine: Engine, action: &mut ObjectAction) -> EngineFit {
         offers_option: !matches!(action, ObjectAction::Rename { .. }),
         warning: None,
     };
-    if !matches!(engine, Engine::MySql | Engine::SqlServer) {
+    if !engine.speaks_mysql() && engine != Engine::SqlServer {
         return fit;
     }
     match action {
@@ -43,7 +43,7 @@ fn fit(engine: Engine, action: &mut ObjectAction) -> EngineFit {
             fit.offers_option = false;
             // Unlike a PostgreSQL schema, a database that is not empty drops too.
             // SQL Server refuses to drop a schema that still has objects.
-            if engine == Engine::MySql && matches!(object, DbObject::Schema { .. }) {
+            if engine.speaks_mysql() && matches!(object, DbObject::Schema { .. }) {
                 fit.warning = Some("Drops all its tables, views and data.");
             }
         }

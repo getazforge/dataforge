@@ -15,7 +15,10 @@ fn the_picker_searches_the_engines_and_its_choice_fills_the_form(cx: &mut TestAp
     assert_eq!(listed(cx), [""; 0]);
 
     click("source-add", cx);
-    assert_eq!(offered(cx), ["PostgreSQL", "MySQL", "SQLite", "SQL Server"]);
+    assert_eq!(
+        offered(cx),
+        ["PostgreSQL", "MySQL", "MariaDB", "SQLite", "SQL Server"]
+    );
     type_text("lite", cx);
     assert_eq!(offered(cx), ["SQLite"]);
     cx.simulate_keystrokes("escape");
@@ -58,6 +61,22 @@ fn a_new_data_source_has_the_engines_defaults_and_apply_writes_the_edits(cx: &mu
     fill(Field::User, "", cx);
     click("source-apply", cx);
     assert_eq!(on_disk(&folder)[0].user, None);
+}
+
+#[gpui_kit::test]
+fn a_mariadb_source_is_its_own_engine_on_its_own_port(cx: &mut TestAppContext) {
+    let folder = Folder::new("sources-mariadb");
+    let (workspace, cx) = open(&folder, cx);
+
+    add("maria", cx);
+
+    assert_eq!(label("source-engine", cx).as_deref(), Some("MariaDB"));
+    assert_eq!(
+        form(&workspace, cx),
+        ["MariaDB", "localhost", "3306", "", "", ""]
+    );
+    click("source-apply", cx);
+    assert_eq!(on_disk(&folder)[0].engine, Engine::MariaDb);
 }
 
 #[gpui_kit::test]

@@ -2,6 +2,7 @@
 
 use df_driver_api::TableDefinition;
 use df_sql::ddl::mysql::ColumnAttributes;
+use df_sql::quote::mysql_ident;
 
 use super::TableChange;
 use crate::CoreError;
@@ -28,7 +29,7 @@ pub(super) fn attributes_by_change(
             }
             TableChange::RenameColumn { name, new_name } => {
                 let index = position(&columns, name)?;
-                columns[index].0.clone_from(new_name);
+                rename(&mut columns[index], new_name);
             }
             TableChange::AddColumn(column) => {
                 let added = ColumnAttributes {
@@ -45,6 +46,17 @@ pub(super) fn attributes_by_change(
         by_change.push(of_change);
     }
     Ok(by_change)
+}
+
+/// Renames a column in its own check too, as the server does. A check with a string in it
+/// is left as it was, since the string may hold the name: the server refuses the retype.
+fn rename((name, attributes): &mut (String, ColumnAttributes), new_name: &str) {
+    if let Some(check) = &mut attributes.check
+        && !check.contains('\'')
+    {
+        *check = check.replace(&mysql_ident(name), &mysql_ident(new_name));
+    }
+    new_name.clone_into(name);
 }
 
 /// MySQL's column names ignore case, as SQL Server's do under its usual collations. A
@@ -102,6 +114,34 @@ mod tests {
             .await
             .map(|confirmation| confirmation.script().to_owned())
             .map_err(|error| error.to_string())
+    }
+
+    /// MariaDB keeps a check inside its column, and drops one the retype leaves out.
+    #[tokio::test]
+    async fn a_retype_keeps_the_columns_check_under_its_new_name() {
+        let changes = [
+            TableChange::RenameColumn {
+                name: "n".to_owned(),
+                new_name: "m".to_owned(),
+            },
+            retype("m"),
+        ];
+        for (check, kept) in [("`N` > 0", "`m` > 0"), ("`N` <> '`N`'", "`N` <> '`N`'")] {
+            let mut session = session();
+            session.tables[0].1.columns[0].check = Some(check.to_owned());
+            let script = ScriptConfirmation::modify_table_on(
+                Engine::MariaDb,
+                &mut session,
+                "s",
+                "t",
+                &changes,
+            )
+            .await
+            .expect("scripts");
+            let retype =
+                format!("alter table `s`.`t` modify column `m` bigint not null check ({kept});");
+            assert!(script.script().ends_with(&retype), "{}", script.script());
+        }
     }
 
     #[tokio::test]

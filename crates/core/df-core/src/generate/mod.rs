@@ -12,7 +12,7 @@
 //! tables, and the views that need them, in a note. Routines, triggers, the current values of sequences, the comments of types,
 //! constraints and view columns, owners and grants are not part of it.
 //!
-//! On MySQL a schema is a database, and its script is another one: see `mysql_schema`.
+//! On MySQL and MariaDB a schema is a database, and its script is another one: see `mysql_schema`.
 
 mod mysql;
 mod mysql_schema;
@@ -54,14 +54,14 @@ pub async fn table_ddl(
     table: &str,
     target_schema: &str,
 ) -> Result<String, CoreError> {
-    if engine != Engine::MySql {
+    if !engine.speaks_mysql() {
         postgres_only(engine)?;
     }
     let definition = session
         .table_definition(schema, table)
         .await?
         .ok_or_else(|| CoreError::TableNotFound(format!("{schema}.{table}")))?;
-    if engine == Engine::MySql {
+    if engine.speaks_mysql() {
         let statement = mysql::statement(schema, table, &definition, target_schema)?;
         return Ok(script(&[statement]));
     }
@@ -85,7 +85,7 @@ pub async fn schema_ddl(
     session: &mut dyn Session,
     schema: &str,
 ) -> Result<String, CoreError> {
-    if engine == Engine::MySql {
+    if engine.speaks_mysql() {
         return mysql_schema::script_of(session, schema).await;
     }
     postgres_only(engine)?;

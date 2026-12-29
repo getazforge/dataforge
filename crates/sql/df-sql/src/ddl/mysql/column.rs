@@ -13,6 +13,8 @@ pub struct ColumnAttributes {
     pub not_null: bool,
     pub value: ColumnValue,
     pub comment: Option<String>,
+    /// The condition of the check inside the column, which only MariaDB keeps there.
+    pub check: Option<String>,
 }
 
 /// Where a column's value comes from when a row does not give one.
@@ -86,6 +88,9 @@ fn declaration(data_type: &str, attributes: &ColumnAttributes) -> String {
     }
     if let Some(srid) = reference_system {
         declaration += &format!(" srid {srid}");
+    }
+    if let Some(check) = &attributes.check {
+        declaration += &format!(" check ({check})");
     }
     declaration
 }
@@ -201,11 +206,12 @@ mod tests {
             not_null: true,
             value: ColumnValue::Default("'x'".to_owned()),
             comment: Some("c".to_owned()),
+            check: Some("`a``; b` <> ''".to_owned()),
         };
         assert_eq!(
             retype_column("shop", "order", "a`; b", "varchar(30)", &attributes),
             "alter table `shop`.`order` modify column `a``; b` varchar(30) \
-             collate latin1_bin not null default 'x' comment 'c'"
+             collate latin1_bin not null default 'x' comment 'c' check (`a``; b` <> '')"
         );
 
         attributes.value = ColumnValue::Generated {
@@ -215,7 +221,7 @@ mod tests {
         assert_eq!(
             retyped("varchar(30)", attributes),
             "varchar(30) collate latin1_bin generated always as (upper(`b`)) stored \
-             not null comment 'c'"
+             not null comment 'c' check (`a``; b` <> '')"
         );
     }
 
