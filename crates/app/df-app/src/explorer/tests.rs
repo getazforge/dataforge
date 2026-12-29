@@ -16,6 +16,7 @@ pub(super) mod details;
 mod empty_state;
 mod engine_picker;
 mod new_popup;
+mod production;
 mod routines;
 mod schema_chooser;
 mod tools;

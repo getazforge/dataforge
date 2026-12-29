@@ -60,7 +60,7 @@ DataGrip lists 54 engines (31 with complete support, 23 with basic support) beca
 - **The UI thread never waits.** All I/O runs on an async runtime; every long operation shows progress and can be cancelled.
 - **Stream, don't load.** Results flow from the driver into a bounded window; memory does not grow with row count.
 - **Show the SQL first.** Anything that changes data or schema is previewed before it runs.
-- **Safe by default.** Secrets live only in the OS keychain. Connections carry an environment label; destructive statements on production ask for confirmation. Open transactions are always visible.
+- **Safe by default.** Secrets live only in the OS keychain. Connections carry an environment label; writes to production, and an `update` or `delete` without a `where` anywhere, ask for confirmation, and production drops nothing before its name is typed. Open transactions are always visible.
 - **Plain files.** Queries are ordinary `.sql` files; connection definitions contain no secrets and can be shared.
 - **No telemetry, no account.**
 
