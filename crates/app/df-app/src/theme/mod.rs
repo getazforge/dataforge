@@ -5,8 +5,10 @@
 mod tests;
 
 use std::path::Path;
+use std::time::Duration;
 use std::{fs, io};
 
+use gpui_kit::component::input::CursorBlink;
 use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
 use gpui_kit::*;
 
@@ -16,6 +18,11 @@ const LIGHT: &str = "DataForge Light";
 
 /// The file of the configuration folder that holds the chosen mode.
 const FILE: &str = "theme";
+
+/// Every blink draws a frame, so the caret rests, visible, once nobody has typed or moved
+/// it for a while.
+const CARET_BLINK: CursorBlink =
+    CursorBlink::blinking(Duration::from_millis(500)).with_idle_timeout(Duration::from_secs(10));
 
 /// Installs the app's themes and shows the one chosen last, or else the dark one.
 pub fn init(config_dir: Option<&Path>, cx: &mut App) {
@@ -31,6 +38,7 @@ pub fn init(config_dir: Option<&Path>, cx: &mut App) {
     let theme = Theme::global_mut(cx);
     theme.dark_theme = dark;
     theme.light_theme = light;
+    theme.cursor_blink = CARET_BLINK;
     Theme::change(saved(config_dir), None, cx);
 }
 
@@ -40,6 +48,18 @@ pub fn choose(mode: ThemeMode, config_dir: &Path, cx: &mut App) -> io::Result<()
     fs::write(config_dir.join(FILE), mode.name())?;
     Theme::change(mode, None, cx);
     Ok(())
+}
+
+/// Blinks the caret only while the window is active: an inactive one hides it, but its
+/// timer would go on drawing frames.
+pub fn blink_caret(window_active: bool, cx: &mut App) {
+    Theme::update(cx, |theme| {
+        theme.cursor_blink = if window_active {
+            CARET_BLINK
+        } else {
+            CursorBlink::steady()
+        };
+    });
 }
 
 fn saved(config_dir: Option<&Path>) -> ThemeMode {
