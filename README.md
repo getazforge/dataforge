@@ -133,6 +133,22 @@ DataForge uses native Rust drivers instead of JDBC, so engines arrive one at a t
 
 Rust, [GPUI](https://www.gpui.rs) through `gpui-kit`, Tokio, native drivers (`tokio-postgres`, `mysql_async`, `rusqlite`, `tiberius`, `mongodb`, `redis`), `russh` for tunnels and `keyring` for credentials. The layout of the workspace is described in [`CLAUDE.md`](CLAUDE.md).
 
+## Packages
+
+`.github/workflows/release.yml` builds a `.deb` and an AppImage for Linux (x64, glibc 2.35 or newer), an `.msi` for Windows (x64) and a `.dmg` for macOS (Apple silicon and Intel). A manual run keeps them as workflow artifacts; a `v*` tag also puts them in a draft release with their SHA-256 sums.
+
+They are not signed yet, so Windows SmartScreen and macOS Gatekeeper ask before the first start. On macOS, allow the app under System Settings → Privacy & Security.
+
+To build and check the Linux ones locally:
+
+```sh
+cargo install cargo-packager --version 0.11.8 --locked
+scripts/package-linux.sh dist
+scripts/smoke-linux.sh "$(realpath dist/*.AppImage)"
+```
+
+The packager reads its settings from `crates/app/df-app/Cargo.toml`. A `-beta.1` suffix goes in the tag only: an `.msi` version is all numbers.
+
 ## Contributing
 
 The project is not ready for outside contributions yet.
