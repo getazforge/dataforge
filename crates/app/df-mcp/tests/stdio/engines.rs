@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::client::Client;
 use crate::data::{TABLE, create_data, drop_data};
-use crate::sources::{Direct, config_home, profile, save, saved};
+use crate::sources::{Direct, config_home, profile, save};
 use crate::writes::{refused_by_the_server, writes};
 
 const ROWS: &str = "select count(*) from mcp_it_items";
@@ -404,7 +404,7 @@ async fn sources_the_assistant_adds(client: &mut Client, home: &std::path::Path,
             .unwrap_err()
             .contains("AI access")
     );
-    let added = saved(home, "shop@db.example");
+    let added = crate::sources::saved(home, "shop@db.example");
     assert_eq!(added.ai_access, AiAccess::Off);
     assert_eq!(added.profile.password, None);
 
