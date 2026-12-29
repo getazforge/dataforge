@@ -11,6 +11,7 @@ use gpui_kit::*;
 
 use super::GridPanel;
 use super::delegate::GridDelegate;
+use super::editor::focus_cells;
 use super::layout::lay_out;
 use crate::popup;
 
@@ -24,7 +25,7 @@ struct ColumnList {
 
 /// Opens the list of the table's columns. The focus goes back to the table.
 pub(super) fn open(table: &Entity<TableState<GridDelegate>>, window: &mut Window, cx: &mut App) {
-    table.focus_handle(cx).focus(window, cx);
+    table.update(cx, |state, cx| focus_cells(state, window, cx));
     let list = cx.new(|cx| ColumnList {
         table: table.clone(),
         state: cx.new(|cx| CommandState::new(window, cx)),

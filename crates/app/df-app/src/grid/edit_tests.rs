@@ -16,7 +16,7 @@ use crate::backend::{Backend, BrowseCommand, CellEdit, Edited, Page, Submitted};
 pub(super) type Reply<T> = Sender<Result<T, CoreError>>;
 
 /// Rows of `(name, mood)`, where `mood` only accepts `sad` and `ok`.
-fn page(edits: &[(usize, usize, &str)], pending: usize) -> Page {
+pub(super) fn page(edits: &[(usize, usize, &str)], pending: usize) -> Page {
     let column = |name: &str| Column {
         name: name.into(),
         type_name: "text".into(),
@@ -41,7 +41,9 @@ fn page(edits: &[(usize, usize, &str)], pending: usize) -> Page {
     }
 }
 
-fn open(cx: &mut TestAppContext) -> (Entity<GridPanel>, Commands, &mut VisualTestContext) {
+pub(super) fn open(
+    cx: &mut TestAppContext,
+) -> (Entity<GridPanel>, Commands, &mut VisualTestContext) {
     open_on(Engine::Postgres, page(&[], 0), cx)
 }
 
@@ -148,7 +150,12 @@ pub(super) fn submitted(commands: &mut Commands) -> Reply<Submitted> {
 }
 
 /// Edits the selected cell to `value` and accepts it as the `pending`th change.
-fn change(value: &str, pending: usize, commands: &mut Commands, cx: &mut VisualTestContext) {
+pub(super) fn change(
+    value: &str,
+    pending: usize,
+    commands: &mut Commands,
+    cx: &mut VisualTestContext,
+) {
     press("enter", cx);
     cx.simulate_input(value);
     enter(cx);
@@ -157,7 +164,7 @@ fn change(value: &str, pending: usize, commands: &mut Commands, cx: &mut VisualT
     cx.run_until_parked();
 }
 
-fn value(text: &str) -> Value {
+pub(super) fn value(text: &str) -> Value {
     Some(text.to_owned())
 }
 

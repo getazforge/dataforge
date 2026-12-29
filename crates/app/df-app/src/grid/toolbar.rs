@@ -38,7 +38,18 @@ impl GridPanel {
         };
         bar.child(self.status(cx))
             .children(is_table.then(|| self.filter_toggle(cx)))
-            .children(self.has_columns(cx).then(|| self.columns_control(cx)))
+            .children(
+                self.has_columns(cx)
+                    .then(|| {
+                        [
+                            self.columns_control(cx).into_any_element(),
+                            self.record_toggle(cx).into_any_element(),
+                            self.views_control(cx).into_any_element(),
+                        ]
+                    })
+                    .into_iter()
+                    .flatten(),
+            )
             .child(self.export_control(cx))
     }
 
@@ -317,7 +328,10 @@ impl GridPanel {
     }
 }
 
-fn label(id: &'static str, text: String) -> impl IntoElement + Styled + StatefulInteractiveElement {
+pub(super) fn label(
+    id: &'static str,
+    text: String,
+) -> impl IntoElement + Styled + StatefulInteractiveElement {
     div()
         .id(id)
         .test_support()

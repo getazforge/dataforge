@@ -2,7 +2,7 @@
 
 use df_driver_api::{Column as CoreColumn, Row};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::table::{Column, TableState};
+use gpui_kit::component::table::Column;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex};
 use gpui_kit::*;
@@ -131,11 +131,7 @@ pub(super) fn needed_width(name: &str, longest: usize, look: &Look) -> Pixels {
 }
 
 /// The column's icon and name; its type shows on hover.
-pub(super) fn heading(
-    ix: usize,
-    delegate: &GridDelegate,
-    cx: &mut Context<TableState<GridDelegate>>,
-) -> Option<Stateful<Div>> {
+pub(super) fn heading(ix: usize, delegate: &GridDelegate, cx: &App) -> Option<Stateful<Div>> {
     let column = delegate.schema.get(ix)?;
     let theme = cx.theme();
     let (icon, color) = if delegate.key.contains(&column.name) {
