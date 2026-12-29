@@ -47,6 +47,7 @@ fn profile(ssh_port: &str, dir: &Path) -> (ConnectionProfile, MemoryStore) {
                 .into(),
             known_hosts: dir.join("known_hosts"),
         }),
+        ddl: None,
     };
     (profile, secrets)
 }

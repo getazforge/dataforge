@@ -12,6 +12,7 @@ use crate::connection::{
 };
 use crate::connection_form::UrlEngine;
 use crate::connection_form::draft::free_name;
+use crate::ddl_source::DdlSource;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum EditError {
@@ -47,8 +48,35 @@ impl DataSourceEditor {
                 password: None,
                 application_name: None,
                 ssh: None,
+                ddl: None,
             },
             storage: PasswordStorage::Keychain,
+        };
+        self.push(None, Some(saved), SourceLabel::default())
+    }
+
+    /// Adds a DDL data source with no files yet. PostgreSQL's is the only dialect read.
+    pub fn create_ddl(&mut self) -> SourceId {
+        let saved = SavedProfile {
+            profile: ConnectionProfile {
+                config: ConnectionConfig {
+                    name: self.free_name("DDL".to_owned()),
+                    engine: Engine::Postgres,
+                    host: String::new(),
+                    host_addr: None,
+                    port: 0,
+                    database: String::new(),
+                    user: None,
+                    read_only: false,
+                    ssl_mode: SslMode::default(),
+                    properties: Vec::new(),
+                },
+                password: None,
+                application_name: None,
+                ssh: None,
+                ddl: Some(DdlSource::default()),
+            },
+            storage: PasswordStorage::Never,
         };
         self.push(None, Some(saved), SourceLabel::default())
     }
@@ -71,7 +99,15 @@ impl DataSourceEditor {
         } else {
             self.sources[index].password = None;
         }
+        let old_name = self.sources[index]
+            .draft
+            .as_ref()
+            .map(|draft| draft.profile.config.name.clone());
+        let new_name = saved.profile.config.name.clone();
         self.sources[index].draft = Some(saved);
+        if let Some(old_name) = old_name.filter(|old| *old != new_name) {
+            self.retarget_mappings(&old_name, Some(&new_name));
+        }
         Ok(())
     }
 
@@ -161,8 +197,30 @@ impl DataSourceEditor {
         Ok(copy)
     }
 
+    /// What to ask before deleting a DDL data source that is mapped, naming the
+    /// mappings; `None` when nothing needs asking.
+    pub fn removal_confirmation(&self, id: SourceId) -> Option<String> {
+        let saved = self.get(id)?;
+        let mappings = &saved.profile.ddl.as_ref()?.mappings;
+        let named: Vec<String> = mappings
+            .iter()
+            .map(|m| format!("{} ({})", m.data_source, m.schema))
+            .collect();
+        (!named.is_empty()).then(|| {
+            format!(
+                "Delete {}? It is mapped to {}.",
+                saved.profile.config.name,
+                named.join(", ")
+            )
+        })
+    }
+
     pub fn delete(&mut self, id: SourceId) -> Result<(), EditError> {
         let index = self.index(id)?;
+        if let Some(draft) = &self.sources[index].draft {
+            let name = draft.profile.config.name.clone();
+            self.retarget_mappings(&name, None);
+        }
         let source = &mut self.sources[index];
         if source.stored.is_none() {
             self.sources.remove(index);
@@ -171,6 +229,13 @@ impl DataSourceEditor {
             source.password = None;
         }
         Ok(())
+    }
+
+    fn retarget_mappings(&mut self, name: &str, new_name: Option<&str>) {
+        let drafts = self.sources.iter_mut().filter_map(|s| s.draft.as_mut());
+        for ddl in drafts.filter_map(|draft| draft.profile.ddl.as_mut()) {
+            ddl.retarget(name, new_name);
+        }
     }
 
     /// Where the listed data source `id` is.

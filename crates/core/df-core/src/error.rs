@@ -16,6 +16,12 @@ pub enum CoreError {
     Ssh(#[from] SshError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    /// A file of a DDL data source.
+    #[error("could not read {}: {source}", path.display())]
+    DdlFile {
+        path: std::path::PathBuf,
+        source: std::io::Error,
+    },
     #[error("no stored password for connection `{0}`")]
     MissingPassword(String),
     #[error("{0} connections are not supported yet")]

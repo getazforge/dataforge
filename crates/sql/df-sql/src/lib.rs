@@ -20,5 +20,6 @@ pub mod splitter;
 pub use dialect::Dialect;
 pub use loss::{Loss, losses};
 pub use params::{Placeholders, placeholders};
+pub use refactor::Code;
 pub use requalify::requalify;
 pub use splitter::{Statement, split, split_as, statement_at, statement_at_as};

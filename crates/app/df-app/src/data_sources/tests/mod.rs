@@ -1,5 +1,6 @@
 mod closing_window;
 mod connecting;
+mod ddl;
 mod editing;
 mod labels;
 mod order;
@@ -203,6 +204,7 @@ pub(super) fn save(folder: &Folder, names: &[&str]) {
                 password: None,
                 application_name: None,
                 ssh: None,
+                ddl: None,
             },
             storage: PasswordStorage::Never,
         };

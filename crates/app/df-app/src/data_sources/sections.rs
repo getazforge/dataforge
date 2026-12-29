@@ -22,12 +22,14 @@ const PORT_WIDTH: Pixels = px(80.);
 const CHOICE_WIDTH: Pixels = px(180.);
 
 impl DataSourcesPanel {
-    pub(super) fn form(&self, saved: &SavedProfile, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn form(&self, saved: &SavedProfile, cx: &mut Context<Self>) -> AnyElement {
         let engine = saved.profile.config.engine;
         let error = self.name_error.clone().map(|error| {
             row("").child(line("source-name-error", error).text_color(cx.theme().danger))
         });
+        let ddl = saved.profile.ddl.as_ref();
         let fields = match self.section {
+            _ if ddl.is_some() => ddl.map_or_else(Vec::new, |ddl| self.ddl_rows(ddl, cx)),
             Section::General => self.general(engine, cx),
             Section::Ssh => self.ssh(saved, cx),
             Section::Ssl => self.ssl(saved, cx),
@@ -47,8 +49,9 @@ impl DataSourcesPanel {
                     .child(self.color_row(label, cx))
                     .child(self.environment_row(label, cx)),
             )
-            .child(self.tabs(engine, cx))
+            .children(ddl.is_none().then(|| self.tabs(engine, cx)))
             .child(v_flex().gap_2().p_3().max_w(PAGE_WIDTH).children(fields))
+            .into_any_element()
     }
 
     fn tabs(&self, engine: Engine, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -135,7 +138,7 @@ impl DataSourcesPanel {
         rows
     }
 
-    fn labelled(
+    pub(super) fn labelled(
         &self,
         field: Field,
         engine: Engine,

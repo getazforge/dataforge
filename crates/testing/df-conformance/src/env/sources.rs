@@ -131,6 +131,7 @@ pub(super) fn sqlite_file(path: &str) -> ConnectionProfile {
         password: None,
         application_name: None,
         ssh: None,
+        ddl: None,
     }
 }
 
@@ -184,5 +185,6 @@ fn server_profile(
         password: Some(SecretRef::new(name)),
         application_name: None,
         ssh: None,
+        ddl: None,
     }
 }

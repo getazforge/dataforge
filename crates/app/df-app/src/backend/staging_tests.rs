@@ -43,6 +43,7 @@ async fn open_with(folder: &Folder, columns: &str) -> (Core, Page) {
             password: None,
             application_name: None,
             ssh: None,
+            ddl: None,
         },
         storage: PasswordStorage::Session,
     };
