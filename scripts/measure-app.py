@@ -66,7 +66,7 @@ def main():
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     target_dir = Path(os.environ.get("CARGO_TARGET_DIR", "target"))
-    parser.add_argument("--app", type=Path, default=target_dir / "release" / "df-app")
+    parser.add_argument("--app", type=Path, default=target_dir / "release" / "dataforge")
     parser.add_argument("--display", type=int, help="X display number; default: a free one")
     parser.add_argument("--runs", type=int, default=5, help="start-up runs the median is of")
     parser.add_argument("--max-start-ms", type=float)
