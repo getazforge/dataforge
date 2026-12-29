@@ -79,21 +79,21 @@ pub fn losses(dialect: Dialect, statement: &str) -> Vec<Loss> {
         return Vec::new();
     }
     let mut found = Vec::new();
-    let mut groups = vec![0..code.len()];
-    while let Some(group) = groups.pop() {
+    let mut groups = vec![(0, code.len())];
+    while let Some((start, end)) = groups.pop() {
         let mut level = Vec::new();
-        let mut i = group.start;
-        while i < group.end {
+        let mut i = start;
+        while i < end {
             level.push(i);
             if code.kind(i) == Some(TokenKind::OpenParen) {
                 let close = code.closing(i);
-                groups.push(i + 1..close);
+                groups.push((i + 1, close));
                 i = close;
             } else {
                 i += 1;
             }
         }
-        let in_parens = group.start > 0;
+        let in_parens = start > 0;
         for level in level.split(|&i| code.kind(i) == Some(TokenKind::Semicolon)) {
             let reader = Reader {
                 code: &code,

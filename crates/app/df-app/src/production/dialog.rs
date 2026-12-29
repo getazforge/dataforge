@@ -18,6 +18,8 @@ const STATEMENT_HEIGHT: Pixels = px(240.);
 /// So is the list of what it does.
 const EFFECTS_HEIGHT: Pixels = px(120.);
 
+type Run = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// What the dialog shows about a run.
 pub struct Question {
     source: String,
@@ -83,7 +85,7 @@ pub fn ask(
 struct QuestionView {
     question: Question,
     name: Option<TypedName>,
-    run: Rc<dyn Fn(&mut Window, &mut App)>,
+    run: Run,
 }
 
 impl DialogBody for QuestionView {
