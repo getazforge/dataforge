@@ -150,6 +150,7 @@ mod tests {
                 user: Some("audit".to_owned()),
                 read_only: false,
                 ssl_mode: SslMode::Disable,
+                properties: Vec::new(),
             },
             password: Some(reference),
             application_name: None,

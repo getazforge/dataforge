@@ -3,17 +3,19 @@
 
 use std::time::{Duration, Instant};
 
-use df_driver_api::{ConnectionConfig, Engine, ErrorKind, ExecOutcome, Session, SslMode};
+use df_driver_api::{
+    ConnectionConfig, DriverError, Engine, ErrorKind, ExecOutcome, Session, SslMode,
+};
 use df_driver_postgres::{PgSession, connect_as};
 
-async fn session(application_name: Option<&str>) -> Option<PgSession> {
+fn config() -> Option<ConnectionConfig> {
     let Ok(port) = std::env::var("DF_TEST_PG_PORT") else {
         eprintln!("DF_TEST_PG_PORT is not set; skipping");
         return None;
     };
     let var =
         |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.to_owned());
-    let config = ConnectionConfig {
+    Some(ConnectionConfig {
         name: "test".into(),
         engine: Engine::Postgres,
         host: var("DF_TEST_PG_HOST", "127.0.0.1"),
@@ -23,10 +25,28 @@ async fn session(application_name: Option<&str>) -> Option<PgSession> {
         user: Some(var("DF_TEST_PG_USER", "postgres")),
         read_only: false,
         ssl_mode: SslMode::Disable,
-    };
-    let password = var("DF_TEST_PG_PASSWORD", "postgres");
-    let session = connect_as(&config, Some(&password), application_name).await;
+        properties: Vec::new(),
+    })
+}
+
+async fn open(
+    config: &ConnectionConfig,
+    application_name: Option<&str>,
+) -> Result<PgSession, DriverError> {
+    let password = std::env::var("DF_TEST_PG_PASSWORD").unwrap_or_else(|_| "postgres".to_owned());
+    connect_as(config, Some(&password), application_name).await
+}
+
+async fn session(application_name: Option<&str>) -> Option<PgSession> {
+    let session = open(&config()?, application_name).await;
     Some(session.expect("connects"))
+}
+
+fn properties(given: &[(&str, &str)]) -> Vec<(String, String)> {
+    given
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect()
 }
 
 async fn value(session: &mut PgSession, sql: &str) -> String {
@@ -66,6 +86,56 @@ async fn names_the_session_and_defaults_to_dataforge() {
         value(&mut unnamed, &format!("select {name}")).await,
         "DataForge"
     );
+}
+
+#[tokio::test]
+async fn a_session_starts_with_its_properties_and_keeps_them() {
+    let Some(mut config) = config() else {
+        return;
+    };
+    config.read_only = true;
+    config.properties = properties(&[
+        ("connect_timeout", "5"),
+        ("keepalives_idle", "60"),
+        ("statement_timeout", "4000"),
+        // The space must not start an option of its own.
+        ("search_path", r#""a -c b\c", public"#),
+        ("timezone", "Asia/Tokyo"),
+    ]);
+    let mut s = open(&config, None).await.expect("connects");
+    for reset in [false, true] {
+        if reset {
+            s.execute("reset all", 1).await.expect("runs");
+        }
+        for (name, held) in [
+            ("statement_timeout", "4s"),
+            ("search_path", r#""a -c b\c", public"#),
+            ("timezone", "Asia/Tokyo"),
+            ("default_transaction_read_only", "on"),
+        ] {
+            assert_eq!(value(&mut s, &format!("show {name}")).await, held);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_property_it_cannot_hold_to_is_refused_before_connecting() {
+    let Some(mut config) = config() else {
+        return;
+    };
+    // Nothing listens there: an attempt would be a connection error.
+    config.port = 1;
+    for (name, value) in [
+        ("statment_timeout", "4000"),
+        ("statement_timeout", "soon"),
+        ("sslmode", "disable"),
+        ("options", "-c ssl=off"),
+    ] {
+        config.properties = properties(&[(name, value)]);
+        let refused = open(&config, None).await.err().expect("refuses");
+        assert_eq!(refused.kind, ErrorKind::Unsupported, "{name}");
+        assert!(refused.message.contains(name), "{}", refused.message);
+    }
 }
 
 #[tokio::test]

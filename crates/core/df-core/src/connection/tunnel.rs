@@ -201,6 +201,7 @@ mod tests {
                 user: Some("audit".to_owned()),
                 read_only: true,
                 ssl_mode: SslMode::Require,
+                properties: Vec::new(),
             },
             password: Some(SecretRef::new("shop")),
             application_name: Some("reports".to_owned()),

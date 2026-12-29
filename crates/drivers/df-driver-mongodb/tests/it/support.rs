@@ -24,6 +24,7 @@ pub fn test_server() -> Option<ConnectionConfig> {
         user: var("DF_TEST_MONGO_USER").ok(),
         read_only: false,
         ssl_mode: SslMode::Disable,
+        properties: Vec::new(),
     })
 }
 

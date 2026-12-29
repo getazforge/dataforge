@@ -1,7 +1,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use df_driver_api::{ConnectionConfig, DriverError, Engine, ErrorKind, SslMode};
+use df_driver_api::{
+    ConnectionConfig, DriverError, Engine, ErrorKind, Properties, Property, SslMode,
+};
 use tiberius::{AuthMethod, Config, EncryptionLevel};
 use tokio::net::TcpStream;
 use tokio_util::compat::TokioAsyncWriteCompatExt;
@@ -10,6 +12,9 @@ use crate::link::{Client, Link};
 use crate::{MssqlSession, error};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The properties [`connect`] takes.
+pub const PROPERTIES: &[Property] = &[Property::CONNECT_TIMEOUT, Property::APPLICATION_NAME];
 
 /// Opens a session with a SQL Server login.
 ///
@@ -21,14 +26,15 @@ pub async fn connect(
     config: &ConnectionConfig,
     password: Option<&str>,
 ) -> Result<MssqlSession, DriverError> {
-    let options = options(config, password)?;
+    let properties = Properties::check(PROPERTIES, &config.properties)?;
+    let timeout = properties.connect_timeout(CONNECT_TIMEOUT);
+    let options = options(config, &properties, password)?;
     let address = config
         .host_addr
         .map_or_else(|| config.host.clone(), |address| address.to_string());
-    let (client, link) =
-        tokio::time::timeout(CONNECT_TIMEOUT, open(options, &address, config.port))
-            .await
-            .map_err(|_| DriverError::new(ErrorKind::Connection, "the connection timed out"))??;
+    let (client, link) = tokio::time::timeout(timeout, open(options, &address, config.port))
+        .await
+        .map_err(|_| DriverError::new(ErrorKind::Connection, "the connection timed out"))??;
     Ok(MssqlSession {
         client: Some(client),
         link: Arc::new(link),
@@ -36,7 +42,11 @@ pub async fn connect(
     })
 }
 
-fn options(config: &ConnectionConfig, password: Option<&str>) -> Result<Config, DriverError> {
+fn options(
+    config: &ConnectionConfig,
+    properties: &Properties<'_>,
+    password: Option<&str>,
+) -> Result<Config, DriverError> {
     let unsupported = |what: String| Err(DriverError::new(ErrorKind::Unsupported, what));
     if config.engine != Engine::SqlServer {
         return unsupported(format!(
@@ -64,7 +74,11 @@ fn options(config: &ConnectionConfig, password: Option<&str>) -> Result<Config, 
     if !config.database.is_empty() {
         options.database(&config.database);
     }
-    options.application_name("DataForge");
+    options.application_name(
+        properties
+            .text(Property::APPLICATION_NAME.name)
+            .unwrap_or("DataForge"),
+    );
     options.authentication(AuthMethod::sql_server(
         config.user.as_deref().unwrap_or_default(),
         password.unwrap_or_default(),
@@ -107,6 +121,7 @@ mod tests {
             user: None,
             read_only: false,
             ssl_mode: SslMode::Disable,
+            properties: Vec::new(),
         }
     }
 
@@ -127,6 +142,10 @@ mod tests {
             },
             ConnectionConfig {
                 read_only: true,
+                ..config(port)
+            },
+            ConnectionConfig {
+                properties: vec![("TrustServerCertificate".to_owned(), "true".to_owned())],
                 ..config(port)
             },
             ConnectionConfig {

@@ -42,6 +42,7 @@ impl DataSourceEditor {
                     user: None,
                     read_only: false,
                     ssl_mode: SslMode::default(),
+                    properties: Vec::new(),
                 },
                 password: None,
                 application_name: None,

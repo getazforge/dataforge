@@ -197,6 +197,7 @@ pub(super) fn save(folder: &Folder, names: &[&str]) {
                     user: Some("audit".to_owned()),
                     read_only: true,
                     ssl_mode: Default::default(),
+                    properties: Vec::new(),
                 },
                 password: None,
                 application_name: None,

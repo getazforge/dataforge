@@ -25,6 +25,7 @@ fn saved(name: &str, storage: PasswordStorage) -> SavedProfile {
                 user: Some("audit".into()),
                 read_only: true,
                 ssl_mode: SslMode::Disable,
+                properties: Vec::new(),
             },
             password: Some(SecretRef::new("ref-1")),
             application_name: Some("reports".into()),
@@ -82,6 +83,18 @@ fn the_address_to_dial_is_never_saved() {
     assert!(fixture.files().iter().all(|f| !f.contains("127.0.0.1")));
     let loaded = fixture.open().load("tunnelled").unwrap();
     assert_eq!(loaded.profile.config.host_addr, None);
+}
+
+#[test]
+fn properties_survive_a_restart_in_their_order() {
+    let fixture = Fixture::new("properties");
+    let mut profile = saved("tuned", PasswordStorage::Never);
+    profile.profile.config.properties = [("timezone", "UTC"), ("connect_timeout", "3")]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .into();
+    fixture.open().save(&profile, None).unwrap();
+
+    assert_eq!(fixture.open().load("tuned").unwrap(), profile);
 }
 
 #[test]

@@ -18,6 +18,7 @@ fn config(engine: Engine, user: Option<&str>) -> ConnectionConfig {
         user: user.map(str::to_owned),
         read_only: false,
         ssl_mode: SslMode::Disable,
+        properties: Vec::new(),
     }
 }
 

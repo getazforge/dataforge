@@ -137,6 +137,7 @@ mod tests {
             user: None,
             read_only: false,
             ssl_mode: SslMode::Disable,
+            properties: Vec::new(),
         };
         QueryTab::new(Box::new(Scripted::default()), &config, TxMode::Auto)
     }

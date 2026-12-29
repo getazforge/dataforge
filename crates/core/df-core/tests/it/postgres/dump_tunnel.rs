@@ -32,6 +32,7 @@ fn profile(ssh_port: &str, dir: &Path) -> (ConnectionProfile, MemoryStore) {
             user: Some(var("DF_TEST_PG_USER", "audit")),
             read_only: false,
             ssl_mode: SslMode::Disable,
+            properties: Vec::new(),
         },
         password: Some(reference),
         application_name: None,
