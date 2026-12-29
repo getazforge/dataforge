@@ -5,6 +5,7 @@ use gpui_kit::component::{ActiveTheme, ThemeMode};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{ElementId, Entity, TestAppContext, VisualTestContext};
 
+use super::{APPEARANCE, pages};
 use crate::backend::Backend;
 use crate::output::ConsoleOutput;
 use crate::workspace::Workspace;
@@ -140,4 +141,32 @@ fn the_chosen_theme_shows_at_once_and_is_kept(cx: &mut TestAppContext) {
     assert_eq!(mode(cx), ThemeMode::Light);
     let kept = fs::read_to_string(folder.0.join("theme")).expect("the choice is saved");
     assert_eq!(kept, "light");
+}
+
+#[gpui_kit::test]
+fn searching_leaves_the_pages_that_match_until_escape(cx: &mut TestAppContext) {
+    let folder = Folder::new("settings-search");
+    let (_, mut cx) = open(&folder, cx);
+    let cx = &mut cx;
+    click("open-settings", cx);
+    assert!(shows(CHECKBOX, cx));
+
+    click("settings-search", cx);
+    cx.update(|window, cx| window.input("theme", cx));
+    // The only page found is shown.
+    assert!(shows("theme-light", cx));
+    assert!(!shows(CHECKBOX, cx));
+
+    cx.simulate_keystrokes("escape");
+    click(("settings-page", 0usize), cx);
+    assert!(shows(CHECKBOX, cx));
+}
+
+#[test]
+fn pages_are_found_by_their_name_and_by_their_settings() {
+    assert_eq!(pages(""), ["Query execution", APPEARANCE]);
+    assert_eq!(pages("QUERY"), ["Query execution"]);
+    assert_eq!(pages("new tabs"), ["Query execution"]);
+    assert_eq!(pages("theme"), [APPEARANCE]);
+    assert_eq!(pages("nothing"), [""; 0]);
 }

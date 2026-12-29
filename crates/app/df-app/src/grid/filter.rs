@@ -1,7 +1,7 @@
 //! The WHERE and ORDER BY fields of an open table. Enter in either one applies both.
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, h_flex};
+use gpui_kit::component::{ActiveTheme, Sizable, h_flex};
 use gpui_kit::*;
 
 use super::GridPanel;
@@ -41,12 +41,17 @@ impl FilterFields {
     }
 
     pub fn render(&self, cx: &App) -> impl IntoElement {
+        let border = cx.theme().border;
         h_flex()
-            .gap_2()
-            .px_2()
-            .pb_1()
+            .flex_none()
+            .border_b_1()
+            .border_color(border)
             .child(field("grid-where", "WHERE", &self.filter, cx))
-            .child(field("grid-order", "ORDER BY", &self.order, cx))
+            .child(
+                field("grid-order", "ORDER BY", &self.order, cx)
+                    .border_l_1()
+                    .border_color(border),
+            )
     }
 }
 
@@ -55,12 +60,19 @@ fn field(
     label: &'static str,
     state: &Entity<InputState>,
     cx: &App,
-) -> impl IntoElement {
+) -> impl IntoElement + ParentElement + Styled {
     let prefix = div().text_color(cx.theme().muted_foreground).child(label);
     div()
         .id(id)
         .test_support()
         .flex_1()
         .font_family(cx.theme().mono_font_family.clone())
-        .child(Input::new(state).prefix(prefix).aria_label(label))
+        .text_size(cx.theme().mono_font_size)
+        .child(
+            Input::new(state)
+                .small()
+                .appearance(false)
+                .prefix(prefix)
+                .aria_label(label),
+        )
 }

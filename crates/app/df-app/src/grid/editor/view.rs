@@ -7,13 +7,16 @@ use std::rc::Rc;
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::input::{Enter, Escape, IndentInline, Input};
 use gpui_kit::component::table::TableState;
-use gpui_kit::component::{ActiveTheme, IndexPath, Sizable};
+use gpui_kit::component::{ActiveTheme, IndexPath, Sizable, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::{Editor, Field, Then};
+use crate::grid::column::{Holds, PADDING};
 use crate::grid::delegate::{GridDelegate, Source};
+use crate::grid::gutter::TINT;
 use crate::grid::rows::Place;
+use crate::grid::shown::Shown;
 
 const LIST_WIDTH: Pixels = px(220.);
 const LIST_HEIGHT: Pixels = px(240.);
@@ -28,7 +31,7 @@ impl GridDelegate {
         &self,
         row: usize,
         column: usize,
-        text: SharedString,
+        shown: Shown,
         window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> AnyElement {
@@ -37,26 +40,56 @@ impl GridDelegate {
             .as_ref()
             .filter(|editor| (editor.cell.row, editor.cell.column) == (self.place(row), column));
         if let Some(editor) = editor {
-            return editor.render(text, window, cx);
+            return editor.render(shown.text(), window, cx);
         }
-        let theme = cx.theme();
-        let (mark, color) = if matches!(self.place(row), Place::New(_)) {
-            ("new", theme.success)
+        let cell = self.text_cell(column, shown, cx);
+        // The colour of a new or deleted row is the row's; see `gutter`.
+        let mark = if matches!(self.place(row), Place::New(_)) {
+            "new"
         } else if self.is_deleted(row) {
-            ("deleted", theme.danger)
+            "deleted"
         } else if self.is_edited(row, column) {
-            ("pending", theme.warning)
+            "pending"
         } else {
-            return text.into_any_element();
+            return cell.into_any_element();
         };
-        div()
-            .id(SharedString::from(format!("{mark}-{row}-{column}")))
+        cell.id(SharedString::from(format!("{mark}-{row}-{column}")))
             .test_support()
-            .size_full()
-            .bg(color.opacity(0.3))
             .when(mark == "deleted", |cell| cell.line_through())
-            .child(text)
+            .when(mark == "pending", |cell| {
+                cell.bg(cx.theme().warning.opacity(TINT))
+            })
             .into_any_element()
+    }
+
+    /// The text at the side its column's type takes; what is no value is muted.
+    fn text_cell(&self, column: usize, shown: Shown, cx: &App) -> Div {
+        let theme = cx.theme();
+        let number = self
+            .schema
+            .get(column)
+            .is_some_and(|column| Holds::of(&column.type_name) == Holds::Number);
+        let cell = h_flex()
+            .size_full()
+            .px(PADDING)
+            .font_family(theme.mono_font_family.clone())
+            .text_size(theme.mono_font_size)
+            .when(number, |cell| cell.justify_end());
+        match shown {
+            // One line of a value that has several is all a row has room for.
+            Shown::Value(value) => {
+                let line = value.lines().next().map(str::len).unwrap_or_default();
+                let shown = match line < value.len() {
+                    true => format!("{} …", &value[..line]).into(),
+                    false => value,
+                };
+                cell.child(div().min_w_0().truncate().child(shown))
+            }
+            Shown::Word(word) => cell
+                .italic()
+                .text_color(theme.muted_foreground.opacity(0.7))
+                .child(word),
+        }
     }
 }
 

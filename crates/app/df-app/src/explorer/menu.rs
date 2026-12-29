@@ -3,15 +3,15 @@
 
 use df_core::ObjectKind;
 use df_core::commands::{self, Command};
-use df_core::keymap::Keymap;
 use df_driver_api::Engine;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::*;
 
 use super::ExplorerPanel;
 use super::actions::can_run;
 use super::model::Node;
+use crate::popup::{self, menu_icon};
 
 #[derive(Debug)]
 pub enum Entry {
@@ -47,13 +47,15 @@ pub fn build(
     let Some(engine) = panel.upgrade().map(|panel| panel.read(cx).engine()) else {
         return menu;
     };
+    menu = menu.min_w(popup::MENU_WIDTH);
     for entry in entries(&node.kind) {
         menu = match entry {
             Entry::Separator => menu.separator(),
             Entry::Item(command) => menu.item(item(command, node, engine, panel)),
             Entry::Submenu(title, commands) => {
                 let (node, panel) = (node.clone(), panel.clone());
-                menu.submenu(title, window, cx, move |submenu, _, _| {
+                let icon = Some(menu_icon(Some(IconName::FileCode)));
+                menu.submenu_with_icon(icon, title, window, cx, move |submenu, _, _| {
                     commands.iter().fold(submenu, |submenu, command| {
                         submenu.item(item(command, &node, engine, &panel))
                     })
@@ -70,33 +72,16 @@ fn item(
     engine: Engine,
     panel: &WeakEntity<ExplorerPanel>,
 ) -> PopupMenuItem {
-    let chord = command
-        .chord(&Keymap::base())
-        .map(|chord| SharedString::from(chord.to_string()));
     let runnable = can_run(command, node, engine);
     let (node, panel) = (node.clone(), panel.clone());
-    PopupMenuItem::element(move |_, cx| {
-        h_flex()
-            .id(command.id())
-            .test_support()
-            .flex_1()
-            .gap_6()
-            .justify_between()
-            .child(command.title())
-            .children(
-                chord
-                    .clone()
-                    .map(|chord| div().text_color(cx.theme().muted_foreground).child(chord)),
-            )
-    })
-    .accessibility_label(command.title())
-    .disabled(!runnable)
-    .on_click(move |_, window, cx| {
-        // The explorer is gone only while the window closes.
-        let _ = panel.update(cx, |panel, cx| {
-            panel.run_command(command, &node, window, cx);
-        });
-    })
+    popup::command_item(command)
+        .disabled(!runnable)
+        .on_click(move |_, window, cx| {
+            // The explorer is gone only while the window closes.
+            let _ = panel.update(cx, |panel, cx| {
+                panel.run_command(command, &node, window, cx);
+            });
+        })
 }
 
 #[cfg(test)]

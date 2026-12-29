@@ -42,12 +42,14 @@ fn window(values: &[&str], has_more: bool) -> RowWindow {
     }
 }
 
-fn page(values: &[&str], has_more: bool) -> Page {
+pub(super) fn page(values: &[&str], has_more: bool) -> Page {
     window(values, has_more).into()
 }
 
 /// A grid showing `s.t`, whose first page holds 1, 2 and 3 of more rows.
-fn open(cx: &mut TestAppContext) -> (Entity<GridPanel>, Commands, &mut VisualTestContext) {
+pub(super) fn open(
+    cx: &mut TestAppContext,
+) -> (Entity<GridPanel>, Commands, &mut VisualTestContext) {
     let (backend, received) = Backend::fake();
     let mut commands = Commands {
         received,
@@ -122,7 +124,7 @@ pub(super) fn shown(id: &'static str, cx: &mut VisualTestContext) -> bool {
     })
 }
 
-fn rows(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) -> Vec<String> {
+pub(super) fn rows(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) -> Vec<String> {
     cx.run_until_parked();
     panel.read_with(cx, |panel, cx| {
         let state = panel.table.read(cx);
@@ -153,7 +155,7 @@ fn applied(
     ((filter, order), reply)
 }
 
-fn count(commands: &mut Commands, total: u64) {
+pub(super) fn count(commands: &mut Commands, total: u64) {
     let BrowseCommand::CountRows(reply) = sent(commands) else {
         panic!("expected a count");
     };
@@ -177,10 +179,7 @@ fn enter_applies_both_fields_and_shows_the_new_window(cx: &mut TestAppContext) {
     reply.send(Ok(page(&["9", "8"], false))).expect("waits");
 
     assert_eq!(rows(&panel, cx), ["9", "8"]);
-    assert_eq!(
-        label("grid-rows", cx).as_deref(),
-        Some("2 rows read, 2 held")
-    );
+    assert_eq!(label("grid-rows", cx).as_deref(), Some("1–2 of 2"));
     assert_eq!(label("grid-status", cx).as_deref(), Some(""));
     assert_eq!(typed(&panel, cx), ("id > 6".into(), "id desc".into()));
 }
@@ -218,15 +217,12 @@ fn a_rejected_filter_keeps_the_rows_and_the_text_and_shows_why(cx: &mut TestAppC
 #[gpui_kit::test]
 fn a_count_replaces_the_open_total_until_the_filter_changes(cx: &mut TestAppContext) {
     let (_, mut commands, cx) = open(cx);
-    assert_eq!(
-        label("grid-rows", cx).as_deref(),
-        Some("3+ rows read, 3 held")
-    );
+    assert_eq!(label("grid-rows", cx).as_deref(), Some("1–3 of 3+"));
 
     click("count-rows", cx);
     count(&mut commands, 1234);
 
-    assert_eq!(label("grid-rows", cx).as_deref(), Some("1234 rows, 3 held"));
+    assert_eq!(label("grid-rows", cx).as_deref(), Some("1–3 of 1234"));
     assert!(!shown("count-rows", cx));
 
     click("grid-where", cx);
@@ -234,10 +230,7 @@ fn a_count_replaces_the_open_total_until_the_filter_changes(cx: &mut TestAppCont
     let (_, reply) = applied(&mut commands);
     reply.send(Ok(page(&["1"], true))).expect("waits");
 
-    assert_eq!(
-        label("grid-rows", cx).as_deref(),
-        Some("1+ rows read, 1 held")
-    );
+    assert_eq!(label("grid-rows", cx).as_deref(), Some("1–1 of 1+"));
     assert!(shown("count-rows", cx));
 }
 
@@ -254,10 +247,7 @@ fn stopping_a_count_leaves_the_counter_as_it_was(cx: &mut TestAppContext) {
     let cancelled = CoreError::UnexpectedResult("canceling statement".into());
     reply.send(Err(cancelled)).expect("waits");
 
-    assert_eq!(
-        label("grid-rows", cx).as_deref(),
-        Some("3+ rows read, 3 held")
-    );
+    assert_eq!(label("grid-rows", cx).as_deref(), Some("1–3 of 3+"));
     assert!(shown("count-rows", cx));
     assert!(!shown("stop-count", cx));
 }
@@ -273,10 +263,7 @@ fn another_table_starts_with_empty_fields_and_no_count(cx: &mut TestAppContext) 
     open_table("u", &panel, &mut commands, cx);
 
     assert_eq!(typed(&panel, cx), (String::new(), String::new()));
-    assert_eq!(
-        label("grid-rows", cx).as_deref(),
-        Some("3+ rows read, 3 held")
-    );
+    assert_eq!(label("grid-rows", cx).as_deref(), Some("1–3 of 3+"));
 }
 
 #[gpui_kit::test]
@@ -293,10 +280,7 @@ fn a_count_answered_after_its_filter_changed_is_dropped(cx: &mut TestAppContext)
     let (_, reply) = applied(&mut commands);
     reply.send(Ok(page(&["1"], true))).expect("waits");
 
-    assert_eq!(
-        label("grid-rows", cx).as_deref(),
-        Some("1+ rows read, 1 held")
-    );
+    assert_eq!(label("grid-rows", cx).as_deref(), Some("1–1 of 1+"));
 }
 
 #[gpui_kit::test]

@@ -123,14 +123,17 @@ fn after_join_the_suggestion_brings_its_on_condition(cx: &mut TestAppContext) {
         table("items", "sales.items"),
     ];
     answer(reply, suggestions.clone(), cx);
-    assert_eq!(offered(&editor, cx), [join, "sales.items"]);
+    assert_eq!(
+        offered(&editor, cx),
+        [&format!("{join}: join"), "sales.items: table"]
+    );
 
     // `c` would be taken as an alias in use if the core saw it.
     type_text("c", cx);
     let (text, reply) = asked(&mut commands, cx);
     assert_eq!(text, "select * from sales.orders o join |");
     answer(reply, suggestions, cx);
-    assert_eq!(offered(&editor, cx), [join, "commit"]);
+    assert_eq!(offered(&editor, cx), [&format!("{join}: join"), "commit"]);
     assert_eq!(
         accept(&editor, cx),
         format!("select * from sales.orders o join {join}")
@@ -147,13 +150,16 @@ fn after_from_the_tables_come_before_the_keywords(cx: &mut TestAppContext) {
     type_text("select * from ", cx);
     let (_, reply) = asked(&mut commands, cx);
     answer(reply, tables.clone(), cx);
-    assert_eq!(offered(&editor, cx), ["sales.orders", "sales.customers"]);
+    assert_eq!(
+        offered(&editor, cx),
+        ["sales.orders: table", "sales.customers: table"]
+    );
 
     type_text("o", cx);
     let (text, reply) = asked(&mut commands, cx);
     assert_eq!(text, "select * from |");
     answer(reply, tables, cx);
-    assert_eq!(offered(&editor, cx), ["sales.orders", "order"]);
+    assert_eq!(offered(&editor, cx), ["sales.orders: table", "order"]);
 }
 
 #[gpui_kit::test]

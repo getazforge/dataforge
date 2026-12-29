@@ -2,12 +2,13 @@
 
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
 
 use df_core::{CoreError, Explorer, QueryTab, TableGrid, open_session};
-use df_driver_api::{ConnectionConfig, SchemaObjects, Session};
+use df_driver_api::{ConnectionConfig, SchemaObjects, Session, TableDetails};
 use tokio::sync::{Mutex, mpsc};
 
-use super::{ActiveSource, BrowseCommand, Command, Reply, query};
+use super::{ActiveSource, BrowseCommand, Command, Reply, default_page_size, query};
 
 pub(super) async fn serve(core: Arc<Core>, mut commands: mpsc::UnboundedReceiver<Command>) {
     let mut queries = query::QuerySessions::new(core.clone());
@@ -29,6 +30,8 @@ pub(super) struct Core {
     source: ActiveSource,
     pub(super) explorer: Mutex<Option<Explorer>>,
     pub(super) grid: Mutex<Option<TableGrid>>,
+    /// Rows the grid reads per page.
+    pub(super) page_size: Arc<AtomicUsize>,
     /// Set while the grid counts or filters, the two statements that can take long.
     pub(super) grid_running: query::CancellerSlot,
     /// Never a console's session, which may be in the middle of a run.
@@ -44,6 +47,7 @@ impl Core {
             source,
             explorer: Mutex::default(),
             grid: Mutex::default(),
+            page_size: default_page_size(),
             grid_running: Default::default(),
             action_tab: Mutex::default(),
             action_canceller: Default::default(),
@@ -60,8 +64,14 @@ impl Core {
             BrowseCommand::Schemas(reply) => answer(reply, self.schemas().await),
             BrowseCommand::Complete(request) => self.complete(request).await,
             BrowseCommand::Schema(schema, reply) => answer(reply, self.schema(&schema).await),
+            BrowseCommand::TableDetails(schema, table, reply) => {
+                answer(reply, self.table_details(&schema, &table).await)
+            }
             BrowseCommand::OpenTable(schema, table, reply) => {
                 answer(reply, self.open_table(&schema, &table).await)
+            }
+            BrowseCommand::ResizePages(size, rows, reply) => {
+                answer(reply, self.resize_pages(size, &rows).await)
             }
             BrowseCommand::GotoRow(row, reply) => answer(reply, self.goto_row(row).await),
             BrowseCommand::ApplyFilter(filter, order, reply) => {
@@ -73,6 +83,7 @@ impl Core {
             BrowseCommand::Stage(staging, reply) => answer(reply, self.stage(staging).await),
             BrowseCommand::Preview(reply) => answer(reply, self.preview().await),
             BrowseCommand::CountRows(reply) => answer(reply, self.count_rows().await),
+            BrowseCommand::Export(export, reply) => answer(reply, self.export_table(export).await),
             BrowseCommand::StopCount => self.stop_grid(),
             BrowseCommand::RunAction(confirmation, reply) => {
                 answer(reply, self.run_action(confirmation).await)
@@ -117,6 +128,12 @@ impl Core {
         let mut explorer = self.explorer.lock().await;
         let explorer = get_or_open(&mut explorer, self.explorer_session()).await?;
         explorer.refresh(schema).await.cloned()
+    }
+
+    async fn table_details(&self, schema: &str, table: &str) -> Result<TableDetails, CoreError> {
+        let mut explorer = self.explorer.lock().await;
+        let explorer = get_or_open(&mut explorer, self.explorer_session()).await?;
+        explorer.table(schema, table).await.cloned()
     }
 }
 

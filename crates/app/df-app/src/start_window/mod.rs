@@ -7,13 +7,16 @@ mod tests;
 use std::time::SystemTime;
 
 use df_core::workspace::{AfterClose, RecentProject, WorkspaceStore, after_close};
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Root, TitleBar, h_flex, v_flex};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::{ActiveTheme, Root, TitleBar, v_flex};
 use gpui_kit::*;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
+use crate::icons::project_badge;
+use crate::list_row::{list_heading, list_row};
 use crate::saved_tabs;
+use crate::title_bar::system_draws_title;
 use crate::workspace::{Setup, Workspace};
 
 const WIDTH: Pixels = px(480.);
@@ -40,6 +43,7 @@ pub fn follow_close(setup: Setup, store: &WorkspaceStore, window: &mut Window, c
         cx.quit();
         true
     });
+    window.set_window_title("DataForge");
     window.replace_root(cx, |window, cx| {
         let view = cx.new(|_| StartWindow {
             setup,
@@ -72,23 +76,9 @@ impl StartWindow {
 
     fn row(&self, position: usize, project: &RecentProject, cx: &mut Context<Self>) -> Button {
         let name = project.name.clone();
-        let saved_at = local_time(project.saved_at);
-        Button::new(("project", position))
-            .ghost()
-            .w_full()
-            .accessibility_label(format!("{name}, {saved_at}"))
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap_6()
-                    .justify_between()
-                    .child(name.clone())
-                    .child(
-                        div()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(saved_at),
-                    ),
-            )
+        let badge = project_badge(&name, cx);
+        let saved_at = Some(local_time(project.saved_at).into());
+        list_row(("project", position), badge, name.clone(), saved_at, cx)
             .on_click(cx.listener(move |this, _, window, cx| this.open(name.clone(), window, cx)))
     }
 }
@@ -106,7 +96,7 @@ fn local_time(time: SystemTime) -> String {
 }
 
 impl Render for StartWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows: Vec<_> = self
             .recent
             .iter()
@@ -119,6 +109,9 @@ impl Render for StartWindow {
                 .test_support()
                 .role(Role::Label)
                 .aria_label(error.clone())
+                .px_2()
+                .pt_2()
+                .text_sm()
                 .text_color(cx.theme().danger)
                 .child(error)
         });
@@ -131,15 +124,22 @@ impl Render for StartWindow {
             .items_center()
             .p_8()
             .overflow_y_scroll()
-            .child(v_flex().w(WIDTH).gap_1().children(rows).children(error));
+            .child(
+                v_flex()
+                    .w(WIDTH)
+                    .children((!rows.is_empty()).then(|| list_heading("Recent projects", cx)))
+                    .children(rows)
+                    .children(error),
+            );
         v_flex()
             .size_full()
-            .child(
+            .children((!system_draws_title(window)).then(|| {
                 TitleBar::new()
+                    .pl_2()
                     .bg(cx.theme().title_bar)
                     .on_close_window(|_, _, cx| cx.quit())
-                    .child(div().text_sm().child("DataForge")),
-            )
+                    .child(div().text_sm().child("DataForge"))
+            }))
             .child(content)
     }
 }

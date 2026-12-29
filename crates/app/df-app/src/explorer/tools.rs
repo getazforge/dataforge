@@ -4,12 +4,13 @@ use df_core::connection::search_engines;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::component::{Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::{AddDataSourceRequested, ExplorerPanel};
-use crate::icons::icon_button;
+use crate::icons::{engine_badge, icon_button};
+use crate::popup::marked_item;
 
 /// The field that filters the tree, while it is open.
 pub(super) struct Filter {
@@ -72,7 +73,9 @@ impl ExplorerPanel {
         button.dropdown_menu(move |menu, _, _| {
             search_engines("").into_iter().fold(menu, |menu, driver| {
                 let this = this.clone();
-                let item = PopupMenuItem::new(driver.display_name());
+                let item = marked_item(driver.display_name(), move |cx| {
+                    engine_badge(driver.engine, cx)
+                });
                 menu.item(item.on_click(move |_, _, cx| {
                     // The explorer is gone only while the window closes.
                     let _ = this.update(cx, |_, cx| cx.emit(AddDataSourceRequested(driver)));

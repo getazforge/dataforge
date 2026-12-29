@@ -30,7 +30,8 @@ pub use actions::can_run;
 pub use ddl::DdlAnswered;
 pub use engine_tiles::AddDataSourceRequested;
 pub use model::{Connection, Node};
-use model::{Kind, TreeModel};
+use model::{Kind, TreeModel, Unlisted};
+pub(crate) use row::object_icon;
 
 /// New query was chosen on an object.
 pub struct NewQueryRequested;
@@ -55,9 +56,9 @@ pub struct ExplorerPanel {
 }
 
 impl ExplorerPanel {
-    /// Lists the schemas now; a schema's objects when it is expanded. Clicking a
-    /// table or view opens it in the output dock, and right-clicking an object opens
-    /// its menu.
+    /// Lists the schemas now; a schema's objects, and a table's columns, keys and indexes,
+    /// when it is expanded. Clicking a table or view opens it in the output dock, its
+    /// chevron expands it, and right-clicking an object opens its menu.
     pub fn new(
         backend: Backend,
         engine: Engine,
@@ -65,7 +66,7 @@ impl ExplorerPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut model = match backend.source() {
-            Ok(source) => TreeModel::of(&source.name),
+            Ok(source) => TreeModel::of(&source.name, source.database_node()),
             Err(why) => TreeModel::unavailable(why),
         };
         let tree = cx.new(|cx| TreeState::new(cx).items(model.items()));
@@ -110,9 +111,29 @@ impl ExplorerPanel {
     }
 
     fn expanded(&mut self, id: &SharedString, cx: &mut Context<Self>) {
-        if let Some(schema) = self.model.expand(id) {
-            self.list_schema(schema, cx);
+        self.model.expand(id);
+        self.list_expanded(cx);
+    }
+
+    /// Asks for what the open nodes hold and was not asked for yet.
+    fn list_expanded(&mut self, cx: &mut Context<Self>) {
+        for unlisted in self.model.take_unlisted() {
+            match unlisted {
+                Unlisted::Schema(schema) => self.list_schema(schema, cx),
+                Unlisted::Table { schema, table } => self.list_table(schema, table, cx),
+            }
         }
+    }
+
+    fn list_table(&self, schema: String, table: String, cx: &mut Context<Self>) {
+        let details = self.backend.table_details(&schema, &table);
+        cx.spawn(async move |this, cx| {
+            let details = details.await;
+            this.update(cx, |this, cx| {
+                this.update_model(cx, |model| model.set_details(&schema, &table, details))
+            })
+        })
+        .detach();
     }
 
     fn list_schema(&self, schema: String, cx: &mut Context<Self>) {
@@ -136,6 +157,7 @@ impl ExplorerPanel {
             .selected_item()
             .map(|item| item.id.clone());
         self.rebuild_tree(selected, cx);
+        self.list_expanded(cx);
         cx.notify();
     }
 
@@ -176,6 +198,7 @@ impl ExplorerPanel {
             return;
         };
         self.rebuild_tree(Some(id), cx);
+        self.list_expanded(cx);
         self.tree.update(cx, |tree, cx| {
             if let Some(ix) = tree.selected_index() {
                 tree.scroll_to_item(ix, ScrollStrategy::Center);
@@ -193,7 +216,10 @@ impl ExplorerPanel {
         }
     }
 
-    fn open(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+    /// Selects the node at `ix` and opens its data.
+    fn open(&mut self, ix: usize, id: &SharedString, cx: &mut Context<Self>) {
+        self.tree
+            .update(cx, |tree, cx| tree.set_selected_index(Some(ix), cx));
         if let Some(node) = self.model.node(id).cloned() {
             self.open_data(&node, cx);
         }
@@ -239,12 +265,12 @@ impl Render for ExplorerPanel {
             let id = entry.item().id.clone();
             // The explorer is gone only while the window closes.
             let kind = this.read_with(cx, |this, _| this.model.kind(&id));
-            row::row(ix, entry, &kind.unwrap_or(Kind::Waiting), engine, cx)
-                .selected(selected)
-                .on_click(move |_, _, cx| {
-                    // The explorer is gone only while the window closes.
-                    let _ = this.update(cx, |this, cx| this.open(&id, cx));
-                })
+            let kind = kind.unwrap_or(Kind::Waiting);
+            let open = kind.opens().then_some(move |cx: &mut App| {
+                // The explorer is gone only while the window closes.
+                let _ = this.update(cx, |this, cx| this.open(ix, &id, cx));
+            });
+            row::row(ix, entry, &kind, engine, open, cx).selected(selected)
         })
         .context_menu(move |_, entry, menu, window, cx| {
             let node = panel

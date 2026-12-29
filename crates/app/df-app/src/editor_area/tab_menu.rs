@@ -1,11 +1,13 @@
 //! The context menu of the editor area's tabs.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::{Panel, PanelId};
 use gpui_kit::component::h_flex;
-use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, PopupMenu};
 use gpui_kit::*;
 
 use super::EditorArea;
+use crate::popup::menu_item;
 
 /// The editor areas the menu can act on: a tab knows its panel, not its area.
 #[derive(Default)]
@@ -42,10 +44,10 @@ fn entries(menu: PopupMenu, id: PanelId, cx: &App) -> PopupMenu {
     let Some((area, tabs)) = area_of(id, cx) else {
         return menu;
     };
-    let item = |label: &'static str, entry: Entry| {
+    let item = |item_id, label, icon, entry: Entry| {
         let targets = targets(entry, &tabs, id);
         let area = area.clone();
-        PopupMenuItem::new(label)
+        menu_item(item_id, label, icon, None)
             .disabled(targets.is_empty())
             .on_click(move |_, window, cx| {
                 let (area, targets) = (area.clone(), targets.clone());
@@ -57,21 +59,46 @@ fn entries(menu: PopupMenu, id: PanelId, cx: &App) -> PopupMenu {
     };
     let reopen = {
         let area = area.clone();
-        PopupMenuItem::new("Reopen Closed Tab")
-            .disabled(!area.read(cx).can_reopen())
-            .on_click(move |_, window, cx| {
-                let area = area.clone();
-                window.defer(cx, move |window, cx| {
-                    area.update(cx, |area, cx| area.reopen_closed(window, cx));
-                });
-            })
+        menu_item(
+            "reopen-tab",
+            "Reopen Closed Tab",
+            Some(IconName::RotateCcw),
+            None,
+        )
+        .disabled(!area.read(cx).can_reopen())
+        .on_click(move |_, window, cx| {
+            let area = area.clone();
+            window.defer(cx, move |window, cx| {
+                area.update(cx, |area, cx| area.reopen_closed(window, cx));
+            });
+        })
     };
-    menu.item(item("Close", Entry::Close))
-        .item(item("Close Other Tabs", Entry::CloseOthers))
-        .item(item("Close All Tabs", Entry::CloseAll))
-        .item(item("Close Tabs to the Right", Entry::CloseRight))
-        .separator()
-        .item(reopen)
+    menu.item(item(
+        "close-tab",
+        "Close",
+        Some(IconName::Close),
+        Entry::Close,
+    ))
+    .item(item(
+        "close-other-tabs",
+        "Close Other Tabs",
+        None,
+        Entry::CloseOthers,
+    ))
+    .item(item(
+        "close-all-tabs",
+        "Close All Tabs",
+        None,
+        Entry::CloseAll,
+    ))
+    .item(item(
+        "close-right-tabs",
+        "Close Tabs to the Right",
+        None,
+        Entry::CloseRight,
+    ))
+    .separator()
+    .item(reopen)
 }
 
 /// The tabs `entry` closes, from left to right.

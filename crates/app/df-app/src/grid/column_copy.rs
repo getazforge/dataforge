@@ -7,6 +7,7 @@ use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::table::TableState;
 use gpui_kit::*;
 
+use super::copy::copy_item;
 use super::delegate::{GridDelegate, Source};
 
 impl GridDelegate {
@@ -37,18 +38,18 @@ pub(super) fn lines(values: &[Value]) -> String {
         .collect()
 }
 
-/// The column's name in its header, with the column's menu.
+/// The column's header, with the column's menu.
 pub(super) fn header(
     column: usize,
-    name: SharedString,
+    heading: Option<Stateful<Div>>,
     cx: &mut Context<TableState<GridDelegate>>,
 ) -> impl IntoElement + use<> {
     let table = cx.weak_entity();
     div()
         .id(SharedString::from(format!("column-{column}")))
         .test_support()
-        .w_full()
-        .child(name)
+        .size_full()
+        .children(heading)
         .context_menu(move |menu, _, cx| {
             let Some(table) = table.upgrade() else {
                 return menu;
@@ -57,14 +58,17 @@ pub(super) fn header(
             let values = delegate.column_values(column);
             let text = values.as_deref().map(lines);
             let list = values.and_then(|values| to_in_list(delegate.engine, &values));
-            menu.item(entry("Copy", text))
-                .item(entry("Copy as SQL IN-list", list))
+            menu.item(entry("copy-column", "Copy", text)).item(entry(
+                "copy-in-list",
+                "Copy as SQL IN-list",
+                list,
+            ))
         })
 }
 
 /// A menu entry that copies `text`, disabled when there is none.
-fn entry(label: &'static str, text: Option<String>) -> PopupMenuItem {
-    PopupMenuItem::new(label)
+fn entry(id: &'static str, label: &'static str, text: Option<String>) -> PopupMenuItem {
+    copy_item(id, label)
         .disabled(text.is_none())
         .on_click(move |_, _, cx| {
             if let Some(text) = &text {

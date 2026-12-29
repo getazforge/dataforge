@@ -20,14 +20,11 @@ use crate::editor_area::EditorArea;
 use crate::explorer::{ExplorerPanel, Node};
 use crate::grid;
 use crate::layouts::Layouts;
+use crate::popup;
 pub use keys::{CONTEXT, OpenCommands, OpenObjects, OpenSettings, bind_keys};
-pub(crate) use results::command_row;
 use results::{AppCommand, Available, Targets};
 pub(crate) use view::restart_highlight;
 use view::{Palette, PaletteEvent};
-
-const WIDTH: Pixels = px(640.);
-const TOP: Pixels = px(96.);
 
 /// Close project was chosen; the window does it.
 pub struct CloseProjectRequested;
@@ -77,16 +74,7 @@ impl PaletteHost {
         let available = self.available(rows, cx);
         let palette = cx.new(|cx| Palette::new(query, explorer, recent, available, window, cx));
         let events = cx.subscribe_in(&palette, window, Self::chosen);
-        let view = palette.clone();
-        let dialog = window.open_dialog(cx, move |dialog, _, _| {
-            dialog
-                .w(WIDTH)
-                .margin_top(TOP)
-                .p_0()
-                .close_button(false)
-                .child(view.clone())
-        });
-        palette.focus_handle(cx).focus(window, cx);
+        let dialog = popup::open_search(&palette, window, cx);
         self.open = Some((dialog, events));
     }
 

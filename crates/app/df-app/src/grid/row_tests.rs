@@ -130,7 +130,7 @@ fn a_new_row_comes_last_and_takes_what_is_typed(cx: &mut TestAppContext) {
 
     add_row(&mut commands, cx);
 
-    assert_eq!(cells(&panel, cx)[2], ["<default>", "<default>"]);
+    assert_eq!(cells(&panel, cx)[2], ["DEFAULT", "DEFAULT"]);
     assert_eq!(selected(&panel, cx), TableSelection::Cell(2, 0));
     assert!(shown("new-2-0", cx));
     assert_eq!(label("grid-pending", cx).as_deref(), Some("1 pending"));
@@ -149,7 +149,7 @@ fn a_new_row_comes_last_and_takes_what_is_typed(cx: &mut TestAppContext) {
     assert_eq!((row, column.as_str(), set), (0, "name", value("cat")));
     answer(reply, page(1, &[], vec![typed("name", "cat")]), cx);
 
-    assert_eq!(cells(&panel, cx)[2], ["cat", "<default>"]);
+    assert_eq!(cells(&panel, cx)[2], ["cat", "DEFAULT"]);
 }
 
 #[gpui_kit::test]
@@ -344,5 +344,5 @@ fn a_selected_new_row_stays_last_and_selected_when_a_page_arrives(cx: &mut TestA
     reply.send(Ok(next)).expect("waits");
 
     assert_eq!(selected(&panel, cx), TableSelection::Cell(4, 0));
-    assert_eq!(cells(&panel, cx)[4], ["<default>", "<default>"]);
+    assert_eq!(cells(&panel, cx)[4], ["DEFAULT", "DEFAULT"]);
 }

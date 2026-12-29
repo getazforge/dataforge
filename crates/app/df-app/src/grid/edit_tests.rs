@@ -37,6 +37,7 @@ fn page(edits: &[(usize, usize, &str)], pending: usize) -> Page {
         deleted: Vec::new(),
         inserted: Vec::new(),
         allowed: vec![None, Some(vec!["sad".into(), "ok".into()])],
+        key: vec!["name".into()],
     }
 }
 
@@ -244,7 +245,7 @@ fn a_shortcut_sets_the_cell_to_null(cx: &mut TestAppContext) {
     let (edit, reply) = staged(&mut commands);
     assert_eq!((edit.row, edit.value), (1, None));
     reply.send(Ok(Edited::Staged(1))).expect("waits");
-    assert_eq!(cell(&panel, 1, 0, cx), "<null>");
+    assert_eq!(cell(&panel, 1, 0, cx), "NULL");
     assert!(shown("pending-1-0", cx));
 }
 

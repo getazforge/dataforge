@@ -8,7 +8,7 @@ use super::ConsolePanel;
 use crate::icons::icon_button;
 
 /// Between groups of buttons.
-pub(super) fn divider(cx: &App) -> impl IntoElement + use<> {
+pub(crate) fn divider(cx: &App) -> impl IntoElement + use<> {
     div().mx_1().h_4().w_px().bg(cx.theme().border)
 }
 

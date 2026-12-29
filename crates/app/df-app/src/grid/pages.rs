@@ -10,7 +10,7 @@ use df_driver_api::Row;
 
 use crate::backend::{NewRow, Page};
 
-/// Windows kept at once; a window holds one page of `PAGE_SIZE` rows.
+/// Windows kept at once; a window holds one page of rows.
 const MAX_WINDOWS: usize = 6;
 
 #[derive(Debug)]
@@ -54,6 +54,7 @@ impl Pages {
         self.more
     }
 
+    #[cfg(test)]
     pub fn held_rows(&self) -> usize {
         self.windows.values().map(Vec::len).sum()
     }

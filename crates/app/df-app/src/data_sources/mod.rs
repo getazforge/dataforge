@@ -1,23 +1,30 @@
 //! The data sources tab: the saved connection profiles, edited as a whole and written
 //! when applied.
 
+mod choices;
+mod connection_test;
+mod edits;
 mod form;
 mod picker;
+mod sections;
 #[cfg(test)]
 pub(crate) mod tests;
 mod view;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use df_core::connection::{BundledDriver, ProfileStore};
+use df_core::connection::{BundledDriver, ProfileStore, SavedProfile};
 use df_core::connection_form::{DataSourceEditor, SourceId};
 use forge_secrets::{Secret, SecretStore};
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::*;
 
 use crate::backend::profile_store;
-use form::{Field, Inputs, set_field};
+use choices::{Section, ssl_mode_name, ssl_modes};
+use connection_test::Test;
+use form::{Field, Inputs};
 use picker::{EnginePicker, PickerEvent};
 pub use view::PANEL_NAME;
 
@@ -26,15 +33,38 @@ pub struct CloseRequested;
 
 /// The saved profiles and the working copy of them.
 struct Session {
-    store: ProfileStore,
+    store: Arc<ProfileStore>,
+    /// Where the keys of the bastions are kept.
+    known_hosts: PathBuf,
     editor: DataSourceEditor,
+    /// The passwords the editor holds and does not give back, for testing with them.
+    typed_passwords: Vec<(SourceId, Secret)>,
+    /// The unsaved copies, with the data source each takes its password from.
+    copies: Vec<(SourceId, SavedProfile)>,
 }
+
+/// A dropdown over a few names.
+type Choice = Entity<SelectState<Vec<&'static str>>>;
 
 impl Session {
     fn load(config_dir: &Path, secrets: Arc<dyn SecretStore>) -> Result<Self, SharedString> {
         let store = profile_store(config_dir, secrets);
         let editor = DataSourceEditor::load(&store).map_err(|error| error.to_string())?;
-        Ok(Self { store, editor })
+        Ok(Self {
+            store: Arc::new(store),
+            known_hosts: config_dir.join("known_hosts"),
+            editor,
+            typed_passwords: Vec::new(),
+            copies: Vec::new(),
+        })
+    }
+
+    /// Lets go of the passwords that are written, or dropped.
+    fn forget_written(&mut self) {
+        let unwritten: Vec<_> = self.editor.changes().iter().map(|c| c.id).collect();
+        self.typed_passwords
+            .retain(|(id, _)| unwritten.contains(id));
+        self.copies.retain(|(id, _)| unwritten.contains(id));
     }
 }
 
@@ -44,16 +74,20 @@ pub struct DataSourcesPanel {
     /// Or why nothing can be edited or saved.
     session: Result<Session, SharedString>,
     selected: Option<SourceId>,
+    section: Section,
     inputs: Inputs,
+    ssl_mode: Choice,
     /// The selected data source's name when the inputs were filled, which it keeps
     /// while the one typed is refused.
     name_before: String,
     name_error: Option<SharedString>,
-    apply_error: Option<SharedString>,
+    /// Why the changes could not be written, or a file not chosen.
+    failure: Option<SharedString>,
+    test: Option<Test>,
     /// The engine picker, while adding.
     picker: Option<(Entity<EnginePicker>, Subscription)>,
     focus_handle: FocusHandle,
-    _input_events: Vec<Subscription>,
+    _form_events: Vec<Subscription>,
 }
 
 impl DataSourcesPanel {
@@ -68,7 +102,8 @@ impl DataSourcesPanel {
             None => Err("No configuration folder: can't save".into()),
         };
         let inputs = Inputs::new(window, cx);
-        let input_events = Field::ALL
+        let ssl_mode = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let mut events: Vec<_> = Field::ALL
             .map(|field| {
                 cx.subscribe(
                     inputs.get(field),
@@ -81,17 +116,21 @@ impl DataSourcesPanel {
                 )
             })
             .into();
+        events.push(on_choice(&ssl_mode, Self::choose_ssl_mode, cx));
         let mut panel = Self {
             shown: false,
             session,
             selected: None,
+            section: Section::General,
             inputs,
+            ssl_mode,
             name_before: String::new(),
             name_error: None,
-            apply_error: None,
+            failure: None,
+            test: None,
             picker: None,
             focus_handle: cx.focus_handle(),
-            _input_events: input_events,
+            _form_events: events,
         };
         let first = panel.ids().first().copied();
         panel.select(first, window, cx);
@@ -115,6 +154,7 @@ impl DataSourcesPanel {
             return false;
         };
         let applied = session.editor.apply(&session.store);
+        session.forget_written();
         // A password that is still to write stays in its field.
         let unwritten = self.selected.filter(|selected| {
             let changes = session.editor.changes();
@@ -128,8 +168,15 @@ impl DataSourcesPanel {
                 .get(Field::Password)
                 .update(cx, |input, cx| input.set_value(typed, window, cx));
         }
-        self.apply_error = applied.err().map(|error| error.to_string().into());
-        self.apply_error.is_none()
+        self.failure = applied.err().map(|error| error.to_string().into());
+        self.failure.is_none()
+    }
+
+    /// Applies, then closes the tab unless something could not be written.
+    fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_unsaved_changes() || self.apply(window, cx) {
+            cx.emit(CloseRequested);
+        }
     }
 
     pub fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -137,6 +184,7 @@ impl DataSourcesPanel {
             return;
         };
         session.editor.discard();
+        session.forget_written();
         let ids = self.ids();
         let kept = self.selected.filter(|selected| ids.contains(selected));
         self.select(kept.or_else(|| ids.first().copied()), window, cx);
@@ -152,54 +200,28 @@ impl DataSourcesPanel {
 
     /// Shows `id` in the form, which leaves the picker.
     fn select(&mut self, id: Option<SourceId>, window: &mut Window, cx: &mut Context<Self>) {
-        let config = self.session.as_ref().ok().and_then(|session| {
-            let saved = session.editor.get(id?)?;
-            Some(&saved.profile.config)
-        });
-        self.inputs.show(config, window, cx);
-        self.name_before = config.map(|config| config.name.clone()).unwrap_or_default();
         self.selected = id;
+        let saved = self.shown_source().cloned();
+        let profile = saved.as_ref().map(|saved| &saved.profile);
+        self.inputs.show(profile, window, cx);
+        if let Some(saved) = &saved {
+            self.show_choices(saved, window, cx);
+        }
+        self.name_before = profile.map(|p| p.config.name.clone()).unwrap_or_default();
         self.name_error = None;
-        self.apply_error = None;
+        self.forget_outcome();
         self.picker = None;
         cx.notify();
     }
 
-    fn typed(&mut self, field: Field, text: &str, cx: &mut Context<Self>) {
-        let (Ok(session), Some(id)) = (&mut self.session, self.selected) else {
-            return;
-        };
-        let editor = &mut session.editor;
-        let Some(mut saved) = editor.get(id).cloned() else {
-            return;
-        };
-        self.apply_error = None;
-        if field == Field::Name {
-            let renamed = if text.trim().is_empty() {
-                Err("Name required".to_owned())
-            } else {
-                editor.rename(id, text).map_err(|error| error.to_string())
-            };
-            self.name_error = renamed.err().map(SharedString::from);
-            if self.name_error.is_some() {
-                // Not the last name typed on the way to the refused one. No other data
-                // source has this one, so it is not refused.
-                let _ = editor.rename(id, &self.name_before);
-            }
-        } else if field == Field::Password {
-            // The data source is in the list, so neither is refused. An empty field
-            // leaves the saved password as it is.
-            let _ = if text.is_empty() {
-                editor.unset_password(id)
-            } else {
-                editor.set_password(id, Secret::new(text.to_owned()))
-            };
-        } else {
-            set_field(&mut saved.profile.config, field, text);
-            // The name is the one it already has, so the edit is not refused.
-            let _ = editor.edit(id, saved);
+    /// Sets the dropdowns, and leaves a section the engine does not have.
+    fn show_choices(&mut self, saved: &SavedProfile, window: &mut Window, cx: &mut Context<Self>) {
+        let config = &saved.profile.config;
+        if !Section::of(config.engine).contains(&self.section) {
+            self.section = Section::General;
         }
-        cx.notify();
+        let mode = ssl_mode_name(&config.ssl_mode);
+        choose(&self.ssl_mode, ssl_modes(config.engine), mode, window, cx);
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -233,6 +255,7 @@ impl DataSourcesPanel {
             return;
         };
         let id = session.editor.create(driver);
+        self.section = Section::General;
         self.select(Some(id), window, cx);
         self.inputs
             .get(Field::Name)
@@ -244,7 +267,17 @@ impl DataSourcesPanel {
         let (Ok(session), Some(id)) = (&mut self.session, self.selected) else {
             return;
         };
+        let Some(original) = session.editor.get(id).cloned() else {
+            return;
+        };
         if let Ok(copy) = session.editor.duplicate(id) {
+            let typed = session.typed_passwords.iter().find(|(of, _)| *of == id);
+            let typed = typed.map(|(_, password)| (copy, password.clone()));
+            session.typed_passwords.extend(typed);
+            // The copy of an unsaved copy takes the password of the same original.
+            let from = session.copies.iter().find(|(of, _)| *of == id);
+            let from = from.map_or(original, |(_, original)| original.clone());
+            session.copies.push((copy, from));
             self.select(Some(copy), window, cx);
         }
     }
@@ -262,4 +295,32 @@ impl DataSourcesPanel {
             self.select(next, window, cx);
         }
     }
+}
+
+/// Runs `chosen` with the name picked in `choice`.
+fn on_choice(
+    choice: &Choice,
+    chosen: fn(&mut DataSourcesPanel, &str, &mut Context<DataSourcesPanel>),
+    cx: &mut Context<DataSourcesPanel>,
+) -> Subscription {
+    cx.subscribe(choice, move |this, _, event, cx| {
+        let SelectEvent::Confirm(name) = event;
+        if let Some(name) = name {
+            chosen(this, name, cx);
+        }
+    })
+}
+
+/// Fills `choice` and shows `name` in it.
+fn choose(
+    choice: &Choice,
+    names: Vec<&'static str>,
+    name: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    choice.update(cx, |choice, cx| {
+        choice.set_items(names, window, cx);
+        choice.set_selected_value(&name, window, cx);
+    });
 }

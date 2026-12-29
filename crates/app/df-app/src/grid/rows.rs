@@ -7,12 +7,12 @@ use gpui_kit::*;
 
 use super::GridPanel;
 use super::changes::Next;
-use super::delegate::{GridDelegate, Source, Status, shown_value};
+use super::delegate::{GridDelegate, Source, Status};
 use super::editor::Then;
 use crate::backend::{Changed, Original, RowAt, Staging};
 
 /// Shown for a column of a new row that nothing was typed into.
-const DEFAULT: &str = "<default>";
+pub(super) const DEFAULT: &str = "DEFAULT";
 
 /// Which row a row of the grid is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,11 +63,6 @@ impl GridDelegate {
         let values = pages.inserted().get(row)?;
         let typed = values.iter().find(|(column, _)| column == name.as_ref());
         typed.map(|(_, value)| value)
-    }
-
-    pub(super) fn new_cell(&self, row: usize, column: usize) -> SharedString {
-        self.new_value(row, column)
-            .map_or_else(|| DEFAULT.into(), shown_value)
     }
 
     /// A row the server holds, while its page is in memory.

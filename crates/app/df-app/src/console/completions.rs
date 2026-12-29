@@ -85,11 +85,16 @@ impl CompletionProvider for SqlCompletions {
     }
 }
 
-/// A column is listed by its name, beside its type; the rest by the text they insert.
+/// A column is listed by its name, beside its type; the rest by the text they insert,
+/// beside what they are.
 fn item(suggestion: Suggestion, word: &str, range: Range) -> CompletionItem {
+    let inserted = suggestion.insert.clone();
     let (label, detail) = match suggestion.kind {
-        SuggestionKind::Column { type_name } => (suggestion.name, Some(type_name)),
-        _ => (suggestion.insert.clone(), None),
+        SuggestionKind::Column { type_name } => (suggestion.name, type_name),
+        SuggestionKind::Join => (inserted, "join".to_owned()),
+        SuggestionKind::Table => (inserted, "table".to_owned()),
+        SuggestionKind::View => (inserted, "view".to_owned()),
+        SuggestionKind::MaterializedView => (inserted, "materialized view".to_owned()),
     };
     // The menu paints as many bytes of the label as this has.
     let matched = if label.to_lowercase().starts_with(word) {
@@ -100,7 +105,7 @@ fn item(suggestion: Suggestion, word: &str, range: Range) -> CompletionItem {
     CompletionItem {
         filter_text: Some(matched.to_owned()),
         label,
-        detail,
+        detail: Some(detail),
         text_edit: Some(CompletionTextEdit::Edit(TextEdit::new(
             range,
             suggestion.insert,

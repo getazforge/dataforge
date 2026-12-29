@@ -41,6 +41,7 @@ use crate::query_history::{self, HistoryDialog, ShowQueryHistory};
 use completions::SqlCompletions;
 pub use find::{Find, Replace};
 pub use line_edits::{DuplicateLine, JoinLines, ToggleCase, ToggleLineComment};
+pub(crate) use toolbar::divider;
 pub use transaction::tx_badge;
 
 /// The name the console goes by in a captured layout. Its number, saved next to it,
@@ -52,6 +53,9 @@ pub struct CloseRequested;
 
 /// The console has something new in its output to put on screen.
 pub struct ShowOutput;
+
+/// The console's tab came on screen.
+pub struct Displayed;
 
 /// What a console opened for a script starts with.
 pub struct Script {
@@ -275,6 +279,8 @@ impl EventEmitter<CloseRequested> for ConsolePanel {}
 
 impl EventEmitter<ShowOutput> for ConsolePanel {}
 
+impl EventEmitter<Displayed> for ConsolePanel {}
+
 /// Focusing a console, as clicking its tab does, puts the caret in its editor.
 impl Focusable for ConsolePanel {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
@@ -289,6 +295,9 @@ impl BasePanel for ConsolePanel {
 
     fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
         self.shown = active;
+        if active {
+            cx.emit(Displayed);
+        }
         cx.notify();
     }
 
