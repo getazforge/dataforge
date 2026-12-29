@@ -36,3 +36,20 @@ pub fn losses(engine: Engine, script: &str) -> Vec<(Statement<'_>, Vec<Loss>)> {
         .filter(|(_, losses)| !losses.is_empty())
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn losses_are_listed_by_statement_and_only_for_sql() {
+        let script = "select 1; delete from a; update b set x = 1 where y = 2";
+        let losing = losses(Engine::MariaDb, script);
+        assert_eq!(losing.len(), 1);
+        assert_eq!(losing[0].0.text, "delete from a");
+        assert_eq!(losing[0].1[0].to_string(), "Delete every row of a");
+
+        assert!(losses(Engine::Redis, script).is_empty());
+        assert!(losses(Engine::MongoDb, script).is_empty());
+    }
+}
