@@ -37,6 +37,8 @@ pub struct OutputPanel {
     /// The focused console's output, and the watch that redraws its tabs.
     console: Option<(Entity<ConsoleOutput>, Subscription)>,
     table: Entity<GridPanel>,
+    /// Its schema and name, once one was opened.
+    open_table: Option<(String, String)>,
     key: Entity<KeyViewer>,
     shown: Shown,
 }
@@ -50,6 +52,7 @@ impl OutputPanel {
             focus_handle: cx.focus_handle(),
             console: None,
             table,
+            open_table: None,
             key: cx.new(|cx| KeyViewer::new(backend, window, cx)),
             shown: Shown::Console,
         }
@@ -120,8 +123,15 @@ impl OutputPanel {
     pub fn open_table(&mut self, schema: &str, table: &str, cx: &mut Context<Self>) {
         self.table
             .update(cx, |grid, cx| grid.open_table(schema, table, cx));
+        self.open_table = Some((schema.to_owned(), table.to_owned()));
         self.shown = Shown::Table;
         cx.notify();
+    }
+
+    /// The schema and name of the table opened last.
+    pub fn table_opened(&self) -> Option<(&str, &str)> {
+        let (schema, table) = self.open_table.as_ref()?;
+        Some((schema, table))
     }
 
     pub fn open_key(&mut self, at: KeyAt, cx: &mut Context<Self>) {

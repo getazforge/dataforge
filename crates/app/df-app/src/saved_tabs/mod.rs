@@ -9,7 +9,7 @@ mod tests;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use df_core::workspace::{QueryHistory, SavedDocks, SavedTab, WorkspaceError, WorkspaceStore};
+use df_core::workspace::{OpenTab, QueryHistory, SavedLayout, WorkspaceError, WorkspaceStore};
 use gpui_kit::component::dock::DockArea;
 use gpui_kit::*;
 
@@ -18,20 +18,20 @@ use crate::editor_area::EditorArea;
 /// The project the app starts on.
 pub const DEFAULT_PROJECT: &str = "default";
 
-type Saved = (Option<Vec<SavedTab>>, Option<SavedDocks>, QueryHistory);
+type Saved = (Option<Vec<OpenTab>>, Option<SavedLayout>, QueryHistory);
 
 /// Whether the window may close now; it saves first, and asks about unsaved data sources.
 pub type MayClose = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
-/// Saves the open project: on demand, and on the way out for as long as it lives.
+/// Saves the open project and its query files: on demand, and on the way out for as long as it lives.
 pub struct Saving {
-    save: Rc<dyn Fn(&App)>,
+    save: Rc<dyn Fn(&mut App)>,
     may_close: MayClose,
     _on_quit: Subscription,
 }
 
 impl Saving {
-    pub fn now(&self, cx: &App) {
+    pub fn now(&self, cx: &mut App) {
         (self.save)(cx);
     }
 
@@ -88,7 +88,10 @@ pub fn restore<T: 'static>(
     let editors = editors.downgrade();
     let closing_editors = editors.clone();
     let dock_area = dock_area.downgrade();
-    let save = Rc::new(move |cx: &App| {
+    let save = Rc::new(move |cx: &mut App| {
+        if let Some(editors) = editors.upgrade() {
+            editors.update(cx, |editors, cx| editors.save_files(cx));
+        }
         // A file that did not load stays untouched, even if it can be read by now:
         // what is open did not come from it.
         if let Some(error) = &unreadable {
@@ -98,7 +101,7 @@ pub fn restore<T: 'static>(
         let (Some(editors), Some(dock_area)) = (editors.upgrade(), dock_area.upgrade()) else {
             return;
         };
-        if let Err(error) = store.save(&project, &editors.read(cx).saved_tabs(cx)) {
+        if let Err(error) = store.save_tabs(&project, &editors.read(cx).open_tabs(cx)) {
             eprintln!("open tabs not saved: {error}");
         }
         if let Err(error) = store.save_history(&project, editors.read(cx).history().read(cx)) {
@@ -145,7 +148,7 @@ pub fn restore<T: 'static>(
 
 /// The tabs and the docks, each `None` when it was never saved, and the history.
 fn load(store: &WorkspaceStore, project: &str) -> Result<Saved, WorkspaceError> {
-    let tabs = store.load(project)?;
+    let tabs = store.load_tabs(project)?;
     let tabs = (!tabs.is_empty() || store.is_saved(project)).then_some(tabs);
     let docks = store.load_docks(project)?;
     Ok((tabs, docks, store.load_history(project)?))

@@ -53,7 +53,7 @@ impl GridPanel {
 
 impl GridDelegate {
     /// The selection as clipboard text: a cell's value alone, a range or a row as `kind`,
-    /// or a column's values one per line.
+    /// or a column's values one per line. Columns are copied as they are shown.
     fn copied(&self, selection: TableSelection, kind: CopyAs) -> Option<String> {
         match selection {
             TableSelection::Cell(row, column) => match self.range(selection) {
@@ -63,19 +63,21 @@ impl GridDelegate {
                 }
                 None => Some(
                     self.shown_row(row)?
-                        .get(column)?
+                        .get(self.layout.source(column)?)?
                         .clone()
                         .unwrap_or_default(),
                 ),
             },
-            TableSelection::Row(row) => Some(self.row_text(&[self.shown_row(row)?], kind)),
-            TableSelection::Column(column) => self.column_values(column).map(|v| lines(&v)),
+            TableSelection::Row(row) => {
+                let row = self.as_shown(&self.shown_row(row)?);
+                Some(self.text_of(&self.as_shown(&self.schema), &[row], kind))
+            }
+            TableSelection::Column(column) => {
+                let values = self.column_values(self.layout.source(column)?)?;
+                Some(lines(&values))
+            }
             TableSelection::None => None,
         }
-    }
-
-    fn row_text(&self, rows: &[Row], kind: CopyAs) -> String {
-        self.text_of(&self.schema, rows, kind)
     }
 
     fn text_of(&self, columns: &[Column], rows: &[Row], kind: CopyAs) -> String {
@@ -96,7 +98,8 @@ impl GridDelegate {
         }
     }
 
-    /// A console's result as a file of `format`, and how many rows it has.
+    /// A console's result as a file of `format`, and how many rows it has. A file has
+    /// every column as the server sent it, as a table's does.
     pub(super) fn result_text(&self, format: Format) -> Option<(String, u64)> {
         let Source::Result(rows) = &self.source else {
             return None;
@@ -106,7 +109,7 @@ impl GridDelegate {
             Format::Markdown => CopyAs::Markdown,
             format => CopyAs::File(format),
         };
-        Some((self.row_text(rows, kind), rows.len() as u64))
+        Some((self.text_of(&self.schema, rows, kind), rows.len() as u64))
     }
 
     /// The row's values as the grid shows them, pending changes included; `None`
@@ -154,12 +157,12 @@ pub(super) fn row_menu(
         })
 }
 
-/// The cell as it can be selected. It opens the row's menu too: the table keeps a right-click on a cell to
+/// The cell of the column shown at `column`, as it can be selected. It opens the row's menu too: the table keeps a right-click on a cell to
 /// itself, so its own row menu never hears it.
 pub(super) fn with_row_menu(
     row: usize,
     column: usize,
-    cell: AnyElement,
+    cell: Option<AnyElement>,
     delegate: &GridDelegate,
     cx: &mut Context<TableState<GridDelegate>>,
 ) -> impl IntoElement + use<> {
@@ -167,7 +170,7 @@ pub(super) fn with_row_menu(
     let cell = div()
         .id(SharedString::from(format!("cell-{row}-{column}")))
         .size_full()
-        .child(cell);
+        .children(cell);
     selectable(cell, (row, column), delegate, cx)
         .test_support()
         .context_menu(move |menu, window, cx| {

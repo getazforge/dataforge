@@ -7,7 +7,7 @@ use gpui_kit::*;
 use super::{Setup, Workspace, nothing_saved};
 use crate::backend::{ActiveSource, Backend, profile_store};
 use crate::editor_area::{EditorArea, SourcesApplied};
-use crate::explorer::{Connection, ExplorerPanel};
+use crate::explorer::{Connection, DataSourcesRequested, ExplorerPanel, NewQueryFileRequested};
 use crate::notifications::{self, Level, Notice, notify};
 use crate::source_label;
 
@@ -15,6 +15,8 @@ use crate::source_label;
 pub(super) struct Events {
     _notices: Subscription,
     _applied: Subscription,
+    _data_sources: Subscription,
+    _new_file: Subscription,
     _lost: Task<()>,
 }
 
@@ -36,6 +38,22 @@ pub(super) fn watch(
         // After an OK has closed the tab too.
         cx.defer_in(window, Workspace::connect_first_source);
     });
+    let data_sources = cx.subscribe_in(
+        explorer,
+        window,
+        |this, _, _: &DataSourcesRequested, window, cx| {
+            this.editors
+                .update(cx, |editors, cx| editors.open_data_sources(window, cx));
+        },
+    );
+    let new_file = cx.subscribe_in(
+        explorer,
+        window,
+        |this, _, _: &NewQueryFileRequested, window, cx| {
+            this.editors
+                .update(cx, |editors, cx| editors.new_query_file(window, cx));
+        },
+    );
     let backend = setup.backend.clone();
     let explorer = explorer.downgrade();
     let lost = cx.spawn(async move |_, cx| {
@@ -55,6 +73,8 @@ pub(super) fn watch(
     Events {
         _notices: notices,
         _applied: applied,
+        _data_sources: data_sources,
+        _new_file: new_file,
         _lost: lost,
     }
 }

@@ -17,7 +17,7 @@ use super::rows::Place;
 
 actions!(grid, [ExtendUp, ExtendDown, ExtendLeft, ExtendRight]);
 
-/// A cell by row and column.
+/// A cell by its row and the position its column is shown at.
 type At = (usize, usize);
 
 /// What the mouse and the arrows have selected beyond the table's own selection.
@@ -30,7 +30,7 @@ pub(super) struct Extent {
     pressed: Option<At>,
 }
 
-/// Selected cells, by the grid's rows and columns.
+/// Selected cells, by the grid's rows and the positions of the columns shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Area {
     pub rows: Range<usize>,
@@ -64,10 +64,10 @@ pub struct SelectionSummary {
     pub sum: Option<String>,
 }
 
-/// The last summary, and the cells and the state of their values it is of.
+/// The last summary, and the rows, the columns and the state of their values it is of.
 #[derive(Default)]
 pub(super) struct Summary {
-    of: Option<(Area, [u64; 3])>,
+    of: Option<(Range<usize>, Vec<usize>, [u64; 3])>,
     value: Option<SelectionSummary>,
 }
 
@@ -77,9 +77,12 @@ impl Summary {
         let delegate = table.delegate();
         let versions = [delegate.generation, delegate.reads, delegate.pages_held];
         let area = delegate.area(table.selection(), cx);
-        let of = area.map(|area| (area, versions));
+        let of = area.as_ref().and_then(|area| {
+            let columns = delegate.sources(area.columns.clone())?.to_vec();
+            Some((area.rows.clone(), columns, versions))
+        });
         if self.of != of {
-            self.value = of.as_ref().and_then(|(area, _)| delegate.summarize(area));
+            self.value = area.and_then(|area| delegate.summarize(&area));
             self.of = of;
         }
     }
@@ -102,7 +105,7 @@ impl GridDelegate {
 
     /// All that is selected.
     pub(super) fn area(&self, selection: TableSelection, cx: &App) -> Option<Area> {
-        let (rows, columns) = (self.rows_count(cx), self.columns.len());
+        let (rows, columns) = (self.rows_count(cx), self.columns_count(cx));
         let area = match selection {
             TableSelection::Cell(row, column) => self
                 .range(selection)
@@ -140,9 +143,10 @@ impl GridDelegate {
         if area.cells() < 2 {
             return None;
         }
+        let columns = self.sources(area.columns.clone())?;
         let mut values = Vec::with_capacity(area.cells());
         for row in area.rows.clone() {
-            for column in area.columns.clone() {
+            for &column in columns {
                 values.push(self.value(row, column)?.as_deref());
             }
         }
@@ -156,15 +160,20 @@ impl GridDelegate {
 
     /// The columns and rows of the area; `None` unless every row is held.
     pub(super) fn part(&self, area: &Area) -> Option<(Vec<Column>, Vec<Row>)> {
-        let columns = self.schema.get(area.columns.clone())?.to_vec();
+        let sources = self.sources(area.columns.clone())?;
+        let columns = sources
+            .iter()
+            .map(|&column| self.schema.get(column).cloned());
         let rows = area.rows.clone().map(|row| {
-            let mut columns = area.columns.clone();
-            columns.try_fold(Row::new(), |mut values, column| {
-                values.push(self.value(row, column)?.clone());
-                Some(values)
-            })
+            let values = sources
+                .iter()
+                .map(|&column| self.value(row, column).cloned());
+            values.collect::<Option<Row>>()
         });
-        Some((columns, rows.collect::<Option<_>>()?))
+        Some((
+            columns.collect::<Option<_>>()?,
+            rows.collect::<Option<_>>()?,
+        ))
     }
 }
 
@@ -197,7 +206,8 @@ pub(super) fn selectable(
     cx: &mut Context<TableState<GridDelegate>>,
 ) -> Stateful<Div> {
     // Its editor takes the mouse.
-    if delegate.editor_at(at.0, at.1).is_some() {
+    let column = delegate.layout.source(at.1);
+    if column.is_some_and(|column| delegate.editor_at(at.0, column).is_some()) {
         return cell;
     }
     // The table itself colours the cell a range reaches: it is the selected one.
@@ -292,7 +302,7 @@ impl GridPanel {
                 column.checked_add_signed(right)?,
             );
             let delegate = state.delegate_mut();
-            let inside = head.0 < delegate.rows_count(cx) && head.1 < delegate.columns.len();
+            let inside = head.0 < delegate.rows_count(cx) && head.1 < delegate.columns_count(cx);
             if !inside || delegate.editor.is_some() {
                 return None;
             }

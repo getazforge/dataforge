@@ -7,6 +7,7 @@ use df_driver_api::{ExecOutcome, RowSet};
 use super::*;
 use crate::{CoreError, StatementResult};
 
+mod columns;
 mod local_history;
 mod recent;
 
@@ -117,11 +118,12 @@ fn the_history_comes_back_and_neither_save_loses_the_other() {
     assert_eq!(folder.open().load_history("shop").unwrap(), history);
 }
 
-fn docks(left: f32, bottom: f32) -> SavedDocks {
+fn docks(left: f32, bottom: f32) -> SavedLayout {
     let dock = |size, open| SavedDock { size, open };
-    SavedDocks {
+    SavedLayout {
         left: dock(left, true),
         bottom: dock(bottom, false),
+        right: None,
     }
 }
 
@@ -191,6 +193,13 @@ fn a_file_from_before_the_history_loads_with_an_empty_one() {
     .unwrap();
 
     assert_eq!(folder.open().load_history("shop").unwrap().entries(), []);
+    assert!(
+        folder
+            .open()
+            .load_hidden_schemas("shop", "pg-a")
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         folder.open().load("shop").unwrap(),
         [tab("pg-a", "select 1", 1, 1)]
@@ -209,6 +218,31 @@ fn tabs_come_back_in_order_with_their_text() {
     folder.open().save("shop", &tabs).unwrap();
 
     assert_eq!(folder.open().load("shop").unwrap(), tabs);
+}
+
+#[test]
+fn each_data_source_keeps_its_own_hidden_schemas() {
+    let folder = Folder::new("hidden-schemas");
+    let hidden = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+    let store = folder.open();
+    store
+        .save("shop", &[tab("pg-a", "select 1", 1, 1)])
+        .unwrap();
+    store
+        .save_hidden_schemas("shop", "pg-a", &hidden(&["audit", "Año 1"]))
+        .unwrap();
+    store
+        .save_hidden_schemas("shop", "pg-b", &hidden(&["perf"]))
+        .unwrap();
+    store
+        .save_hidden_schemas("shop", "pg-b", &hidden(&[]))
+        .unwrap();
+
+    let load = |source| folder.open().load_hidden_schemas("shop", source).unwrap();
+    assert_eq!(load("pg-a"), hidden(&["audit", "Año 1"]));
+    assert_eq!(load("pg-b"), hidden(&[]));
+    assert_eq!(load("never"), hidden(&[]));
+    assert_eq!(folder.open().load("shop").unwrap().len(), 1);
 }
 
 #[test]
@@ -293,4 +327,46 @@ fn a_file_that_cannot_be_read_is_an_error() {
         matches!(loaded, Err(WorkspaceError::Io { .. })),
         "{loaded:?}"
     );
+}
+
+#[test]
+fn a_tab_keeps_its_query_file_and_one_from_before_them_has_none() {
+    let folder = Folder::new("tab-files");
+    let store = folder.open();
+    let file = QueryFileStore::new(&folder.0, "shop")
+        .create("pg-a")
+        .unwrap();
+    let plain = tab("pg-a", "select 1", 1, 1);
+    let tabs = [
+        OpenTab {
+            tab: tab("pg-a", "select 2", 1, 9),
+            file: Some(file),
+        },
+        plain.clone().into(),
+    ];
+
+    store.save_tabs("shop", &tabs).unwrap();
+    assert_eq!(folder.open().load_tabs("shop").unwrap(), tabs);
+
+    // What an older version wrote has no `file` key.
+    store.save("old", std::slice::from_ref(&plain)).unwrap();
+    let written = fs::read_to_string(folder.0.join("projects/old.json")).unwrap();
+    assert!(!written.contains("file"), "{written}");
+    assert_eq!(folder.open().load_tabs("old").unwrap(), [plain.into()]);
+}
+
+#[test]
+fn the_right_dock_comes_back_within_limits_and_is_absent_in_older_files() {
+    let folder = Folder::new("right-dock");
+    let store = folder.open();
+
+    store.save_docks("shop", docks(250., 220.)).unwrap();
+    assert_eq!(store.load_docks("shop").unwrap().unwrap().right, None);
+
+    let layout = |size| SavedLayout {
+        right: Some(SavedDock { size, open: true }),
+        ..docks(250., 220.)
+    };
+    store.save_docks("shop", layout(5.)).unwrap();
+    assert_eq!(store.load_docks("shop").unwrap(), Some(layout(100.)));
 }

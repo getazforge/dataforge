@@ -1,9 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use df_core::workspace::{Caret, SavedDock, SavedDocks, SavedTab, WorkspaceStore};
+use df_core::workspace::{Caret, SavedDock, SavedLayout, SavedTab, WorkspaceStore};
 use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::component::input::Position;
+use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, px};
 
 use super::{DEFAULT_PROJECT as PROJECT, docks};
@@ -12,6 +13,11 @@ use crate::output::log::Outcome;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{Folder, click, open, open_in, shown};
 
+/// The files dock as a first run leaves it.
+const FILES: SavedDock = SavedDock {
+    size: 280.,
+    open: false,
+};
 /// The name of the fake backend's data source.
 const SOURCE: &str = "fixture";
 const DAMAGED: &str = "{\"tabs\": [";
@@ -240,15 +246,16 @@ fn a_file_damaged_while_the_app_runs_is_not_saved_over(cx: &mut TestAppContext) 
     assert_eq!(fs::read_to_string(&path).unwrap(), DAMAGED);
 }
 
-fn saved_docks(left: (f32, bool), bottom: (f32, bool)) -> SavedDocks {
+fn saved_docks(left: (f32, bool), bottom: (f32, bool)) -> SavedLayout {
     let dock = |(size, open)| SavedDock { size, open };
-    SavedDocks {
+    SavedLayout {
         left: dock(left),
         bottom: dock(bottom),
+        right: Some(FILES),
     }
 }
 
-fn docks_of(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> SavedDocks {
+fn docks_of(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> SavedLayout {
     cx.run_until_parked();
     workspace.read_with(cx, |workspace, cx| {
         docks::read(workspace.dock_area().read(cx)).expect("both docks exist")
@@ -308,6 +315,12 @@ fn quitting_saves_the_docks(cx: &mut TestAppContext) {
 fn a_first_run_and_a_file_without_docks_get_the_defaults(cx: &mut TestAppContext) {
     let (without_folder, visual) = open(cx);
     let defaults = docks_of(&without_folder, visual);
+    // Query files need the folder.
+    assert_eq!(defaults.right, None);
+    let defaults = SavedLayout {
+        right: Some(FILES),
+        ..defaults
+    };
     let folder = Folder::new("docks-first-run");
 
     let (first_run, visual) = folder.open(cx);
@@ -358,4 +371,30 @@ fn a_tab_saved_without_a_data_source_takes_the_active_one(cx: &mut TestAppContex
     let (workspace, cx) = folder.open(cx);
 
     assert_eq!(open_tabs(&workspace, cx), [tab(SOURCE, "select 1", 1, 1)]);
+}
+
+#[gpui_kit::test]
+fn the_files_dock_comes_back_open_at_its_size(cx: &mut TestAppContext) {
+    let folder = Folder::new("docks-files");
+    let (first, visual) = folder.open(cx);
+    click("stripe-files", visual);
+    let area = first.read_with(visual, |workspace, _| workspace.dock_area().clone());
+    visual.update(|window, cx| {
+        area.update(cx, |area, cx| {
+            area.set_dock_size(DockPlacement::Right, px(210.), window, cx)
+        });
+    });
+    close_window(visual);
+
+    let (second, cx) = folder.open(cx);
+
+    let right = Some(SavedDock {
+        size: 210.,
+        open: true,
+    });
+    assert_eq!(docks_of(&second, cx).right, right);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("files").visible());
+    });
 }

@@ -6,6 +6,7 @@ use gpui_kit::component::tree::TreeItem;
 use super::{Connection, Kind, Node, TreeModel, Unlisted};
 
 mod details;
+mod shown;
 
 fn node(kind: ObjectKind, name: &str) -> Node {
     Node {

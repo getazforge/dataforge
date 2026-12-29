@@ -1,5 +1,5 @@
-//! The JSON files of the configuration folder: how one is named after something the
-//! user typed, and how it is replaced.
+//! The files of the configuration folder: how one is named after something the user typed,
+//! and how it is replaced.
 
 use std::fs;
 use std::io::{self, Write};
@@ -20,9 +20,34 @@ pub(crate) fn escape(name: &str) -> String {
         .collect()
 }
 
-/// Replaces the file whole: it is written beside the old one and renamed over it, so a
-/// crash leaves one or the other. Missing directories are created.
+/// The name [`escape`] made `escaped` of; `None` when it would not have.
+pub(crate) fn unescape(escaped: &str) -> Option<String> {
+    let mut parts = escaped.split('%');
+    let mut name = parts.next()?.as_bytes().to_vec();
+    for part in parts {
+        let (hex, plain) = part.split_at_checked(2)?;
+        name.push(u8::from_str_radix(hex, 16).ok()?);
+        name.extend_from_slice(plain.as_bytes());
+    }
+    let name = String::from_utf8(name).ok()?;
+    // Escaping it again tells apart names never written here, such as `Shop`.
+    (escape(&name) == escaped).then_some(name)
+}
+
+/// Replaces the JSON file whole, as [`replace_with`] does.
 pub(crate) fn replace(path: &Path, content: &impl Serialize) -> io::Result<()> {
+    replace_with(path, |out| {
+        serde_json::to_writer_pretty(&mut *out, content)?;
+        out.write_all(b"\n")
+    })
+}
+
+/// Replaces the file whole with what `fill` writes: it is written beside the old one and
+/// renamed over it, so a crash leaves one or the other. Missing directories are created.
+pub(crate) fn replace_with(
+    path: &Path,
+    fill: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
     static WRITES: AtomicU64 = AtomicU64::new(0);
 
     // Unique among this process's writes and other processes'.
@@ -36,8 +61,7 @@ pub(crate) fn replace(path: &Path, content: &impl Serialize) -> io::Result<()> {
             fs::create_dir_all(directory)?;
         }
         let mut out = fs::File::create_new(&temporary)?;
-        serde_json::to_writer_pretty(&mut out, content)?;
-        out.write_all(b"\n")?;
+        fill(&mut out)?;
         out.sync_all()?;
         fs::rename(&temporary, path)
     };

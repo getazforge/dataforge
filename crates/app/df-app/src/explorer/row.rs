@@ -20,13 +20,15 @@ const STEP: Pixels = px(16.);
 /// How much of the data source's colour is behind its row.
 const TINT: f32 = 0.14;
 
-/// `open` runs on a click right of the chevron, in place of expanding the node.
+/// `open` runs on a click right of the chevron, in place of expanding the node. `badge`
+/// goes after the name.
 pub(super) fn row(
     ix: usize,
     entry: &TreeEntry,
     kind: &Kind,
     engine: Engine,
     open: Option<impl Fn(&mut App) + 'static>,
+    badge: Option<impl IntoElement>,
     cx: &App,
 ) -> ListItem {
     let theme = cx.theme();
@@ -97,6 +99,7 @@ pub(super) fn row(
                 .child(icon)
         }))
         .child(name)
+        .children(badge.map(|badge| div().flex_none().ml_1p5().child(badge)))
         .children(environment.map(|environment| {
             div()
                 .ml_1p5()

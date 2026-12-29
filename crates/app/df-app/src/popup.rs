@@ -123,12 +123,25 @@ pub fn open_search<V: Render + Focusable>(
     dialog
 }
 
+/// Runs `does` once the menu whose item was clicked has closed and given the focus back,
+/// as happens after a dialog. The menu closes on an event queued after its click
+/// handler, hence the two turns.
+pub fn after_menu(
+    window: &Window,
+    cx: &mut App,
+    does: impl FnOnce(&mut Window, &mut App) + 'static,
+) {
+    window.defer(cx, move |window, cx| window.defer(cx, does));
+}
+
 /// The icon of a command where one is obvious.
 pub fn command_icon(command: &Command) -> Option<IconName> {
     Some(match command.id() {
         "open_data" => IconName::Table2,
         "new" | "add_row" => IconName::Plus,
         "new_query" => IconName::SquareTerminal,
+        "new_query_file" => IconName::FilePlus,
+        "files" => IconName::Files,
         "new_table" => IconName::Grid2x2Plus,
         "edit_table" => IconName::Pencil,
         "copy_name" => IconName::Copy,
@@ -140,6 +153,9 @@ pub fn command_icon(command: &Command) -> Option<IconName> {
         "truncate" => IconName::Eraser,
         "drop" | "delete_rows" => IconName::Trash,
         "execute" => IconName::Play,
+        "run_script" => IconName::FastForward,
+        "explain" => IconName::ListTree,
+        "go_to_definition" => IconName::FolderTree,
         "find" | "find_action" => IconName::Search,
         "find_object" => IconName::ScanSearch,
         "replace" => IconName::Replace,
@@ -154,6 +170,7 @@ pub fn command_icon(command: &Command) -> Option<IconName> {
         "revert_selected" => IconName::Undo2,
         "preview_changes" => IconName::Eye,
         "submit" => IconName::Check,
+        "manage_columns" => IconName::Columns3,
         _ => return None,
     })
 }

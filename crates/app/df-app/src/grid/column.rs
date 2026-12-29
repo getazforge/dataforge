@@ -15,7 +15,7 @@ pub(super) const PADDING: Pixels = px(8.);
 const CHARACTER: f32 = 7.9;
 /// The icon before a column's name, with the space after it.
 const ICON: f32 = 20.;
-const MIN_WIDTH: f32 = 72.;
+pub(super) const MIN_WIDTH: f32 = 72.;
 const MAX_WIDTH: f32 = 320.;
 /// Rows whose values decide a column's width.
 const SAMPLE: usize = 100;
@@ -113,11 +113,14 @@ fn width(ix: usize, column: &CoreColumn, rows: &[Row]) -> Pixels {
         .map(|value| value.chars().count())
         .max()
         .unwrap_or_default();
-    let name = column.name.chars().count() as f32 * CHARACTER + ICON;
+    needed_width(&column.name, longest).clamp(px(MIN_WIDTH), px(MAX_WIDTH))
+}
+
+/// What a column called `name` takes to show values of `longest` characters whole.
+pub(super) fn needed_width(name: &str, longest: usize) -> Pixels {
+    let name = name.chars().count() as f32 * CHARACTER + ICON;
     let text = name.max(longest as f32 * CHARACTER);
-    px((text + 2. * f32::from(PADDING))
-        .clamp(MIN_WIDTH, MAX_WIDTH)
-        .ceil())
+    px((text + 2. * f32::from(PADDING)).ceil())
 }
 
 /// The column's icon and name; its type shows on hover.

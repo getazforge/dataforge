@@ -5,8 +5,9 @@
 mod build;
 mod details;
 mod node;
+mod shown;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use df_driver_api::{SchemaObjects, TableDetails};
 use gpui_kit::component::tree::TreeItem;
@@ -34,6 +35,8 @@ pub struct TreeModel {
     unavailable: Option<SharedString>,
     /// `None` until the server answers.
     schemas: Option<Result<Vec<Schema>, String>>,
+    /// The schemas left out of the tree, listed or not.
+    hidden: BTreeSet<String>,
     expanded: HashSet<SharedString>,
     /// The nodes that stand for a database object; groups and placeholders are not here.
     nodes: HashMap<SharedString, Node>,
@@ -150,6 +153,9 @@ impl TreeModel {
         let mut unlisted = Vec::new();
         for schema in self.schemas.iter_mut().flatten().flatten() {
             let name = &schema.name;
+            if self.hidden.contains(name) {
+                continue;
+            }
             if !schema.asked && self.expanded.contains(&schema_id(name)) {
                 schema.asked = true;
                 unlisted.push(Unlisted::Schema(name.clone()));

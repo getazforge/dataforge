@@ -22,6 +22,13 @@ pub struct NamePart {
     pub span: Range<usize>,
 }
 
+/// A name as a caret finds it, with the word before its dot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QualifiedName {
+    pub qualifier: Option<NamePart>,
+    pub name: NamePart,
+}
+
 /// Where a table can be typed after `join`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JoinSite {
@@ -119,6 +126,22 @@ pub fn qualifier_at(sql: &str, caret: usize) -> Option<NamePart> {
     words
         .part(dot.checked_sub(1)?)
         .filter(|word| word.span.end == words.tokens[dot].span.start)
+}
+
+/// The name that `offset`, a byte offset, is in or beside. A keyword is not one, unless
+/// it follows a dot.
+pub fn name_at(sql: &str, offset: usize) -> Option<QualifiedName> {
+    let words = Words::new(sql);
+    let touches = |token: &Token| token.span.start <= offset && offset <= token.span.end;
+    let (at, name) = (0..words.tokens.len())
+        .filter(|at| touches(&words.tokens[*at]))
+        .find_map(|at| Some((at, words.part(at)?)))?;
+    let qualified = at > 0 && words.symbol(at - 1, ".");
+    if !qualified && words.keyword(at).is_some_and(|w| quote::is_keyword(&w)) {
+        return None;
+    }
+    let qualifier = (qualified && at > 1).then(|| words.part(at - 2)).flatten();
+    Some(QualifiedName { qualifier, name })
 }
 
 /// The significant tokens of a text.

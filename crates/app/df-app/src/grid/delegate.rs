@@ -12,8 +12,8 @@ use gpui_kit::component::table::{Column, TableDelegate, TableState};
 use gpui_kit::*;
 
 use super::changes::Next;
-use super::column::{self, columns};
-use super::column_copy;
+use super::column::columns;
+use super::column_menu;
 use super::copy;
 use super::editor::Editor;
 use super::navigate::Going;
@@ -22,6 +22,7 @@ use super::range::Extent;
 use super::switch::Switch;
 use crate::backend::{Backend, Page};
 use df_core::grid::Dml;
+use df_core::workspace::{ColumnLayout, SavedColumn};
 
 #[derive(Debug)]
 pub(super) enum Source {
@@ -56,6 +57,8 @@ pub struct GridDelegate {
     pub(super) columns: Vec<Column>,
     /// The same columns as the core names and types them.
     pub(super) schema: Vec<CoreColumn>,
+    /// Which of them are shown, and where; see `layout`.
+    pub(super) layout: ColumnLayout,
     /// The open table's primary key columns.
     pub(super) key: Vec<String>,
     /// Rows the core reads per page.
@@ -111,6 +114,7 @@ impl GridDelegate {
             table_name: None,
             columns: Vec::new(),
             schema: Vec::new(),
+            layout: ColumnLayout::default(),
             key: Vec::new(),
             clauses: Default::default(),
             going: None,
@@ -161,7 +165,8 @@ impl GridDelegate {
         cx.spawn(async move |state, cx| {
             let window = answer.await;
             state.update(cx, |state, cx| {
-                state.delegate_mut().opened(generation, window);
+                let saved = state.delegate().saved_columns(cx);
+                state.delegate_mut().opened(generation, window, &saved);
                 state.refresh(cx);
                 state.scroll_to_row(0, cx);
             })
@@ -231,6 +236,7 @@ impl GridDelegate {
         self.reset("");
         self.columns = columns(&set.columns, &set.rows);
         self.schema = set.columns.clone();
+        self.layout = ColumnLayout::new(self.schema.len());
         self.source = Source::Result(set.rows.clone());
         self.status = Status::Idle(if set.has_more {
             "more on the server".into()
@@ -256,6 +262,7 @@ impl GridDelegate {
         self.table_name = None;
         self.columns.clear();
         self.schema.clear();
+        self.layout = ColumnLayout::default();
         self.key.clear();
         self.clauses = Default::default();
         self.going = None;
@@ -264,20 +271,27 @@ impl GridDelegate {
         self.generation
     }
 
-    fn opened(&mut self, generation: u64, page: Result<Page, String>) {
+    /// Shows the table's first page, its columns laid out as `saved`.
+    fn opened(&mut self, generation: u64, page: Result<Page, String>, saved: &[SavedColumn]) {
         if generation != self.generation {
             return;
         }
         match page {
-            Ok(page) => self.show_page(page),
+            Ok(page) => {
+                self.show_page(page);
+                self.layout = ColumnLayout::of(saved, &self.names());
+            }
             Err(err) => self.status = Status::Error(err),
         }
     }
 
-    /// The first page of a table, replacing what was held.
+    /// The first page of a table, replacing what was held. The columns stay laid out as
+    /// they were.
     pub(super) fn show_page(&mut self, page: Page) {
+        let laid_out = self.layout.saved(&self.names());
         self.columns = columns(&page.window.columns, &page.window.rows);
         self.schema = page.window.columns.clone();
+        self.layout = ColumnLayout::of(&laid_out, &self.names());
         let mut pages = Pages::new(page.window.clone(), self.page_size);
         pages.set_changes(&page);
         self.source = Source::Table(pages);
@@ -292,19 +306,24 @@ impl GridDelegate {
 
 impl TableDelegate for GridDelegate {
     fn columns_count(&self, _: &App) -> usize {
-        self.columns.len()
+        self.layout.shown().len()
     }
 
     fn rows_count(&self, _: &App) -> usize {
-        match &self.source {
-            Source::Empty => 0,
-            Source::Table(pages) => pages.known_rows() as usize + pages.inserted().len(),
-            Source::Result(rows) => rows.len(),
-        }
+        self.row_count()
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
-        self.columns[col_ix].clone()
+        self.laid_column(col_ix).unwrap_or_default()
+    }
+
+    fn fit_column(
+        &mut self,
+        col_ix: usize,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> Option<Pixels> {
+        self.content_width(col_ix)
     }
 
     fn render_header(
@@ -330,7 +349,7 @@ impl TableDelegate for GridDelegate {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        column_copy::header(col_ix, column::heading(col_ix, self, cx), cx)
+        column_menu::header(col_ix, self, cx)
     }
 
     fn render_td(
@@ -340,7 +359,10 @@ impl TableDelegate for GridDelegate {
         window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let cell = self.render_cell(row_ix, col_ix, self.cell(row_ix, col_ix), window, cx);
+        let cell = self.layout.source(col_ix).map(|column| {
+            let shown = self.cell(row_ix, column);
+            self.render_cell(row_ix, column, shown, window, cx)
+        });
         copy::with_row_menu(row_ix, col_ix, cell, self, cx)
     }
 
@@ -355,7 +377,10 @@ impl TableDelegate for GridDelegate {
     }
 
     fn cell_text(&self, row_ix: usize, col_ix: usize, _: &App) -> String {
-        self.cell(row_ix, col_ix).text().to_string()
+        let column = self.layout.source(col_ix);
+        column.map_or_else(String::new, |column| {
+            self.cell(row_ix, column).text().to_string()
+        })
     }
 
     fn has_more(&self, _: &App) -> bool {
