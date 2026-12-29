@@ -22,10 +22,12 @@ pub enum Action {
     DeleteRows,
     RevertSelected,
     Submit,
+    GoToDefinition,
+    ManageColumns,
 }
 
 impl Action {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::Execute,
         Self::Refresh,
         Self::OpenData,
@@ -47,6 +49,8 @@ impl Action {
         Self::DeleteRows,
         Self::RevertSelected,
         Self::Submit,
+        Self::GoToDefinition,
+        Self::ManageColumns,
     ];
 
     /// The stable name of the action.
@@ -73,6 +77,8 @@ impl Action {
             Self::DeleteRows => "delete_rows",
             Self::RevertSelected => "revert_selected",
             Self::Submit => "submit",
+            Self::GoToDefinition => "go_to_definition",
+            Self::ManageColumns => "manage_columns",
         }
     }
 
@@ -81,7 +87,12 @@ impl Action {
     pub fn in_table_grid(self) -> bool {
         matches!(
             self,
-            Self::AddRow | Self::CloneRow | Self::DeleteRows | Self::RevertSelected | Self::Submit
+            Self::AddRow
+                | Self::CloneRow
+                | Self::DeleteRows
+                | Self::RevertSelected
+                | Self::Submit
+                | Self::ManageColumns
         )
     }
 

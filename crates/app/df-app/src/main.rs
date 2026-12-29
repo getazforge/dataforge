@@ -20,6 +20,7 @@ mod output;
 mod palette;
 mod popup;
 mod production;
+mod project_store;
 mod query_history;
 mod saved_tabs;
 mod settings_page;

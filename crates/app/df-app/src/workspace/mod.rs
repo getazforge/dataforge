@@ -28,6 +28,7 @@ use crate::palette::{
     self, CloseProjectRequested, OpenCommands, OpenObjects, OpenSettings, PaletteHost,
 };
 use crate::production;
+use crate::project_store;
 use crate::query_history;
 use crate::saved_tabs::{self, Saving};
 use crate::source_label;
@@ -86,6 +87,7 @@ impl Workspace {
             settings,
             secrets,
         } = setup.clone();
+        project_store::open(config_dir.clone(), &project, cx);
         let (dock_area, dock_skin) = DockSkin::dock_area("df-app", Some(1), window, cx);
         // The toolbar is the one way to open and close a dock.
         dock_skin.set_toggle_button_visible(false, cx);
