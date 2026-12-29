@@ -4,6 +4,7 @@
 mod csv;
 mod fields;
 mod passwords;
+mod preview;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -19,6 +20,7 @@ use crate::preferences;
 use csv::CsvPage;
 use fields::Fields;
 use passwords::Passwords;
+use preview::Preview;
 pub use view::PANEL_NAME;
 
 /// The close button of the tab was clicked.
@@ -40,6 +42,7 @@ pub struct SettingsPanel {
     search: Entity<InputState>,
     fields: Fields,
     csv: CsvPage,
+    preview: Preview,
     passwords: Passwords,
     /// Why the last change was not saved, and the setting it was to.
     error: Option<(&'static str, SharedString)>,
@@ -65,6 +68,7 @@ impl SettingsPanel {
             search,
             fields: Fields::new(window, cx),
             csv: CsvPage::new(window, cx),
+            preview: Preview::new(window, cx),
             passwords: Passwords::new(store),
             error: None,
             focus_handle: cx.focus_handle(),

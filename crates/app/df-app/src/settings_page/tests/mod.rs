@@ -191,6 +191,41 @@ fn a_number_is_saved_as_typed_refused_out_of_range_and_reset(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn the_preview_follows_each_code_style_setting(cx: &mut TestAppContext) {
+    let folder = Folder::new("settings-style");
+    let (workspace, mut cx) = open(&folder, cx);
+    let cx = &mut cx;
+    click("open-settings", cx);
+    show_page("Code style", cx);
+    assert!(shows("code-preview", cx));
+    let preview = |cx: &mut VisualTestContext| {
+        workspace.read_with(cx, |workspace, cx| {
+            let tab = workspace.editors().read(cx).settings_tab().cloned();
+            tab.expect("the tab is open").read(cx).preview.text(cx)
+        })
+    };
+    let first = preview(cx);
+    assert!(first.starts_with("select c.id, c.name"), "{first}");
+
+    let mut before = first.clone();
+    for setting in [
+        "keyword_case-upper",
+        "column_breaks-after_comma",
+        "break_conditions",
+        "indent_subqueries",
+    ] {
+        click(setting, cx);
+        let after = preview(cx);
+        assert_ne!(after, before, "{setting}");
+        before = after;
+    }
+    assert!(before.starts_with("SELECT"), "{before}");
+    type_into("indent_size", "2", cx);
+    assert_ne!(preview(cx), before);
+    assert_eq!(saved(&folder).indent_size, 2);
+}
+
+#[gpui_kit::test]
 fn searching_leaves_the_settings_that_match_until_escape(cx: &mut TestAppContext) {
     let folder = Folder::new("settings-search");
     let (_, mut cx) = open(&folder, cx);

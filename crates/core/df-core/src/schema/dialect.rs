@@ -1,4 +1,4 @@
-//! Which engines DataForge can change the structure of.
+//! The SQL each engine speaks, and which ones DataForge can change the structure of.
 
 use df_driver_api::Engine;
 use df_sql::Dialect;
@@ -7,13 +7,23 @@ use crate::CoreError;
 
 /// The syntax a change on `engine` is written in. An engine without its own DDL is
 /// refused: PostgreSQL's is never sent to it.
-pub(crate) fn of(engine: Engine) -> Result<Dialect, CoreError> {
+pub fn of(engine: Engine) -> Result<Dialect, CoreError> {
     match engine {
         Engine::Postgres => Ok(Dialect::Postgres),
         Engine::Sqlite => Ok(Dialect::Sqlite),
         Engine::MySql | Engine::MariaDb => Ok(Dialect::MySql),
         Engine::SqlServer => Ok(Dialect::SqlServer),
         Engine::MongoDb | Engine::Redis => Err(CoreError::UnsupportedDdl(engine)),
+    }
+}
+
+/// The engine a text in `dialect` is for when no data source says which.
+pub fn engine_of(dialect: Dialect) -> Engine {
+    match dialect {
+        Dialect::Postgres => Engine::Postgres,
+        Dialect::Sqlite => Engine::Sqlite,
+        Dialect::MySql => Engine::MySql,
+        Dialect::SqlServer => Engine::SqlServer,
     }
 }
 

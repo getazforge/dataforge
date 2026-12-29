@@ -1,6 +1,6 @@
 //! How the tab looks.
 
-use df_core::settings::CSV_FORMATS;
+use df_core::settings::{CODE_STYLE, CSV_FORMATS};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
 use gpui_kit::component::input::Input;
@@ -58,7 +58,12 @@ impl SettingsPanel {
                 let fields: Vec<_> = found_on(page, &query)
                     .map(|setting| self.field(setting, cx))
                     .collect();
-                group(page, cx).p_3().children(fields).into_any_element()
+                let preview = (page == CODE_STYLE).then(|| self.preview.render(cx));
+                group(page, cx)
+                    .p_3()
+                    .children(fields)
+                    .children(preview)
+                    .into_any_element()
             }
         };
         div()
