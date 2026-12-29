@@ -89,7 +89,7 @@ fn a_sql_server_schema_rename_is_refused_and_cannot_run(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn a_sql_server_routine_is_dropped_without_cascade_and_not_renamed(cx: &mut TestAppContext) {
     let (mut commands, cx) = open(Engine::SqlServer, cx);
-    click(format!("g{SEP}s{SEP}routines").into(), cx);
+    click(format!("0{SEP}g{SEP}s{SEP}routines").into(), cx);
 
     choose(routine_id(0), "rename", cx);
     assert!(!dialog_open(cx));

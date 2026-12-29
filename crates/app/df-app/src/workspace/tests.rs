@@ -13,7 +13,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{App, AppContext, Entity, TestAppContext, VisualTestContext, px};
 
 use super::{EXPLORER_WIDTH, OUTPUT_HEIGHT, Setup, Workspace};
-use crate::backend::{Backend, BrowseCommand};
+use crate::backend::{Backend, BrowseCommand, Sources};
 use crate::explorer::tests::{browse, label};
 use crate::saved_tabs::DEFAULT_PROJECT;
 use crate::theme;
@@ -43,10 +43,10 @@ pub(crate) fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTe
 pub(crate) const SCRIPT: &str = "select 1;\nselect 2;\n";
 
 pub(crate) fn open_with(
-    backend: Backend,
+    sources: impl Into<Sources>,
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, &mut VisualTestContext) {
-    let (workspace, cx) = open_in(backend, None, cx);
+    let (workspace, cx) = open_in(sources, None, cx);
     write(&workspace, SCRIPT, cx);
     (workspace, cx)
 }
@@ -75,16 +75,16 @@ pub(crate) fn write(workspace: &Entity<Workspace>, text: &str, cx: &mut VisualTe
 }
 
 pub(crate) fn open_in(
-    backend: Backend,
+    sources: impl Into<Sources>,
     config_dir: Option<PathBuf>,
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, &mut VisualTestContext) {
-    open_set(backend, config_dir, |_| {}, cx)
+    open_set(sources, config_dir, |_| {}, cx)
 }
 
 /// [`open_in`], once `change` has set the app up.
 pub(crate) fn open_set(
-    backend: Backend,
+    sources: impl Into<Sources>,
     config_dir: Option<PathBuf>,
     change: impl FnOnce(&mut App),
     cx: &mut TestAppContext,
@@ -94,13 +94,15 @@ pub(crate) fn open_set(
         theme::init(config_dir.as_deref(), cx);
         change(cx);
     });
+    let mut sources = sources.into();
+    if let Some(folder) = &config_dir {
+        sources.set_store(folder, Arc::new(MemoryStore::default()));
+    }
     let mut workspace = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let secrets = Arc::new(MemoryStore::default());
         let setup = Setup {
-            backend,
+            sources: cx.new(|_| sources),
             config_dir,
-            secrets,
         };
         let view = cx.new(|cx| Workspace::new(setup, DEFAULT_PROJECT.to_owned(), window, cx));
         workspace = Some(view.clone());
@@ -280,8 +282,7 @@ fn run_logs_the_backends_error(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn without_a_data_source_run_is_refused_in_the_output(cx: &mut TestAppContext) {
-    let backend = Backend::start(Err("No data sources".to_owned())).expect("it needs no core");
-    let (workspace, cx) = open_with(backend, cx);
+    let (workspace, cx) = open_with(Sources::unserved(None), cx);
 
     assert_eq!(shown(cx), [true, true, true]);
     cx.update(|window, cx| {
@@ -289,10 +290,7 @@ fn without_a_data_source_run_is_refused_in_the_output(cx: &mut TestAppContext) {
         assert!(window.find("unavailable").visible());
     });
     let status_line = workspace.read_with(cx, |workspace, _| workspace.status_line.clone());
-    assert_eq!(
-        status_line.read_with(cx, |line, _| line.data_source()),
-        None
-    );
+    assert!(status_line.read_with(cx, |line, cx| line.data_source(cx).is_none()));
 
     click("run", cx);
 

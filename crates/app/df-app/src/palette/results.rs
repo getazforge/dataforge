@@ -1,16 +1,15 @@
 //! What the palette lists for a query, and how each row looks. The core finds and
 //! orders everything.
 
+use df_core::ObjectKind;
 use df_core::commands::{self, Command, Group, Menu};
 use df_core::keymap::{Action, Chord, Keymap};
-use df_core::{ObjectIndex, ObjectKind};
-use df_driver_api::Engine;
 use gpui_kit::component::command::CommandItem;
 use gpui_kit::component::{ActiveTheme, Disableable};
 use gpui_kit::*;
 
 use crate::console::{self, ConsoleCommand};
-use crate::explorer::{self, Node, object_icon};
+use crate::explorer::{ExplorerPanel, Node, object_icon};
 use crate::grid::{GridCommand, Takes};
 use crate::layouts::{self, LayoutCommand};
 use crate::popup;
@@ -63,8 +62,7 @@ impl AppCommand {
 pub struct Targets<'a> {
     /// The explorer's selected object.
     pub node: Option<&'a Node>,
-    /// The engine of the explorer's data source.
-    pub engine: Engine,
+    pub explorer: &'a ExplorerPanel,
     pub available: Available,
 }
 
@@ -100,7 +98,7 @@ impl Targets<'_> {
             })
         } else {
             self.node
-                .is_some_and(|node| explorer::can_run(command, node, self.engine))
+                .is_some_and(|node| self.explorer.accepts(command, node))
         }
     }
 }
@@ -111,21 +109,31 @@ pub struct FoundCommand {
     pub enabled: bool,
 }
 
+pub struct FoundObject {
+    pub node: Node,
+    /// The name of the data source it is on.
+    source: SharedString,
+}
+
 pub enum Results {
     Commands(Vec<FoundCommand>),
-    Objects(Vec<Node>),
+    Objects(Vec<FoundObject>),
 }
 
 impl Results {
-    pub fn search(query: &str, recent: &[&str], targets: &Targets, index: &ObjectIndex) -> Self {
+    pub fn search(query: &str, recent: &[&str], targets: &Targets) -> Self {
         match query.strip_prefix(OBJECTS_PREFIX) {
-            Some(name) => Self::Objects(
-                index
-                    .search(name.trim(), MAX_OBJECTS)
-                    .into_iter()
-                    .map(Node::from)
-                    .collect(),
-            ),
+            Some(name) => {
+                let explorer = targets.explorer;
+                let found = explorer.index().search(name.trim(), MAX_OBJECTS);
+                let found = found.into_iter().filter_map(|path| {
+                    let node = Node::from(path);
+                    // A source removed since is not searched any more.
+                    let source = explorer.backend_of(&node)?.source_name().into();
+                    Some(FoundObject { node, source })
+                });
+                Self::Objects(found.collect())
+            }
             None => Self::Commands(
                 commands::search(query, recent, &Keymap::base())
                     .into_iter()
@@ -166,18 +174,21 @@ fn command_item(found: &FoundCommand, menu: &'static str) -> CommandItem {
         })
 }
 
-fn object_item(node: &Node) -> CommandItem {
+fn object_item(found: &FoundObject) -> CommandItem {
+    let node = &found.node;
+    let source = found.source.clone();
     let name = SharedString::from(node.name.clone());
     let schema = SharedString::from(node.schema.clone());
     let object = node.kind.clone();
     let kind = kind_name(&object);
     CommandItem::new()
-        .label(format!("{name}, {schema}, {kind}"))
+        .label(format!("{name}, {schema}, {source}, {kind}"))
         .child(move |_, cx| {
             let (icon, color) = object_icon(&object, cx);
             popup::list_row(Some(popup::list_icon(icon).text_color(color)))
                 .child(name.clone())
                 .child(muted(schema.clone(), cx))
+                .child(muted(format!("[{source}]"), cx))
                 .child(muted(kind, cx).ml_auto())
         })
 }

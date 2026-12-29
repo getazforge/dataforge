@@ -3,8 +3,10 @@
 use df_driver_api::Engine;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
-use super::{Commands, browse, click, dialog_open, open, press, schema_id, table_id};
-use crate::backend::{Backend, BrowseCommand};
+use super::{
+    Commands, browse, click, dialog_open, list_in_background, open, press, schema_id, table_id,
+};
+use crate::backend::{Backend, BrowseCommand, Sources};
 use crate::data_sources::tests::{click as click_in, label, offered, type_text};
 use crate::palette::tests::{command_enabled, run_command};
 use crate::workspace::Workspace;
@@ -42,7 +44,7 @@ fn open_on<'a>(
     };
     let schemas = schemas.iter().map(|name| name.to_string()).collect();
     reply.send(Ok(schemas)).expect("the panel waits");
-    cx.run_until_parked();
+    list_in_background(&mut commands, cx);
     (workspace, commands, cx)
 }
 
@@ -186,15 +188,14 @@ fn a_new_query_file_opens_where_the_project_keeps_files(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn with_no_data_source_there_is_still_a_way_to_add_one(cx: &mut TestAppContext) {
-    let nothing = || Backend::start(Err(crate::backend::NO_SOURCE.to_owned())).expect("no core");
     // Nothing can be saved, so there are no tiles.
-    let (_, window) = open_in(nothing(), None, cx);
+    let (_, window) = open_in(Sources::unserved(None), None, cx);
     press("explorer-add", window);
     assert_eq!(offered(window), ["Query console", "Data source"]);
 
     // The tiles are the way in themselves.
     let folder = Folder::new("new-tiles");
-    let (_, window) = open_in(nothing(), Some(folder.0.clone()), cx);
+    let (_, window) = open_in(Sources::unserved(None), Some(folder.0.clone()), cx);
     assert!(!command_enabled("New", window));
     assert!(label(("engine-tile", 0usize), window).is_some());
 }

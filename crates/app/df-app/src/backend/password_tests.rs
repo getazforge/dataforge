@@ -7,7 +7,7 @@ use df_core::CoreError;
 use df_core::connection::{PasswordStorage, ProfileError, ProfileStore};
 use df_driver_api::Engine;
 use forge_secrets::{MemoryStore, Secret};
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::password::{PasswordRequest, Passwords};
 use super::tests::profile;
@@ -19,14 +19,15 @@ const NO_SERVER: u16 = 1;
 
 fn source(storage: PasswordStorage, port: u16) -> ActiveSource {
     let store = ProfileStore::new(Path::new("unused"), Arc::new(MemoryStore::default()));
+    let store = Arc::new(store);
     let saved = profile("asked", Engine::Postgres, port, storage);
     ActiveSource { store, saved }
 }
 
 fn asking(source: ActiveSource) -> (Core, UnboundedReceiver<PasswordRequest>) {
-    let (passwords, requests) = Passwords::new();
+    let (passwords, requests) = unbounded_channel();
     let mut core = Core::new(source);
-    core.passwords = passwords;
+    core.passwords = Passwords::new(passwords);
     (core, requests)
 }
 
@@ -82,10 +83,10 @@ async fn sessions_opened_together_ask_once_for_a_password_kept_for_the_session()
     assert!(first.driver_error().is_some(), "{first}");
     assert!(second.driver_error().is_some(), "{second}");
     assert!(requests.try_recv().is_err());
-    let kept = core
-        .source
+    let source = core.source();
+    let kept = source
         .store
-        .password(&core.source.saved, |_| panic!("it is kept"));
+        .password(&source.saved, |_| panic!("it is kept"));
     assert_eq!(kept.expect("memory can be read"), secret("typed"));
 }
 
@@ -129,8 +130,8 @@ async fn a_storage_changed_on_disk_applies_to_the_next_session() {
     settings
         .save(&saved, secret("stored"))
         .expect("the folder is writable");
-    let source = ActiveSource::first_saved(Some(&folder.0), keychain).expect("one is saved");
-    let (core, mut requests) = asking(source);
+    let store = Arc::new(profile_store(&folder.0, keychain));
+    let (core, mut requests) = asking(ActiveSource { store, saved });
     let error = error_of(&core).await;
     assert!(error.driver_error().is_some(), "{error}");
 

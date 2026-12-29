@@ -10,7 +10,7 @@ use tokio::sync::oneshot::Sender;
 
 use super::GridPanel;
 use super::editor::Field;
-use super::tests::{Commands, click, enter, label, sent, shown};
+use super::tests::{Commands, click, enter, label, sent, shown, table_named};
 use crate::backend::{Backend, BrowseCommand, CellEdit, Edited, Page, Submitted};
 
 pub(super) type Reply<T> = Sender<Result<T, CoreError>>;
@@ -51,7 +51,7 @@ pub(super) fn open_on(
     first: Page,
     cx: &mut TestAppContext,
 ) -> (Entity<GridPanel>, Commands, &mut VisualTestContext) {
-    let (backend, received) = Backend::fake();
+    let (backend, received) = Backend::fake_on(engine);
     let mut commands = Commands {
         received,
         pages: Vec::new(),
@@ -59,13 +59,13 @@ pub(super) fn open_on(
     cx.update(gpui_kit::init);
     let mut panel = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| GridPanel::new(backend, engine, window, cx));
+        let view = cx.new(|cx| GridPanel::new(backend, window, cx));
         panel = Some(view.clone());
         Root::new(view, window, cx)
     });
     cx.update(|window, _| window.activate_window());
     let panel = panel.expect("the window builds its view");
-    panel.update(cx, |panel, cx| panel.open_table("s", "t", cx));
+    panel.update(cx, |panel, cx| panel.open_table(table_named("t"), cx));
     let BrowseCommand::OpenTable(_, _, reply) = sent(&mut commands) else {
         panic!("expected the table to be opened");
     };

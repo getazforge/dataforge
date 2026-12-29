@@ -93,6 +93,15 @@ struct ConsoleSession {
     task: JoinHandle<()>,
 }
 
+impl ConsoleSession {
+    fn end(self) {
+        // Aborting first keeps the rest of a script from being sent; it drops the
+        // session, and the cancel reaches the server on a connection of its own.
+        self.task.abort();
+        cancel(&self.canceller);
+    }
+}
+
 pub(super) struct QuerySessions {
     core: Arc<Core>,
     consoles: HashMap<u64, ConsoleSession>,
@@ -152,11 +161,12 @@ impl QuerySessions {
 
     fn close(&mut self, console: u64) {
         if let Some(session) = self.consoles.remove(&console) {
-            // Aborting first keeps the rest of a script from being sent; it drops the
-            // session, and the cancel reaches the server on a connection of its own.
-            session.task.abort();
-            cancel(&session.canceller);
+            session.end();
         }
+    }
+
+    pub(super) fn close_all(&mut self) {
+        self.consoles.drain().for_each(|(_, session)| session.end());
     }
 }
 
@@ -263,7 +273,7 @@ async fn console_tab<'a>(
     match slot {
         Some(tab) => Ok(tab),
         None => {
-            let tab = QueryTab::new(core.session().await?, core.config(), mode);
+            let tab = QueryTab::new(core.session().await?, &core.config(), mode);
             *lock(canceller) = Some(tab.canceller());
             Ok(slot.insert(tab))
         }

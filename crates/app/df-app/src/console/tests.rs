@@ -31,7 +31,7 @@ pub(super) fn sent(commands: &mut Commands, cx: &mut VisualTestContext) -> Optio
     cx.run_until_parked();
     std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
         Command::Query(command) => Some(command),
-        Command::Browse(_) => None,
+        _ => None,
     })
 }
 
@@ -350,7 +350,7 @@ fn recorded(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<Hi
 fn each_statement_of_a_run_is_recorded_once_failed_ones_included(cx: &mut TestAppContext) {
     let (workspace, mut commands, cx) = open(cx);
     let panel = console(&workspace, cx);
-    let source = panel.read_with(cx, |console, _| console.data_source().to_owned());
+    let source = panel.read_with(cx, |console, _| console.backend().source_name());
     let done = || {
         result(
             "delete from t",

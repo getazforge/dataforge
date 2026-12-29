@@ -51,7 +51,9 @@ fn open(cx: &mut TestAppContext) -> (Entity<KeyViewer>, Commands, Reply, &mut Vi
     });
     cx.update(|window, _| window.activate_window());
     let viewer = viewer.expect("the window builds its view");
-    viewer.update(cx, |viewer, cx| viewer.open(at("k"), cx));
+    viewer.update(cx, |viewer, cx| {
+        viewer.open(viewer.source().clone(), at("k"), cx)
+    });
     let reply = read(&mut commands, "k");
     (viewer, commands, reply, cx)
 }
@@ -149,7 +151,9 @@ fn each_type_shows_what_it_holds(cx: &mut TestAppContext) {
         answer(reply, Ok(value(content)), cx);
         assert_eq!(label("key-type", cx).as_deref(), Some(kind));
         assert_eq!(rows(&viewer, cx), [shown], "{kind}");
-        viewer.update(cx, |viewer, cx| viewer.open(at("k"), cx));
+        viewer.update(cx, |viewer, cx| {
+            viewer.open(viewer.source().clone(), at("k"), cx)
+        });
         reply = read(&mut commands, "k");
     }
     answer(reply, Ok(value(KeyContent::Other("ReJSON-RL".into()))), cx);
@@ -244,7 +248,9 @@ fn only_a_hash_of_text_is_edited(cx: &mut TestAppContext) {
         edit(row, 1, &viewer, cx);
         assert_eq!(typed(&viewer, cx), None);
     }
-    viewer.update(cx, |viewer, cx| viewer.open(at("k"), cx));
+    viewer.update(cx, |viewer, cx| {
+        viewer.open(viewer.source().clone(), at("k"), cx)
+    });
     let list = value(KeyContent::List(vec![b"x".to_vec()]));
     answer(read(&mut commands, "k"), Ok(list), cx);
     edit(0, 1, &viewer, cx);
@@ -287,7 +293,9 @@ fn a_failed_save_keeps_what_was_typed(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_answer_for_a_key_no_longer_shown_is_dropped(cx: &mut TestAppContext) {
     let (viewer, mut commands, stale, cx) = open(cx);
-    viewer.update(cx, |viewer, cx| viewer.open(at("other"), cx));
+    viewer.update(cx, |viewer, cx| {
+        viewer.open(viewer.source().clone(), at("other"), cx)
+    });
     let reply = read(&mut commands, "other");
     answer(reply, Ok(hash(&[(b"new", b"1")])), cx);
     answer(stale, Ok(hash(&[(b"old", b"1")])), cx);

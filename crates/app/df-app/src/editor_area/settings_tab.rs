@@ -46,9 +46,8 @@ impl EditorArea {
         if let Some(tab) = &self.settings_tab {
             return tab.panel.clone();
         }
-        let config_dir = self.config_dir.as_deref();
-        let secrets = self.secrets.clone();
-        let panel = cx.new(|cx| SettingsPanel::new(config_dir, secrets, window, cx));
+        let store = self.sources.read(cx).store().cloned();
+        let panel = cx.new(|cx| SettingsPanel::new(store, window, cx));
         let focus_handle = panel.focus_handle(cx);
         let id = PanelId::from(panel.entity_id());
         let subscriptions = [

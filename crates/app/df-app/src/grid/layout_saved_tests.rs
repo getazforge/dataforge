@@ -3,7 +3,6 @@
 
 use df_core::Format;
 use df_core::workspace::{SavedColumn, TableKey, WorkspaceStore};
-use df_driver_api::Engine;
 use gpui_kit::component::table::TableSelection;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, point, px};
 
@@ -113,7 +112,7 @@ fn a_result_keeps_its_layout_until_the_next_one(cx: &mut TestAppContext) {
     let folder = Folder::new("columns-result");
     remember(&folder, cx);
     let (backend, _received) = Backend::fake();
-    let (panel, cx) = build(backend, Engine::Postgres, cx);
+    let (panel, cx) = build(backend, cx);
     assert!(!shown("columns", cx));
     show_result(&panel, cx);
     choose("column-0", "hide-column", cx);

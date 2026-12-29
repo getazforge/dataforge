@@ -10,7 +10,7 @@ use super::tests::{
     Commands, SEP, browse, choose, click, dialog_open, label, objects, press, routine_id,
     schema_id, table_id,
 };
-use crate::backend::{Backend, BrowseCommand};
+use crate::backend::{Backend, BrowseCommand, SourceKey, Sources};
 use crate::output::OutputPanel;
 
 /// A window with only an explorer of `engine`, which lists the schema `s` and its table.
@@ -25,11 +25,13 @@ pub(super) fn open_group<'a>(
     group: &str,
     cx: &'a mut TestAppContext,
 ) -> (Commands, &'a mut VisualTestContext) {
-    let (backend, mut commands) = Backend::fake();
+    let (backend, mut commands) = Backend::fake_on(engine);
     cx.update(gpui_kit::init);
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let output = cx.new(|cx| OutputPanel::new(backend.clone(), window, cx));
-        let explorer = cx.new(|cx| ExplorerPanel::new(backend, engine, output, window, cx));
+        let sources = cx.new(|_| Sources::from(backend));
+        let output = cx.new(|cx| OutputPanel::new(&sources, window, cx));
+        let explorer = cx.new(|cx| ExplorerPanel::new(sources, output, window, cx));
+        explorer.update(cx, |explorer, cx| explorer.touch(SourceKey::default(), cx));
         Root::new(explorer, window, cx)
     });
     cx.run_until_parked();
@@ -42,7 +44,7 @@ pub(super) fn open_group<'a>(
         panic!("expected the schema's objects");
     };
     reply.send(Ok(objects())).expect("the panel waits");
-    click(format!("g{SEP}s{SEP}{group}").into(), cx);
+    click(format!("0{SEP}g{SEP}s{SEP}{group}").into(), cx);
     (commands, cx)
 }
 
@@ -126,7 +128,7 @@ fn a_postgres_schema_drop_offers_cascade_and_warns_of_nothing(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn a_mysql_routine_is_dropped_without_cascade_and_not_renamed(cx: &mut TestAppContext) {
     let (mut commands, cx) = open(Engine::MySql, cx);
-    click(format!("g{SEP}s{SEP}routines").into(), cx);
+    click(format!("0{SEP}g{SEP}s{SEP}routines").into(), cx);
 
     choose(routine_id(0), "rename", cx);
     assert!(!dialog_open(cx));

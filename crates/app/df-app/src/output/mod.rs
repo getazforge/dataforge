@@ -18,8 +18,9 @@ use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::backend::{Backend, KeyAt};
-use crate::grid::{GridPanel, SelectionSummary};
+use crate::backend::{Backend, KeyAt, SourceEvent, Sources};
+use crate::engine_icon::engine_icon;
+use crate::grid::{GridPanel, SelectionSummary, TableName};
 use crate::key_viewer::KeyViewer;
 pub use console::{ConsoleOutput, View};
 
@@ -37,24 +38,38 @@ pub struct OutputPanel {
     /// The focused console's output, and the watch that redraws its tabs.
     console: Option<(Entity<ConsoleOutput>, Subscription)>,
     table: Entity<GridPanel>,
-    /// Its schema and name, once one was opened.
-    open_table: Option<(String, String)>,
     key: Entity<KeyViewer>,
     shown: Shown,
+    _source_events: Subscription,
 }
 
 impl OutputPanel {
-    pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let engine = backend.engine();
-        let table = cx.new(|cx| GridPanel::new(backend.clone(), engine, window, cx));
+    pub fn new(sources: &Entity<Sources>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Whatever is opened brings its own source.
+        let backend = sources.read(cx).first();
+        let table = cx.new(|cx| GridPanel::new(backend.clone(), window, cx));
         cx.observe(&table, |_, _, cx| cx.notify()).detach();
         Self {
             focus_handle: cx.focus_handle(),
             console: None,
             table,
-            open_table: None,
             key: cx.new(|cx| KeyViewer::new(backend, window, cx)),
             shown: Shown::Console,
+            _source_events: cx.subscribe(sources, Self::follow_source),
+        }
+    }
+
+    /// A table read on a session that has ended is not shown as if it could go on.
+    fn follow_source(&mut self, _: Entity<Sources>, event: &SourceEvent, cx: &mut Context<Self>) {
+        match event {
+            SourceEvent::Ended { key, .. } => {
+                let open = self.table_opened(cx);
+                if open.is_some_and(|open| open.source.key() == *key) {
+                    self.table.update(cx, |grid, cx| grid.disconnected(cx));
+                }
+            }
+            // The tabs name the source.
+            SourceEvent::Listed => cx.notify(),
         }
     }
 
@@ -120,22 +135,36 @@ impl OutputPanel {
         cx.notify();
     }
 
-    pub fn open_table(&mut self, schema: &str, table: &str, cx: &mut Context<Self>) {
-        self.table
-            .update(cx, |grid, cx| grid.open_table(schema, table, cx));
-        self.open_table = Some((schema.to_owned(), table.to_owned()));
+    pub fn open_table(
+        &mut self,
+        source: Backend,
+        schema: &str,
+        table: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let to = TableName {
+            source,
+            schema: schema.to_owned(),
+            table: table.to_owned(),
+        };
+        self.table.update(cx, |grid, cx| grid.open_table(to, cx));
         self.shown = Shown::Table;
         cx.notify();
     }
 
-    /// The schema and name of the table opened last.
-    pub fn table_opened(&self) -> Option<(&str, &str)> {
-        let (schema, table) = self.open_table.as_ref()?;
-        Some((schema, table))
+    /// The table on screen in the grid.
+    pub fn table_opened<'a>(&self, cx: &'a App) -> Option<&'a TableName> {
+        self.table.read(cx).open(cx)
     }
 
-    pub fn open_key(&mut self, at: KeyAt, cx: &mut Context<Self>) {
-        self.key.update(cx, |key, cx| key.open(at, cx));
+    /// The table with changes that are not on the server yet.
+    pub fn unsent_table<'a>(&self, cx: &'a App) -> Option<&'a TableName> {
+        let unsent = self.table.read(cx).has_unsent_changes(cx);
+        self.table_opened(cx).filter(|_| unsent)
+    }
+
+    pub fn open_key(&mut self, source: Backend, at: KeyAt, cx: &mut Context<Self>) {
+        self.key.update(cx, |key, cx| key.open(source, at, cx));
         self.shown = Shown::Key;
         cx.notify();
     }
@@ -171,19 +200,20 @@ impl OutputPanel {
             }
             tabs.extend(has_plan.then(|| tab(IconName::ListTree, "Plan")));
         }
-        let table_name = self.table.read(cx).table_name(cx);
-        let key_name = self.key.read(cx).key_name();
+        let table = self.table.read(cx).table_name(cx);
+        let table = table.zip(self.table_opened(cx).map(|open| &open.source));
+        let key = self.key.read(cx);
+        let key = key.key_name().map(|name| (name, key.source()));
         let mut after_console = Vec::new();
-        for (shown, icon, name) in [
-            (Shown::Table, IconName::Table2, table_name),
-            (Shown::Key, IconName::KeyRound, key_name),
-        ] {
-            let Some(name) = name else { continue };
+        for (shown, named) in [(Shown::Table, table), (Shown::Key, key)] {
+            let Some((name, source)) = named else {
+                continue;
+            };
             if self.shown == shown {
                 selected = Some(tabs.len());
             }
             after_console.push((tabs.len(), shown));
-            tabs.push(tab(icon, name));
+            tabs.push(source_tab(name, source, cx));
         }
         let mut bar = TabBar::new("output-tabs")
             .underline()
@@ -224,6 +254,14 @@ impl OutputPanel {
 fn tab(icon: IconName, label: impl Into<SharedString>) -> Tab {
     Tab::new()
         .prefix(Icon::new(icon).small().mr_1p5())
+        .label(label)
+}
+
+/// The tab of what is open on a source, which it names as the consoles' tabs do.
+fn source_tab(name: SharedString, source: &Backend, cx: &App) -> Tab {
+    let label = format!("{name} [{}]", source.source_name());
+    Tab::new()
+        .prefix(div().mr_1p5().child(engine_icon(source.engine(), cx)))
         .label(label)
 }
 

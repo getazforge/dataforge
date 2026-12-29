@@ -4,6 +4,7 @@ use df_core::{ObjectKind, ObjectPath};
 use df_driver_api::RoutineEntry;
 
 use super::Part;
+use crate::backend::SourceKey;
 
 /// What a node stands for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,19 +31,10 @@ impl Kind {
     }
 }
 
-/// How far the data source has got with its first answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Connection {
-    /// There is no data source.
-    None,
-    Opening,
-    Open,
-    Failed,
-}
-
 /// The database object behind a tree node. A schema's `schema` is its own name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Node {
+    pub source: SourceKey,
     pub kind: ObjectKind,
     pub schema: String,
     pub name: String,
@@ -71,6 +63,8 @@ fn has_rows(kind: &ObjectKind) -> bool {
 impl From<&ObjectPath> for Node {
     fn from(path: &ObjectPath) -> Self {
         Self {
+            // The explorer labels each connection with its source's key.
+            source: SourceKey::read(&path.connection).unwrap_or_default(),
             kind: path.kind.clone(),
             schema: path.schema.clone(),
             name: path.name.clone(),

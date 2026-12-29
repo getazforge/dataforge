@@ -72,7 +72,13 @@ impl KeyViewer {
         Some(command_line::shown(&at.key).into_owned().into())
     }
 
-    pub fn open(&mut self, at: KeyAt, cx: &mut Context<Self>) {
+    /// The source of the key.
+    pub fn source(&self) -> &Backend {
+        &self.backend
+    }
+
+    pub fn open(&mut self, source: Backend, at: KeyAt, cx: &mut Context<Self>) {
+        self.backend = source;
         self.at = Some(at);
         self.show(None, cx);
         self.table.update(cx, |table, cx| {

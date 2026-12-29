@@ -53,8 +53,10 @@ fn main() -> anyhow::Result<()> {
             )
         })
         .ok();
-    let source = backend::ActiveSource::first_saved(config_dir.as_deref(), secrets.clone());
-    let backend = backend::Backend::start(source)?;
+    let store = config_dir
+        .as_deref()
+        .map(|directory| backend::profile_store(directory, secrets));
+    let sources = backend::Sources::open(store)?;
 
     gpui_kit::application()
         .with_assets(icons::IconAssets)
@@ -63,9 +65,8 @@ fn main() -> anyhow::Result<()> {
             theme::init(config_dir.as_deref(), cx);
             let bounds = Bounds::centered(None, size(px(1400.), px(900.)), cx);
             let setup = workspace::Setup {
-                backend,
+                sources: cx.new(|_| sources),
                 config_dir,
-                secrets,
             };
             gpui_kit::open_window(title_bar::window_options(bounds), cx, move |window, cx| {
                 theme::follow_system(window, cx);

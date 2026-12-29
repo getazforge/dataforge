@@ -12,6 +12,7 @@ use lsp_types::{
 };
 
 use crate::backend::Backend;
+use crate::explorer::{Connection, ExplorerPanel};
 
 const KEYWORDS: [&str; 16] = [
     "select", "from", "where", "group", "by", "order", "limit", "insert", "into", "values",
@@ -23,16 +24,26 @@ pub(super) struct SqlCompletions {
     /// `None` unless the source is PostgreSQL, whose naming rules the core reads and
     /// quotes names by.
     core: Option<Backend>,
+    /// Knows whether the source is connected.
+    explorer: WeakEntity<ExplorerPanel>,
 }
 
 impl SqlCompletions {
-    pub(super) fn new(backend: &Backend) -> Self {
+    pub(super) fn new(backend: &Backend, explorer: WeakEntity<ExplorerPanel>) -> Self {
         let postgres = backend
             .source()
             .is_ok_and(|source| source.engine == Engine::Postgres);
         Self {
             core: postgres.then(|| backend.clone()),
+            explorer,
         }
+    }
+
+    /// Typing does not connect a source the user has disconnected.
+    fn is_connected(&self, core: &Backend, cx: &App) -> bool {
+        self.explorer.upgrade().is_some_and(|explorer| {
+            explorer.read(cx).connection(core.key()) != Some(Connection::Closed)
+        })
     }
 }
 
@@ -57,7 +68,8 @@ impl CompletionProvider for SqlCompletions {
         let core = self
             .core
             .as_ref()
-            .filter(|_| before.ends_with(|c: char| c == '.' || c.is_whitespace()));
+            .filter(|_| before.ends_with(|c: char| c == '.' || c.is_whitespace()))
+            .filter(|core| self.is_connected(core, cx));
         let Some(core) = core else {
             return Task::ready(Ok(CompletionResponse::Array(keywords)));
         };
