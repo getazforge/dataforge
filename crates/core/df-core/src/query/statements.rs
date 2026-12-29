@@ -1,8 +1,10 @@
 //! Where a script's statements are, by its engine: SQL ends them with `;`, Redis has
 //! one command per line, and a MongoDB expression also ends with its line.
 
+use std::borrow::Cow;
+
 use df_driver_api::Engine;
-use df_sql::{Loss, Statement, command_line, mongo};
+use df_sql::{Dialect, Loss, Statement, command_line, mongo};
 
 use crate::schema::dialect;
 
@@ -20,6 +22,38 @@ pub fn statement_at(engine: Engine, script: &str, offset: usize) -> Option<State
         Engine::Redis => command_line::line_at(script, offset),
         Engine::MongoDb => mongo::statement_at(script, offset),
         _ => df_sql::statement_at(script, offset),
+    }
+}
+
+/// Whether running `script` may change something. Every Redis command and MongoDB
+/// expression counts as one that does.
+pub fn may_write(engine: Engine, script: &str) -> bool {
+    match dialect::of(engine) {
+        Ok(dialect) => df_sql::may_write(dialect, script),
+        Err(_) => !split(engine, script).is_empty(),
+    }
+}
+
+/// `statement` without the passwords in it, for what keeps its text.
+pub(crate) fn mask_secrets(engine: Engine, statement: &str) -> Cow<'_, str> {
+    match engine {
+        Engine::Redis => mask_command(statement),
+        // Its strings are quoted as MySQL's.
+        _ => df_sql::mask_secrets(dialect::of(engine).unwrap_or(Dialect::MySql), statement),
+    }
+}
+
+/// A Redis command that can carry a password keeps its name only.
+fn mask_command(command: &str) -> Cow<'_, str> {
+    const CARRIERS: [&str; 5] = ["auth", "hello", "acl", "config", "migrate"];
+    const MARKS: [&str; 3] = ["auth", "pass", "setuser"];
+    let first = command.split_whitespace().next().unwrap_or_default();
+    let name = first.trim_matches(['"', '\'']).to_ascii_lowercase();
+    let lower = command.to_ascii_lowercase();
+    if CARRIERS.contains(&name.as_str()) && MARKS.iter().any(|mark| lower.contains(mark)) {
+        format!("{first} ***").into()
+    } else {
+        command.into()
     }
 }
 
@@ -42,6 +76,46 @@ pub fn losses(engine: Engine, script: &str) -> Vec<(Statement<'_>, Vec<Loss>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_has_no_sql_to_read_counts_as_a_write() {
+        assert!(!may_write(Engine::MariaDb, "select 1"));
+        assert!(may_write(Engine::Redis, "set k v"));
+        assert!(may_write(Engine::MongoDb, "db.a.drop()"));
+        assert!(!may_write(Engine::Redis, " \n"));
+    }
+
+    #[test]
+    fn a_password_in_a_statement_is_masked_on_every_engine() {
+        for (engine, statement, masked) in [
+            (Engine::Redis, "AUTH ann hunter2", "AUTH ***"),
+            (Engine::Redis, "acl setuser ann >hunter2", "acl ***"),
+            (
+                Engine::Redis,
+                "config set requirepass hunter2",
+                "config ***",
+            ),
+            (Engine::Redis, "get auth:1", "get auth:1"),
+            (
+                Engine::Redis,
+                "config get maxmemory",
+                "config get maxmemory",
+            ),
+            (
+                Engine::MongoDb,
+                "db.createUser({user: 'ann', pwd: \"hunter2\"})",
+                "db.createUser({user: '***', pwd: '***'})",
+            ),
+            (
+                Engine::Postgres,
+                "alter role ann password 'hunter2'",
+                "alter role ann password '***'",
+            ),
+            (Engine::Postgres, "select 'hunter2'", "select 'hunter2'"),
+        ] {
+            assert_eq!(mask_secrets(engine, statement), masked);
+        }
+    }
 
     #[test]
     fn losses_are_listed_by_statement_and_only_for_sql() {

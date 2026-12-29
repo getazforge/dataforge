@@ -218,6 +218,7 @@ pub(crate) fn label_source(label: SourceLabel, cx: &mut VisualTestContext) {
 pub(crate) const PRODUCTION: SourceLabel = SourceLabel {
     color: Some(SourceColor::Red),
     environment: Some(Environment::Production),
+    no_history: false,
 };
 
 #[gpui_kit::test]

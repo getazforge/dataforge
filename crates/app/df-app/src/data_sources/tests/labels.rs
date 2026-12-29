@@ -13,6 +13,7 @@ const STAGING: (&str, usize) = ("source-environment", 2);
 const LABEL: SourceLabel = SourceLabel {
     color: Some(SourceColor::Yellow),
     environment: Some(Environment::Staging),
+    no_history: false,
 };
 
 fn dot(cx: &mut VisualTestContext) -> Option<String> {

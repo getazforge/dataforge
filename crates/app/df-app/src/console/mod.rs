@@ -295,14 +295,16 @@ impl ConsolePanel {
         let history = self.history.downgrade();
         // The source the run was sent to, whatever the console is on by the end.
         let data_source = self.backend.source_name();
+        let engine = self.backend.engine();
+        let kept = !source_label::of(&data_source, cx).no_history;
         let mut cx = cx.to_async();
         async move {
             let answer = answer.await;
-            if let Ok(report) = &answer {
+            if let (Ok(report), true) = (&answer, kept) {
                 // The history outlives every console, and goes only with the window.
                 let _ = history.update(&mut cx, |history, cx| {
                     for result in &report.run.statements {
-                        history.push(HistoryEntry::new(&data_source, result));
+                        history.push(HistoryEntry::new(&data_source, engine, result));
                     }
                     cx.notify();
                 });

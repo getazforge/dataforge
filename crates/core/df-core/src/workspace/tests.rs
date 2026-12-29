@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
-use df_driver_api::{ExecOutcome, RowSet};
+use df_driver_api::{Engine, ExecOutcome, RowSet};
 
 use super::*;
 use crate::{CoreError, StatementResult};
@@ -59,7 +59,7 @@ fn entry(sql: &str, outcome: Result<ExecOutcome, CoreError>) -> HistoryEntry {
         elapsed: Duration::from_micros(1_500),
         notices: Vec::new(),
     };
-    HistoryEntry::new("pg-a", &result)
+    HistoryEntry::new("pg-a", Engine::Postgres, &result)
 }
 
 fn history(statements: &[&str]) -> QueryHistory {
@@ -68,6 +68,34 @@ fn history(statements: &[&str]) -> QueryHistory {
         history.push(entry(sql, Ok(ExecOutcome::Command { rows_affected: 1 })));
     }
     history
+}
+
+#[cfg(unix)]
+#[test]
+fn only_the_user_can_read_what_is_saved() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = Folder::new("private");
+    folder.open().save("p", &[]).unwrap();
+    let query = QueryFileStore::new(&folder.0, "p").create("a").unwrap();
+    let query = QueryFileStore::new(&folder.0, "p").path(&query).unwrap();
+
+    let mut left = vec![folder.0.clone()];
+    let mut files = Vec::new();
+    while let Some(path) = left.pop() {
+        let found = fs::metadata(&path).unwrap();
+        let mode = found.permissions().mode() & 0o777;
+        if found.is_dir() {
+            assert_eq!(mode, 0o700, "{}", path.display());
+            let inside = fs::read_dir(&path).unwrap();
+            left.extend(inside.map(|entry| entry.unwrap().path()));
+        } else {
+            assert_eq!(mode, 0o600, "{}", path.display());
+            files.push(path);
+        }
+    }
+    assert!(files.contains(&query));
+    assert_eq!(files.len(), 2);
 }
 
 #[test]

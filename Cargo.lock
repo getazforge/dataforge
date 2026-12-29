@@ -1870,6 +1870,7 @@ dependencies = [
  "df-core",
  "df-driver-api",
  "df-sql",
+ "forge-files",
  "forge-secrets",
  "gpui-kit",
  "jiff 1.1.1",

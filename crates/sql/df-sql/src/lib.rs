@@ -16,11 +16,15 @@ pub mod quote;
 pub mod refactor;
 pub mod references;
 pub mod requalify;
+pub mod secrets;
 pub mod splitter;
+pub mod writes;
 
 pub use dialect::Dialect;
 pub use loss::{Loss, losses};
 pub use params::{Placeholders, placeholders};
 pub use refactor::Code;
 pub use requalify::requalify;
+pub use secrets::mask_secrets;
 pub use splitter::{Statement, split, statement_at};
+pub use writes::may_write;
