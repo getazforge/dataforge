@@ -158,6 +158,11 @@ impl ExplorerPanel {
         can_run(command, node, self.engine).then_some((command, node))
     }
 
+    /// Opens the selected table's columns to change them.
+    pub fn edit_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_on_selected(Action::EditTable.id(), window, cx);
+    }
+
     pub(super) fn run_on_selected(
         &mut self,
         id: &str,

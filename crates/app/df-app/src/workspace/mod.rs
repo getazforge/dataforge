@@ -21,7 +21,7 @@ use crate::backend::{Backend, NO_SOURCE};
 use crate::console::Script;
 use crate::editor_area::EditorArea;
 use crate::explorer::{
-    self, AddDataSourceRequested, DdlAnswered, ExplorerPanel, NewQueryRequested,
+    self, AddDataSourceRequested, DdlAnswered, EditTable, ExplorerPanel, NewQueryRequested,
 };
 use crate::files::{self, FilesPanel};
 use crate::layouts::Layouts;
@@ -388,6 +388,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.editors
                     .update(cx, |editors, cx| editors.open_settings(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &EditTable, window, cx| {
+                this.explorer
+                    .update(cx, |explorer, cx| explorer.edit_selected(window, cx));
             }))
             .child(title_bar(
                 &self.project,

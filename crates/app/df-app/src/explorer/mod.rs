@@ -41,7 +41,7 @@ use keys::KeysPanel;
 pub use model::{Connection, Node};
 use model::{Kind, TreeModel, Unlisted};
 pub(crate) use row::object_icon;
-pub use shortcuts::bind_keys;
+pub use shortcuts::{EditTable, bind_keys};
 
 /// New query was chosen on an object.
 pub struct NewQueryRequested;
@@ -384,9 +384,6 @@ impl Render for ExplorerPanel {
             .on_action(cx.listener(|this, _: &shortcuts::Refresh, _, cx| this.refresh_selected(cx)))
             .on_action(cx.listener(|this, _: &shortcuts::OpenData, window, cx| {
                 this.run_on_selected(Action::OpenData.id(), window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &shortcuts::EditTable, window, cx| {
-                this.run_on_selected(Action::EditTable.id(), window, cx)
             }))
             .child(content)
     }
