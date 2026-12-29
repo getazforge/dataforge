@@ -35,8 +35,12 @@ pub use view::PANEL_NAME;
 /// The close button of the tab was clicked.
 pub struct CloseRequested;
 
-/// Every change was written.
-pub struct Applied;
+/// How writing the changes ended.
+pub enum Applied {
+    Written,
+    /// Something could not be written, and the tab says why.
+    Refused,
+}
 
 /// The saved profiles and the working copy of them.
 struct Session {
@@ -92,6 +96,8 @@ pub struct DataSourcesPanel {
     host_error: Option<SharedString>,
     /// Why the changes could not be written, or a file not chosen.
     failure: Option<SharedString>,
+    /// While the changes are written, when the tab takes no others.
+    applying: Option<Task<()>>,
     test: Option<Test>,
     /// The engine picker, while adding.
     picker: Option<(Entity<EnginePicker>, Subscription)>,
@@ -137,6 +143,7 @@ impl DataSourcesPanel {
             name_error: None,
             host_error: None,
             failure: None,
+            applying: None,
             test: None,
             picker: None,
             focus_handle: cx.focus_handle(),
@@ -155,7 +162,7 @@ impl DataSourcesPanel {
 
     /// Whether applying would write what the tab shows.
     pub fn can_apply(&self) -> bool {
-        !self.has_refused_text() && self.has_unsaved_changes()
+        !self.has_refused_text() && self.has_unsaved_changes() && !self.is_applying()
     }
 
     /// Whether a field holds something that is not kept.
@@ -163,12 +170,46 @@ impl DataSourcesPanel {
         self.name_error.is_some() || self.host_error.is_some()
     }
 
-    /// Writes every change. What could not be written stays unsaved, and why shows.
-    pub fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Ok(session) = &mut self.session else {
-            return false;
+    /// Whether the changes are being written.
+    pub fn is_applying(&self) -> bool {
+        self.applying.is_some()
+    }
+
+    /// Writes every change, out of the window's way: the keychain may take its time, or wait
+    /// for the user to unlock it. [`Applied`] says how it ended.
+    pub fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Ok(session), None) = (&self.session, &self.applying) else {
+            return;
         };
-        let applied = session.editor.apply(&session.store);
+        let (mut editor, store) = (session.editor.clone(), session.store.clone());
+        let written = cx.background_spawn(async move {
+            let applied = editor.apply(&store).map_err(|error| error.to_string());
+            (editor, applied)
+        });
+        self.failure = None;
+        self.applying = Some(cx.spawn_in(window, async move |this, cx| {
+            let (editor, applied) = written.await;
+            // The window may be gone.
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.applying = None;
+                this.applied(editor, applied, window, cx);
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Takes the editor back as writing left it. What could not be written stays unsaved, and why shows.
+    fn applied(
+        &mut self,
+        editor: DataSourceEditor,
+        applied: Result<(), String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(session) = &mut self.session else {
+            return;
+        };
+        session.editor = editor;
         // Also when something failed: the rest is written.
         source_label::reload(&session.store, cx);
         session.forget_written();
@@ -185,19 +226,19 @@ impl DataSourcesPanel {
                 .get(Field::Password)
                 .update(cx, |input, cx| input.set_value(typed, window, cx));
         }
-        self.failure = applied.err().map(|error| error.to_string().into());
-        let applied = self.failure.is_none();
-        if applied {
-            cx.emit(Applied);
-        }
-        applied
+        self.failure = applied.err().map(Into::into);
+        cx.emit(match self.failure {
+            None => Applied::Written,
+            Some(_) => Applied::Refused,
+        });
     }
 
-    /// Applies, then closes the tab unless something could not be written.
+    /// Applies and closes the tab, which comes back if something could not be written.
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.has_unsaved_changes() || self.apply(window, cx) {
-            cx.emit(CloseRequested);
+        if self.has_unsaved_changes() {
+            self.apply(window, cx);
         }
+        cx.emit(CloseRequested);
     }
 
     pub fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {

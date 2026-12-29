@@ -6,6 +6,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::connection_test::Test;
@@ -105,10 +106,9 @@ impl DataSourcesPanel {
                     .outline()
                     .small()
                     .label("Apply")
+                    .loading(self.is_applying())
                     .disabled(!self.can_apply())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.apply(window, cx);
-                    })),
+                    .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
             )
             .child(
                 Button::new("source-ok")
@@ -180,6 +180,7 @@ impl Render for DataSourcesPanel {
             .id("data-sources")
             .test_support()
             .track_focus(&self.focus_handle)
+            .relative()
             .size_full()
             .items_start()
             .text_sm()
@@ -199,5 +200,10 @@ impl Render for DataSourcesPanel {
                     )
                     .child(self.footer(cx)),
             )
+            // What was typed or clicked now would not be kept.
+            .when(self.is_applying(), |tab| {
+                tab.capture_key_down(|_, _, cx| cx.stop_propagation())
+                    .child(div().absolute().inset_0().occlude())
+            })
     }
 }

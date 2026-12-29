@@ -34,6 +34,7 @@ pub struct Change {
     pub name: String,
 }
 
+#[derive(Clone)]
 struct Source {
     id: SourceId,
     /// As the store has it; `None` until first written.
@@ -71,6 +72,7 @@ impl Source {
     }
 }
 
+#[derive(Clone)]
 pub struct DataSourceEditor {
     /// As listed.
     sources: Vec<Source>,
