@@ -5,7 +5,6 @@ members = ["crates/*/*"]
 [workspace.package]
 version = "0.0.1"
 authors = ["The DataForge authors"]
-repository = "https://github.com/getazforge/dataforge"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"

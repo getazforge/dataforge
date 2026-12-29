@@ -33,12 +33,8 @@ pub fn write_ico(source: &RgbaImage, path: &Path) -> ImageResult<()> {
     IcoEncoder::new(File::create(path)?).encode_images(&frames)
 }
 
-/// Writes every icon the packages of `target_os` need to `directory`, and nothing else
-/// stays there.
+/// Writes every icon the packages of `target_os` need to `directory`.
 pub fn write_package_icons(directory: &Path, target_os: &str) -> ImageResult<()> {
-    if directory.exists() {
-        fs::remove_dir_all(directory)?;
-    }
     fs::create_dir_all(directory)?;
     let source = source()?;
     match target_os {

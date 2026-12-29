@@ -3,7 +3,6 @@ name = "df-app"
 description = "Native, cross-platform database IDE"
 version.workspace = true
 authors.workspace = true
-repository.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
