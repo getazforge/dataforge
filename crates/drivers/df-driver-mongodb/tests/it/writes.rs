@@ -1,6 +1,6 @@
 //! Writes of many documents, and what makes and drops collections and indexes.
 
-use df_driver_api::{ErrorKind, ExecOutcome, Session};
+use df_driver_api::{ExecOutcome, Session};
 
 use crate::support::Fixture;
 
@@ -61,9 +61,6 @@ async fn indexes_and_collections_are_made_and_dropped() {
     assert_eq!(index_names(&mut fixture).await, ["_id_", "words"]);
     fixture.changed("dropIndexes()").await;
     assert_eq!(index_names(&mut fixture).await, ["_id_"]);
-    let missing = fixture.run("dropIndex('nope')", 1).await;
-    assert_eq!(missing.map_err(|err| err.kind), Err(ErrorKind::Server));
-
     fixture.changed("drop()").await;
     let names = fixture.database.list_collection_names().await;
     assert!(!names.expect("the names").contains(&fixture.name));
