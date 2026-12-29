@@ -38,17 +38,21 @@ pub async fn compare_ddl(
         object: format!("table {table}"),
         reason: "only ordinary tables are compared".to_owned(),
     }));
-    not_compared.extend(defined.sequences.iter().filter_map(|(name, sequence)| {
-        sequence.owned_by.is_none().then(|| NotCompared {
-            object: format!("sequence {name} of the files"),
-            reason: "structure compare does not compare sequences".to_owned(),
-        })
-    }));
+    let own_sequences = defined.sequences.iter();
+    not_compared.extend(
+        own_sequences
+            .filter(|(_, sequence)| sequence.owned_by.is_none())
+            .map(|(name, _)| NotCompared {
+                object: format!("sequence {name} of the files"),
+                reason: "structure compare does not compare sequences".to_owned(),
+            }),
+    );
 
     let DdlSchema {
         tables: defined, ..
     } = defined;
-    let mut left_out = skipped;
+    // Neither missing nor extra on the other side.
+    let mut left_out = skipped.clone();
     let mut origin = Vec::new();
     for (name, table) in defined {
         match table.incomplete {
@@ -92,7 +96,7 @@ pub async fn compare_ddl(
     Ok(Comparison {
         target: schema.to_owned(),
         differences,
-        skipped: left_out,
+        skipped,
         not_compared,
     })
 }

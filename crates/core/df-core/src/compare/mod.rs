@@ -1,5 +1,6 @@
-//! Structure compare of two schemas of one database: the differences between their
-//! tables, and the script that turns the target into the origin.
+//! Structure compare of a schema with another one of the same database, or with DDL
+//! files: the differences between their tables, and the script that turns the target
+//! into the origin.
 //!
 //! Tables, columns and indexes are matched by name. Checks, keys and foreign keys of
 //! tables that exist on both sides, column order, types, views, routines, triggers,

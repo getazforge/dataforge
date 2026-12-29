@@ -52,6 +52,9 @@ pub(super) fn order_constraints(table: &mut DdlTable) {
             .iter()
             .position(|start| constraint.definition.starts_with(start))
     });
+    // The driver lists keys and foreign keys by name.
+    table.keys.sort_by(|a, b| a.name.cmp(&b.name));
+    table.foreign_keys.sort_by(|a, b| a.name.cmp(&b.name));
     for key in table.keys.iter().filter(|key| key.primary) {
         for column in &mut table.definition.columns {
             column.not_null |= key.columns.contains(&column.name);

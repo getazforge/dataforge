@@ -12,6 +12,7 @@ use crate::connection::{
 };
 use crate::connection_form::UrlEngine;
 use crate::connection_form::draft::free_name;
+use crate::ddl_source::DdlSource;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum EditError {
@@ -49,6 +50,31 @@ impl DataSourceEditor {
                 ddl: None,
             },
             storage: PasswordStorage::Keychain,
+        };
+        self.push(None, Some(saved), SourceLabel::default())
+    }
+
+    /// Adds a DDL data source with no files yet. PostgreSQL's is the only dialect read.
+    pub fn create_ddl(&mut self) -> SourceId {
+        let saved = SavedProfile {
+            profile: ConnectionProfile {
+                config: ConnectionConfig {
+                    name: self.free_name("DDL".to_owned()),
+                    engine: Engine::Postgres,
+                    host: String::new(),
+                    host_addr: None,
+                    port: 0,
+                    database: String::new(),
+                    user: None,
+                    read_only: false,
+                    ssl_mode: SslMode::default(),
+                },
+                password: None,
+                application_name: None,
+                ssh: None,
+                ddl: Some(DdlSource::default()),
+            },
+            storage: PasswordStorage::Never,
         };
         self.push(None, Some(saved), SourceLabel::default())
     }
