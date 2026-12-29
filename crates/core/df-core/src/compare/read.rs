@@ -23,20 +23,9 @@ pub async fn compare_schemas(
     origin: &str,
     target: &str,
 ) -> Result<Comparison, CoreError> {
-    postgres_only(engine)?;
-    if tx_state.is_open() {
-        return Err(CoreError::CompareInTransaction);
-    }
-    let schemas = session.list_schemas().await?;
-    if let Some(missing) = [origin, target]
-        .into_iter()
-        .find(|name| !schemas.iter().any(|schema| schema == name))
-    {
-        return Err(CoreError::SchemaNotFound(missing.to_owned()));
-    }
-    session.execute("begin read only", 0).await?;
+    begin_read(engine, session, tx_state, &[origin, target]).await?;
     let read = read_both(session, origin, target).await;
-    let ended = session.execute("rollback", 0).await;
+    let ended = end_read(session).await;
     let ((mut origin_tables, origin_skipped), (target_tables, target_skipped)) = read?;
     ended?;
 
@@ -57,7 +46,43 @@ pub async fn compare_schemas(
         target: target.to_owned(),
         differences: diff::differences(&compared(origin_tables), &compared(target_tables)),
         skipped,
+        not_compared: Vec::new(),
     })
+}
+
+/// Opens the read-only transaction `schemas` are read in, with an empty search path.
+/// The caller ends it with [`end_read`], whatever the read gave.
+pub(super) async fn begin_read(
+    engine: Engine,
+    session: &mut dyn Session,
+    tx_state: TxState,
+    schemas: &[&str],
+) -> Result<(), CoreError> {
+    postgres_only(engine)?;
+    if tx_state.is_open() {
+        return Err(CoreError::CompareInTransaction);
+    }
+    let existing = session.list_schemas().await?;
+    if let Some(missing) = schemas
+        .iter()
+        .find(|name| !existing.iter().any(|schema| schema == *name))
+    {
+        return Err(CoreError::SchemaNotFound((*missing).to_owned()));
+    }
+    session.execute("begin read only", 0).await?;
+    if let Err(error) = session
+        .execute("set local search_path to pg_catalog", 0)
+        .await
+    {
+        end_read(session).await?;
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+pub(super) async fn end_read(session: &mut dyn Session) -> Result<(), CoreError> {
+    session.execute("rollback", 0).await?;
+    Ok(())
 }
 
 async fn read_both(
@@ -65,9 +90,6 @@ async fn read_both(
     origin: &str,
     target: &str,
 ) -> Result<((Tables, Vec<String>), (Tables, Vec<String>)), CoreError> {
-    session
-        .execute("set local search_path to pg_catalog", 0)
-        .await?;
     let origin = read_tables(session, origin).await?;
     let target = read_tables(session, target).await?;
     Ok((origin, target))

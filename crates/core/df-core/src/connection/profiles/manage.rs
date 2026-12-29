@@ -23,7 +23,23 @@ impl ProfileStore {
         if let Some(reference) = &saved.profile.password {
             self.forget(reference)?;
         }
-        file::remove(&file::path(&self.directory, name))
+        file::remove(&file::path(&self.directory, name))?;
+        self.retarget_mappings(name, None)
+    }
+
+    /// Keeps the DDL data sources from mapping to a data source under a name it left.
+    fn retarget_mappings(&self, name: &str, new_name: Option<&str>) -> Result<(), ProfileError> {
+        for path in file::list(&self.directory)? {
+            // A file that cannot be read is not ours to rewrite.
+            let Ok((mut saved, listing)) = file::read(&path) else {
+                continue;
+            };
+            let changed = saved.profile.ddl.as_mut();
+            if changed.is_some_and(|ddl| ddl.retarget(name, new_name)) {
+                file::write(&path, &saved, listing)?;
+            }
+        }
+        Ok(())
     }
 
     /// Has the profile's password kept as `storage` says: [`PasswordStorage::Never`]
@@ -50,6 +66,8 @@ impl ProfileStore {
         new_reference: SecretRef,
     ) -> Result<(), ProfileError> {
         self.copy(name, new_name, new_reference, |listing| listing)?;
+        // Before the old name goes, which would take its mappings with it.
+        self.retarget_mappings(name, Some(new_name))?;
         self.delete(name)
     }
 

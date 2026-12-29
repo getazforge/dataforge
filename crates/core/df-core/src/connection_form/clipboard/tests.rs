@@ -27,6 +27,7 @@ fn profile(config: ConnectionConfig) -> ConnectionProfile {
         password: None,
         application_name: None,
         ssh: None,
+        ddl: None,
     }
 }
 
@@ -43,6 +44,7 @@ fn bastion() -> SshConfig {
 fn tunnelled() -> ConnectionProfile {
     ConnectionProfile {
         ssh: Some(bastion()),
+        ddl: None,
         ..profile(config(Engine::Postgres, None))
     }
 }
@@ -103,6 +105,7 @@ fn writes_the_bastion_after_the_tls_mode() {
             key_file: PathBuf::from("keys/id_ed25519"),
             ..bastion()
         }),
+        ddl: None,
         ..profile(config(Engine::Postgres, Some("audit")))
     };
     assert_eq!(
@@ -171,6 +174,7 @@ fn a_bastion_that_would_not_paste_back_is_not_copied() {
     for ssh in unwritable {
         let source = ConnectionProfile {
             ssh: Some(ssh),
+            ddl: None,
             ..tunnelled()
         };
         assert_eq!(copy_data_source(&source), None, "{source:?}");
@@ -196,6 +200,7 @@ fn a_bastion_path_that_is_not_utf8_is_not_copied() {
     ] {
         let source = ConnectionProfile {
             ssh: Some(ssh),
+            ddl: None,
             ..tunnelled()
         };
         assert_eq!(copy_data_source(&source), None);

@@ -65,6 +65,7 @@ type Case<'a> = (
 fn check(cases: Vec<Case>) {
     for (name, origin, target, safe, destructive) in cases {
         let comparison = Comparison {
+            not_compared: Vec::new(),
             target: "b".to_owned(),
             differences: differences(&origin, &target),
             skipped: Vec::new(),
