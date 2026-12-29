@@ -44,6 +44,7 @@ async fn open_with(folder: &Folder, columns: &str) -> (Core, Page) {
             ssh: None,
         },
         storage: PasswordStorage::Session,
+        ai_access: Default::default(),
     };
     let store = ProfileStore::new(Path::new("unused"), Arc::new(MemoryStore::default()));
     let core = Core::new(ActiveSource { store, saved });

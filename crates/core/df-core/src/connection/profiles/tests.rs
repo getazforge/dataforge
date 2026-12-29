@@ -31,6 +31,7 @@ fn saved(name: &str, storage: PasswordStorage) -> SavedProfile {
             ssh: None,
         },
         storage,
+        ai_access: Default::default(),
     }
 }
 

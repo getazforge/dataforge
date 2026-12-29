@@ -7,6 +7,7 @@
 pub mod commands;
 pub mod compare;
 pub mod completion;
+pub mod config_dir;
 pub mod connection;
 pub mod connection_form;
 pub mod csv_format;

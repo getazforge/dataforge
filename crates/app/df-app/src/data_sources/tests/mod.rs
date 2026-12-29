@@ -203,6 +203,7 @@ pub(super) fn save(folder: &Folder, names: &[&str]) {
                 ssh: None,
             },
             storage: PasswordStorage::Never,
+            ai_access: Default::default(),
         };
         store.save(&saved, None).expect("the profile is written");
     }

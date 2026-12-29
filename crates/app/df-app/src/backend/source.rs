@@ -13,7 +13,7 @@ pub const NO_SOURCE: &str = "No data sources";
 
 /// The saved profiles of a configuration folder.
 pub fn profile_store(config_dir: &Path, secrets: Arc<dyn SecretStore>) -> ProfileStore {
-    ProfileStore::new(config_dir.join("profiles"), secrets)
+    ProfileStore::in_config_dir(config_dir, secrets)
 }
 
 /// What the sessions are opened from.

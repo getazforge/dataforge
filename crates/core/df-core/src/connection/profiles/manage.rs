@@ -2,7 +2,7 @@
 
 use forge_secrets::{Secret, SecretRef};
 
-use super::{Listing, PasswordStorage, ProfileError, ProfileStore, SavedProfile, file};
+use super::{AiAccess, Listing, PasswordStorage, ProfileError, ProfileStore, SavedProfile, file};
 
 impl SavedProfile {
     /// The same profile as `name`. One that uses a password gets `reference`.
@@ -49,32 +49,36 @@ impl ProfileStore {
         new_name: &str,
         new_reference: SecretRef,
     ) -> Result<(), ProfileError> {
-        self.copy(name, new_name, new_reference, |listing| listing)?;
+        self.copy(name, new_name, new_reference, |_, listing| listing)?;
         self.delete(name)
     }
 
     /// Saves a copy of the profile as `new_name`. The copy of a profile that uses a
     /// password keeps it under `new_reference`, which no other profile may hold, and
-    /// gets the one remembered for the original, if any. It is listed among the new ones.
+    /// gets the one remembered for the original, if any. It is listed among the new ones,
+    /// and no AI assistant may use it yet.
     pub fn duplicate(
         &self,
         name: &str,
         new_name: &str,
         new_reference: SecretRef,
     ) -> Result<(), ProfileError> {
-        self.copy(name, new_name, new_reference, |listing| Listing {
-            position: None,
-            ..listing
+        self.copy(name, new_name, new_reference, |copy, listing| {
+            copy.ai_access = AiAccess::Off;
+            Listing {
+                position: None,
+                ..listing
+            }
         })
     }
 
-    /// Saves the copy with what `listing` makes of the original's label and place.
+    /// Saves the copy with what `adjust` makes of it and of the original's label and place.
     fn copy(
         &self,
         name: &str,
         new_name: &str,
         new_reference: SecretRef,
-        listing: impl FnOnce(Listing) -> Listing,
+        adjust: impl FnOnce(&mut SavedProfile, Listing) -> Listing,
     ) -> Result<(), ProfileError> {
         let (original, listed) = self.existing(name)?;
         if self.contains(new_name)? {
@@ -87,8 +91,9 @@ impl ProfileStore {
             Some(reference) => self.remembered(reference)?,
             None => None,
         };
-        let copy = original.copy_as(new_name, new_reference);
-        self.save_listed(&copy, password, |_| listing(listed))
+        let mut copy = original.copy_as(new_name, new_reference);
+        let listing = adjust(&mut copy, listed);
+        self.save_listed(&copy, password, |_| listing)
     }
 
     /// Whether a profile is saved as `name`, readable or not.

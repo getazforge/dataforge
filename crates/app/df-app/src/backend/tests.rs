@@ -37,6 +37,7 @@ pub(crate) fn profile(
             ssh: None,
         },
         storage,
+        ai_access: Default::default(),
     }
 }
 
