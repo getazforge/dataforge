@@ -4,7 +4,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 
-use df_core::{CoreError, Explorer, QueryTab, TableGrid};
+use df_core::{CoreError, Explorer, KeyBrowser, QueryTab, TableGrid};
 use df_driver_api::{ConnectionConfig, SchemaObjects, Session, TableDetails};
 use tokio::sync::{Mutex, mpsc};
 
@@ -42,6 +42,7 @@ pub(super) struct Core {
     pub(super) action_canceller: query::CancellerSlot,
     /// For DDL and table definitions, so that reading a large schema never holds up browsing.
     pub(super) ddl_session: Mutex<Option<Box<dyn Session>>>,
+    pub(super) keys: Mutex<Option<KeyBrowser>>,
 }
 
 impl Core {
@@ -57,6 +58,7 @@ impl Core {
             action_tab: Mutex::default(),
             action_canceller: Default::default(),
             ddl_session: Mutex::default(),
+            keys: Mutex::default(),
         }
     }
 
@@ -101,6 +103,11 @@ impl Core {
             BrowseCommand::GenerateDdl(engine, request, reply) => {
                 answer(reply, self.generate_ddl(engine, request).await)
             }
+            BrowseCommand::Keys(search, reply) => answer(reply, self.list_keys(search).await),
+            BrowseCommand::OpenKey(at, reply) => answer(reply, self.open_key(at).await),
+            BrowseCommand::EditField(at, edit, reply) => {
+                answer(reply, self.edit_field(at, edit).await)
+            }
             BrowseCommand::TableDefinition(schema, table, reply) => {
                 answer(reply, self.table_definition(&schema, &table).await)
             }
@@ -116,6 +123,7 @@ impl Core {
         *self.explorer.lock().await = None;
         *self.action_tab.lock().await = None;
         *self.ddl_session.lock().await = None;
+        *self.keys.lock().await = None;
     }
 
     async fn schemas(&self) -> Result<Vec<String>, CoreError> {

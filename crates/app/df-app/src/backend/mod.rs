@@ -12,6 +12,7 @@ mod completion;
 mod ddl;
 mod export;
 mod grid;
+mod keys;
 mod password;
 #[cfg(test)]
 mod password_tests;
@@ -30,12 +31,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use df_core::grid::Dml;
 use df_core::{Confirmation, CoreError, ScriptConfirmation};
-use df_driver_api::{Engine, ErrorKind, SchemaObjects, TableDefinition, TableDetails};
+use df_driver_api::{
+    Engine, ErrorKind, HashFieldEdit, KeyPage, KeyValue, SchemaObjects, TableDefinition,
+    TableDetails,
+};
 use tokio::sync::{Mutex, Notify, mpsc, oneshot};
 
 pub use ddl::DdlRequest;
 pub use export::Export;
 pub use grid::{CellEdit, Edited, Page, Submitted, TableRows};
+pub use keys::{KeyAt, KeySearch};
 pub use password::PasswordRequest;
 use password::Passwords;
 pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
@@ -94,6 +99,10 @@ pub enum BrowseCommand {
     TableDefinition(String, String, Reply<TableDefinition>),
     /// Drops the sessions a lost connection left behind; the next request opens others.
     Reconnect,
+    Keys(KeySearch, Reply<KeyPage>),
+    OpenKey(KeyAt, Reply<KeyValue>),
+    /// Saves a hash field and reads the hash again.
+    EditField(KeyAt, HashFieldEdit, Reply<KeyValue>),
 }
 
 /// The UI's handle on the core thread; cheap to clone into each panel.

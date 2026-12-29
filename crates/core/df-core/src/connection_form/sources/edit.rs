@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use df_driver_api::{ConnectionConfig, SslMode};
+use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::{Secret, SecretRef};
 
 use super::{DataSourceEditor, SourceId};
@@ -25,10 +25,10 @@ impl DataSourceEditor {
     /// Adds a data source for the engine's local server, without a password, under a
     /// name after the engine that no other has.
     pub fn create(&mut self, driver: BundledDriver) -> SourceId {
-        // Only an engine with a connection URL has a server to dial.
-        let (host, port) = match UrlEngine::from_engine(driver.engine) {
-            Some(engine) => ("localhost", engine.default_port()),
-            None => ("", 0),
+        let (host, port) = match (driver.engine, UrlEngine::from_engine(driver.engine)) {
+            (_, Some(engine)) => ("localhost", engine.default_port()),
+            (Engine::Redis, None) => ("localhost", 6379),
+            (_, None) => ("", 0),
         };
         let saved = SavedProfile {
             profile: ConnectionProfile {

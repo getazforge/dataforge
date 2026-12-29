@@ -22,7 +22,7 @@ fn texts(row: &[Option<String>]) -> Vec<Option<&str>> {
     row.iter().map(Option::as_deref).collect()
 }
 
-async fn one(session: &mut MySqlSession, sql: &str) -> Option<String> {
+pub(super) async fn one(session: &mut MySqlSession, sql: &str) -> Option<String> {
     set(run(session, sql).await).rows.remove(0).remove(0)
 }
 
@@ -221,21 +221,6 @@ async fn local_infile_is_refused() {
     run(&mut s, "create temporary table df_it_infile (line text)").await;
     let load = "load data local infile 'Cargo.toml' into table df_it_infile";
     assert!(s.execute(load, 1).await.is_err());
-}
-
-#[tokio::test]
-async fn cancel_stops_the_statement_and_keeps_the_session() {
-    let Some(mut s) = session().await else { return };
-    let canceller = s.canceller();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        canceller.cancel().await.unwrap();
-    });
-    let started = Instant::now();
-    let err = s.execute("select sleep(10)", 1).await.unwrap_err();
-    assert_eq!(err.kind, ErrorKind::Cancelled);
-    assert!(started.elapsed() < Duration::from_secs(5));
-    assert_eq!(one(&mut s, "select 1").await.as_deref(), Some("1"));
 }
 
 #[tokio::test]

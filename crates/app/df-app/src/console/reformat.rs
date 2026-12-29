@@ -26,6 +26,9 @@ pub(super) fn bind_keys(cx: &mut App) {
 
 impl ConsolePanel {
     pub(super) fn reformat(&mut self, _: &Reformat, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.takes_sql() {
+            return;
+        }
         self.editor.update(cx, |editor, cx| {
             if editor.selected_range().is_empty() {
                 reformat_all(editor, window, cx);

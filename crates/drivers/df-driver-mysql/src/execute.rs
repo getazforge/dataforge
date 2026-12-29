@@ -20,6 +20,7 @@ const NOT_PREPARABLE: u16 = 1295;
 /// that reads the diagnostics is not even tried, as the refusal would replace them.
 pub(crate) async fn run(
     conn: &mut Conn,
+    link: &Link,
     sql: &str,
     params: &[Option<Param>],
     max_rows: usize,
@@ -30,6 +31,7 @@ pub(crate) async fn run(
     match conn.prep(sql).await {
         Ok(statement) => {
             check_params(&statement, params.len())?;
+            link.check_not_cancelled().await?;
             let result = conn
                 .exec_iter(statement, bound(params))
                 .await
@@ -37,6 +39,7 @@ pub(crate) async fn run(
             read(result, max_rows).await
         }
         Err(mysql_async::Error::Server(e)) if e.code == NOT_PREPARABLE && params.is_empty() => {
+            link.check_not_cancelled().await?;
             run_plain(conn, sql, max_rows).await
         }
         Err(e) => Err(error::from_statement(e, sql)),
@@ -135,6 +138,7 @@ pub(crate) async fn scan<'a>(
             "the statement does not return rows",
         ));
     }
+    link.check_not_cancelled().await?;
     let result = conn
         .exec_iter(statement, Params::Empty)
         .await

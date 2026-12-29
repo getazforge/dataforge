@@ -42,6 +42,9 @@ impl ConsolePanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.takes_sql() {
+            return;
+        }
         let dialect = dialect(self.backend.engine());
         self.edit_buffer(|buffer| buffer.toggle_line_comment(dialect), window, cx);
     }

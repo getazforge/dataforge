@@ -16,6 +16,10 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     let mut profile = env.profile(params.str("data_source")?)?;
     match params.opt_str("auth")?.unwrap_or("password") {
         "password" => {}
+        "none" => {
+            profile.config.user = None;
+            profile.password = None;
+        }
         other => {
             return Err(OpError::Pending(format!(
                 "authentication `{other}` is not implemented yet"

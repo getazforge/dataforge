@@ -72,6 +72,16 @@ impl ExplorerPanel {
         ]
     }
 
+    /// The buttons that also serve a list of keys, which has its own search.
+    pub(super) fn key_tools(&self, cx: &mut Context<Self>) -> Div {
+        h_flex()
+            .flex_none()
+            .gap_0p5()
+            .px_1p5()
+            .py_0p5()
+            .children(self.source_buttons(cx))
+    }
+
     /// What is done with the selected object.
     fn object_buttons(&self, cx: &mut Context<Self>) -> [Button; 3] {
         let (open_data, generate_ddl) = (Action::OpenData.id(), "generate_ddl");

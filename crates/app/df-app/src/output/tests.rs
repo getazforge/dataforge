@@ -13,10 +13,10 @@ use crate::backend::{Backend, Command, QueryCommand, RunReport};
 use crate::workspace::Workspace;
 use crate::workspace::tests::{SCRIPT, click, open_with, shown, write};
 
-pub(super) type Commands = UnboundedReceiver<Command>;
-pub(super) type Reply = oneshot::Sender<Result<RunReport, CoreError>>;
+pub(crate) type Commands = UnboundedReceiver<Command>;
+pub(crate) type Reply = oneshot::Sender<Result<RunReport, CoreError>>;
 
-pub(super) fn open(
+pub(crate) fn open(
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, Commands, &mut VisualTestContext) {
     let (backend, commands) = Backend::fake();
@@ -34,7 +34,7 @@ fn query(commands: &mut Commands) -> QueryCommand {
     }
 }
 
-pub(super) fn run_request(commands: &mut Commands) -> (u64, String, Reply) {
+pub(crate) fn run_request(commands: &mut Commands) -> (u64, String, Reply) {
     match query(commands) {
         QueryCommand::Run {
             console,
@@ -45,7 +45,7 @@ pub(super) fn run_request(commands: &mut Commands) -> (u64, String, Reply) {
     }
 }
 
-pub(super) fn statement(sql: &str, outcome: Result<ExecOutcome, CoreError>) -> StatementResult {
+pub(crate) fn statement(sql: &str, outcome: Result<ExecOutcome, CoreError>) -> StatementResult {
     StatementResult {
         sql: sql.to_owned(),
         span: 0..sql.len(),
@@ -57,7 +57,7 @@ pub(super) fn statement(sql: &str, outcome: Result<ExecOutcome, CoreError>) -> S
     }
 }
 
-pub(super) fn rows(sql: &str) -> StatementResult {
+pub(crate) fn rows(sql: &str) -> StatementResult {
     let set = RowSet {
         rows: vec![vec![Some("1".into())]],
         ..RowSet::default()
@@ -65,7 +65,7 @@ pub(super) fn rows(sql: &str) -> StatementResult {
     statement(sql, Ok(ExecOutcome::Rows(set)))
 }
 
-pub(super) fn answer(reply: Reply, statements: Vec<StatementResult>, not_run: usize) {
+pub(crate) fn answer(reply: Reply, statements: Vec<StatementResult>, not_run: usize) {
     let report = RunReport {
         started: UNIX_EPOCH,
         run: ScriptRun {
@@ -79,7 +79,7 @@ pub(super) fn answer(reply: Reply, statements: Vec<StatementResult>, not_run: us
 }
 
 /// The output on screen in the dock.
-pub(super) fn on_screen(
+pub(crate) fn on_screen(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Entity<ConsoleOutput> {
@@ -97,7 +97,7 @@ fn statements(output: &Entity<ConsoleOutput>, cx: &mut VisualTestContext) -> Vec
     })
 }
 
-pub(super) fn titles(output: &Entity<ConsoleOutput>, cx: &mut VisualTestContext) -> Vec<String> {
+pub(crate) fn titles(output: &Entity<ConsoleOutput>, cx: &mut VisualTestContext) -> Vec<String> {
     output.read_with(cx, |output, _| {
         let tabs = output.results().tabs();
         tabs.iter().map(|tab| tab.title.clone()).collect()

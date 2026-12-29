@@ -13,6 +13,7 @@ mod files;
 mod form_layout;
 mod grid;
 mod icons;
+mod key_viewer;
 mod layouts;
 mod list_row;
 mod main_menu;

@@ -1,5 +1,5 @@
 //! The output dock: the focused console's messages, results and plan, and the table
-//! opened from the explorer.
+//! and the key opened from the explorer.
 
 mod console;
 pub(crate) mod log;
@@ -9,7 +9,7 @@ mod result_tabs_tests;
 #[cfg(test)]
 mod selection_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -18,9 +18,19 @@ use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::backend::Backend;
+use crate::backend::{Backend, KeyAt};
 use crate::grid::{GridPanel, SelectionSummary};
+use crate::key_viewer::KeyViewer;
 pub use console::{ConsoleOutput, View};
+
+/// What is on screen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    /// The focused console's output.
+    Console,
+    Table,
+    Key,
+}
 
 pub struct OutputPanel {
     focus_handle: FocusHandle,
@@ -29,21 +39,22 @@ pub struct OutputPanel {
     table: Entity<GridPanel>,
     /// Its schema and name, once one was opened.
     open_table: Option<(String, String)>,
-    /// The table is on screen instead of the console's output.
-    table_selected: bool,
+    key: Entity<KeyViewer>,
+    shown: Shown,
 }
 
 impl OutputPanel {
     pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let engine = backend.engine();
-        let table = cx.new(|cx| GridPanel::new(backend, engine, window, cx));
+        let table = cx.new(|cx| GridPanel::new(backend.clone(), engine, window, cx));
         cx.observe(&table, |_, _, cx| cx.notify()).detach();
         Self {
             focus_handle: cx.focus_handle(),
             console: None,
             table,
             open_table: None,
-            table_selected: false,
+            key: cx.new(|cx| KeyViewer::new(backend, window, cx)),
+            shown: Shown::Console,
         }
     }
 
@@ -59,16 +70,25 @@ impl OutputPanel {
 
     #[cfg(test)]
     pub fn table_selected(&self) -> bool {
-        self.table_selected
+        self.shown == Shown::Table
+    }
+
+    /// The key viewer, while it is on screen.
+    #[cfg(test)]
+    pub fn key(&self) -> Option<&Entity<KeyViewer>> {
+        (self.shown == Shown::Key).then_some(&self.key)
     }
 
     /// The selected cells of the grid on screen in numbers, when they are several.
     pub fn selection_summary(&self, cx: &App) -> Option<SelectionSummary> {
-        if self.table_selected {
-            return self.table.read(cx).selection_summary().cloned();
+        match self.shown {
+            Shown::Table => self.table.read(cx).selection_summary().cloned(),
+            Shown::Key => None,
+            Shown::Console => {
+                let (console, _) = self.console.as_ref()?;
+                console.read(cx).selection_summary(cx)
+            }
         }
-        let (console, _) = self.console.as_ref()?;
-        console.read(cx).selection_summary(cx)
     }
 
     /// Follows the focus: another console's output replaces what is on screen.
@@ -81,15 +101,22 @@ impl OutputPanel {
             let subscription = cx.observe(&output, |_, _, cx| cx.notify());
             (output, subscription)
         });
-        // With no console left, the table is all there is to show.
-        self.table_selected =
-            self.console.is_none() && self.table.read(cx).table_name(cx).is_some();
+        // With no console left, the table or the key is all there is to show.
+        self.shown = if self.console.is_some() {
+            Shown::Console
+        } else if self.table.read(cx).table_name(cx).is_some() {
+            Shown::Table
+        } else if self.key.read(cx).key_name().is_some() {
+            Shown::Key
+        } else {
+            Shown::Console
+        };
         cx.notify();
     }
 
     /// Brings the console's output back over the table, as a run does.
     pub fn reveal_console(&mut self, cx: &mut Context<Self>) {
-        self.table_selected = false;
+        self.shown = Shown::Console;
         cx.notify();
     }
 
@@ -97,7 +124,7 @@ impl OutputPanel {
         self.table
             .update(cx, |grid, cx| grid.open_table(schema, table, cx));
         self.open_table = Some((schema.to_owned(), table.to_owned()));
-        self.table_selected = true;
+        self.shown = Shown::Table;
         cx.notify();
     }
 
@@ -107,7 +134,13 @@ impl OutputPanel {
         Some((schema, table))
     }
 
-    /// Messages, each result and the plan of the console, then the table.
+    pub fn open_key(&mut self, at: KeyAt, cx: &mut Context<Self>) {
+        self.key.update(cx, |key, cx| key.open(at, cx));
+        self.shown = Shown::Key;
+        cx.notify();
+    }
+
+    /// Messages, each result and the plan of the console, then the table and the key.
     fn tabs(&self, cx: &mut Context<Self>) -> TabBar {
         let mut tabs = Vec::new();
         let mut selected = None;
@@ -138,17 +171,28 @@ impl OutputPanel {
             }
             tabs.extend(has_plan.then(|| tab(IconName::ListTree, "Plan")));
         }
-        let table_index = tabs.len();
         let table_name = self.table.read(cx).table_name(cx);
-        tabs.extend(table_name.map(|name| tab(IconName::Table2, name)));
-        if self.table_selected {
-            selected = Some(table_index);
+        let key_name = self.key.read(cx).key_name();
+        let mut after_console = Vec::new();
+        for (shown, icon, name) in [
+            (Shown::Table, IconName::Table2, table_name),
+            (Shown::Key, IconName::KeyRound, key_name),
+        ] {
+            let Some(name) = name else { continue };
+            if self.shown == shown {
+                selected = Some(tabs.len());
+            }
+            after_console.push((tabs.len(), shown));
+            tabs.push(tab(icon, name));
         }
         let mut bar = TabBar::new("output-tabs")
             .underline()
             .small()
             .children(tabs)
-            .on_click(cx.listener(move |this, &ix, _, cx| this.select(ix, table_index, cx)));
+            .on_click(cx.listener(move |this, &ix, _, cx| {
+                let shown = after_console.iter().find(|(at, _)| *at == ix);
+                this.select(ix, shown.map_or(Shown::Console, |(_, shown)| *shown), cx);
+            }));
         if let Some(toggle) = new_tabs_toggle {
             bar = bar.suffix(toggle);
         }
@@ -158,10 +202,10 @@ impl OutputPanel {
         }
     }
 
-    fn select(&mut self, ix: usize, table_index: usize, cx: &mut Context<Self>) {
-        self.table_selected = ix == table_index;
+    fn select(&mut self, ix: usize, shown: Shown, cx: &mut Context<Self>) {
+        self.shown = shown;
         if let Some((output, _)) = &self.console
-            && !self.table_selected
+            && shown == Shown::Console
         {
             output.update(cx, |output, cx| {
                 let view = match ix.checked_sub(1) {
@@ -256,7 +300,9 @@ impl BasePanel for OutputPanel {
 impl Panel for OutputPanel {
     /// The tabs share the row of the dock's own buttons.
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_tabs = self.console.is_some() || self.table.read(cx).table_name(cx).is_some();
+        let has_tabs = self.console.is_some()
+            || self.table.read(cx).table_name(cx).is_some()
+            || self.key.read(cx).key_name().is_some();
         h_flex()
             .gap_4()
             .text_sm()
@@ -275,12 +321,13 @@ impl Panel for OutputPanel {
 
 impl Render for OutputPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = if self.table_selected {
-            Some(self.table.clone().into_any_element())
-        } else {
-            self.console
+        let body = match self.shown {
+            Shown::Table => Some(self.table.clone().into_any_element()),
+            Shown::Key => Some(self.key.clone().into_any_element()),
+            Shown::Console => self
+                .console
                 .as_ref()
-                .map(|(output, _)| output.clone().into_any_element())
+                .map(|(output, _)| output.clone().into_any_element()),
         };
         v_flex()
             .id("output")
