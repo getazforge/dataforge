@@ -2,13 +2,16 @@
 //! open one.
 
 use df_core::{CloseAnswer, TxMode, TxState};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{Disableable, Selectable, h_flex};
+use gpui_kit::component::{Disableable, Sizable, h_flex};
 use gpui_kit::*;
 
 use super::{ConsolePanel, ShowOutput};
 use crate::backend::{TxReport, TxRequest};
+use crate::icons::icon_button;
 
 impl ConsolePanel {
     pub fn tx_state(&self) -> TxState {
@@ -90,53 +93,76 @@ impl ConsolePanel {
     }
 
     pub(super) fn transaction_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mode = |id: &'static str, label: &'static str, tooltip: &'static str, mode| {
-            Button::new(id)
-                .label(label)
-                .tooltip(tooltip)
-                .ghost()
-                .selected(self.mode == mode)
-        };
+        let mode_menu = self.mode_menu(cx);
         let send = |request| {
             cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| {
                 // As Run does: the console acted on is the one the status bar follows.
                 this.editor.focus_handle(cx).focus(window, cx);
                 // Focus alone does not activate a console whose editor already had
-                // it, and the line these log has to be on screen.
-                if matches!(request, TxRequest::Commit | TxRequest::Rollback) {
-                    cx.emit(ShowOutput);
-                }
+                // it, and the line this logs has to be on screen.
+                cx.emit(ShowOutput);
                 this.request_transaction(request, cx).detach();
             })
         };
         h_flex()
             .flex_1()
-            .gap_2()
+            .gap_1()
+            .child(mode_menu)
             .child(
-                h_flex()
-                    .child(
-                        mode("tx-auto", "Auto", "Auto commit", TxMode::Auto)
-                            .on_click(send(TxRequest::SetMode(TxMode::Auto))),
-                    )
-                    .child(
-                        mode("tx-manual", "Manual", "Manual commit", TxMode::Manual)
-                            .on_click(send(TxRequest::SetMode(TxMode::Manual))),
-                    ),
-            )
-            .child(
-                Button::new("commit")
-                    .label("Commit")
+                icon_button("commit", IconName::Check, "Commit")
                     .disabled(self.tx_state != TxState::InTransaction)
                     .on_click(send(TxRequest::Commit)),
             )
             .child(
-                Button::new("rollback")
-                    .label("Roll back")
+                icon_button("rollback", IconName::Undo2, "Roll back")
                     .disabled(!self.tx_state.is_open())
                     .on_click(send(TxRequest::Rollback)),
             )
             .child(div().flex_1())
             .children(tx_badge(self.tx_state))
+    }
+
+    /// The transaction mode, to be changed for the other.
+    fn mode_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let current = self.mode;
+        let this = cx.weak_entity();
+        let button = Button::new("tx-mode")
+            .label(mode_name(current))
+            .tooltip("Transaction mode")
+            .ghost()
+            .small()
+            .dropdown_caret(true);
+        button.dropdown_menu(move |menu, _, _| {
+            let modes = [("tx-auto", TxMode::Auto), ("tx-manual", TxMode::Manual)];
+            modes.into_iter().fold(menu, |menu, (id, mode)| {
+                let this = this.clone();
+                let name = mode_name(mode);
+                let item =
+                    PopupMenuItem::element(move |_, _| div().id(id).test_support().child(name))
+                        .accessibility_label(name)
+                        .checked(mode == current);
+                menu.item(item.on_click(move |_, window, cx| {
+                    // A console closed meanwhile has no mode to change.
+                    let _ = this.update(cx, |this, cx| this.change_mode(mode, window, cx));
+                }))
+            })
+        })
+    }
+
+    fn change_mode(&mut self, mode: TxMode, window: &mut Window, cx: &mut Context<Self>) {
+        // As Run does: the console acted on is the one the status bar follows. The menu
+        // gives the focus back first.
+        let editor = self.editor.focus_handle(cx);
+        window.defer(cx, move |window, cx| editor.focus(window, cx));
+        self.request_transaction(TxRequest::SetMode(mode), cx)
+            .detach();
+    }
+}
+
+fn mode_name(mode: TxMode) -> &'static str {
+    match mode {
+        TxMode::Auto => "Auto",
+        TxMode::Manual => "Manual",
     }
 }
 
@@ -152,7 +178,7 @@ pub fn tx_badge(state: TxState) -> Option<impl IntoElement> {
         .test_support()
         .role(Role::Label)
         .aria_label(text)
-        .child(tag.child(text));
+        .child(tag.small().child(text));
     Some(badge)
 }
 

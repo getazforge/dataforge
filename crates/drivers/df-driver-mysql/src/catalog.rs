@@ -4,7 +4,7 @@
 
 use df_driver_api::{
     DriverError, ErrorKind, ExecOutcome, Param, RoutineEntry, RoutineKind, Row, SchemaDefaults,
-    SchemaObjects, Session, TableEntry,
+    SchemaObjects, TableEntry,
 };
 
 use crate::MySqlSession;
@@ -17,11 +17,11 @@ const SCHEMAS: &str = "select schema_name from information_schema.schemata \
 const DEFAULTS: &str = "select default_character_set_name, default_collation_name \
      from information_schema.schemata where schema_name = ?";
 
-/// Base tables and views. `create_options` says `partitioned` for a partitioned table.
+/// Base tables, MariaDB's system-versioned ones and views. `create_options` says `partitioned` for a partitioned table.
 const RELATIONS: &str = "select table_name, table_type = 'VIEW', \
        create_options like '%partitioned%' \
      from information_schema.tables \
-     where table_schema = ? and table_type in ('BASE TABLE', 'VIEW') \
+     where table_schema = ? and table_type in ('BASE TABLE', 'SYSTEM VERSIONED', 'VIEW') \
      order by table_name";
 
 /// Routine names compare without case; the binary collation sorts them as the other
@@ -98,7 +98,7 @@ pub(crate) async fn query(
     sql: &str,
     params: &[Option<Param>],
 ) -> Result<Vec<Row>, DriverError> {
-    match session.execute_with_params(sql, params, usize::MAX).await? {
+    match session.run_statement(sql, params, usize::MAX).await? {
         ExecOutcome::Rows(set) => Ok(set.rows),
         ExecOutcome::Command { .. } => Ok(Vec::new()),
     }

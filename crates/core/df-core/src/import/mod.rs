@@ -118,7 +118,7 @@ pub async fn to_table(
     options: ImportOptions,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<ImportReport, CoreError> {
-    if engine == Engine::MySql {
+    if engine.speaks_mysql() {
         return Err(CoreError::UnsupportedImport(engine));
     }
     let (reader, names) = Reader::open(path, options.format, options.header).await?;
@@ -225,28 +225,62 @@ mod tests {
     use crate::test_session::Scripted;
 
     #[tokio::test]
-    async fn refuses_mysql_before_sending_anything() {
-        let mut session = Scripted::default();
-        let options = ImportOptions {
-            format: Format::Csv,
-            header: true,
-            create_table: false,
-            on_error: OnError::Abort,
-        };
-        let path = Path::new("no-such-file.csv");
+    async fn refuses_mysql_and_mariadb_before_sending_anything() {
+        for engine in [Engine::MySql, Engine::MariaDb] {
+            let mut session = Scripted::default();
+            let options = ImportOptions {
+                format: Format::Csv,
+                header: true,
+                create_table: false,
+                on_error: OnError::Abort,
+            };
+            let path = Path::new("no-such-file.csv");
 
-        let result = to_table(
-            &mut session,
-            Engine::MySql,
-            path,
-            "s",
-            "t",
-            options,
-            &mut |_| {},
-        )
-        .await;
+            let result = to_table(&mut session, engine, path, "s", "t", options, &mut |_| {}).await;
 
-        assert!(matches!(result, Err(CoreError::UnsupportedImport(_))));
-        assert!(session.sent.is_empty());
+            assert!(matches!(result, Err(CoreError::UnsupportedImport(_))));
+            assert!(session.sent.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn refuses_the_export_only_formats_before_sending_anything() {
+        for format in [
+            Format::Markdown,
+            Format::Insert(Engine::Postgres),
+            Format::Update(Engine::Postgres),
+            Format::Where(Engine::Postgres),
+        ] {
+            let mut session = Scripted::default();
+            let options = ImportOptions {
+                format,
+                header: true,
+                create_table: false,
+                on_error: OnError::Abort,
+            };
+            let path = Path::new("no-such-file");
+
+            let imported = to_table(
+                &mut session,
+                Engine::Postgres,
+                path,
+                "s",
+                "t",
+                options,
+                &mut |_| {},
+            )
+            .await;
+            let previewed = preview(Engine::Postgres, path, format, true).await;
+
+            assert!(matches!(
+                imported,
+                Err(CoreError::UnsupportedImportFormat(_))
+            ));
+            assert!(matches!(
+                previewed,
+                Err(CoreError::UnsupportedImportFormat(_))
+            ));
+            assert!(session.sent.is_empty());
+        }
     }
 }

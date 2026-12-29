@@ -1,19 +1,23 @@
 //! A session that runs nothing, for tests of what reaches the server.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, DriverError, ErrorKind, ExecOutcome, RowStream, SchemaDefaults,
+    Canceller, Closer, Column, DriverError, ErrorKind, ExecOutcome, Row, RowStream, SchemaDefaults,
     SchemaObjects, SequenceDefinition, ServerInfo, Session, TableDefinition, TableDetails,
     TypeDefinition, ViewDefinition,
 };
 
-/// Has the schemas `a` and `b`, empty unless a test fills the catalog, and records what
+/// Has the schemas `a`, `b` and `more_schemas`, empty unless a test fills the catalog, and records what
 /// reaches it. Whatever the schema asked about, the catalog is the same.
 #[derive(Debug, Default)]
 pub(crate) struct Scripted {
     pub(crate) sent: Vec<String>,
+    pub(crate) more_schemas: Vec<String>,
+    /// The columns and keys of any table; without them describing one fails.
+    pub(crate) details: Option<TableDetails>,
     pub(crate) objects: SchemaObjects,
     pub(crate) defaults: Option<SchemaDefaults>,
     /// Views whose definition the driver refuses.
@@ -23,6 +27,37 @@ pub(crate) struct Scripted {
     pub(crate) views: Vec<ViewDefinition>,
     pub(crate) sequences: Vec<SequenceDefinition>,
     pub(crate) types: Vec<TypeDefinition>,
+    /// The result a scan streams; a scan is refused without one.
+    pub(crate) result: Option<(Vec<Column>, Vec<Row>)>,
+    pub(crate) cancelled: Arc<Cancelled>,
+}
+
+/// Whether the session's canceller was used.
+#[derive(Debug, Default)]
+pub(crate) struct Cancelled(pub(crate) AtomicBool);
+
+#[async_trait]
+impl Canceller for Cancelled {
+    async fn cancel(&self) -> Result<(), DriverError> {
+        self.0.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+struct Streamed {
+    columns: Vec<Column>,
+    rows: std::vec::IntoIter<Row>,
+}
+
+#[async_trait]
+impl RowStream for Streamed {
+    fn columns(&self) -> &[Column] {
+        &self.columns
+    }
+
+    async fn next_batch(&mut self, max_rows: usize) -> Result<Vec<Row>, DriverError> {
+        Ok(self.rows.by_ref().take(max_rows).collect())
+    }
 }
 
 #[async_trait]
@@ -37,13 +72,20 @@ impl Session for Scripted {
         Ok(ExecOutcome::Command { rows_affected: 0 })
     }
 
-    async fn scan(&mut self, _sql: &str) -> Result<Box<dyn RowStream + '_>, DriverError> {
-        Err(not_scripted())
+    async fn scan(&mut self, sql: &str) -> Result<Box<dyn RowStream + '_>, DriverError> {
+        let Some((columns, rows)) = self.result.clone() else {
+            return Err(not_scripted());
+        };
+        self.sent.push(sql.to_owned());
+        let rows = rows.into_iter();
+        Ok(Box::new(Streamed { columns, rows }))
     }
 
     async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError> {
         self.sent.push("list schemas".to_owned());
-        Ok(vec!["a".to_owned(), "b".to_owned()])
+        let mut names = vec!["a".to_owned(), "b".to_owned()];
+        names.extend(self.more_schemas.iter().cloned());
+        Ok(names)
     }
 
     async fn list_schema(&mut self, schema: &str) -> Result<SchemaObjects, DriverError> {
@@ -88,11 +130,11 @@ impl Session for Scripted {
     }
 
     async fn describe_table(&mut self, _: &str, _: &str) -> Result<TableDetails, DriverError> {
-        Err(not_scripted())
+        self.details.clone().ok_or_else(not_scripted)
     }
 
     fn canceller(&self) -> Arc<dyn Canceller> {
-        unimplemented!("the tests never cancels")
+        self.cancelled.clone()
     }
 
     fn closer(&self) -> Arc<dyn Closer> {

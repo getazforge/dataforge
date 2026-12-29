@@ -13,10 +13,9 @@ mod statement;
 
 use df_driver_api::{DriverError, ErrorKind, ViewDefinition};
 use df_sql::quote::mysql_ident;
-use mysql_async::prelude::Queryable;
 
 use crate::catalog::{query, text};
-use crate::{MySqlSession, describe, error, link};
+use crate::{MySqlSession, describe, warnings};
 use database::Named;
 
 /// The session's current database and the view's query, if the database has the view.
@@ -27,13 +26,6 @@ const VIEW: &str = "select database(), view_definition from information_schema.v
 /// use. `show create view` still answers with its text, and warns.
 const VIEW_INVALID: u16 = 1356;
 
-const READS: &str = "select table_schema, table_name from information_schema.view_table_usage \
-     where view_schema = ? and view_name = ? \
-     order by table_schema, table_name";
-
-const CALLS: &str = "select specific_schema from information_schema.view_routine_usage \
-     where table_schema = ? and table_name = ?";
-
 pub(crate) async fn describe_view(
     session: &mut MySqlSession,
     schema: &str,
@@ -43,12 +35,16 @@ pub(crate) async fn describe_view(
     let Some(row) = query(session, VIEW, &params).await?.pop() else {
         return Ok(None);
     };
-    let reads: Vec<(String, String)> = query(session, READS, &params)
+    let reads: Vec<(String, String)> = query(session, session.flavor.view_tables(), &params)
         .await?
         .iter()
         .map(|row| (text(row, 0), text(row, 1)))
         .collect();
-    let calls = query(session, CALLS, &params).await?;
+    let calls = match session.flavor.view_routines() {
+        Some(sql) => query(session, sql, &params).await?,
+        // The view's text names their databases too.
+        None => Vec::new(),
+    };
     let named = Named {
         definition: text(&row, 1),
         used: reads
@@ -99,7 +95,7 @@ async fn show_create(
     let created = query(session, &sql, &[]).await;
     // Asked before the switch back, which would clear the warnings.
     let warnings = match created {
-        Ok(_) => warnings(session).await,
+        Ok(_) => warnings::read(session).await,
         Err(_) => Ok(Vec::new()),
     };
     if let Some(home) = home {
@@ -107,32 +103,14 @@ async fn show_create(
         query(session, &back, &[]).await?;
     }
     let rows = created?;
-    if is_invalid(&warnings?) {
+    let codes: Vec<u16> = warnings?.iter().map(|warning| warning.code).collect();
+    if is_invalid(&codes) {
         return Err(unsupported(format!(
             "the view {schema}.{view} reads a table, column or function that is gone, \
              or that its definer may not use"
         )));
     }
     Ok(rows.first().map(|row| text(row, 1)).unwrap_or_default())
-}
-
-/// The codes of what the server warned about the statement just run.
-async fn warnings(session: &mut MySqlSession) -> Result<Vec<u16>, DriverError> {
-    let (conn, link) = link::live(&mut session.conn, &session.link)?;
-    if conn.get_warnings() == 0 {
-        return Ok(Vec::new());
-    }
-    let sql = "show warnings";
-    link.start_statement();
-    session.sent.push(sql.to_owned());
-    // As plain text: preparing a statement, as `query` does, clears the warnings.
-    let rows = link
-        .guard(async {
-            let rows = conn.query::<(String, u16, String), _>(sql).await;
-            rows.map_err(error::from_mysql)
-        })
-        .await?;
-    Ok(rows.into_iter().map(|(_, code, _)| code).collect())
 }
 
 /// Other warnings, such as a deprecation, say nothing against the view and are dropped.

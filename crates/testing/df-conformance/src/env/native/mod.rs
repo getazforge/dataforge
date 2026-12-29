@@ -1,8 +1,10 @@
-//! A plain `tokio-postgres`, `mysql_async`, `rusqlite` or `tiberius` client, independent
-//! of DataForge's drivers, so that setup, teardown and state checks do not depend on the
+//! A plain `tokio-postgres`, `mysql_async`, `rusqlite`, `tiberius` or `redis` client,
+//! or MongoDB's own shell, independent of DataForge's drivers, so that setup, teardown and state checks do not depend on the
 //! code under test.
 
+mod mongodb;
 mod mssql;
+mod redis;
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -32,6 +34,8 @@ pub enum Native {
     Mysql(tokio::sync::Mutex<Conn>),
     Sqlite(Mutex<Connection>),
     Mssql(Box<tokio::sync::Mutex<mssql::Client>>),
+    Redis(redis::Client),
+    MongoDb(mongodb::Shell),
 }
 
 impl Native {
@@ -46,10 +50,12 @@ impl Native {
         let started = Instant::now();
         loop {
             let attempt = match profile.config.engine {
-                Engine::MySql => Self::try_mysql(profile, password).await,
+                engine if engine.speaks_mysql() => Self::try_mysql(profile, password).await,
                 Engine::SqlServer => mssql::connect(profile, password)
                     .await
                     .map(|client| Self::Mssql(Box::new(tokio::sync::Mutex::new(client)))),
+                Engine::Redis => redis::connect(profile).await.map(Self::Redis),
+                Engine::MongoDb => mongodb::connect(profile, password).await.map(Self::MongoDb),
                 _ => Self::try_postgres(profile, password).await,
             };
             match attempt {
@@ -102,7 +108,8 @@ impl Native {
         Ok(Self::Sqlite(Mutex::new(connection)))
     }
 
-    /// Runs one or more statements separated by semicolons.
+    /// Runs one or more statements separated by semicolons; on Redis, one
+    /// command, and on MongoDB one expression.
     pub async fn batch(&self, sql: &str) -> Result<()> {
         match self {
             Self::Postgres(client) => client.batch_execute(sql).await.map_err(anyhow::Error::from),
@@ -113,6 +120,8 @@ impl Native {
                 .execute_batch(sql)
                 .map_err(anyhow::Error::from),
             Self::Mssql(client) => mssql::rows(&mut *client.lock().await, sql).await.map(drop),
+            Self::Redis(client) => redis::rows(client, sql).await.map(drop),
+            Self::MongoDb(shell) => shell.rows(sql).await.map(drop),
         }
         .with_context(|| format!("running `{sql}`"))
     }
@@ -124,6 +133,8 @@ impl Native {
             Self::Mysql(connection) => mysql_rows(&mut *connection.lock().await, sql).await,
             Self::Sqlite(connection) => sqlite_rows(&lock(connection), sql),
             Self::Mssql(client) => mssql::rows(&mut *client.lock().await, sql).await,
+            Self::Redis(client) => redis::rows(client, sql).await,
+            Self::MongoDb(shell) => shell.rows(sql).await,
         }
         .with_context(|| format!("running `{sql}`"))
     }

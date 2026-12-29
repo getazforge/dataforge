@@ -4,15 +4,19 @@
 use std::cell::Cell as Flag;
 use std::rc::Rc;
 
+use df_core::grid::documents::{cell_text, nested_json};
+use df_driver_api::Engine;
 use gpui_kit::component::command::CommandState;
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{EditorState, InputEvent, InputState};
 use gpui_kit::component::table::TableState;
 use gpui_kit::*;
 
 use super::GridPanel;
-use super::changes::Cell;
+use super::changes::{Cell, Next};
+use super::commands;
 use super::copy::CopySelection;
-use super::delegate::GridDelegate;
+use super::delegate::{GridDelegate, Status};
+use super::rows::Place;
 
 mod view;
 
@@ -35,17 +39,19 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", EditCell, Some(CONTEXT)),
         KeyBinding::new("f2", EditCell, Some(CONTEXT)),
         KeyBinding::new("ctrl-alt-n", SetNull, Some(CONTEXT)),
-        KeyBinding::new("ctrl-enter", SubmitChanges, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-c", CopySelection, Some(CONTEXT)),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-c", CopySelection, Some(CONTEXT)),
     ]);
+    commands::bind_keys(cx);
 }
 
 #[derive(Clone)]
 pub enum Field {
     Text(Entity<InputState>),
+    /// An array or an object of a document, on several lines.
+    Nested(Entity<EditorState>),
     /// An enum's labels, and whether the list was moved to the current one.
     Labels(Entity<CommandState>, Vec<String>, Rc<Flag<bool>>),
 }
@@ -61,7 +67,6 @@ pub struct Editor {
 }
 
 impl Editor {
-    #[cfg(test)]
     pub fn field(&self) -> &Field {
         &self.field
     }
@@ -97,7 +102,25 @@ impl GridPanel {
         }
         let current = delegate.value_of(&cell);
         let labels = delegate.labels(cell.column).map(<[String]>::to_vec);
+        let nested = current.as_deref().and_then(|text| {
+            let column = delegate.schema.get(cell.column)?;
+            nested_json(text, &column.type_name).filter(|_| delegate.engine == Engine::MongoDb)
+        });
         let (field, events) = match labels {
+            _ if let Some(json) = nested => {
+                let input = cx.new(|cx| {
+                    EditorState::new(window, cx)
+                        .language("text")
+                        .searchable(false)
+                        .default_value(json)
+                });
+                let focus = input.focus_handle(cx);
+                focus.focus(window, cx);
+                let blur = cx.on_blur(&focus, window, |panel, window, cx| {
+                    panel.commit_editor(Then::Stay, window, cx);
+                });
+                (Field::Nested(input), Some(blur))
+            }
             Some(labels) => {
                 let state = cx.new(|cx| CommandState::new(window, cx));
                 if let Some(typed) = &typed {
@@ -153,12 +176,21 @@ impl GridPanel {
         }
     }
 
-    /// Stages what the open editor holds, if it changes the cell, and closes it.
+    /// Stages what the open editor holds, if it changes the cell, and closes it. Broken JSON
+    /// stays open to be mended, and holds back what would close it.
     pub fn commit_editor(&mut self, then: Then, window: &mut Window, cx: &mut Context<Self>) {
+        let nested = match self.nested_value(cx) {
+            Ok(nested) => nested,
+            Err(error) => {
+                self.show_status(Status::Error(error), cx);
+                return;
+            }
+        };
         let Some(editor) = self.take_editor(cx) else {
             return;
         };
         let value = match &editor.field {
+            Field::Nested(_) => nested,
             Field::Text(input) => editor.typed.then(|| input.read(cx).value().to_string()),
             Field::Labels(state, labels, _) => {
                 let selected = state.read(cx).selected_index();
@@ -169,6 +201,22 @@ impl GridPanel {
         if let Some(value) = value {
             self.stage(editor.cell, Some(value), cx);
         }
+    }
+
+    /// What an open editor of an array or object holds, as the cell shows it.
+    fn nested_value(&self, cx: &App) -> Result<Option<String>, String> {
+        let delegate = self.table.read(cx).delegate();
+        let Some(editor) = &delegate.editor else {
+            return Ok(None);
+        };
+        let (Field::Nested(input), Some(column)) =
+            (&editor.field, delegate.schema.get(editor.cell.column))
+        else {
+            return Ok(None);
+        };
+        cell_text(&input.read(cx).value(), &column.type_name)
+            .map(Some)
+            .map_err(|_| "This is not valid JSON".to_owned())
     }
 
     pub(super) fn commit_label(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -246,7 +294,7 @@ impl GridPanel {
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_editor(Then::Grid, window, cx);
         self.table.update(cx, |state, cx| {
-            state.delegate_mut().submit(cx);
+            state.delegate_mut().run(Next::Submit(None), cx);
         });
     }
 
@@ -291,16 +339,20 @@ fn select_after(
 
     let columns = state.delegate().columns_count(cx);
     let rows = state.delegate().rows_count(cx);
+    let current = match cell.row {
+        Place::Held(row) => row,
+        Place::New(row) => state.delegate().known_rows() + row,
+    };
     let (row, column) = if cell.column + 1 < columns {
-        (cell.row, cell.column + 1)
-    } else if cell.row + 1 < rows {
-        (cell.row + 1, 0)
+        (current, cell.column + 1)
+    } else if current + 1 < rows {
+        (current + 1, 0)
     } else {
-        (cell.row, cell.column)
+        (current, cell.column)
     };
     state.set_selected_cell(row, column, cx);
     state.scroll_to_col(column, cx);
-    if row != cell.row {
+    if row != current {
         state.scroll_to_row(row, cx);
     }
 }

@@ -13,7 +13,7 @@ use super::editor::Field;
 use super::tests::{Commands, click, enter, label, sent, shown};
 use crate::backend::{Backend, BrowseCommand, CellEdit, Edited, Page, Submitted};
 
-type Reply<T> = Sender<Result<T, CoreError>>;
+pub(super) type Reply<T> = Sender<Result<T, CoreError>>;
 
 /// Rows of `(name, mood)`, where `mood` only accepts `sad` and `ok`.
 fn page(edits: &[(usize, usize, &str)], pending: usize) -> Page {
@@ -34,11 +34,23 @@ fn page(edits: &[(usize, usize, &str)], pending: usize) -> Page {
             .iter()
             .map(|(row, column, value)| (*row, *column, Some((*value).to_owned())))
             .collect(),
+        deleted: Vec::new(),
+        inserted: Vec::new(),
         allowed: vec![None, Some(vec!["sad".into(), "ok".into()])],
+        key: vec!["name".into()],
     }
 }
 
 fn open(cx: &mut TestAppContext) -> (Entity<GridPanel>, Commands, &mut VisualTestContext) {
+    open_on(Engine::Postgres, page(&[], 0), cx)
+}
+
+/// A grid of an `engine` table whose first page is `first`.
+pub(super) fn open_on(
+    engine: Engine,
+    first: Page,
+    cx: &mut TestAppContext,
+) -> (Entity<GridPanel>, Commands, &mut VisualTestContext) {
     let (backend, received) = Backend::fake();
     let mut commands = Commands {
         received,
@@ -47,7 +59,7 @@ fn open(cx: &mut TestAppContext) -> (Entity<GridPanel>, Commands, &mut VisualTes
     cx.update(gpui_kit::init);
     let mut panel = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| GridPanel::new(backend, Engine::Postgres, window, cx));
+        let view = cx.new(|cx| GridPanel::new(backend, engine, window, cx));
         panel = Some(view.clone());
         Root::new(view, window, cx)
     });
@@ -57,12 +69,17 @@ fn open(cx: &mut TestAppContext) -> (Entity<GridPanel>, Commands, &mut VisualTes
     let BrowseCommand::OpenTable(_, _, reply) = sent(&mut commands) else {
         panic!("expected the table to be opened");
     };
-    reply.send(Ok(page(&[], 0))).expect("the grid waits");
+    reply.send(Ok(first)).expect("the grid waits");
     cx.run_until_parked();
     (panel, commands, cx)
 }
 
-fn select(panel: &Entity<GridPanel>, row: usize, column: usize, cx: &mut VisualTestContext) {
+pub(super) fn select(
+    panel: &Entity<GridPanel>,
+    row: usize,
+    column: usize,
+    cx: &mut VisualTestContext,
+) {
     cx.update(|window, cx| {
         let table = panel.read(cx).table.clone();
         table.update(cx, |state, cx| {
@@ -74,12 +91,12 @@ fn select(panel: &Entity<GridPanel>, row: usize, column: usize, cx: &mut VisualT
     cx.run_until_parked();
 }
 
-fn press(keys: &str, cx: &mut VisualTestContext) {
+pub(super) fn press(keys: &str, cx: &mut VisualTestContext) {
     cx.simulate_keystrokes(keys);
     cx.run_until_parked();
 }
 
-fn cell(
+pub(super) fn cell(
     panel: &Entity<GridPanel>,
     row: usize,
     column: usize,
@@ -92,12 +109,13 @@ fn cell(
 }
 
 /// What the text editor holds, if it is open.
-fn editing(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) -> Option<String> {
+pub(super) fn editing(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) -> Option<String> {
     cx.run_until_parked();
     panel.read_with(cx, |panel, cx| {
         let editor = panel.table.read(cx).delegate().editor.as_ref()?;
         match editor.field() {
             Field::Text(input) => Some(input.read(cx).value().to_string()),
+            Field::Nested(input) => Some(input.read(cx).value().to_string()),
             Field::Labels(..) => None,
         }
     })
@@ -110,19 +128,19 @@ fn listed(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) -> Option<usize
         let editor = panel.table.read(cx).delegate().editor.as_ref()?;
         match editor.field() {
             Field::Labels(state, ..) => Some(state.read(cx).matched_count()),
-            Field::Text(_) => None,
+            Field::Text(_) | Field::Nested(_) => None,
         }
     })
 }
 
-fn staged(commands: &mut Commands) -> (CellEdit, Reply<Edited>) {
+pub(super) fn staged(commands: &mut Commands) -> (CellEdit, Reply<Edited>) {
     let BrowseCommand::EditCell(edit, reply) = sent(commands) else {
         panic!("expected an edit");
     };
     (edit, reply)
 }
 
-fn submitted(commands: &mut Commands) -> Reply<Submitted> {
+pub(super) fn submitted(commands: &mut Commands) -> Reply<Submitted> {
     let BrowseCommand::Submit(_, reply) = sent(commands) else {
         panic!("expected a submit");
     };
@@ -242,7 +260,7 @@ fn a_shortcut_sets_the_cell_to_null(cx: &mut TestAppContext) {
     let (edit, reply) = staged(&mut commands);
     assert_eq!((edit.row, edit.value), (1, None));
     reply.send(Ok(Edited::Staged(1))).expect("waits");
-    assert_eq!(cell(&panel, 1, 0, cx), "<null>");
+    assert_eq!(cell(&panel, 1, 0, cx), "NULL");
     assert!(shown("pending-1-0", cx));
 }
 

@@ -2,7 +2,7 @@
 //! statement is kept or none is. In manual mode the transaction stays open until the
 //! user commits or rolls back (GRD-008).
 
-use df_driver_api::ExecOutcome;
+use df_driver_api::{Engine, ExecOutcome};
 
 use super::TableGrid;
 use super::dml::Dml;
@@ -41,6 +41,9 @@ impl TableGrid {
         }
         self.refuse_if_failed()?;
         let statements = self.preview();
+        if self.engine == Engine::MongoDb {
+            return self.submit_apart(&statements).await;
+        }
         let scope = match self.open_scope().await {
             Ok(scope) => scope,
             Err(err) => return Err(self.after_failure(err).await),
@@ -62,6 +65,28 @@ impl TableGrid {
         sent?;
         closed?;
         self.pending.clear();
+        self.reload().await
+    }
+
+    /// Sends the changes one by one: a MongoDB server on its own has no transaction to hold
+    /// them together. What the server kept is no longer pending, so submitting again after
+    /// a failure repeats nothing.
+    async fn submit_apart(&mut self, statements: &[Dml]) -> Result<(), CoreError> {
+        for (kept, statement) in statements.iter().enumerate() {
+            if let Err(err) = self.send_all(std::slice::from_ref(statement)).await {
+                if kept == 0 {
+                    return Err(err);
+                }
+                // The failed change's error is the one to report.
+                let _ = self.reload().await;
+                return Err(CoreError::PartlySubmitted {
+                    kept,
+                    total: statements.len(),
+                    source: Box::new(err),
+                });
+            }
+            self.pending.remove(0);
+        }
         self.reload().await
     }
 

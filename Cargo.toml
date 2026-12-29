@@ -13,10 +13,12 @@ publish = false
 # Internal crates
 df-core = { path = "crates/core/df-core" }
 df-driver-api = { path = "crates/drivers/df-driver-api" }
+df-driver-mongodb = { path = "crates/drivers/df-driver-mongodb" }
 df-driver-mssql = { path = "crates/drivers/df-driver-mssql" }
 df-driver-mysql = { path = "crates/drivers/df-driver-mysql" }
 df-driver-postgres = { path = "crates/drivers/df-driver-postgres" }
 df-driver-sqlite = { path = "crates/drivers/df-driver-sqlite" }
+df-driver-redis = { path = "crates/drivers/df-driver-redis" }
 df-sql = { path = "crates/sql/df-sql" }
 forge-log = { path = "crates/shared/forge-log" }
 forge-secrets = { path = "crates/shared/forge-secrets" }
@@ -32,7 +34,10 @@ jiff = "1"
 keyring = { version = "4.2", default-features = false, features = ["v1"] }
 percent-encoding = "2"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# rustls only (P-02). No `dns-resolver`: a data source names one server, not an SRV record.
+mongodb = { version = "3.11", default-features = false, features = ["compat-3-3-0", "bson-3", "rustls-tls"] }
 mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust"] }
+redis = { version = "1", default-features = false, features = ["tokio-comp"] }
 regex = "1"
 roxmltree = "=0.21.3"
 # `aws-lc-rs` is the crypto provider (P-02: rustls, never OpenSSL).

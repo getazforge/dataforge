@@ -18,8 +18,18 @@ pub(super) const TLS_SERVICE: &str = "pg-b";
 /// The compose service and data source for MySQL, where the cases log in as `root`.
 pub(super) const MYSQL_SERVICE: &str = "mysql";
 
+/// The compose service and data source for MariaDB. The cases log in as `root` as well:
+/// they create databases, and `audit` has rights on `shop` alone.
+pub(super) const MARIADB_SERVICE: &str = "mariadb";
+
 /// The compose service and data source for SQL Server, where the cases log in as `sa`.
 pub(super) const MSSQL_SERVICE: &str = "mssql";
+
+/// The compose service and data source for Redis, which asks for no login.
+pub(super) const REDIS_SERVICE: &str = "redis";
+
+/// The compose service and data source for MongoDB, whose users are in `admin`.
+pub(super) const MONGODB_SERVICE: &str = "mongo";
 
 /// (name, port, SSL mode) of each PostgreSQL data source; the first is the default.
 const POSTGRES_SOURCES: [(&str, u16, SslMode); 2] = [
@@ -31,8 +41,17 @@ pub(super) fn profile(name: &str) -> Result<ConnectionProfile> {
     if name == MYSQL_SERVICE {
         return Ok(mysql());
     }
+    if name == MARIADB_SERVICE {
+        return Ok(mariadb());
+    }
     if name == MSSQL_SERVICE {
         return Ok(mssql());
+    }
+    if name == REDIS_SERVICE {
+        return Ok(redis());
+    }
+    if name == MONGODB_SERVICE {
+        return Ok(mongodb());
     }
     POSTGRES_SOURCES
         .into_iter()
@@ -56,12 +75,40 @@ pub(super) fn mysql() -> ConnectionProfile {
     )
 }
 
+pub(super) fn mariadb() -> ConnectionProfile {
+    server_profile(
+        MARIADB_SERVICE,
+        Engine::MariaDb,
+        53307,
+        "root",
+        SslMode::Disable,
+    )
+}
+
 pub(super) fn mssql() -> ConnectionProfile {
     server_profile(
         MSSQL_SERVICE,
         Engine::SqlServer,
         51433,
         "sa",
+        SslMode::Disable,
+    )
+}
+
+pub(super) fn redis() -> ConnectionProfile {
+    let mut profile = server_profile(REDIS_SERVICE, Engine::Redis, 56379, "", SslMode::Disable);
+    profile.config.database = "0".to_owned();
+    profile.config.user = None;
+    profile.password = None;
+    profile
+}
+
+pub(super) fn mongodb() -> ConnectionProfile {
+    server_profile(
+        MONGODB_SERVICE,
+        Engine::MongoDb,
+        57017,
+        "audit",
         SslMode::Disable,
     )
 }
@@ -96,7 +143,13 @@ pub(super) fn password() -> String {
 pub(super) fn store_passwords(store: &MemoryStore) -> Result<()> {
     let password = password();
     let postgres = POSTGRES_SOURCES.map(|(name, ..)| name);
-    for name in postgres.into_iter().chain([MYSQL_SERVICE, MSSQL_SERVICE]) {
+    let others = [
+        MYSQL_SERVICE,
+        MARIADB_SERVICE,
+        MSSQL_SERVICE,
+        MONGODB_SERVICE,
+    ];
+    for name in postgres.into_iter().chain(others) {
         store.set(&SecretRef::new(name), Secret::new(password.clone()))?;
     }
     Ok(())

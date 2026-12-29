@@ -5,13 +5,16 @@ use super::TableGrid;
 use super::bytes;
 use super::compared::comparable;
 use super::dml::{self, Dml};
+use super::documents;
 use crate::CoreError;
+use df_driver_api::Engine;
 
 /// A cell value as typed; `None` is NULL.
 pub type Value = Option<String>;
 
 /// How a change finds its row on the server: the primary-key values, or the row
-/// locator of a table without a key, as they were read with the row.
+/// locator of a table without a key, as they were read with the row. MongoDB's are literals:
+/// the text of an `_id` does not say its type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RowId(pub Vec<(String, String)>);
 
@@ -59,6 +62,19 @@ impl TableGrid {
         })
     }
 
+    /// Where [`Self::pending`] holds the change to the window's row `row` (0-based): its
+    /// edits or its deletion.
+    pub fn pending_index(&self, row: usize) -> Option<usize> {
+        if self.pending.is_empty() {
+            return None;
+        }
+        let id = self.row_id(row).ok()?;
+        self.pending.iter().position(|change| match change {
+            Change::Update { row, .. } | Change::Delete { row, .. } => *row == id,
+            Change::Insert { .. } => false,
+        })
+    }
+
     /// The statements a submit would send now, values apart from the text.
     pub fn preview(&self) -> Vec<Dml> {
         self.pending
@@ -100,7 +116,11 @@ impl TableGrid {
     }
 
     /// Adds a new row with `values`.
-    pub fn insert_row(&mut self, values: Vec<(String, Value)>) -> Result<(), CoreError> {
+    pub fn insert_row(&mut self, mut values: Vec<(String, Value)>) -> Result<(), CoreError> {
+        if self.engine == Engine::MongoDb {
+            // An empty cell of a new document is a field it does not have.
+            values.retain(|(_, value)| value.is_some());
+        }
         for (column, value) in &values {
             self.check_value(column, value.as_deref())?;
         }
@@ -129,6 +149,9 @@ impl TableGrid {
     fn check_value(&self, column: &str, value: Option<&str>) -> Result<(), CoreError> {
         if !self.columns.iter().any(|c| c.name == column) {
             return Err(CoreError::UnknownColumn(column.to_owned()));
+        }
+        if self.engine == Engine::MongoDb {
+            documents::check(&self.columns, column, value)?;
         }
         // NULL is sent as NULL whatever the column holds.
         if let Some(value) = value {
@@ -193,6 +216,10 @@ impl TableGrid {
                 let index = self.window.columns.iter().position(|c| c.name == *key);
                 // A primary-key column is never NULL.
                 match index.and_then(|i| cells.get(i).cloned().flatten()) {
+                    Some(value) if self.engine == Engine::MongoDb => {
+                        let literal = documents::literal(&self.columns, key, &value)?;
+                        Ok((key.clone(), literal.shell()))
+                    }
                     Some(value) => {
                         self.check_bytes(key, &value)?;
                         Ok((key.clone(), value))

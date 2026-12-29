@@ -1,0 +1,53 @@
+//! The row of buttons above the console's editor.
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{ActiveTheme, Icon, h_flex};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+use super::ConsolePanel;
+use crate::icons::icon_button;
+
+/// Between groups of buttons.
+pub(crate) fn divider(cx: &App) -> impl IntoElement + use<> {
+    div().mx_1().h_4().w_px().bg(cx.theme().border)
+}
+
+impl ConsolePanel {
+    pub(super) fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let accent = cx.theme().primary;
+        let danger = cx.theme().danger;
+        h_flex()
+            .flex_none()
+            .gap_1()
+            .px_2()
+            .py_0p5()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                icon_button("run", IconName::Play, "Run")
+                    .icon(Icon::new(IconName::Play).text_color(accent))
+                    .on_click(cx.listener(|this, _, window, cx| this.execute(window, cx))),
+            )
+            .child(
+                icon_button("run-script", IconName::FastForward, "Run script").on_click(
+                    cx.listener(|this, _, window, cx| {
+                        this.editor.focus_handle(cx).focus(window, cx);
+                        this.run_script(cx);
+                    }),
+                ),
+            )
+            .children(self.takes_sql().then(|| {
+                icon_button("explain", IconName::ListTree, "Explain")
+                    .on_click(cx.listener(|this, _, window, cx| this.explain(window, cx)))
+            }))
+            .child(
+                icon_button("stop", IconName::Square, "Stop")
+                    .icon(Icon::new(IconName::Square).text_color(danger))
+                    .on_click(cx.listener(|this, _, _, _| this.backend.stop(this.number))),
+            )
+            .when(self.takes_sql(), |bar| {
+                bar.child(divider(cx)).child(self.transaction_controls(cx))
+            })
+    }
+}

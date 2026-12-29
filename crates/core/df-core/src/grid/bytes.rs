@@ -25,7 +25,7 @@ pub(crate) fn byte_type(
     name: &str,
 ) -> Option<&'static str> {
     let byte_types: &'static [&str] = match engine {
-        Engine::MySql => &MYSQL_BYTE_TYPES,
+        Engine::MySql | Engine::MariaDb => &MYSQL_BYTE_TYPES,
         Engine::SqlServer => &MSSQL_BYTE_TYPES,
         _ => return None,
     };

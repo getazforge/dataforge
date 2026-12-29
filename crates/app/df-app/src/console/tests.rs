@@ -27,7 +27,7 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &mut VisualTes
 }
 
 /// The next command a console sent, if any, skipping the explorer's.
-fn sent(commands: &mut Commands, cx: &mut VisualTestContext) -> Option<QueryCommand> {
+pub(super) fn sent(commands: &mut Commands, cx: &mut VisualTestContext) -> Option<QueryCommand> {
     cx.run_until_parked();
     std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
         Command::Query(command) => Some(command),
@@ -131,6 +131,7 @@ fn the_toggle_changes_the_mode_unless_it_is_refused(cx: &mut TestAppContext) {
     let mode = |cx: &mut VisualTestContext| panel.read_with(cx, |console, _| console.tx_mode());
     assert_eq!(mode(cx), TxMode::Auto);
 
+    press("tx-mode", cx);
     press("tx-manual", cx);
     let (asked, reply) = request(&mut commands, cx);
     assert_eq!(asked, TxRequest::SetMode(TxMode::Manual));
@@ -139,6 +140,7 @@ fn the_toggle_changes_the_mode_unless_it_is_refused(cx: &mut TestAppContext) {
     assert!(logged(&workspace, cx).is_empty());
 
     run_leaving(TxState::InTransaction, &mut commands, cx);
+    press("tx-mode", cx);
     press("tx-auto", cx);
     let (asked, reply) = request(&mut commands, cx);
     assert_eq!(asked, TxRequest::SetMode(TxMode::Auto));

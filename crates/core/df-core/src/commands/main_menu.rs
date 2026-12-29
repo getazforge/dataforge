@@ -1,0 +1,82 @@
+//! The main menu: every command under one of its titles.
+
+use super::menu::by_group;
+use super::{Command, Group, commands};
+
+/// A menu of the menu bar.
+#[derive(Debug)]
+pub struct Menu {
+    pub title: &'static str,
+    /// Top to bottom; a separator goes between two.
+    pub sections: Vec<Vec<&'static Command>>,
+}
+
+/// A title and its sections, each a list of command ids.
+type Layout = (&'static str, &'static [&'static [&'static str]]);
+
+/// The menus of the application's own commands, left to right.
+#[rustfmt::skip]
+const APP_MENUS: [Layout; 5] = [
+    ("File", &[&["new"], &["settings", "close_project"]]),
+    ("Edit", &[
+        &["find", "replace"],
+        &["toggle_line_comment", "duplicate_line", "join_lines", "toggle_case"],
+        &["reformat_code"],
+        &["add_row", "clone_row", "delete_rows"],
+        &["revert_selected", "preview_changes", "submit"],
+    ]),
+    ("View", &[&["save_layout_as", "save_layout_changes", "restore_layout", "layouts"]]),
+    ("Navigate", &[&["find_action", "find_object", "find_usages"]]),
+    ("Run", &[&["execute"]]),
+];
+
+/// The last menu: the commands on an object, in the groups of its context menu.
+const OBJECT_MENU: &str = "Object";
+
+/// The menus of the menu bar, left to right.
+pub fn main_menu() -> Vec<Menu> {
+    let find = |id: &&str| commands().iter().find(|command| command.id() == *id);
+    let of_application = APP_MENUS.iter().map(|(title, sections)| Menu {
+        title,
+        sections: sections
+            .iter()
+            .map(|ids| ids.iter().filter_map(find).collect())
+            .collect(),
+    });
+    let of_objects = Menu {
+        title: OBJECT_MENU,
+        sections: by_group(
+            commands()
+                .iter()
+                .filter(|command| command.group() != Group::App),
+        ),
+    };
+    of_application.chain([of_objects]).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_menus_come_in_a_fixed_order() {
+        let titles: Vec<_> = main_menu().iter().map(|menu| menu.title).collect();
+        assert_eq!(
+            titles,
+            ["File", "Edit", "View", "Navigate", "Run", "Object"]
+        );
+    }
+
+    #[test]
+    fn every_command_is_in_the_menus_exactly_once() {
+        let mut listed: Vec<_> = main_menu()
+            .into_iter()
+            .flat_map(|menu| menu.sections.into_iter().flatten())
+            .map(Command::id)
+            .collect();
+        let mut registered: Vec<_> = commands().iter().map(Command::id).collect();
+        listed.sort_unstable();
+        registered.sort_unstable();
+        assert_eq!(listed, registered);
+    }
+}

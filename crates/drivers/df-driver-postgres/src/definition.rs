@@ -304,6 +304,8 @@ fn column(row: &Row) -> Result<ColumnDefinition, DriverError> {
         not_null,
         default,
         comment: get(row, 8)?,
+        // PostgreSQL keeps a column's check as a constraint of the table.
+        check: None,
     })
 }
 

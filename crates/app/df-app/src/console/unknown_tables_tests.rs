@@ -1,24 +1,20 @@
 //! The marks under the tables the console's SQL names that their schema does not have.
 
 use std::ops::Range;
-use std::sync::Arc;
 
-use df_core::ConnectionProfile;
-use df_core::connection::{PasswordStorage, SavedProfile};
 use df_core::workspace::QueryHistory;
-use df_driver_api::{ConnectionConfig, Engine, SchemaObjects, SslMode, TableEntry};
-use forge_secrets::MemoryStore;
+use df_driver_api::{Engine, SchemaObjects, TableEntry};
 use gpui_kit::component::Root;
 use gpui_kit::component::highlighter::DiagnosticSeverity;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{AppContext, Entity, Focusable, TestAppContext, VisualTestContext};
 
 use super::ConsolePanel;
-use crate::backend::{ActiveSource, Backend, BrowseCommand, profile_store};
+use crate::backend::{Backend, BrowseCommand};
 use crate::explorer::ExplorerPanel;
 use crate::explorer::tests::{Commands, SEP, browse, click};
 use crate::output::OutputPanel;
-use crate::workspace::tests::{Folder, open_with, write};
+use crate::workspace::tests::{open_with, write};
 
 const UNKNOWN: &str = "select * from catalog.no_such_table;";
 /// Where [`UNKNOWN`] names its table.
@@ -45,9 +41,12 @@ fn answer_schemas(commands: &mut Commands, cx: &mut VisualTestContext) {
 }
 
 /// Expands `catalog` in the explorer and answers with its objects.
-fn load_catalog(commands: &mut Commands, cx: &mut VisualTestContext) {
+pub(super) fn load_catalog(commands: &mut Commands, cx: &mut VisualTestContext) {
     click(format!("s{SEP}catalog").into(), cx);
-    let BrowseCommand::Schema(_, reply) = browse(commands) else {
+    // The console's completions, asked for while typing, are left unanswered.
+    let read = std::iter::from_fn(|| Some(browse(commands)))
+        .find(|command| !matches!(command, BrowseCommand::Complete(_)));
+    let Some(BrowseCommand::Schema(_, reply)) = read else {
         panic!("expected the schema's objects");
     };
     reply.send(Ok(catalog())).expect("it waits");
@@ -55,7 +54,9 @@ fn load_catalog(commands: &mut Commands, cx: &mut VisualTestContext) {
 }
 
 /// The app's window, with the active console's editor and `catalog` still unread.
-fn open(cx: &mut TestAppContext) -> (Entity<EditorState>, Commands, &mut VisualTestContext) {
+pub(super) fn open(
+    cx: &mut TestAppContext,
+) -> (Entity<EditorState>, Commands, &mut VisualTestContext) {
     let (backend, mut commands) = Backend::fake();
     let (workspace, cx) = open_with(backend, cx);
     answer_schemas(&mut commands, cx);
@@ -75,7 +76,10 @@ fn type_text(text: &str, cx: &mut VisualTestContext) {
 }
 
 /// The byte ranges marked, each with its message.
-fn marks(editor: &Entity<EditorState>, cx: &mut VisualTestContext) -> Vec<(Range<usize>, String)> {
+pub(super) fn marks(
+    editor: &Entity<EditorState>,
+    cx: &mut VisualTestContext,
+) -> Vec<(Range<usize>, String)> {
     cx.run_until_parked();
     editor.read_with(cx, |editor, _| {
         let diagnostics = editor.diagnostics().expect("a code editor");
@@ -132,45 +136,18 @@ fn only_the_missing_table_is_marked_and_fixing_it_clears_the_mark(cx: &mut TestA
     assert!(marks(&editor, cx).is_empty());
 }
 
-/// A console on a saved source of `engine` beside an explorer that has read
-/// `catalog`. The fake backend is always PostgreSQL, so the console gets a real one,
-/// which opens no session for a text that is not run.
+/// A console on a source of `engine` beside an explorer that has read `catalog`.
 fn console_on(
     engine: Engine,
     cx: &mut TestAppContext,
 ) -> (Entity<ConsolePanel>, &mut VisualTestContext) {
-    let folder = Folder::new(&format!("unknown-tables-{engine:?}"));
-    let secrets = Arc::new(MemoryStore::default());
-    let saved = SavedProfile {
-        profile: ConnectionProfile {
-            config: ConnectionConfig {
-                name: "saved".into(),
-                engine,
-                host: "127.0.0.1".into(),
-                host_addr: None,
-                port: 1,
-                database: "shop".into(),
-                user: None,
-                read_only: false,
-                ssl_mode: SslMode::Disable,
-            },
-            password: None,
-            application_name: None,
-            ssh: None,
-        },
-        storage: PasswordStorage::Session,
-    };
-    let store = profile_store(&folder.0, secrets.clone());
-    store.save(&saved, None).expect("the folder is writable");
-    let active = ActiveSource::first_saved(Some(&folder.0), secrets).expect("it was saved");
-    let backend = Backend::start(Ok(active)).expect("the core thread starts");
-
+    let (backend, _) = Backend::fake_on(engine);
     let (listing, mut commands) = Backend::fake();
     cx.update(gpui_kit::init);
     let mut built = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
         let output = cx.new(|cx| OutputPanel::new(listing.clone(), window, cx));
-        let explorer = cx.new(|cx| ExplorerPanel::new(listing, engine, output, cx));
+        let explorer = cx.new(|cx| ExplorerPanel::new(listing, engine, output, window, cx));
         let history = cx.new(|_| QueryHistory::default());
         let console =
             cx.new(|cx| ConsolePanel::new(1, None, backend, history, explorer.clone(), window, cx));

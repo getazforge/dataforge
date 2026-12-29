@@ -1,16 +1,18 @@
 //! What the palette lists for a query, and how each row looks. The core finds and
 //! orders everything.
 
-use df_core::commands::{self, Command, Group};
+use df_core::commands::{self, Command, Group, Menu};
 use df_core::keymap::{Action, Chord, Keymap};
 use df_core::{ObjectIndex, ObjectKind};
 use df_driver_api::Engine;
 use gpui_kit::component::command::CommandItem;
-use gpui_kit::component::{ActiveTheme, Disableable, h_flex};
+use gpui_kit::component::{ActiveTheme, Disableable};
 use gpui_kit::*;
 
-use crate::explorer::{self, Node};
+use crate::explorer::{self, Node, object_icon};
+use crate::grid::RowCommand;
 use crate::layouts::{self, LayoutCommand};
+use crate::popup;
 
 /// Starts a query that searches database objects instead of commands.
 pub const OBJECTS_PREFIX: char = '@';
@@ -21,21 +23,39 @@ const MAX_OBJECTS: usize = 50;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppCommand {
     Execute,
+    ToggleLineComment,
+    DuplicateLine,
+    JoinLines,
+    ToggleCase,
+    Find,
+    Replace,
+    Settings,
+    CloseProject,
     FindObject,
     FindAction,
     Layout(LayoutCommand),
+    Rows(RowCommand),
 }
 
 impl AppCommand {
     pub fn of(command: &Command) -> Option<Self> {
         [
             (Action::Execute, Self::Execute),
+            (Action::ToggleLineComment, Self::ToggleLineComment),
+            (Action::DuplicateLine, Self::DuplicateLine),
+            (Action::JoinLines, Self::JoinLines),
+            (Action::ToggleCase, Self::ToggleCase),
+            (Action::Find, Self::Find),
+            (Action::Replace, Self::Replace),
+            (Action::Settings, Self::Settings),
             (Action::FindObject, Self::FindObject),
             (Action::FindAction, Self::FindAction),
         ]
         .into_iter()
         .find_map(|(action, app)| (command.id() == action.id()).then_some(app))
+        .or_else(|| (command.id() == "close_project").then_some(Self::CloseProject))
         .or_else(|| LayoutCommand::of(command).map(Self::Layout))
+        .or_else(|| RowCommand::of(command).map(Self::Rows))
     }
 }
 
@@ -53,15 +73,27 @@ pub struct Targets<'a> {
 pub struct Available {
     pub console: bool,
     pub layouts: layouts::Available,
+    /// Whether the project can be saved and listed again, which closing it needs.
+    pub project: bool,
+    /// The focus was in the grid of an open table.
+    pub rows: bool,
 }
 
 impl Targets<'_> {
-    fn accept(&self, command: &Command) -> bool {
+    pub fn accept(&self, command: &Command) -> bool {
         if command.group() == Group::App {
             AppCommand::of(command).is_some_and(|app| match app {
-                AppCommand::Execute => self.available.console,
+                AppCommand::Execute
+                | AppCommand::ToggleLineComment
+                | AppCommand::DuplicateLine
+                | AppCommand::JoinLines
+                | AppCommand::ToggleCase
+                | AppCommand::Find
+                | AppCommand::Replace => self.available.console,
                 AppCommand::Layout(command) => self.available.layouts.accepts(command),
-                AppCommand::FindObject | AppCommand::FindAction => true,
+                AppCommand::CloseProject => self.available.project,
+                AppCommand::Rows(_) => self.available.rows,
+                AppCommand::Settings | AppCommand::FindObject | AppCommand::FindAction => true,
             })
         } else {
             self.node
@@ -107,49 +139,62 @@ impl Results {
     /// One row for each result, in order.
     pub fn items(&self) -> Vec<CommandItem> {
         match self {
-            Self::Commands(found) => found.iter().map(command_item).collect(),
+            Self::Commands(found) => {
+                let menus = commands::main_menu();
+                let item = |found| command_item(found, menu_of(found.command, &menus));
+                found.iter().map(item).collect()
+            }
             Self::Objects(found) => found.iter().map(object_item).collect(),
         }
     }
 }
 
-fn command_item(found: &FoundCommand) -> CommandItem {
-    let title = found.command.title();
-    let chord = found
-        .chord
-        .map(|chord| SharedString::from(chord.to_string()));
+/// `menu` is the title of the main menu's that has the command.
+fn command_item(found: &FoundCommand, menu: &'static str) -> CommandItem {
+    let (command, chord) = (found.command, found.chord);
     CommandItem::new()
-        .label(title)
+        .label(command.title())
         .disabled(!found.enabled)
         .child(move |_, cx| {
-            h_flex()
-                .flex_1()
-                .gap_6()
-                .justify_between()
-                .child(title)
-                .children(
-                    chord
-                        .clone()
-                        .map(|chord| div().text_color(cx.theme().muted_foreground).child(chord)),
-                )
+            popup::list_row(popup::command_icon(command).map(popup::list_icon))
+                .child(command.title())
+                .child(muted(menu, cx))
+                .children(chord.map(|chord| div().ml_auto().child(popup::shortcut(chord, cx))))
         })
 }
 
 fn object_item(node: &Node) -> CommandItem {
     let name = SharedString::from(node.name.clone());
     let schema = SharedString::from(node.schema.clone());
-    let kind = kind_name(&node.kind);
+    let object = node.kind.clone();
+    let kind = kind_name(&object);
     CommandItem::new()
         .label(format!("{name}, {schema}, {kind}"))
         .child(move |_, cx| {
-            let muted = cx.theme().muted_foreground;
-            h_flex()
-                .flex_1()
-                .gap_2()
+            let (icon, color) = object_icon(&object, cx);
+            popup::list_row(Some(popup::list_icon(icon).text_color(color)))
                 .child(name.clone())
-                .child(div().text_color(muted).child(schema.clone()))
-                .child(div().ml_auto().text_color(muted).child(kind))
+                .child(muted(schema.clone(), cx))
+                .child(muted(kind, cx).ml_auto())
         })
+}
+
+fn muted(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(text.into())
+}
+
+/// The title of the main menu's that has `command`; empty if none does.
+fn menu_of(command: &Command, menus: &[Menu]) -> &'static str {
+    menus
+        .iter()
+        .find(|menu| {
+            let mut commands = menu.sections.iter().flatten();
+            commands.any(|listed| listed.id() == command.id())
+        })
+        .map_or("", |menu| menu.title)
 }
 
 fn kind_name(kind: &ObjectKind) -> &'static str {

@@ -1,12 +1,14 @@
 //! SQL text handling that needs no database: lexing, statement splitting and quoting.
 //! PostgreSQL dialect first; other dialects are added when their drivers land.
 
+pub mod command_line;
 pub mod ddl;
 pub mod dialect;
 pub mod explain;
 pub mod format;
 pub mod keywords;
 pub mod lexer;
+pub mod mongo;
 pub mod params;
 pub mod quote;
 pub mod refactor;

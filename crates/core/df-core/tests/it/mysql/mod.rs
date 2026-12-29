@@ -2,7 +2,8 @@
 //! database is compared with what is in it, which no other test may change meanwhile.
 
 #[path = "../../../../../drivers/df-driver-mysql/tests/it/support.rs"]
-mod support;
+// MariaDB's tests use it too: the driver is the same.
+pub(crate) mod support;
 
 mod actions;
 mod grid;

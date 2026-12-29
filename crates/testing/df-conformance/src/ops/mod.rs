@@ -3,6 +3,7 @@
 //! per `expect.report` line.
 
 mod cancel;
+mod close_project;
 mod close_tab;
 mod compare_structure;
 mod complete;
@@ -30,15 +31,18 @@ mod history;
 mod import;
 mod inspect;
 mod introspect;
+mod key_edit;
 mod keymap;
 mod layout_roundtrip;
 mod list_drivers;
 mod local_history;
+mod locate_setting;
 mod log_capture;
 mod modify_index;
 mod modify_table;
 mod modify_view;
 mod object_actions;
+mod open_connections;
 mod open_table;
 mod open_value_panel;
 mod params;
@@ -52,6 +56,7 @@ mod save_connection;
 mod sessions;
 mod switch_schema;
 mod test_connection;
+mod trivial_query;
 
 use std::collections::BTreeMap;
 
@@ -121,6 +126,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
     let params = Params::new(&case.action.params);
     match case.action.op.as_str() {
         "cancel" => cancel::run(env, case, &params).await,
+        "close_project" => close_project::run(env, case, &params),
         "close_tab" => close_tab::run(env, case, &params).await,
         "compare_structure" => compare_structure::run(env, case, &params).await,
         "complete" => complete::run(env, case, &params).await,
@@ -165,11 +171,14 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "modify_index" => modify_index::run(env, case, &params).await,
         "modify_table" => modify_table::run(env, case, &params).await,
         "modify_view" => modify_view::run(env, case, &params).await,
+        "key_edit" => key_edit::run(env, &params).await,
         "keymap_compare" => keymap::run(case, &params),
         "layout_roundtrip" => layout_roundtrip::run(env, case, &params),
         "list_drivers" => list_drivers::run(env, case, &params).await,
         "local_history" => local_history::run(env, case, &params),
+        "locate_setting" => locate_setting::run(case, &params),
         "object_actions" => object_actions::run(env, case, &params).await,
+        "open_connections" => open_connections::run(env, case, &params).await,
         "open_table" => open_table::run(env, case, &params).await,
         "open_value_panel" => open_value_panel::run(env, case, &params).await,
         "reformat" => reformat::run(env, case, &params).await,

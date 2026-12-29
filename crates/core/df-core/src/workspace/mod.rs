@@ -7,6 +7,7 @@ mod file;
 mod history;
 mod layouts;
 mod local_history;
+mod recent;
 #[cfg(test)]
 mod tests;
 
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 pub use history::{HistoryEntry, HistoryOutcome, QueryHistory};
 pub use layouts::{LayoutError, LayoutStore, ListedLayout};
 pub use local_history::{DiffLine, LocalHistory, REVISIONS_PER_CONSOLE, Revision};
+pub use recent::{AfterClose, RecentProject, after_close};
 
 /// Where the caret of a tab is, both counted from 1; the column counts characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

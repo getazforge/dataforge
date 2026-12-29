@@ -1,10 +1,21 @@
 //! The consoles open as tabs in the editor area, the centre of the dock area, and
-//! the tab groups they are split into. The data sources tab sits among them.
+//! the tab groups they are split into. The data sources and settings tabs sit among
+//! them.
 
+mod active;
+mod batch;
 mod closing;
 mod data_sources;
+mod panel_tab;
+mod reopen;
 mod restore;
 mod saved;
+mod settings_tab;
+mod tab_list;
+mod tab_menu;
+#[cfg(test)]
+mod tab_menu_tests;
+mod tab_title;
 #[cfg(test)]
 mod tests;
 
@@ -22,9 +33,12 @@ use gpui_kit::component::{Placement, WindowExt};
 use gpui_kit::*;
 
 use crate::backend::Backend;
-use crate::console::{CloseRequested, ConsolePanel, Script, ShowOutput};
+use crate::console::{CloseRequested, ConsolePanel, Displayed, Script, ShowOutput};
 use crate::explorer::ExplorerPanel;
 use crate::output::{ConsoleOutput, OutputPanel};
+
+pub(crate) use tab_list::tab_list;
+pub(crate) use tab_title::TabTitle;
 
 /// Opens, closes and splits consoles, and knows which one is active: the one that
 /// had focus last. The output dock shows the active console's output.
@@ -48,11 +62,15 @@ pub struct EditorArea {
     /// Where their passwords are kept.
     secrets: Arc<dyn SecretStore>,
     data_sources: Option<data_sources::Tab>,
+    settings_tab: Option<settings_tab::Tab>,
+    /// The tabs being closed together.
+    batch: batch::Batch,
+    closed: Vec<reopen::ClosedTab>,
 }
 
 struct Console {
     panel: Entity<ConsolePanel>,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 /// A tab group as the dock area holds it.
@@ -87,6 +105,9 @@ impl EditorArea {
             config_dir,
             secrets,
             data_sources: None,
+            settings_tab: None,
+            batch: Default::default(),
+            closed: Vec::new(),
         }
     }
 
@@ -173,6 +194,7 @@ impl EditorArea {
         let active_group = self.active_group(cx).map(|group| group.node);
         let first_group = self.groups(cx).into_iter().next();
         let id = PanelId::from(panel.entity_id());
+        self.offer_tab_menu(cx);
 
         self.dock_area.update(cx, |area, cx| {
             area.set_zoomed_out(window, cx);
@@ -220,6 +242,14 @@ impl EditorArea {
         self.focus(number, window, cx);
     }
 
+    /// Ends every console's session, rolling back what is open on it, before the
+    /// area is dropped: the backend outlives it, and numbers the next consoles alike.
+    pub fn end_sessions(&self) {
+        for number in self.consoles.keys() {
+            self.backend.close(*number);
+        }
+    }
+
     /// Removes a console and ends its session; a group left without tabs goes, and
     /// its split with it.
     fn remove(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -227,6 +257,7 @@ impl EditorArea {
             return;
         };
         let group = self.groups(cx).into_iter().find(|g| g.tabs.contains(&id));
+        self.remember_console(number, cx);
         let Some(console) = self.consoles.remove(&number) else {
             return;
         };
@@ -262,6 +293,9 @@ impl EditorArea {
             cx.on_focus_in(&focus_handle, window, move |this, _, cx| {
                 this.activate(Some(number), cx)
             }),
+            cx.subscribe(&panel, move |this, _, _: &Displayed, cx| {
+                this.activate_uncovered(number, cx)
+            }),
             cx.observe(&editor, |_, _, cx| cx.notify()),
             // The status bar shows the console's transaction.
             cx.observe(&panel, |_, _, cx| cx.notify()),
@@ -292,16 +326,6 @@ impl EditorArea {
         }
     }
 
-    fn activate(&mut self, number: Option<u64>, cx: &mut Context<Self>) {
-        self.active = number;
-        let output = self
-            .active_console()
-            .map(|console| console.read(cx).output().clone());
-        self.output
-            .update(cx, |panel, cx| panel.show_console(output, cx));
-        cx.notify();
-    }
-
     /// Puts a console's output on screen, opening the output dock when it is closed.
     fn show_output(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.activate(Some(number), cx);
@@ -318,17 +342,6 @@ impl EditorArea {
                 area.toggle_dock(DockPlacement::Bottom, window, cx);
             }
         });
-    }
-
-    /// Activates the console on screen in `group`, or in the first group that shows
-    /// one when that group is gone or shows none.
-    fn activate_displayed(&mut self, group: Option<NodeId>, cx: &mut Context<Self>) {
-        let mut groups = self.groups(cx);
-        groups.sort_by_key(|candidate| Some(candidate.node) != group);
-        let displayed = groups
-            .iter()
-            .find_map(|group| self.number_of(group.displayed?));
-        self.activate(displayed, cx);
     }
 
     fn panel_id(&self, number: u64) -> Option<PanelId> {

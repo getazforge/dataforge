@@ -3,7 +3,8 @@
 
 use df_core::Format;
 use df_core::export::{ExportOptions, to_insert, to_markdown, to_text};
-use df_driver_api::Row;
+use df_driver_api::{Engine, Row};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::{TableDelegate, TableSelection, TableState};
 use gpui_kit::*;
@@ -11,6 +12,7 @@ use gpui_kit::*;
 use super::GridPanel;
 use super::column_copy::lines;
 use super::delegate::{GridDelegate, Source};
+use crate::popup::menu_item;
 
 actions!(grid, [CopySelection]);
 
@@ -23,12 +25,12 @@ enum CopyAs {
     SqlInsert,
 }
 
-const ROW_FORMATS: [(&str, CopyAs); 5] = [
-    ("Copy (TSV)", CopyAs::File(Format::Tsv)),
-    ("Copy as CSV", CopyAs::File(Format::Csv)),
-    ("Copy as JSON", CopyAs::File(Format::Json)),
-    ("Copy as Markdown", CopyAs::Markdown),
-    ("Copy as SQL INSERT", CopyAs::SqlInsert),
+const ROW_FORMATS: [(&str, &str, CopyAs); 5] = [
+    ("copy-tsv", "Copy (TSV)", CopyAs::File(Format::Tsv)),
+    ("copy-csv", "Copy as CSV", CopyAs::File(Format::Csv)),
+    ("copy-json", "Copy as JSON", CopyAs::File(Format::Json)),
+    ("copy-markdown", "Copy as Markdown", CopyAs::Markdown),
+    ("copy-insert", "Copy as SQL INSERT", CopyAs::SqlInsert),
 ];
 
 impl GridPanel {
@@ -83,6 +85,19 @@ impl GridDelegate {
         }
     }
 
+    /// A console's result as a file of `format`, and how many rows it has.
+    pub(super) fn result_text(&self, format: Format) -> Option<(String, u64)> {
+        let Source::Result(rows) = &self.source else {
+            return None;
+        };
+        let kind = match format {
+            Format::Insert(_) => CopyAs::SqlInsert,
+            Format::Markdown => CopyAs::Markdown,
+            format => CopyAs::File(format),
+        };
+        Some((self.row_text(rows, kind), rows.len() as u64))
+    }
+
     /// The row's values as the grid shows them, pending changes included; `None`
     /// while its page is not held.
     pub(super) fn shown_row(&self, row: usize) -> Option<Row> {
@@ -102,14 +117,23 @@ impl GridDelegate {
     }
 }
 
+/// An item of a copy menu, with the icon of what all of them do.
+pub(super) fn copy_item(id: &'static str, label: &'static str) -> PopupMenuItem {
+    menu_item(id, label, Some(IconName::Copy), None)
+}
+
 pub(super) fn row_menu(
     row: usize,
+    engine: Engine,
     menu: PopupMenu,
     cx: &mut Context<TableState<GridDelegate>>,
 ) -> PopupMenu {
-    ROW_FORMATS.into_iter().fold(menu, |menu, (label, kind)| {
+    let formats = ROW_FORMATS
+        .into_iter()
+        .filter(|(.., kind)| engine != Engine::MongoDb || !matches!(kind, CopyAs::SqlInsert));
+    formats.fold(menu, |menu, (id, label, kind)| {
         let table = cx.weak_entity();
-        menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+        menu.item(copy_item(id, label).on_click(move |_, _, cx| {
             // The table is gone only with its window.
             let _ = table.update(cx, |state, cx| {
                 let text = state.delegate().copied(TableSelection::Row(row), kind);

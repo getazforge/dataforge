@@ -3,6 +3,7 @@
 pub mod catalog;
 pub mod config;
 pub mod error;
+pub mod key_value;
 pub mod param;
 pub mod result;
 pub mod session;
@@ -14,7 +15,10 @@ pub use catalog::{
     TypeKind, ViewDefinition,
 };
 pub use config::{ConnectionConfig, Engine, SslMode};
-pub use error::{DriverError, ErrorKind};
+pub use error::{DriverError, ErrorKind, character_position, line};
+pub use key_value::{
+    HashFieldEdit, KeyContent, KeyEntry, KeyKind, KeyPage, KeyValue, KeyValueStore, StreamEntry,
+};
 pub use param::Param;
 pub use result::{Column, ExecOutcome, Row, RowSet};
 pub use session::{Canceller, Closer, RowStream, ServerInfo, Session};

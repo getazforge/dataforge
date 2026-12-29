@@ -9,11 +9,16 @@ use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::{MemoryStore, Secret, SecretRef, SecretStore};
 
 use super::source::NO_SOURCE;
-use super::{ActiveSource, Core, profile_store};
+use super::{ActiveSource, Core, DataSource, profile_store};
 use crate::workspace::tests::Folder;
 
 /// A profile of the `shop` database on this machine, as the test containers serve it.
-fn profile(name: &str, engine: Engine, port: u16, storage: PasswordStorage) -> SavedProfile {
+pub(crate) fn profile(
+    name: &str,
+    engine: Engine,
+    port: u16,
+    storage: PasswordStorage,
+) -> SavedProfile {
     SavedProfile {
         profile: ConnectionProfile {
             config: ConnectionConfig {
@@ -100,4 +105,25 @@ async fn a_live_session_opens_through_a_saved_source() {
     let mut session = core.session().await.expect("it connects");
 
     session.server_info().await.expect("the server answers");
+}
+
+#[test]
+fn only_an_engine_with_schemas_in_a_database_has_a_node_for_it() {
+    let cases = [
+        (Engine::Postgres, "shop", Some("shop")),
+        (Engine::Postgres, "", None),
+        (Engine::SqlServer, "master", Some("master")),
+        (Engine::Sqlite, "data/shop.db", Some("shop.db")),
+        // Its schemas are the databases.
+        (Engine::MySql, "shop", None),
+        (Engine::MariaDb, "shop", None),
+    ];
+    for (engine, database, node) in cases {
+        let source = DataSource {
+            name: "source".into(),
+            engine,
+            database: database.into(),
+        };
+        assert_eq!(source.database_node(), node, "{engine:?} {database:?}");
+    }
 }

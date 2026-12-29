@@ -62,7 +62,7 @@ impl QueryTab {
             state: TxState::Idle,
             // A MySQL session starts in the database it connects to.
             current_schema: Some(connection.database.clone())
-                .filter(|name| connection.engine == Engine::MySql && !name.is_empty()),
+                .filter(|name| connection.engine.speaks_mysql() && !name.is_empty()),
         }
     }
 
@@ -286,7 +286,7 @@ impl QueryTab {
         let rolled_back =
             none_left && was_open && !matches!(&outcome, Err(err) if leaves_outcome_unknown(err));
         if outcome.is_ok()
-            && self.engine == Engine::MySql
+            && self.engine.speaks_mysql()
             && statement.first_keyword().as_deref() == Some("use")
         {
             self.read_database().await;
@@ -298,7 +298,7 @@ impl QueryTab {
             Err(_) => None,
         };
         tracing::info!(
-            statement = statement.text,
+            statement = logged(self.engine, statement.text),
             elapsed = ?started.elapsed(),
             rows,
             failed = outcome.is_err(),
@@ -335,6 +335,15 @@ impl QueryTab {
     }
 }
 
+/// What the log has of a statement. A Redis command has its values, and a password when it
+/// is `AUTH`, among its words, so only its name is written.
+fn logged(engine: Engine, statement: &str) -> &str {
+    match engine {
+        Engine::Redis => statement.split_whitespace().next().unwrap_or_default(),
+        _ => statement,
+    }
+}
+
 fn check_mode_change(from: TxMode, to: TxMode, state: TxState) -> Result<(), CoreError> {
     if from == TxMode::Manual && to == TxMode::Auto && state.is_open() {
         return Err(CoreError::TransactionOpen);
@@ -365,6 +374,12 @@ mod tests {
             assert!(check_mode_change(Auto, Auto, state).is_ok());
         }
         assert!(check_mode_change(Manual, Auto, TxState::Idle).is_ok());
+    }
+
+    #[test]
+    fn only_the_name_of_a_redis_command_is_logged() {
+        assert_eq!(logged(Engine::Redis, "AUTH ann hunter2"), "AUTH");
+        assert_eq!(logged(Engine::Postgres, "select 1"), "select 1");
     }
 
     #[test]

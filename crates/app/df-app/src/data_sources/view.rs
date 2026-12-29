@@ -1,174 +1,187 @@
-//! How the tab looks: the list on the left, the form or the engine picker on the
-//! right.
+//! How the tab looks: the list on the left, the form (see `sections`) or the engine
+//! picker on the right, over the buttons.
 
-use df_driver_api::Engine;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
-use gpui_kit::component::input::Input;
-use gpui_kit::component::list::ListItem;
-use gpui_kit::component::{ActiveTheme, Disableable, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::form::Field;
+use super::connection_test::Test;
 use super::{CloseRequested, DataSourcesPanel};
+use crate::editor_area::{TabTitle, tab_list};
+use crate::engine_icon::engine_icon;
+use crate::form_layout::{line, list_pane, list_row};
+use crate::icons::icon_button;
 
 /// The name the tab goes by in a captured layout.
 pub const PANEL_NAME: &str = "DataSourcesPanel";
 
-const LIST_WIDTH: Pixels = px(240.);
-const LABEL_WIDTH: Pixels = px(90.);
-const FORM_WIDTH: Pixels = px(480.);
-
-/// A line of text that tests can read.
-fn line(id: &'static str, text: SharedString) -> impl IntoElement + Styled {
-    div()
-        .id(id)
-        .test_support()
-        .role(Role::Label)
-        .aria_label(text.clone())
-        .child(text)
-}
+const PICKER_WIDTH: Pixels = px(360.);
 
 impl DataSourcesPanel {
-    fn list(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let editable = self.session.is_ok();
+    fn list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let selected = self.selected.is_some();
-        let actions = h_flex()
+        let tools = h_flex()
             .gap_1()
-            .p_1()
             .child(
-                Button::new("source-add")
-                    .small()
-                    .label("Add")
-                    .disabled(!editable)
+                icon_button("source-add", IconName::Plus, "Add")
+                    .disabled(self.session.is_err())
                     .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
             )
             .child(
-                Button::new("source-duplicate")
-                    .ghost()
-                    .small()
-                    .label("Duplicate")
-                    .disabled(!selected)
-                    .on_click(cx.listener(|this, _, window, cx| this.duplicate(window, cx))),
-            )
-            .child(
-                Button::new("source-delete")
-                    .ghost()
-                    .small()
-                    .label("Delete")
+                icon_button("source-delete", IconName::Minus, "Remove")
                     .disabled(!selected)
                     .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx))),
+            )
+            .child(
+                icon_button("source-duplicate", IconName::Copy, "Duplicate")
+                    .disabled(!selected)
+                    .on_click(cx.listener(|this, _, window, cx| this.duplicate(window, cx))),
             );
+        let changes = self
+            .session
+            .as_ref()
+            .map(|session| session.editor.changes());
+        let changes = changes.unwrap_or_default();
         let rows: Vec<_> = self
             .session
             .iter()
             .flat_map(|session| session.editor.sources())
             .enumerate()
             .map(|(row, (id, saved))| {
-                let name = SharedString::from(saved.profile.config.name.clone());
+                let config = &saved.profile.config;
+                let name = SharedString::from(config.name.clone());
+                let changed = changes.iter().any(|change| change.id == id);
+                let content = h_flex()
+                    .gap_1p5()
+                    .child(engine_icon(config.engine, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .when(changed, |this| this.text_color(cx.theme().info))
+                            .child(name.clone()),
+                    );
                 div()
                     .id(("data-source", row))
                     .test_support()
                     .role(Role::ListItem)
-                    .aria_label(name.clone())
+                    .aria_label(name)
                     .child(
-                        ListItem::new(("data-source-item", row))
-                            .selected(self.selected == Some(id))
-                            .child(name)
+                        list_row(("data-source-item", row), self.selected == Some(id))
+                            .child(content)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.select(Some(id), window, cx);
                             })),
                     )
             })
             .collect();
-        v_flex()
-            .w(LIST_WIDTH)
-            .h_full()
-            .border_r_1()
-            .border_color(cx.theme().border)
-            .child(actions)
-            .child(
-                v_flex()
-                    .id("data-source-list")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .children(rows),
-            )
+        list_pane("data-source-list", tools, rows, cx)
     }
 
-    fn form(&self, engine: Engine, cx: &App) -> impl IntoElement {
-        let row = |label: SharedString| {
-            h_flex()
-                .gap_2()
-                .child(div().w(LABEL_WIDTH).flex_none().child(label))
-        };
-        let fields = Field::ALL.into_iter().filter_map(|field| {
-            let label = field.label(engine)?;
-            let input = Input::new(self.inputs.get(field)).aria_label(label);
-            let error = (field == Field::Name)
-                .then(|| self.name_error.clone())
-                .flatten();
-            Some(
-                v_flex()
-                    .gap_1()
-                    .child(
-                        row(label.into())
-                            .child(div().id(field.id()).test_support().flex_1().child(input)),
-                    )
-                    .children(error.map(|error| {
-                        row(SharedString::default())
-                            .child(line("source-name-error", error).text_color(cx.theme().danger))
-                    })),
-            )
-        });
-        v_flex()
-            .gap_2()
-            .child(row("Engine".into()).child(line("source-engine", engine.to_string().into())))
-            .children(fields)
-    }
-
-    /// The picker while adding, or else the form of the selected data source.
-    fn detail(&self, cx: &App) -> Option<AnyElement> {
+    /// The picker while adding, or else the form of the data source shown.
+    fn detail(&self, cx: &mut Context<Self>) -> AnyElement {
         if let Some((picker, _)) = &self.picker {
-            return Some(picker.clone().into_any_element());
+            return div()
+                .p_3()
+                .child(div().w(PICKER_WIDTH).child(picker.clone()))
+                .into_any_element();
         }
-        let saved = self.session.as_ref().ok()?.editor.get(self.selected?)?;
-        Some(
-            self.form(saved.profile.config.engine, cx)
+        match self.shown_source() {
+            Some(saved) => self.form(saved, cx).into_any_element(),
+            None => v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .text_color(cx.theme().muted_foreground)
+                .children(self.session.is_ok().then_some("No data sources"))
                 .into_any_element(),
-        )
+        }
     }
 
-    fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let failure = self
-            .session
-            .as_ref()
-            .err()
-            .or(self.apply_error.as_ref())
-            .cloned();
+    /// How the last thing done went.
+    fn outcome(&self, cx: &App) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let failure = self.session.as_ref().err().or(self.failure.as_ref());
+        let (id, text, color) = match (failure, &self.test) {
+            (Some(failure), _) => ("source-error", failure.clone(), theme.danger),
+            (None, Some(Test::Failed(error))) => {
+                ("source-test-result", error.clone(), theme.danger)
+            }
+            (None, Some(Test::UnknownHost(key))) => {
+                let text = format!("Unknown host key: {}", key.fingerprint());
+                ("source-test-result", text.into(), theme.warning)
+            }
+            (None, Some(Test::Connected(server))) => {
+                ("source-test-result", server.clone(), theme.success)
+            }
+            (None, Some(Test::Running(_)) | None) => return None,
+        };
+        let whole = text.clone();
+        let text = line(id, text)
+            .truncate()
+            .text_color(color)
+            .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
+        Some(text.into_any_element())
+    }
+
+    fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let editable = self.session.is_ok() && self.name_error.is_none() && self.picker.is_none();
+        let testing = matches!(self.test, Some(Test::Running(_)));
+        let trust = matches!(self.test, Some(Test::UnknownHost(_))).then(|| {
+            Button::new("source-trust-host")
+                .outline()
+                .small()
+                .label("Trust")
+                .on_click(cx.listener(|this, _, _, cx| this.trust_host(cx)))
+        });
         h_flex()
+            .flex_none()
             .gap_2()
-            .p_2()
+            .px_3()
+            .py_2()
             .border_t_1()
             .border_color(cx.theme().border)
-            .child(div().flex_1().min_w_0().children(
-                failure.map(|text| line("source-error", text).text_color(cx.theme().danger)),
-            ))
+            .child(div().flex_1().min_w_0().children(self.outcome(cx)))
+            .children(trust)
+            .child(
+                Button::new("source-test")
+                    .outline()
+                    .small()
+                    .label("Test connection")
+                    .loading(testing)
+                    .disabled(testing || self.shown_source().is_none() || self.picker.is_some())
+                    .on_click(cx.listener(|this, _, _, cx| this.start_test(cx))),
+            )
             .child(
                 Button::new("source-revert")
+                    .outline()
+                    .small()
                     .label("Revert")
                     .disabled(!self.has_unsaved_changes() && self.name_error.is_none())
                     .on_click(cx.listener(|this, _, window, cx| this.discard(window, cx))),
             )
             .child(
                 Button::new("source-apply")
-                    .primary()
+                    .outline()
+                    .small()
                     .label("Apply")
                     .disabled(!self.can_apply())
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.apply(window, cx);
                     })),
+            )
+            .child(
+                Button::new("source-ok")
+                    .primary()
+                    .small()
+                    .label("OK")
+                    .disabled(!editable)
+                    .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
             )
     }
 }
@@ -188,51 +201,65 @@ impl BasePanel for DataSourcesPanel {
         PANEL_NAME
     }
 
+    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
+        self.shown = active;
+        cx.notify();
+    }
+
     fn dump(&self, _: &App) -> PanelState {
         PanelState::new(PANEL_NAME)
     }
 }
 
 impl Panel for DataSourcesPanel {
-    // As a console's: the locked dock area offers no close button of its own.
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex().gap_1().child("Data sources").child(
-            Button::new("close-data-sources")
-                .icon(IconName::Close)
-                .xsmall()
-                .ghost()
-                .tab_stop(false)
-                .on_click(cx.listener(|_, _, _, cx| {
-                    // The click would otherwise also select the tab being closed.
-                    cx.stop_propagation();
-                    cx.emit(CloseRequested);
-                })),
+        let title = TabTitle {
+            icon: Icon::new(IconName::Database).small().into_any_element(),
+            name: "Data sources".into(),
+            source: None,
+            shown: self.shown,
+        };
+        title.render(
+            "close-data-sources".into(),
+            |cx| cx.emit(CloseRequested),
+            cx,
         )
+    }
+
+    /// The list and its border reach the edges.
+    fn inner_padding(&self, _: &App) -> bool {
+        false
+    }
+
+    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        tab_list(cx)
     }
 }
 
 impl Render for DataSourcesPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
+        h_flex()
             .id("data-sources")
             .test_support()
             .track_focus(&self.focus_handle)
             .size_full()
+            .items_start()
+            .text_sm()
+            .child(self.list(cx))
             .child(
-                h_flex()
+                v_flex()
                     .flex_1()
-                    .min_h_0()
-                    .items_start()
-                    .child(self.list(cx))
+                    .min_w_0()
+                    .h_full()
                     .child(
                         div()
+                            .id("data-source-page")
                             .flex_1()
-                            .min_w_0()
-                            .max_w(FORM_WIDTH)
-                            .p_3()
-                            .children(self.detail(cx)),
-                    ),
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(self.detail(cx)),
+                    )
+                    .child(self.footer(cx)),
             )
-            .child(self.footer(cx))
     }
 }

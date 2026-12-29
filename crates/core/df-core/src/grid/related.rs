@@ -18,7 +18,7 @@ impl TableGrid {
     ) -> Result<TableGrid, CoreError> {
         // The filter below is PostgreSQL's text: MySQL would misread it, and SQL Server
         // would lose the Unicode of a literal without `N`.
-        if matches!(self.engine, Engine::MySql | Engine::SqlServer) {
+        if self.engine.speaks_mysql() || self.engine == Engine::SqlServer {
             return Err(CoreError::UnsupportedNavigation(self.engine));
         }
         let values = self

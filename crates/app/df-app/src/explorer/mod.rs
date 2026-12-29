@@ -3,21 +3,27 @@ mod column_form;
 mod confirm;
 mod ddl;
 mod edit_table;
+mod engine_tiles;
+mod keys;
 mod menu;
 mod model;
+#[cfg(test)]
+mod mongodb_tests;
 #[cfg(test)]
 mod mssql_tests;
 #[cfg(test)]
 mod mysql_tests;
 mod new_table;
+mod row;
 #[cfg(test)]
 pub(crate) mod tests;
+mod tools;
 
 use df_core::ObjectIndex;
 use df_driver_api::{Engine, SchemaObjects};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
-use gpui_kit::component::list::ListItem;
 use gpui_kit::component::tree::{TreeEvent, TreeState, tree};
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use crate::backend::Backend;
@@ -25,8 +31,11 @@ use crate::output::OutputPanel;
 use actions::OpenConfirmation;
 pub use actions::can_run;
 pub use ddl::DdlAnswered;
-pub use model::Node;
-use model::TreeModel;
+pub use engine_tiles::AddDataSourceRequested;
+use keys::KeysPanel;
+pub use model::{Connection, Node};
+use model::{Kind, TreeModel, Unlisted};
+pub(crate) use row::object_icon;
 
 /// New query was chosen on an object.
 pub struct NewQueryRequested;
@@ -42,25 +51,39 @@ pub struct ExplorerPanel {
     index: ObjectIndex,
     /// The engine whose syntax confirmed statements are written in.
     engine: Engine,
+    /// Whether the engine tiles are shown in place of the tree.
+    offers_engines: bool,
+    filter: Option<tools::Filter>,
+    /// Shown in place of the tree on an engine that has keys instead of tables. The model
+    /// then holds the databases alone.
+    keys: Option<Entity<KeysPanel>>,
     /// The last dialog a command opened.
     confirmation: Option<OpenConfirmation>,
     _tree_events: Subscription,
 }
 
 impl ExplorerPanel {
-    /// Lists the schemas now; a schema's objects when it is expanded. Clicking a
-    /// table or view opens it in the output dock, and right-clicking an object opens
-    /// its menu.
+    /// Lists the schemas now; a schema's objects, and a table's columns, keys and indexes,
+    /// when it is expanded. Clicking a table or view opens it in the output dock, its
+    /// chevron expands it, and right-clicking an object opens its menu.
     pub fn new(
         backend: Backend,
         engine: Engine,
         output: Entity<OutputPanel>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let keys = (engine == Engine::Redis).then(|| {
+            let (backend, output) = (backend.clone(), output.clone());
+            cx.new(|cx| KeysPanel::new(backend, output, window, cx))
+        });
         let mut model = match backend.source() {
-            Ok(_) => TreeModel::default(),
+            Ok(source) => TreeModel::of(&source.name, source.database_node()),
             Err(why) => TreeModel::unavailable(why),
         };
+        if engine == Engine::MongoDb {
+            model.call_tables("collections");
+        }
         let tree = cx.new(|cx| TreeState::new(cx).items(model.items()));
         let tree_events = cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| match event {
             TreeEvent::Expanded(id) => this.expanded(id, cx),
@@ -74,6 +97,9 @@ impl ExplorerPanel {
             output,
             model,
             engine,
+            offers_engines: false,
+            filter: None,
+            keys,
             confirmation: None,
             _tree_events: tree_events,
         };
@@ -83,11 +109,20 @@ impl ExplorerPanel {
         this
     }
 
+    /// Shows a tile per engine instead of saying that there is nothing to list.
+    pub fn offer_engines(&mut self, cx: &mut Context<Self>) {
+        self.offers_engines = true;
+        cx.notify();
+    }
+
     fn list_schemas(&self, cx: &mut Context<Self>) {
         let schemas = self.backend.schemas();
         cx.spawn(async move |this, cx| {
             let schemas = schemas.await;
             this.update(cx, |this, cx| {
+                if let Some(keys) = &this.keys {
+                    keys.update(cx, |keys, cx| keys.set_databases(schemas.clone(), cx));
+                }
                 this.update_model(cx, |model| model.set_schemas(schemas))
             })
         })
@@ -95,9 +130,29 @@ impl ExplorerPanel {
     }
 
     fn expanded(&mut self, id: &SharedString, cx: &mut Context<Self>) {
-        if let Some(schema) = self.model.expand(id) {
-            self.list_schema(schema, cx);
+        self.model.expand(id);
+        self.list_expanded(cx);
+    }
+
+    /// Asks for what the open nodes hold and was not asked for yet.
+    fn list_expanded(&mut self, cx: &mut Context<Self>) {
+        for unlisted in self.model.take_unlisted() {
+            match unlisted {
+                Unlisted::Schema(schema) => self.list_schema(schema, cx),
+                Unlisted::Table { schema, table } => self.list_table(schema, table, cx),
+            }
         }
+    }
+
+    fn list_table(&self, schema: String, table: String, cx: &mut Context<Self>) {
+        let details = self.backend.table_details(&schema, &table);
+        cx.spawn(async move |this, cx| {
+            let details = details.await;
+            this.update(cx, |this, cx| {
+                this.update_model(cx, |model| model.set_details(&schema, &table, details))
+            })
+        })
+        .detach();
     }
 
     fn list_schema(&self, schema: String, cx: &mut Context<Self>) {
@@ -121,6 +176,7 @@ impl ExplorerPanel {
             .selected_item()
             .map(|item| item.id.clone());
         self.rebuild_tree(selected, cx);
+        self.list_expanded(cx);
         cx.notify();
     }
 
@@ -132,6 +188,10 @@ impl ExplorerPanel {
             let ix = selected.and_then(|id| tree.index_of(&id));
             tree.set_selected_index(ix, cx);
         });
+    }
+
+    pub fn connection(&self) -> Connection {
+        self.model.connection()
     }
 
     /// What can be searched without asking the server.
@@ -152,10 +212,12 @@ impl ExplorerPanel {
 
     /// Expands the object's schema and folder, selects it and scrolls to it.
     pub fn reveal(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_filter(cx);
         let Some(id) = self.model.reveal(node) else {
             return;
         };
         self.rebuild_tree(Some(id), cx);
+        self.list_expanded(cx);
         self.tree.update(cx, |tree, cx| {
             if let Some(ix) = tree.selected_index() {
                 tree.scroll_to_item(ix, ScrollStrategy::Center);
@@ -173,7 +235,10 @@ impl ExplorerPanel {
         }
     }
 
-    fn open(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+    /// Selects the node at `ix` and opens its data.
+    fn open(&mut self, ix: usize, id: &SharedString, cx: &mut Context<Self>) {
+        self.tree
+            .update(cx, |tree, cx| tree.set_selected_index(Some(ix), cx));
         if let Some(node) = self.model.node(id).cloned() {
             self.open_data(&node, cx);
         }
@@ -205,7 +270,7 @@ impl BasePanel for ExplorerPanel {
 
 impl Panel for ExplorerPanel {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        "Explorer"
+        div().text_sm().child("Explorer")
     }
 }
 
@@ -213,22 +278,18 @@ impl Render for ExplorerPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
         let panel = this.clone();
-        let rows = tree(&self.tree, move |ix, entry, selected, _, _| {
+        let engine = self.engine;
+        let rows = tree(&self.tree, move |ix, entry, selected, _, cx| {
             let this = this.clone();
             let id = entry.item().id.clone();
-            ListItem::new(ix)
-                .selected(selected)
-                .pl(px(14.) * entry.depth() + px(8.))
-                .child(
-                    div()
-                        .id(id.clone())
-                        .test_support()
-                        .child(entry.item().label.clone()),
-                )
-                .on_click(move |_, _, cx| {
-                    // The explorer is gone only while the window closes.
-                    let _ = this.update(cx, |this, cx| this.open(&id, cx));
-                })
+            // The explorer is gone only while the window closes.
+            let kind = this.read_with(cx, |this, _| this.model.kind(&id));
+            let kind = kind.unwrap_or(Kind::Waiting);
+            let open = kind.opens().then_some(move |cx: &mut App| {
+                // The explorer is gone only while the window closes.
+                let _ = this.update(cx, |this, cx| this.open(ix, &id, cx));
+            });
+            row::row(ix, entry, &kind, engine, open, cx).selected(selected)
         })
         .context_menu(move |_, entry, menu, window, cx| {
             let node = panel
@@ -240,6 +301,25 @@ impl Render for ExplorerPanel {
             }
         })
         .size_full();
-        div().id("explorer").test_support().size_full().child(rows)
+        let content = if self.offers_engines {
+            self.engine_tiles(cx).into_any_element()
+        } else if let Some(keys) = self.keys.clone() {
+            v_flex()
+                .size_full()
+                .child(self.key_tools(cx))
+                .child(div().flex_1().min_h_0().child(keys))
+                .into_any_element()
+        } else {
+            v_flex()
+                .size_full()
+                .child(self.tools(cx))
+                .child(div().flex_1().min_h_0().child(rows))
+                .into_any_element()
+        };
+        div()
+            .id("explorer")
+            .test_support()
+            .size_full()
+            .child(content)
     }
 }

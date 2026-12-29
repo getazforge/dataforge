@@ -10,7 +10,7 @@ use gpui_kit::*;
 
 use super::EditorArea;
 use crate::console::PANEL_NAME;
-use crate::data_sources;
+use crate::{data_sources, settings_page};
 
 impl EditorArea {
     /// Loads `layout` into the dock area. A console that is still open is reused,
@@ -32,8 +32,11 @@ impl EditorArea {
                 self.create(number, None, window, cx);
             }
         }
-        if holds_data_sources(&layout.center) {
+        if holds(&layout.center, data_sources::PANEL_NAME) {
             self.register_data_sources(window, cx);
+        }
+        if holds(&layout.center, settings_page::PANEL_NAME) {
+            self.register_settings(window, cx);
         }
         let backend = &self.backend;
         self.consoles.retain(|&number, _| {
@@ -65,6 +68,7 @@ impl EditorArea {
         });
         self.dock_area
             .update(cx, |area, cx| area.load(layout, window, cx))?;
+        self.offer_tab_menu(cx);
 
         let displayed: Vec<_> = self
             .groups(cx)
@@ -83,8 +87,8 @@ impl EditorArea {
     }
 }
 
-fn holds_data_sources(state: &PanelState) -> bool {
-    state.panel_name == data_sources::PANEL_NAME || state.children.iter().any(holds_data_sources)
+fn holds(state: &PanelState, name: &str) -> bool {
+    state.panel_name == name || state.children.iter().any(|child| holds(child, name))
 }
 
 fn number_of(info: &PanelInfo) -> Option<u64> {

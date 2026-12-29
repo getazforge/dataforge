@@ -7,15 +7,27 @@ mod console;
 mod data_sources;
 mod dialog;
 mod editor_area;
+mod engine_icon;
 mod explorer;
+mod form_layout;
 mod grid;
+mod icons;
+mod key_viewer;
 mod layouts;
+mod list_row;
+mod main_menu;
 mod output;
 mod palette;
+mod popup;
 mod query_history;
 mod saved_tabs;
+mod settings_page;
 mod shortcuts;
+mod start_window;
 mod status_bar;
+mod stripe;
+mod theme;
+mod title_bar;
 mod toolbar;
 mod workspace;
 
@@ -40,18 +52,20 @@ fn main() -> anyhow::Result<()> {
     let backend = backend::Backend::start(source)?;
 
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(icons::IconAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            theme::init(config_dir.as_deref(), cx);
             let bounds = Bounds::centered(None, size(px(1400.), px(900.)), cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
+            let setup = workspace::Setup {
+                backend,
+                config_dir,
+                settings,
+                secrets,
             };
-            gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| {
-                    workspace::Workspace::new(backend, config_dir, settings, secrets, window, cx)
-                })
+            gpui_kit::open_window(title_bar::window_options(bounds), cx, move |window, cx| {
+                let project = saved_tabs::DEFAULT_PROJECT.to_owned();
+                cx.new(|cx| workspace::Workspace::new(setup, project, window, cx))
             })
             .detach_and_log_err(cx);
         });

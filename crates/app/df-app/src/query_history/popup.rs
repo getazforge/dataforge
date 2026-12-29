@@ -2,18 +2,17 @@
 //! them and the whole text of the highlighted one, in a dialog over the window.
 
 use df_core::workspace::{HistoryEntry, HistoryOutcome, QueryHistory};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
-use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::input::{EditorState, Escape};
-use gpui_kit::component::{ActiveTheme, Disableable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::output::log::{self, Outcome};
 use crate::palette::restart_highlight;
+use crate::popup;
 
-const WIDTH: Pixels = px(640.);
-const TOP: Pixels = px(96.);
 const LIST_HEIGHT: Pixels = px(320.);
 const PREVIEW_HEIGHT: Pixels = px(160.);
 
@@ -117,7 +116,13 @@ impl HistoryPopup {
             .bordered(false)
             .max_h(LIST_HEIGHT)
             .placeholder("Search")
-            .empty(|_, _, _| div().p_2().child("No queries yet"))
+            .empty(|_, _, cx| {
+                div()
+                    .p_2()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("No queries yet")
+            })
             .on_query(move |query, _, cx| {
                 // The popup is gone only once its dialog closed.
                 let _ = on_query.update(cx, |this, cx| this.search(query, cx));
@@ -157,6 +162,7 @@ impl Render for HistoryPopup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let paste = Button::new("history-paste")
             .primary()
+            .small()
             .label("Paste")
             .disabled(self.found.is_empty())
             .on_click(cx.listener(|this, _, _, cx| {
@@ -166,6 +172,8 @@ impl Render for HistoryPopup {
                 }
             }));
         v_flex()
+            .rounded(cx.theme().radius_lg)
+            .bg(cx.theme().popover)
             .capture_action(cx.listener(Self::dismiss))
             .child(self.list(cx))
             .children(self.preview(cx))
@@ -191,17 +199,33 @@ fn columns(entry: &HistoryEntry) -> [String; 3] {
 
 fn item(entry: &HistoryEntry) -> CommandItem {
     let [statement, time, outcome] = columns(entry).map(SharedString::from);
+    let failed = entry.outcome == HistoryOutcome::Failed;
     CommandItem::new()
         .label(statement.clone())
         .child(move |_, cx| {
-            let muted = cx.theme().muted_foreground;
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_3()
-                .child(div().flex_1().min_w_0().truncate().child(statement.clone()))
-                .child(div().text_color(muted).child(time.clone()))
-                .child(div().text_color(muted).child(outcome.clone()))
+            let theme = cx.theme();
+            let (icon, color) = if failed {
+                (IconName::CircleX, theme.danger)
+            } else {
+                (IconName::CircleCheck, theme.success)
+            };
+            let detail = || {
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+            };
+            popup::list_row(Some(popup::list_icon(icon).text_color(color)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(theme.mono_font_family.clone())
+                        .child(statement.clone()),
+                )
+                .child(detail().child(outcome.clone()))
+                .child(detail().child(time.clone()))
         })
 }
 
@@ -221,16 +245,7 @@ pub fn open<T: 'static>(
     cx: &mut Context<T>,
 ) -> HistoryDialog {
     let popup = cx.new(|cx| HistoryPopup::new(history, data_source, window, cx));
-    let view = popup.clone();
-    let dialog: DialogId = window.open_dialog(cx, move |dialog, _, _| {
-        dialog
-            .w(WIDTH)
-            .margin_top(TOP)
-            .p_0()
-            .close_button(false)
-            .child(view.clone())
-    });
-    popup.focus_handle(cx).focus(window, cx);
+    let dialog = popup::open_search(&popup, window, cx);
     let events = cx.subscribe_in(&popup, window, move |_, _, event, window, cx| {
         // Closing first gives the focus back to the console.
         window.close_dialog_by_id(dialog, cx);

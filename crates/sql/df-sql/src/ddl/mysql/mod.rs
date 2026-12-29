@@ -5,12 +5,14 @@
 //! Every name is in backticks: MySQL's keywords are not PostgreSQL's.
 
 mod column;
+mod sequence;
 mod table;
 mod view;
 
 use std::borrow::Cow;
 
 pub use column::{ColumnAttributes, ColumnValue, column, literal, retype_column};
+pub use sequence::create_sequence;
 pub use table::{TableIndex, create_design_index, create_table, create_table_with_indexes};
 pub use view::{ViewClauses, create_view};
 

@@ -23,6 +23,9 @@ pub enum CoreError {
     /// Refused before anything is sent.
     #[error("DataForge cannot import files into {0} databases yet")]
     UnsupportedImport(Engine),
+    /// Refused before anything is read or sent.
+    #[error("DataForge cannot import .{0} files")]
+    UnsupportedImportFormat(&'static str),
     #[error("table {0} was not found")]
     TableNotFound(String),
     #[error("schema {0} was not found")]
@@ -43,6 +46,9 @@ pub enum CoreError {
     UnexpectedResult(String),
     #[error("the export was cancelled")]
     ExportCancelled,
+    /// Refused before anything is sent.
+    #[error("SQL updates need a table with a primary key and at least one column outside it")]
+    NoUpdateKey,
     /// Refused before any tool starts.
     #[error("choose the database to dump: DataForge never dumps every database on its own")]
     NoDatabaseChosen,
@@ -124,6 +130,25 @@ pub enum CoreError {
         value: String,
         labels: String,
     },
+    /// Refused before anything is sent.
+    #[error("this data source has tables, not keys")]
+    NoKeys,
+    /// Saving stopped before anything was written.
+    #[error("the field {0} changed or was deleted since it was read, so nothing was saved")]
+    FieldChanged(String),
+    /// Submitting stopped where changes are kept one by one.
+    #[error("{kept} of {total} changes were saved, and the next one was not: {}", .source.of_one_change())]
+    PartlySubmitted {
+        kept: usize,
+        total: usize,
+        source: Box<CoreError>,
+    },
+    /// Refused while editing, before anything is sent.
+    #[error(transparent)]
+    InvalidValue(#[from] df_sql::mongo::CellError),
+    /// Refused while editing, before anything is sent.
+    #[error("the field `{0}` cannot be edited in the grid: MongoDB would read its name as a path")]
+    FieldIsPath(String),
     /// Submitting stopped and nothing it sent was kept.
     #[error(
         "the row changed or was deleted since it was read: `{sql}` changed {rows} rows instead of 1, so nothing was saved"
@@ -138,7 +163,19 @@ impl CoreError {
             Self::Driver(err) => Some(err),
             Self::RolledBackByServer(err) => Some(err),
             Self::ImportRejected(rejection) => Some(&rejection.error),
+            Self::PartlySubmitted { source, .. } => source.driver_error(),
             _ => None,
+        }
+    }
+
+    /// The error of a change whose submit kept others, so that it does not say that
+    /// nothing was saved.
+    fn of_one_change(&self) -> String {
+        match self {
+            Self::RowChanged { .. } => {
+                "its row changed or was deleted since it was read".to_owned()
+            }
+            other => other.to_string(),
         }
     }
 }

@@ -1,18 +1,28 @@
 //! Reading the pages of an open table as the user scrolls.
 
-use gpui_kit::component::table::TableState;
+use gpui_kit::component::table::{TableSelection, TableState};
 use gpui_kit::*;
 
+use super::column::columns;
 use super::delegate::{GridDelegate, Source, Status};
+use super::navigate::go_on;
 use crate::backend::Page;
 
 impl GridDelegate {
     /// Adds a page read while scrolling to the rows held.
     pub(super) fn hold_page(&mut self, page: Page) {
+        let widened = self.schema != page.window.columns;
         if let Source::Table(pages) = &mut self.source {
-            let (first, len) = (page.window.first_row, page.window.rows.len());
+            if widened {
+                // A page of documents brought fields, or a type, that the held rows were
+                // read without: they are read again as they come on screen.
+                self.columns = columns(&page.window.columns, &page.window.rows);
+                self.schema.clone_from(&page.window.columns);
+                self.allowed.clone_from(&page.allowed);
+                pages.forget_windows();
+            }
+            pages.set_changes(&page);
             pages.insert(page.window, self.visible.clone());
-            pages.set_edits(first, len, page.edits);
             self.pending = page.pending;
         }
     }
@@ -37,7 +47,16 @@ impl GridDelegate {
         let sent = (self.generation, self.reads);
         cx.spawn(async move |state, cx| {
             let page = answer.await;
-            state.update(cx, |state, cx| state.delegate_mut().fetched(sent, page, cx))
+            state.update(cx, |state, cx| {
+                let read = state.delegate().known_rows();
+                let columns = state.delegate().schema.len();
+                state.delegate_mut().fetched(sent, page, cx);
+                if state.delegate().schema.len() != columns {
+                    state.refresh(cx);
+                }
+                follow_new_rows(state, read, cx);
+                go_on(state, cx);
+            })
         })
         .detach();
     }
@@ -62,9 +81,29 @@ impl GridDelegate {
             }
             Err(err) => {
                 self.read_failed = true;
+                self.going = None;
                 self.status = Status::Error(err);
             }
         }
         cx.notify();
+    }
+}
+
+/// Keeps a selected new row selected when a page read before it moves it down.
+fn follow_new_rows(
+    state: &mut TableState<GridDelegate>,
+    read: usize,
+    cx: &mut Context<TableState<GridDelegate>>,
+) {
+    let added = state.delegate().known_rows().saturating_sub(read);
+    if added == 0 {
+        return;
+    }
+    match state.selection() {
+        TableSelection::Cell(row, column) if row >= read => {
+            state.set_selected_cell(row + added, column, cx);
+        }
+        TableSelection::Row(row) if row >= read => state.set_selected_row(row + added, cx),
+        _ => {}
     }
 }

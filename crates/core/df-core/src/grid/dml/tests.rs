@@ -188,23 +188,25 @@ fn byte_columns_bind_the_bytes_of_their_hex_and_the_rest_bind_text() {
         ("cleared", "binary(4)"),
         ("label", "text"),
     ]);
-    let dml = statement(Engine::MySql, "`t`", &columns, &change);
-    assert_eq!(
-        dml.sql,
-        "update `t` set `data` = ?, `empty` = ?, `cleared` = ?, `label` = ? \
+    for engine in [Engine::MySql, Engine::MariaDb] {
+        let dml = statement(engine, "`t`", &columns, &change);
+        assert_eq!(
+            dml.sql,
+            "update `t` set `data` = ?, `empty` = ?, `cleared` = ?, `label` = ? \
          where `id` = cast(conv(hex(?), 16, 10) as unsigned)"
-    );
-    let bytes = |b: &[u8]| Some(Param::Bytes(b.to_vec()));
-    assert_eq!(
-        dml.params,
-        [
-            bytes(&[0x41]),
-            bytes(&[]),
-            None,
-            param("0x41"),
-            bytes(&[0x00, 0xFF]),
-        ]
-    );
+        );
+        let bytes = |b: &[u8]| Some(Param::Bytes(b.to_vec()));
+        assert_eq!(
+            dml.params,
+            [
+                bytes(&[0x41]),
+                bytes(&[]),
+                None,
+                param("0x41"),
+                bytes(&[0x00, 0xFF]),
+            ]
+        );
+    }
 }
 
 /// A column of a keyless row: name, declared type, result type and shown value.

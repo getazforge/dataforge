@@ -124,6 +124,7 @@ mod tests {
                     "generate_ddl",
                     "rename",
                     "truncate",
+                    "find",
                     "find_object",
                     "find_usages",
                     "find_action",
@@ -132,15 +133,22 @@ mod tests {
                     "join_lines",
                     "save_layout_changes",
                     "restore_layout",
+                    "settings",
+                    "clone_row",
+                    "preview_changes",
                 ],
             ),
             // Recency orders equal matches and does not lift a worse one.
             (
                 "find",
                 &["find_action"],
-                &["find_action", "find_object", "find_usages"],
+                &["find", "find_action", "find_object", "find_usages"],
             ),
-            ("new", &["new_query"], &["new", "new_query", "new_table"]),
+            (
+                "new",
+                &["new_query"],
+                &["new", "new_query", "new_table", "clone_row"],
+            ),
             ("  ", &["drop", "export"], &["drop", "export", "open_data"]),
             ("zzz", &["drop"], &[]),
         ];

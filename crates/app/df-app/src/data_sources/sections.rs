@@ -1,0 +1,191 @@
+//! The form of a data source: its name, and one section of its fields at a time.
+
+use df_core::connection::SavedProfile;
+use df_driver_api::Engine;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::Input;
+use gpui_kit::component::select::Select;
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+use super::choices::{Section, takes_root_cert};
+use super::form::Field;
+use super::{Choice, DataSourcesPanel};
+use crate::engine_icon::engine_icon;
+use crate::form_layout::{PAGE_WIDTH, check_row, line, row};
+use crate::icons::icon_button;
+
+const PORT_WIDTH: Pixels = px(80.);
+const CHOICE_WIDTH: Pixels = px(180.);
+
+impl DataSourcesPanel {
+    pub(super) fn form(&self, saved: &SavedProfile, cx: &mut Context<Self>) -> impl IntoElement {
+        let engine = saved.profile.config.engine;
+        let error = self.name_error.clone().map(|error| {
+            row("").child(line("source-name-error", error).text_color(cx.theme().danger))
+        });
+        let fields = match self.section {
+            Section::General => self.general(engine, cx),
+            Section::Ssh => self.ssh(saved, cx),
+            Section::Ssl => self.ssl(saved, cx),
+            Section::Options => self.options(saved, cx),
+        };
+        v_flex()
+            .child(
+                v_flex()
+                    .gap_1()
+                    .px_3()
+                    .py_2()
+                    .max_w(PAGE_WIDTH)
+                    .child(self.labelled(Field::Name, engine, false, cx))
+                    .children(error),
+            )
+            .child(self.tabs(engine, cx))
+            .child(v_flex().gap_2().p_3().max_w(PAGE_WIDTH).children(fields))
+    }
+
+    fn tabs(&self, engine: Engine, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let sections = Section::of(engine);
+        let selected = sections.iter().position(|section| *section == self.section);
+        TabBar::new("source-sections")
+            .underline()
+            .small()
+            .px_3()
+            .children(sections.iter().map(|section| {
+                Tab::new()
+                    .aria_label(section.name())
+                    .child(div().id(section.id()).test_support().child(section.name()))
+            }))
+            .selected_index(selected.unwrap_or(0))
+            .suffix(
+                h_flex()
+                    .gap_1p5()
+                    // As the tabs' names, which leave room for the line under them.
+                    .pb_1()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(engine_icon(engine, cx))
+                    .child(line("source-engine", engine.to_string().into())),
+            )
+            .on_click(cx.listener(move |this, &ix: &usize, _, cx| {
+                if let Some(section) = sections.get(ix) {
+                    this.section = *section;
+                    cx.notify();
+                }
+            }))
+    }
+
+    fn general(&self, engine: Engine, cx: &mut Context<Self>) -> Vec<Div> {
+        if engine == Engine::Sqlite {
+            return vec![self.labelled(Field::Database, engine, false, cx)];
+        }
+        vec![
+            self.address(Field::Host, Field::Port, engine, false, cx),
+            self.labelled(Field::User, engine, false, cx),
+            self.labelled(Field::Password, engine, false, cx),
+            self.labelled(Field::Database, engine, false, cx),
+        ]
+    }
+
+    fn ssh(&self, saved: &SavedProfile, cx: &mut Context<Self>) -> Vec<Div> {
+        let engine = saved.profile.config.engine;
+        let on = saved.profile.ssh.is_some();
+        let toggle = Checkbox::new("source-use-ssh")
+            .label("Use SSH tunnel")
+            .checked(on)
+            .on_click(cx.listener(|this, &on, _, cx| this.use_ssh(on, cx)));
+        vec![
+            check_row(toggle),
+            self.address(Field::SshHost, Field::SshPort, engine, !on, cx),
+            self.labelled(Field::SshUser, engine, !on, cx),
+            self.labelled(Field::SshKey, engine, !on, cx),
+        ]
+    }
+
+    fn ssl(&self, saved: &SavedProfile, cx: &mut Context<Self>) -> Vec<Div> {
+        let config = &saved.profile.config;
+        let mode =
+            row("Mode").child(choice("source-ssl-mode", &self.ssl_mode, "Mode").w(CHOICE_WIDTH));
+        let mut rows = vec![mode];
+        // The other engines' modes check no certificate.
+        if config.engine == Engine::Postgres {
+            let checked = takes_root_cert(&config.ssl_mode);
+            rows.push(self.labelled(Field::RootCert, config.engine, !checked, cx));
+        }
+        rows
+    }
+
+    fn options(&self, saved: &SavedProfile, cx: &mut Context<Self>) -> Vec<Div> {
+        let config = &saved.profile.config;
+        let read_only = Checkbox::new("source-read-only")
+            .label("Read-only")
+            .checked(config.read_only)
+            .on_click(cx.listener(|this, &on, _, cx| this.set_read_only(on, cx)));
+        let mut rows = vec![check_row(read_only)];
+        // The other drivers give the server no name.
+        if config.engine == Engine::Postgres {
+            rows.push(self.labelled(Field::ApplicationName, config.engine, false, cx));
+        }
+        rows
+    }
+
+    fn labelled(
+        &self,
+        field: Field,
+        engine: Engine,
+        disabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        row(field.label(engine))
+            .when(disabled, |this| {
+                this.text_color(cx.theme().muted_foreground)
+            })
+            .child(self.input(field, engine, disabled, cx).flex_1().min_w_0())
+    }
+
+    /// A host with its short port beside it.
+    fn address(
+        &self,
+        host: Field,
+        port: Field,
+        engine: Engine,
+        disabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        self.labelled(host, engine, disabled, cx)
+            .child(port.label(engine))
+            .child(self.input(port, engine, disabled, cx).w(PORT_WIDTH))
+    }
+
+    fn input(
+        &self,
+        field: Field,
+        engine: Engine,
+        disabled: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + Styled + use<> {
+        let mut input = Input::new(self.inputs.get(field))
+            .small()
+            .aria_label(field.label(engine))
+            .disabled(disabled);
+        if field.is_file(engine) {
+            let id = SharedString::from(format!("{}-browse", field.id()));
+            input = input.suffix(
+                icon_button(id, IconName::FolderOpen, "Browse")
+                    .xsmall()
+                    .disabled(disabled)
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.browse(field, window, cx)),
+                    ),
+            );
+        }
+        div().id(field.id()).test_support().child(input)
+    }
+}
+
+fn choice(id: &'static str, state: &Choice, label: &'static str) -> Div {
+    let select = Select::new(state).small().accessibility_label(label);
+    div().child(div().id(id).test_support().child(select))
+}

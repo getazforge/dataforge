@@ -28,7 +28,7 @@ impl QueryTab {
         // Sent directly: in manual mode, running it as a statement would open a
         // transaction first.
         let sql = match self.engine {
-            Engine::MySql => format!("use {}", quote::mysql_ident(schema)),
+            Engine::MySql | Engine::MariaDb => format!("use {}", quote::mysql_ident(schema)),
             _ => format!("set search_path to {}", quote::ident(schema)),
         };
         self.session.execute(&sql, 0).await?;

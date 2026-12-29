@@ -16,11 +16,20 @@ use crate::output::OutputPanel;
 /// A window with only an explorer of `engine`, which lists the schema `s` and its table.
 /// The app has no MySQL data source, so the workspace cannot make one.
 pub(super) fn open(engine: Engine, cx: &mut TestAppContext) -> (Commands, &mut VisualTestContext) {
+    open_group(engine, "tables", cx)
+}
+
+/// [`open`] where the explorer calls the tables `group`.
+pub(super) fn open_group<'a>(
+    engine: Engine,
+    group: &str,
+    cx: &'a mut TestAppContext,
+) -> (Commands, &'a mut VisualTestContext) {
     let (backend, mut commands) = Backend::fake();
     cx.update(gpui_kit::init);
     let (_, cx) = cx.add_window_view(|window, cx| {
         let output = cx.new(|cx| OutputPanel::new(backend.clone(), window, cx));
-        let explorer = cx.new(|cx| ExplorerPanel::new(backend, engine, output, cx));
+        let explorer = cx.new(|cx| ExplorerPanel::new(backend, engine, output, window, cx));
         Root::new(explorer, window, cx)
     });
     cx.run_until_parked();
@@ -33,7 +42,7 @@ pub(super) fn open(engine: Engine, cx: &mut TestAppContext) -> (Commands, &mut V
         panic!("expected the schema's objects");
     };
     reply.send(Ok(objects())).expect("the panel waits");
-    click(format!("g{SEP}s{SEP}tables").into(), cx);
+    click(format!("g{SEP}s{SEP}{group}").into(), cx);
     (commands, cx)
 }
 
@@ -80,7 +89,16 @@ fn a_mysql_table_drop_offers_no_cascade(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_mysql_database_drop_warns_of_what_goes_with_it(cx: &mut TestAppContext) {
-    let (_commands, cx) = open(Engine::MySql, cx);
+    assert_database_drop_warns(Engine::MySql, cx);
+}
+
+#[gpui_kit::test]
+fn a_mariadb_database_drop_warns_as_mysqls_does(cx: &mut TestAppContext) {
+    assert_database_drop_warns(Engine::MariaDb, cx);
+}
+
+fn assert_database_drop_warns(engine: Engine, cx: &mut TestAppContext) {
+    let (_commands, cx) = open(engine, cx);
 
     choose(schema_id(), "drop", cx);
 

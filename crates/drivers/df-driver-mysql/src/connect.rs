@@ -1,9 +1,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use df_driver_api::{ConnectionConfig, DriverError, Engine, ErrorKind, SslMode};
+use df_driver_api::{ConnectionConfig, DriverError, ErrorKind, SslMode};
 use mysql_async::{Conn, Opts, OptsBuilder};
 
+use crate::flavor::Flavor;
 use crate::link::Link;
 use crate::{MySqlSession, error};
 
@@ -20,7 +21,7 @@ pub async fn connect(
     config: &ConnectionConfig,
     password: Option<&str>,
 ) -> Result<MySqlSession, DriverError> {
-    if config.engine != Engine::MySql {
+    if !config.engine.speaks_mysql() {
         return Err(DriverError::new(
             ErrorKind::Unsupported,
             format!(
@@ -43,7 +44,12 @@ pub async fn connect(
         opts = opts.setup(vec![READ_ONLY]);
         sent.push(READ_ONLY.to_owned());
     }
-    let conn = tokio::time::timeout(CONNECT_TIMEOUT, Conn::new(opts))
+    let open = async {
+        let mut conn = Conn::new(opts).await?;
+        let flavor = Flavor::of(&mut conn).await?;
+        Ok((conn, flavor))
+    };
+    let (conn, flavor) = tokio::time::timeout(CONNECT_TIMEOUT, open)
         .await
         .map_err(|_| DriverError::new(ErrorKind::Connection, "the connection timed out"))?
         .map_err(error::from_connect)?;
@@ -51,7 +57,9 @@ pub async fn connect(
     Ok(MySqlSession {
         conn: Some(conn),
         link,
+        flavor,
         sent,
+        notices: Vec::new(),
     })
 }
 
@@ -77,6 +85,8 @@ fn options(config: &ConnectionConfig, password: Option<&str>) -> Opts {
 mod tests {
     use std::io;
     use std::net::{Ipv4Addr, TcpListener};
+
+    use df_driver_api::Engine;
 
     use super::*;
 

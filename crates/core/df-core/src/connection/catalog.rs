@@ -38,8 +38,11 @@ mod tests {
             [
                 Engine::Postgres,
                 Engine::MySql,
+                Engine::MariaDb,
                 Engine::Sqlite,
-                Engine::SqlServer
+                Engine::SqlServer,
+                Engine::MongoDb,
+                Engine::Redis
             ]
         );
         assert_eq!(search_engines(""), bundled_drivers().collect::<Vec<_>>());
@@ -66,11 +69,11 @@ mod tests {
             ]
         );
         assert_eq!(engines("postgresql"), [Engine::Postgres]);
+        assert_eq!(engines("maria"), [Engine::MariaDb]);
     }
 
     #[test]
     fn a_query_no_engine_matches_finds_nothing() {
-        assert!(engines("mariadb").is_empty());
         assert!(engines("oracle").is_empty());
     }
 }

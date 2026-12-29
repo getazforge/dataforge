@@ -4,6 +4,7 @@ use gpui_kit::component::table::TableState;
 use gpui_kit::*;
 
 use super::delegate::{Count, GridDelegate, Status};
+use super::navigate::go_on;
 
 impl GridDelegate {
     /// Counts the rows that match the filter, unless a count or a filter is running.
@@ -20,6 +21,7 @@ impl GridDelegate {
             let total = answer.await;
             state.update(cx, |state, cx| {
                 state.delegate_mut().counted(generation, total);
+                go_on(state, cx);
                 cx.notify();
             })
         })
@@ -44,6 +46,7 @@ impl GridDelegate {
             }
             Err(err) => {
                 self.count = Count::Unknown;
+                self.going = None;
                 self.status = Status::Error(err);
             }
         }

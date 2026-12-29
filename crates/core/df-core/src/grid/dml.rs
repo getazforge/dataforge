@@ -4,6 +4,7 @@
 use df_driver_api::{ColumnInfo, Engine, Param};
 
 use super::bytes;
+use super::documents;
 use super::edit::{Change, RowId, Seen, Value};
 use super::quoting::{PHYSLOC, Quote, quote_for};
 use crate::CoreError;
@@ -49,6 +50,12 @@ pub(super) fn statement(
     columns: &[ColumnInfo],
     change: &Change,
 ) -> Dml {
+    if engine == Engine::MongoDb {
+        return Dml {
+            sql: documents::statement(table, columns, change),
+            params: Vec::new(),
+        };
+    }
     let mut binder = Binder::new(engine, columns);
     let sql = match change {
         Change::Update { row, set, seen } => {
@@ -58,7 +65,7 @@ pub(super) fn statement(
         }
         Change::Insert { values } if values.is_empty() => match engine {
             // MySQL has no `default values`.
-            Engine::MySql => format!("insert into {table} () values ()"),
+            Engine::MySql | Engine::MariaDb => format!("insert into {table} () values ()"),
             _ => format!("insert into {table} default values"),
         },
         Change::Insert { values } => {
@@ -98,7 +105,7 @@ impl<'c> Binder<'c> {
     fn new(engine: Engine, columns: &'c [ColumnInfo]) -> Self {
         let (sigil, numbered) = match engine {
             Engine::Sqlite => ('?', true),
-            Engine::MySql | Engine::SqlServer => ('?', false),
+            Engine::MySql | Engine::MariaDb | Engine::SqlServer => ('?', false),
             _ => ('$', true),
         };
         Self {

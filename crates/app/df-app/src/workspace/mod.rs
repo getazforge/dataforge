@@ -3,33 +3,52 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use df_core::Settings;
-use df_core::workspace::QueryHistory;
+use df_core::workspace::{QueryHistory, WorkspaceStore};
 use forge_secrets::SecretStore;
 use gpui_kit::component::dock::{
     DockArea, DockAreaState, DockLayout, DockPlacement, DockSkin, Panel, panel_handle,
     register_panel,
 };
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::backend::Backend;
+use crate::backend::{Backend, NO_SOURCE};
 use crate::console::Script;
 use crate::editor_area::EditorArea;
-use crate::explorer::{DdlAnswered, ExplorerPanel, NewQueryRequested};
+use crate::explorer::{AddDataSourceRequested, DdlAnswered, ExplorerPanel, NewQueryRequested};
 use crate::layouts::Layouts;
 use crate::output::OutputPanel;
-use crate::palette::{self, OpenCommands, OpenObjects, PaletteHost};
+use crate::palette::{
+    self, CloseProjectRequested, OpenCommands, OpenObjects, OpenSettings, PaletteHost,
+};
 use crate::query_history;
-use crate::saved_tabs;
+use crate::saved_tabs::{self, Saving};
+use crate::start_window;
 use crate::status_bar::StatusLine;
-use crate::toolbar::toolbar;
+use crate::stripe::stripe;
+use crate::theme;
+use crate::title_bar::title_bar;
 
 const EXPLORER_WIDTH: Pixels = px(320.);
 const OUTPUT_HEIGHT: Pixels = px(400.);
 
-/// The window content: a toolbar, the explorer dock on the left, the consoles in the
-/// editor area, the output dock below it and a status bar.
+/// What the app is started with, and every project is opened with.
+#[derive(Clone)]
+pub struct Setup {
+    pub backend: Backend,
+    /// Without it no tabs or dock layout are restored or saved, there are no named
+    /// layouts, the data sources are read-only, and the project cannot be closed.
+    pub config_dir: Option<PathBuf>,
+    /// New consoles start as these say.
+    pub settings: Settings,
+    /// Where the data sources' passwords are kept.
+    pub secrets: Arc<dyn SecretStore>,
+}
+
+/// The window content: a title bar with the main menu and the toolbar, the explorer dock on
+/// the left, the consoles in the editor area, the output dock below it and a status bar.
 pub struct Workspace {
+    project: SharedString,
     dock_area: Entity<DockArea>,
     _dock_skin: Rc<DockSkin>,
     explorer: Entity<ExplorerPanel>,
@@ -40,32 +59,43 @@ pub struct Workspace {
     /// Holds the focus when nothing else does, so that the shortcuts still arrive.
     focus_handle: FocusHandle,
     _focus_lost: Subscription,
+    _window_activation: Subscription,
     _observe_toolbar_state: [Subscription; 2],
     _new_query: Subscription,
+    _add_data_source: Subscription,
     _ddl: Subscription,
-    _save_on_quit: Option<Subscription>,
+    _close_project: Subscription,
+    saving: Option<Saving>,
+    /// What the project was opened with, to open the next one with.
+    setup: Setup,
 }
 
 impl Workspace {
-    /// Without a `config_dir`, no tabs or dock layout are restored or saved, there are
-    /// no named layouts, and the data sources are read-only. `secrets` is where the data
-    /// sources' passwords are kept. New consoles start as `settings` says.
-    pub fn new(
-        backend: Backend,
-        config_dir: Option<PathBuf>,
-        settings: Settings,
-        secrets: Arc<dyn SecretStore>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    /// Opens `project`.
+    pub fn new(setup: Setup, project: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let Setup {
+            backend,
+            config_dir,
+            settings,
+            secrets,
+        } = setup.clone();
         let (dock_area, dock_skin) = DockSkin::dock_area("df-app", Some(1), window, cx);
         // The toolbar is the one way to open and close a dock.
         dock_skin.set_toggle_button_visible(false, cx);
         dock_skin.set_collapsed_tab_bar_visible(false, cx);
         let output = cx.new(|cx| OutputPanel::new(backend.clone(), window, cx));
-        let data_source = backend.source().ok().map(|source| source.name.clone());
-        let explorer =
-            cx.new(|cx| ExplorerPanel::new(backend.clone(), backend.engine(), output.clone(), cx));
+        let explorer = cx.new(|cx| {
+            ExplorerPanel::new(
+                backend.clone(),
+                backend.engine(),
+                output.clone(),
+                window,
+                cx,
+            )
+        });
+        if config_dir.is_some() && nothing_saved(&backend) {
+            explorer.update(cx, |explorer, cx| explorer.offer_engines(cx));
+        }
 
         dock_area.update(cx, |area, cx| {
             let left = DockLayout::tabs().panel_view(panel_handle(explorer.clone()), cx);
@@ -84,7 +114,7 @@ impl Workspace {
         let editors = cx.new(|_| {
             EditorArea::new(
                 dock_area.clone(),
-                backend,
+                backend.clone(),
                 output.clone(),
                 explorer.clone(),
                 config_dir.clone(),
@@ -93,15 +123,31 @@ impl Workspace {
             )
             .with_settings(settings)
         });
-        let save_on_quit =
-            saved_tabs::restore(config_dir.clone(), &dock_area, &editors, window, cx);
-        let status_line = cx.new(|cx| StatusLine::new(data_source, editors.clone(), cx));
+        let saving = saved_tabs::restore(
+            config_dir.clone(),
+            project.clone(),
+            &dock_area,
+            &editors,
+            window,
+            cx,
+        );
+        let status_line =
+            cx.new(|cx| StatusLine::new(backend.clone(), explorer.clone(), editors.clone(), cx));
         let new_query = cx.subscribe_in(
             &explorer,
             window,
             |this, _, _: &NewQueryRequested, window, cx| {
                 this.editors
                     .update(cx, |editors, cx| editors.open_console(window, cx));
+            },
+        );
+        let add_data_source = cx.subscribe_in(
+            &explorer,
+            window,
+            |this, _, request: &AddDataSourceRequested, window, cx| {
+                this.editors.update(cx, |editors, cx| {
+                    editors.add_data_source(request.0, window, cx)
+                });
             },
         );
         let ddl = cx.subscribe_in(&explorer, window, Self::show_ddl);
@@ -120,15 +166,23 @@ impl Workspace {
                 explorer.clone(),
                 editors.clone(),
                 layouts,
+                setup.config_dir.is_some(),
             )
         });
+        let close_project = cx.subscribe_in(&palette, window, Self::close_project);
 
+        window.set_window_title(&project);
         let focus_lost = cx.on_focus_lost(window, Self::keep_focus);
+        let window_activation = cx.observe_window_activation(window, |_, window, cx| {
+            theme::blink_caret(window.is_window_active(), cx);
+        });
 
         Self {
+            project: project.into(),
             palette,
             focus_handle: cx.focus_handle(),
             _focus_lost: focus_lost,
+            _window_activation: window_activation,
             dock_area,
             _dock_skin: dock_skin,
             explorer,
@@ -137,8 +191,11 @@ impl Workspace {
             status_line,
             _observe_toolbar_state: observe_toolbar_state,
             _new_query: new_query,
+            _add_data_source: add_data_source,
             _ddl: ddl,
-            _save_on_quit: save_on_quit,
+            _close_project: close_project,
+            saving,
+            setup,
         }
     }
 
@@ -163,6 +220,40 @@ impl Workspace {
                 editors.log_failure(what, error.clone(), window, cx);
             }
         });
+    }
+
+    /// Leaves the project for the start window, asking first about unsaved data
+    /// sources, as closing the window does.
+    fn close_project(
+        &mut self,
+        _: &Entity<PaletteHost>,
+        _: &CloseProjectRequested,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let workspace = cx.entity();
+        let leave = move |window: &mut Window, cx: &mut App| {
+            workspace.update(cx, |workspace, cx| workspace.leave(window, cx));
+        };
+        let may_leave = self.editors.update(cx, |editors, cx| {
+            editors.may_close_window(leave, window, cx)
+        });
+        if may_leave {
+            self.leave(window, cx);
+        }
+    }
+
+    /// Saves the project, ends its sessions and replaces the window's content.
+    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(config_dir) = &self.setup.config_dir else {
+            return;
+        };
+        let store = WorkspaceStore::new(config_dir);
+        if let Some(saving) = &self.saving {
+            saving.now(cx);
+        }
+        self.editors.read(cx).end_sessions();
+        start_window::follow_close(self.setup.clone(), &store, window, cx);
     }
 
     /// Takes the focus when the element that had it leaves the window, as a panel of
@@ -228,6 +319,12 @@ impl Workspace {
     }
 }
 
+/// Whether the app has no data source because none is saved, and not because the saved
+/// ones cannot be read.
+fn nothing_saved(backend: &Backend) -> bool {
+    backend.source().err() == Some(NO_SOURCE)
+}
+
 #[cfg_attr(not(test), expect(dead_code))]
 fn register<P: Panel>(panel: &Entity<P>, cx: &mut App) {
     let name = panel.read(cx).panel_name();
@@ -236,7 +333,7 @@ fn register<P: Panel>(panel: &Entity<P>, cx: &mut App) {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .size_full()
             .key_context(palette::CONTEXT)
@@ -249,8 +346,32 @@ impl Render for Workspace {
                 this.palette
                     .update(cx, |palette, cx| palette.open("@", window, cx));
             }))
-            .child(toolbar(&self.dock_area, &self.editors, cx))
-            .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+                this.editors
+                    .update(cx, |editors, cx| editors.open_settings(window, cx));
+            }))
+            .child(title_bar(
+                &self.project,
+                &self.palette,
+                &self.dock_area,
+                &self.editors,
+                self.saving.as_ref().map(Saving::may_close),
+                window,
+                cx,
+            ))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(stripe(&self.dock_area, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(self.dock_area.clone()),
+                    ),
+            )
             .child(self.status_line.clone())
     }
 }

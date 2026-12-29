@@ -42,6 +42,8 @@ impl ActiveSource {
 pub struct DataSource {
     pub name: String,
     pub engine: Engine,
+    /// As typed in the data source; empty when its engine has none, or for the default.
+    pub database: String,
 }
 
 impl From<&ActiveSource> for DataSource {
@@ -50,6 +52,22 @@ impl From<&ActiveSource> for DataSource {
         Self {
             name: config.name.clone(),
             engine: config.engine,
+            database: config.database.clone(),
         }
+    }
+}
+
+impl DataSource {
+    /// The database that holds the schemas, for the explorer. `None` when its name is not
+    /// known, or for an engine whose schemas are the databases themselves.
+    pub fn database_node(&self) -> Option<&str> {
+        let database = self.database.as_str();
+        let name = match self.engine {
+            Engine::Postgres | Engine::SqlServer => database,
+            // The path of a file.
+            Engine::Sqlite => Path::new(database).file_name()?.to_str()?,
+            Engine::MySql | Engine::MariaDb | Engine::MongoDb | Engine::Redis => return None,
+        };
+        (!name.is_empty()).then_some(name)
     }
 }

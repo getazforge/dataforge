@@ -75,6 +75,7 @@ fn column(row: &Row) -> Result<ColumnDefinition, DriverError> {
         not_null: !flag(row, 7),
         default: default(row),
         comment: None,
+        check: None,
     })
 }
 

@@ -1,5 +1,7 @@
 //! The result tabs of one query tab: each run's rows open a new one or replace the
-//! current one.
+//! current one, unless it is pinned.
+
+use std::collections::HashSet;
 
 use df_driver_api::{ExecOutcome, RowSet};
 
@@ -18,6 +20,8 @@ pub struct ResultTab {
 #[derive(Debug, Default)]
 pub struct ResultTabs {
     tabs: Vec<ResultTab>,
+    /// Titles of the pinned tabs; a title belongs to one tab at a time.
+    pinned: HashSet<String>,
 }
 
 impl ResultTabs {
@@ -25,13 +29,38 @@ impl ResultTabs {
         &self.tabs
     }
 
-    /// Shows the rows of a run, in a new tab or over the current one. A run that failed
+    pub fn is_pinned(&self, ix: usize) -> bool {
+        self.tabs
+            .get(ix)
+            .is_some_and(|tab| self.pinned.contains(&tab.title))
+    }
+
+    /// Keeps the tab at `ix`, if there is one, from being replaced by later runs.
+    pub fn pin(&mut self, ix: usize) {
+        if let Some(tab) = self.tabs.get(ix) {
+            self.pinned.insert(tab.title.clone());
+        }
+    }
+
+    pub fn unpin(&mut self, ix: usize) {
+        if let Some(tab) = self.tabs.get(ix) {
+            self.pinned.remove(&tab.title);
+        }
+    }
+
+    /// Closes every tab that is not pinned.
+    pub fn close_unpinned(&mut self) {
+        self.tabs.retain(|tab| self.pinned.contains(&tab.title));
+    }
+
+    /// Shows the rows of a run, in a new tab or over the current one; a pinned current
+    /// tab is never written over. A run that failed
     /// or has no result set leaves the tabs as they are: it belongs to the output log.
     pub fn show(&mut self, result: StatementResult, open_results_in_new_tab: bool) {
         let Ok(ExecOutcome::Rows(rows)) = result.outcome else {
             return;
         };
-        if !open_results_in_new_tab {
+        if !open_results_in_new_tab && !self.is_pinned(self.tabs.len().wrapping_sub(1)) {
             self.tabs.pop();
         }
         let title = self.free_title(&title_of(&result.sql));
@@ -41,7 +70,8 @@ impl ResultTabs {
     /// Closes the tab at `ix`, if there is one.
     pub fn close(&mut self, ix: usize) {
         if ix < self.tabs.len() {
-            self.tabs.remove(ix);
+            let tab = self.tabs.remove(ix);
+            self.pinned.remove(&tab.title);
         }
     }
 
@@ -168,6 +198,63 @@ mod tests {
         tabs.close(0);
         tabs.show(rows("select * from s.a"), true);
         assert_eq!(titles(&tabs), ["s.a"]);
+    }
+
+    fn pins(tabs: &ResultTabs) -> Vec<bool> {
+        (0..tabs.tabs().len())
+            .map(|ix| tabs.is_pinned(ix))
+            .collect()
+    }
+
+    #[test]
+    fn a_pinned_tab_is_not_replaced_until_unpinned() {
+        let mut tabs = ResultTabs::default();
+        tabs.show(rows("select * from s.a"), false);
+        tabs.pin(0);
+
+        tabs.show(rows("select * from s.a"), false);
+        assert_eq!(titles(&tabs), ["s.a", "s.a 2"]);
+        assert_eq!(pins(&tabs), [true, false]);
+
+        tabs.show(rows("select * from s.b"), false);
+        assert_eq!(titles(&tabs), ["s.a", "s.b"]);
+
+        tabs.close(1);
+        tabs.unpin(0);
+        tabs.show(rows("select * from s.c"), false);
+        assert_eq!(titles(&tabs), ["s.c"]);
+    }
+
+    #[test]
+    fn closing_a_pinned_tab_drops_its_pin() {
+        let mut tabs = ResultTabs::default();
+        tabs.show(rows("select * from s.a"), true);
+        tabs.pin(0);
+        tabs.close(0);
+        tabs.show(rows("select * from s.a"), true);
+
+        assert_eq!(titles(&tabs), ["s.a"]);
+        assert_eq!(pins(&tabs), [false]);
+    }
+
+    #[test]
+    fn closing_the_unpinned_tabs_keeps_the_pinned_ones_in_order() {
+        let mut tabs = ResultTabs::default();
+        for sql in [
+            "select * from s.a",
+            "select * from s.b",
+            "select * from s.c",
+        ] {
+            tabs.show(rows(sql), true);
+        }
+        tabs.pin(0);
+        tabs.pin(2);
+        // Past the last tab there is nothing to pin.
+        tabs.pin(3);
+        tabs.close_unpinned();
+
+        assert_eq!(titles(&tabs), ["s.a", "s.c"]);
+        assert_eq!(pins(&tabs), [true, true]);
     }
 
     #[test]

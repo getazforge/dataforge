@@ -19,6 +19,14 @@ impl<'a> CurrentSchema<'a> {
     }
 }
 
+/// Whether `word` is an alias or a table's name among `references`, even one whose schema
+/// is unknown.
+pub(super) fn is_alias_or_table(references: &[TableReference], word: &str) -> bool {
+    references
+        .iter()
+        .any(|r| r.table.name == word || r.alias.as_ref().is_some_and(|a| a.name == word))
+}
+
 /// The schema of the table `reference` names: the one written, or else the current one
 /// when it has that table. Without a current schema the search path is unknown.
 pub(super) fn schema_of<'a>(
