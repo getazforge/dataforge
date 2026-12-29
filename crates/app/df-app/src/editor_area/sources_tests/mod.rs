@@ -10,12 +10,13 @@ use df_core::connection::{PasswordStorage, ProfileStore};
 use df_core::grid::Window as RowWindow;
 use df_core::keymap::Action;
 use df_core::workspace::{Caret, SavedTab, WorkspaceStore};
-use df_core::{ScriptRun, TxState};
+use df_core::{CoreError, ScriptRun, TxState};
 use df_driver_api::{Column, Engine};
 use forge_secrets::MemoryStore;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, SharedString, TestAppContext, VisualTestContext};
 use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::oneshot;
 
 use crate::backend::tests::profile;
 use crate::backend::{
@@ -67,17 +68,32 @@ fn asked(commands: &mut Commands, cx: &mut VisualTestContext) -> Vec<Command> {
     std::iter::from_fn(|| commands.try_recv().ok()).collect()
 }
 
-/// Answers with the schema `s`, which holds the table `t`.
-fn connect(commands: &mut Commands, cx: &mut VisualTestContext) {
+/// What the answer to the source's first question, its schemas, is sent to.
+fn connecting(
+    commands: &mut Commands,
+    cx: &mut VisualTestContext,
+) -> oneshot::Sender<Result<Vec<String>, CoreError>> {
     let schemas = asked(commands, cx)
         .into_iter()
         .find_map(|command| match command {
             Command::Browse(BrowseCommand::Schemas(reply)) => Some(reply),
             _ => None,
         });
-    let schemas = schemas.expect("the source is connected to");
+    schemas.expect("the source is connected to")
+}
+
+/// Answers with the schema `s`, which holds the table `t`.
+fn connect(commands: &mut Commands, cx: &mut VisualTestContext) {
+    let schemas = connecting(commands, cx);
     schemas.send(Ok(vec!["s".into()])).expect("it waits");
     list_in_background(commands, cx);
+}
+
+fn refuse(commands: &mut Commands, cx: &mut VisualTestContext) {
+    let refused = CoreError::UnexpectedResult("refused".into());
+    let schemas = connecting(commands, cx);
+    schemas.send(Err(refused)).expect("it waits");
+    cx.run_until_parked();
 }
 
 /// What was run since the last call.
@@ -199,6 +215,21 @@ fn only_the_source_that_is_used_connects(cx: &mut TestAppContext) {
     assert_eq!(connection(SOUTH, &workspace, cx), Some(Connection::Open));
     connect(&mut north, cx);
     assert_eq!(connection(NORTH, &workspace, cx), Some(Connection::Open));
+}
+
+#[gpui_kit::test]
+fn a_source_that_failed_says_why_until_it_is_tried_again(cx: &mut TestAppContext) {
+    let (workspace, [mut north, _], cx) = open(cx);
+    let error = node(NORTH, "error");
+    refuse(&mut north, cx);
+    assert_eq!(connection(NORTH, &workspace, cx), Some(Connection::Failed));
+    assert!(shows(error.clone(), cx));
+
+    choose(root(NORTH), "source-connect", cx);
+    assert_eq!(connection(NORTH, &workspace, cx), Some(Connection::Opening));
+    assert!(!shows(error, cx));
+    connect(&mut north, cx);
+    assert!(shows(node(NORTH, &format!("s{SEP}s")), cx));
 }
 
 #[gpui_kit::test]

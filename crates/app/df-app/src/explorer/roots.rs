@@ -236,6 +236,10 @@ impl ExplorerPanel {
             root.backend.reconnect();
         }
         root.connection = Connection::Opening;
+        // What was listed stays in sight meanwhile, and why nothing was does not.
+        if root.model.failure().is_some() {
+            root.model.forget();
+        }
         self.list_schemas(key, cx);
         self.refresh_tree(cx);
     }
