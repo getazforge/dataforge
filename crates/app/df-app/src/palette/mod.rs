@@ -82,6 +82,7 @@ impl PaletteHost {
             grid,
             console: console
                 .map_or_else(Default::default, |console| console.read(cx).available(cx)),
+            new: self.explorer.read(cx).offers_new(),
             layouts: self.layouts.read(cx).available(),
             project: self.can_close_project,
             files: self.files.is_some(),
@@ -133,6 +134,12 @@ impl PaletteHost {
                 if let Some(console) = self.editors.read(cx).active_console().cloned() {
                     console.update(cx, |console, cx| console.run_command(command, window, cx));
                 }
+            }
+            Some(AppCommand::New) => {
+                self.editors
+                    .update(cx, |editors, cx| editors.show_explorer(window, cx));
+                self.explorer
+                    .update(cx, |explorer, cx| explorer.open_new(window, cx));
             }
             Some(AppCommand::Settings) => self
                 .editors

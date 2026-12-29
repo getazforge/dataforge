@@ -21,7 +21,9 @@ use gpui_kit::*;
 use crate::backend::{Backend, NO_SOURCE};
 use crate::console::Script;
 use crate::editor_area::EditorArea;
-use crate::explorer::{AddDataSourceRequested, DdlAnswered, ExplorerPanel, NewQueryRequested};
+use crate::explorer::{
+    self, AddDataSourceRequested, DdlAnswered, ExplorerPanel, NewQueryRequested,
+};
 use crate::files::{self, FilesPanel};
 use crate::layouts::Layouts;
 use crate::output::OutputPanel;
@@ -178,6 +180,7 @@ impl Workspace {
         ];
 
         palette::bind_keys(cx);
+        explorer::bind_keys(cx);
         query_history::bind_keys(cx);
         let layouts = cx.new(|_| Layouts::new(config_dir, dock_area.clone(), editors.clone()));
         let palette = cx.new(|_| {

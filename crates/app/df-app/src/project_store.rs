@@ -30,6 +30,11 @@ pub fn open(config_dir: Option<PathBuf>, project: &str, cx: &mut App) {
     cx.set_global(Open(store));
 }
 
+/// Whether the open project has a place to keep anything.
+pub fn is_open(cx: &App) -> bool {
+    cx.try_global::<Open>().is_some_and(|open| open.0.is_some())
+}
+
 /// What `read` finds in the open project's state; the default where nothing is saved or
 /// the file cannot be read, which the project says when it opens.
 pub fn read<T: Default>(

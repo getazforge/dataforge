@@ -3,21 +3,24 @@ mod column_form;
 mod confirm;
 mod ddl;
 mod edit_table;
-mod engine_picker;
 mod engine_tiles;
+mod keys;
 mod menu;
 mod model;
 #[cfg(test)]
 mod mssql_tests;
 #[cfg(test)]
 mod mysql_tests;
+mod new_popup;
 mod new_table;
 mod row;
+mod schema_chooser;
 #[cfg(test)]
 pub(crate) mod tests;
 mod tools;
 
 use df_core::ObjectIndex;
+use df_core::keymap::Action;
 use df_driver_api::{Engine, SchemaObjects};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::component::tree::{TreeEvent, TreeState, tree};
@@ -26,16 +29,24 @@ use gpui_kit::*;
 
 use crate::backend::Backend;
 use crate::output::OutputPanel;
+use crate::project_store;
 use actions::OpenConfirmation;
 pub use actions::can_run;
 pub use ddl::DdlAnswered;
 pub use engine_tiles::AddDataSourceRequested;
+pub use keys::bind_keys;
 pub use model::{Connection, Node};
 use model::{Kind, TreeModel, Unlisted};
 pub(crate) use row::object_icon;
 
 /// New query was chosen on an object.
 pub struct NewQueryRequested;
+
+/// A new query file was chosen.
+pub struct NewQueryFileRequested;
+
+/// The data sources are to be edited.
+pub struct DataSourcesRequested;
 
 /// The database explorer: the schemas, and each one's objects, through the core.
 pub struct ExplorerPanel {
@@ -51,14 +62,17 @@ pub struct ExplorerPanel {
     /// Whether the engine tiles are shown in place of the tree.
     offers_engines: bool,
     filter: Option<tools::Filter>,
-    /// The engine picker, while adding a data source.
-    picker: Option<engine_picker::Open>,
+    /// What the "+" has open.
+    popup: Option<new_popup::Open>,
+    chooser: Option<schema_chooser::Open>,
     /// What replaces the tree's own state since the connection was lost, until the
     /// schemas are listed again.
     lost: Option<Connection>,
     /// The last dialog a command opened.
     confirmation: Option<OpenConfirmation>,
     _tree_events: Subscription,
+    /// The buttons follow the selection and the open table.
+    _targets: [Subscription; 2],
 }
 
 impl ExplorerPanel {
@@ -75,11 +89,19 @@ impl ExplorerPanel {
             Ok(source) => TreeModel::of(&source.name, source.database_node()),
             Err(why) => TreeModel::unavailable(why),
         };
+        let source = backend.source_name();
+        model.set_hidden(project_store::read(cx, |store, project| {
+            store.load_hidden_schemas(project, &source)
+        }));
         let tree = cx.new(|cx| TreeState::new(cx).items(model.items()));
         let tree_events = cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| match event {
             TreeEvent::Expanded(id) => this.expanded(id, cx),
             TreeEvent::Collapsed(id) => this.model.collapse(id),
         });
+        let targets = [
+            cx.observe(&tree, |_, _, cx| cx.notify()),
+            cx.observe(&output, |_, _, cx| cx.notify()),
+        ];
         let this = Self {
             index: index(&model),
             focus_handle: cx.focus_handle(),
@@ -90,10 +112,12 @@ impl ExplorerPanel {
             engine,
             offers_engines: false,
             filter: None,
-            picker: None,
+            popup: None,
+            chooser: None,
             lost: None,
             confirmation: None,
             _tree_events: tree_events,
+            _targets: targets,
         };
         if this.backend.source().is_ok() {
             this.list_schemas(cx);
@@ -214,9 +238,11 @@ impl ExplorerPanel {
         self.model.node(&item.id)
     }
 
-    /// Expands the object's schema and folder, selects it and scrolls to it.
+    /// Expands the object's schema, which is shown again if it was hidden, and its folder,
+    /// selects it and scrolls to it.
     pub fn reveal(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) {
         self.close_filter(cx);
+        self.show_schema(&node.schema, cx);
         let Some(id) = self.model.reveal(node) else {
             return;
         };
@@ -258,6 +284,10 @@ impl EventEmitter<PanelEvent> for ExplorerPanel {}
 
 impl EventEmitter<NewQueryRequested> for ExplorerPanel {}
 
+impl EventEmitter<NewQueryFileRequested> for ExplorerPanel {}
+
+impl EventEmitter<DataSourcesRequested> for ExplorerPanel {}
+
 impl EventEmitter<DdlAnswered> for ExplorerPanel {}
 
 impl Focusable for ExplorerPanel {
@@ -289,11 +319,14 @@ impl Render for ExplorerPanel {
             // The explorer is gone only while the window closes.
             let kind = this.read_with(cx, |this, _| this.model.kind(&id));
             let kind = kind.unwrap_or(Kind::Waiting);
+            let badge = this
+                .upgrade()
+                .and_then(|this| schema_chooser::badge(&this, &id, cx));
             let open = kind.opens().then_some(move |cx: &mut App| {
                 // The explorer is gone only while the window closes.
                 let _ = this.update(cx, |this, cx| this.open(ix, &id, cx));
             });
-            row::row(ix, entry, &kind, engine, open, cx).selected(selected)
+            row::row(ix, entry, &kind, engine, open, badge, cx).selected(selected)
         })
         .context_menu(move |_, entry, menu, window, cx| {
             let node = panel
@@ -318,6 +351,16 @@ impl Render for ExplorerPanel {
             .id("explorer")
             .test_support()
             .size_full()
+            .key_context(keys::CONTEXT)
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &keys::New, window, cx| this.open_new(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::Refresh, _, cx| this.refresh_selected(cx)))
+            .on_action(cx.listener(|this, _: &keys::OpenData, window, cx| {
+                this.run_on_selected(Action::OpenData.id(), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &keys::EditTable, window, cx| {
+                this.run_on_selected(Action::EditTable.id(), window, cx)
+            }))
             .child(content)
     }
 }

@@ -1,7 +1,7 @@
-//! The engine picker the "+" opens.
+//! The engine picker behind Data source in what the "+" opens.
 
 use df_driver_api::Engine;
-use gpui_kit::TestAppContext;
+use gpui_kit::{TestAppContext, VisualTestContext};
 
 use crate::backend::Backend;
 use crate::data_sources::tests::{
@@ -9,12 +9,19 @@ use crate::data_sources::tests::{
 };
 use crate::workspace::tests::{Folder, open_in};
 
+/// Opens the engine picker from the "+".
+fn open_picker(cx: &mut VisualTestContext) {
+    click("explorer-add", cx);
+    type_text("data source", cx);
+    cx.simulate_keystrokes("enter");
+}
+
 #[gpui_kit::test]
 fn the_plus_searches_the_engines_and_enter_opens_the_form_of_the_first(cx: &mut TestAppContext) {
     let folder = Folder::new("plus-picks");
     let (workspace, cx) = open_in(Backend::disconnected(), Some(folder.0.clone()), cx);
 
-    click("explorer-add", cx);
+    open_picker(cx);
     assert_eq!(
         offered(cx),
         ["PostgreSQL", "MySQL", "MariaDB", "SQLite", "SQL Server"]
@@ -35,7 +42,7 @@ fn arrows_move_and_escape_closes_the_picker_of_the_plus(cx: &mut TestAppContext)
     let (_, cx) = open_in(Backend::disconnected(), Some(folder.0.clone()), cx);
     let before = cx.update(|window, cx| window.focused(cx));
 
-    click("explorer-add", cx);
+    open_picker(cx);
     type_text("sql", cx);
     cx.simulate_keystrokes("escape");
     assert_eq!(offered(cx), [""; 0]);
@@ -43,7 +50,7 @@ fn arrows_move_and_escape_closes_the_picker_of_the_plus(cx: &mut TestAppContext)
     assert!(!shows("data-sources", cx));
 
     // It starts over, without the last query.
-    click("explorer-add", cx);
+    open_picker(cx);
     assert_eq!(offered(cx).len(), 5);
     cx.simulate_keystrokes("down enter");
     assert_eq!(label("source-engine", cx), Some(Engine::MySql.to_string()));

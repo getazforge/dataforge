@@ -376,6 +376,13 @@ impl EditorArea {
 
     /// Selects an object in the explorer, opening its dock when it is closed.
     pub fn reveal_object(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_explorer(window, cx);
+        self.explorer
+            .update(cx, |explorer, cx| explorer.reveal(node, window, cx));
+    }
+
+    /// Opens the explorer's dock when it is closed.
+    pub fn show_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dock_area.update(cx, |area, cx| {
             // A zoomed panel covers the docks.
             area.set_zoomed_out(window, cx);
@@ -383,8 +390,6 @@ impl EditorArea {
                 area.toggle_dock(DockPlacement::Left, window, cx);
             }
         });
-        self.explorer
-            .update(cx, |explorer, cx| explorer.reveal(node, window, cx));
     }
 
     /// Puts a console's output on screen, opening the output dock when it is closed.

@@ -24,6 +24,7 @@ const MAX_OBJECTS: usize = 50;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppCommand {
     Console(ConsoleCommand),
+    New,
     Settings,
     DataSources,
     NewQueryFile,
@@ -38,6 +39,7 @@ pub enum AppCommand {
 impl AppCommand {
     pub fn of(command: &Command) -> Option<Self> {
         [
+            (Action::New, Self::New),
             (Action::Settings, Self::Settings),
             (Action::FindObject, Self::FindObject),
             (Action::FindAction, Self::FindAction),
@@ -70,6 +72,8 @@ pub struct Targets<'a> {
 #[derive(Clone, Copy)]
 pub struct Available {
     pub console: console::Available,
+    /// The explorer has a "+" to open.
+    pub new: bool,
     pub layouts: layouts::Available,
     /// Whether the project can be saved and listed again, which closing it needs.
     pub project: bool,
@@ -84,6 +88,7 @@ impl Targets<'_> {
         if command.group() == Group::App {
             AppCommand::of(command).is_some_and(|app| match app {
                 AppCommand::Console(command) => self.available.console.accepts(command),
+                AppCommand::New => self.available.new,
                 AppCommand::Layout(command) => self.available.layouts.accepts(command),
                 AppCommand::CloseProject => self.available.project,
                 AppCommand::Grid(command) => self.available.grid.accept(command),

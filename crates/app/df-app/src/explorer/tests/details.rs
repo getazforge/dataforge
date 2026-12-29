@@ -117,10 +117,6 @@ fn a_refresh_reads_an_open_table_again(cx: &mut TestAppContext) {
 
     press("explorer-refresh", cx);
 
-    let BrowseCommand::Schemas(reply) = browse(&mut commands) else {
-        panic!("expected the schema list");
-    };
-    reply.send(Ok(vec!["s".into()])).expect("the panel waits");
     let BrowseCommand::Schema(_, reply) = browse(&mut commands) else {
         panic!("expected the schema's objects");
     };

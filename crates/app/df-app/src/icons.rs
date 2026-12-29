@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use df_core::keymap::{Action, Keymap};
 use gpui_kit::assets::{Assets, IconName, icon_assets};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Sizable};
@@ -21,6 +22,7 @@ icon_assets!(
         ChevronFirst,
         ChevronLast,
         ChevronsDownUp,
+        ChevronsUpDown,
         Clipboard,
         Columns2,
         Columns3,
@@ -49,12 +51,14 @@ icon_assets!(
         Pencil,
         Pin,
         PinOff,
+        Plug,
         RotateCcw,
         Rows2,
         Save,
         ScanEye,
         ScanSearch,
         Scissors,
+        SlidersHorizontal,
         SquareCheck,
         SquareFunction,
         Table2,
@@ -65,7 +69,10 @@ icon_assets!(
         ToggleLeft,
         Trash,
         Type,
-        Upload
+        Upload,
+        User,
+        Users,
+        Zap
     ]
 );
 
@@ -100,6 +107,20 @@ pub fn icon_button(id: impl Into<ElementId>, icon: IconName, name: &'static str)
         .accessibility_label(name)
         .ghost()
         .small()
+}
+
+/// [`icon_button`] for what `action` does too, with its shortcut in the tooltip.
+pub fn action_button(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    name: &'static str,
+    action: Action,
+) -> Button {
+    let button = icon_button(id, icon, name);
+    match Keymap::base().chord(action) {
+        Some(chord) => button.tooltip(format!("{name} ({chord})")),
+        None => button,
+    }
 }
 
 /// The initial of a project's name, on a small square.

@@ -27,6 +27,8 @@ pub struct OutputPanel {
     /// The focused console's output, and the watch that redraws its tabs.
     console: Option<(Entity<ConsoleOutput>, Subscription)>,
     table: Entity<GridPanel>,
+    /// Its schema and name, once one was opened.
+    open_table: Option<(String, String)>,
     /// The table is on screen instead of the console's output.
     table_selected: bool,
 }
@@ -40,6 +42,7 @@ impl OutputPanel {
             focus_handle: cx.focus_handle(),
             console: None,
             table,
+            open_table: None,
             table_selected: false,
         }
     }
@@ -93,8 +96,15 @@ impl OutputPanel {
     pub fn open_table(&mut self, schema: &str, table: &str, cx: &mut Context<Self>) {
         self.table
             .update(cx, |grid, cx| grid.open_table(schema, table, cx));
+        self.open_table = Some((schema.to_owned(), table.to_owned()));
         self.table_selected = true;
         cx.notify();
+    }
+
+    /// The schema and name of the table opened last.
+    pub fn table_opened(&self) -> Option<(&str, &str)> {
+        let (schema, table) = self.open_table.as_ref()?;
+        Some((schema, table))
     }
 
     /// Messages, each result and the plan of the console, then the table.
