@@ -41,7 +41,9 @@ impl DataSourcesPanel {
     /// How the last thing done went.
     fn outcome(&self, cx: &App) -> Option<AnyElement> {
         let theme = cx.theme();
+        let refused = self.refused_property().filter(|why| !why.is_empty());
         let failure = self.session.as_ref().err().or(self.failure.as_ref());
+        let failure = failure.or(refused.as_ref());
         let (id, text, color) = match (failure, &self.test) {
             (Some(failure), _) => ("source-error", failure.clone(), theme.danger),
             (None, Some(Test::Failed(error))) => {
@@ -65,7 +67,10 @@ impl DataSourcesPanel {
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let editable = self.session.is_ok() && self.name_error.is_none() && self.picker.is_none();
+        let editable = self.session.is_ok()
+            && self.picker.is_none()
+            && self.name_error.is_none()
+            && (self.can_apply() || !self.has_unsaved_changes());
         let testing = matches!(self.test, Some(Test::Running(_)));
         let trust = matches!(self.test, Some(Test::UnknownHost(_))).then(|| {
             Button::new("source-trust-host")

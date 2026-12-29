@@ -8,6 +8,7 @@ mod form;
 mod label;
 mod list;
 mod picker;
+mod properties;
 mod sections;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -99,6 +100,7 @@ pub struct DataSourcesPanel {
     section: Section,
     inputs: Inputs,
     ssl_mode: Choice,
+    properties: Vec<properties::Row>,
     /// The selected data source's name when the inputs were filled, which it keeps
     /// while the one typed is refused.
     name_before: String,
@@ -148,6 +150,7 @@ impl DataSourcesPanel {
             section: Section::General,
             inputs,
             ssl_mode,
+            properties: Vec::new(),
             name_before: String::new(),
             name_error: None,
             failure: None,
@@ -169,7 +172,7 @@ impl DataSourcesPanel {
 
     /// Whether applying would write what the tab shows.
     pub fn can_apply(&self) -> bool {
-        self.name_error.is_none() && self.has_unsaved_changes()
+        self.name_error.is_none() && self.has_unsaved_changes() && self.refused_property().is_none()
     }
 
     /// Writes every change. What could not be written stays unsaved, and why shows.
@@ -232,6 +235,7 @@ impl DataSourcesPanel {
         let saved = self.shown_source().cloned();
         let profile = saved.as_ref().map(|saved| &saved.profile);
         self.inputs.show(profile, window, cx);
+        self.show_properties(profile.map(|profile| &profile.config), window, cx);
         if let Some(saved) = &saved {
             self.show_choices(saved, window, cx);
         }
