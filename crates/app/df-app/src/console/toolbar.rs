@@ -2,6 +2,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme, Icon, h_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::ConsolePanel;
@@ -36,16 +37,17 @@ impl ConsolePanel {
                     }),
                 ),
             )
-            .child(
+            .children(self.takes_sql().then(|| {
                 icon_button("explain", IconName::ListTree, "Explain")
-                    .on_click(cx.listener(|this, _, window, cx| this.explain(window, cx))),
-            )
+                    .on_click(cx.listener(|this, _, window, cx| this.explain(window, cx)))
+            }))
             .child(
                 icon_button("stop", IconName::Square, "Stop")
                     .icon(Icon::new(IconName::Square).text_color(danger))
                     .on_click(cx.listener(|this, _, _, _| this.backend.stop(this.number))),
             )
-            .child(divider(cx))
-            .child(self.transaction_controls(cx))
+            .when(self.takes_sql(), |bar| {
+                bar.child(divider(cx)).child(self.transaction_controls(cx))
+            })
     }
 }

@@ -20,7 +20,7 @@ pub(super) fn open(engine: Engine, cx: &mut TestAppContext) -> (Commands, &mut V
     cx.update(gpui_kit::init);
     let (_, cx) = cx.add_window_view(|window, cx| {
         let output = cx.new(|cx| OutputPanel::new(backend.clone(), window, cx));
-        let explorer = cx.new(|cx| ExplorerPanel::new(backend, engine, output, cx));
+        let explorer = cx.new(|cx| ExplorerPanel::new(backend, engine, output, window, cx));
         Root::new(explorer, window, cx)
     });
     cx.run_until_parked();

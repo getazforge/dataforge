@@ -10,6 +10,8 @@ mod find_tests;
 mod line_edits;
 #[cfg(test)]
 mod line_edits_tests;
+#[cfg(test)]
+mod redis_tests;
 mod reformat;
 #[cfg(test)]
 mod reformat_tests;
@@ -30,7 +32,8 @@ use gpui_kit::component::{Icon, Sizable, v_flex};
 use gpui_kit::*;
 
 use df_core::workspace::{HistoryEntry, QueryHistory};
-use df_core::{TxMode, TxState};
+use df_core::{TxMode, TxState, query};
+use df_driver_api::Engine;
 
 use crate::backend::{Backend, RunReport};
 use crate::editor_area::{TabTitle, tab_list};
@@ -64,10 +67,10 @@ pub struct Script {
     pub text: String,
 }
 
-/// SQL console: a highlighted editor with completion. Run sends the statement
-/// under the caret, or the selection, to the console's own session, and Run script the
-/// whole text; both fill the console's output. Stop cancels its run on the server.
-/// In manual mode, Commit and Roll back end the transaction.
+/// The console: a highlighted editor with completion for SQL, a plain one for Redis.
+/// Run sends the statement under the caret, or the selection, to the console's own
+/// session, and Run script the whole text; both fill the console's output. Stop cancels
+/// its run on the server. In manual mode, Commit and Roll back end the transaction.
 pub struct ConsolePanel {
     /// Its tab is the one its group shows.
     shown: bool,
@@ -110,20 +113,23 @@ impl ConsolePanel {
             Some(script) => (script.title, script.text),
             None => (None, String::new()),
         };
+        let redis = backend.engine() == Engine::Redis;
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
-                .language("sql")
+                .language(if redis { "text" } else { "sql" })
                 // The console has its own Find bar.
                 .searchable(false)
                 .line_number(true)
                 .default_value(text)
         });
-        editor.update(cx, |state, _| {
-            let lsp = state.lsp_mut();
-            lsp.completion_provider = Some(Rc::new(SqlCompletions::new(&backend)));
-            // A join with its `on` condition is longer than a name.
-            lsp.completion_menu.max_width = px(640.);
-        });
+        if !redis {
+            editor.update(cx, |state, _| {
+                let lsp = state.lsp_mut();
+                lsp.completion_provider = Some(Rc::new(SqlCompletions::new(&backend)));
+                // A join with its `on` condition is longer than a name.
+                lsp.completion_menu.max_width = px(640.);
+            });
+        }
         let output = cx.new(|cx| ConsoleOutput::new(backend.clone(), window, cx));
         reformat::bind_keys(cx);
         line_edits::bind_keys(cx);
@@ -166,6 +172,12 @@ impl ConsolePanel {
         &self.editor
     }
 
+    /// Whether it takes SQL, and not Redis commands: those have no plan, comments or
+    /// layout, and no transaction the console could end.
+    fn takes_sql(&self) -> bool {
+        self.backend.engine() != Engine::Redis
+    }
+
     pub fn output(&self) -> &Entity<ConsoleOutput> {
         &self.output
     }
@@ -192,7 +204,7 @@ impl ConsolePanel {
         let selection = editor.selected_range();
         if selection.is_empty() {
             let script = editor.value();
-            df_sql::statement_at(&script, editor.cursor())
+            query::statement_at(self.backend.engine(), &script, editor.cursor())
                 .map(|statement| (statement.span.start, statement.text.to_owned()))
         } else {
             Some((selection.start, editor.selected_value().to_string()))
@@ -262,7 +274,9 @@ impl ConsolePanel {
         self.editor.focus_handle(cx).focus(window, cx);
         // A selection may hold nothing but blanks and comments.
         let statement = self.statement_at_caret(cx).map(|(_, sql)| sql);
-        let Some(sql) = statement.filter(|sql| !df_sql::split(sql).is_empty()) else {
+        let Some(sql) =
+            statement.filter(|sql| !query::split(self.backend.engine(), sql).is_empty())
+        else {
             return;
         };
         let answer = self.backend.explain(self.number, &sql);

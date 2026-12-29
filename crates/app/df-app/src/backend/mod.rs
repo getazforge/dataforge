@@ -12,6 +12,7 @@ mod completion;
 mod ddl;
 mod export;
 mod grid;
+mod keys;
 mod query;
 mod source;
 mod staging;
@@ -27,12 +28,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use df_core::grid::Dml;
 use df_core::{Confirmation, CoreError, ScriptConfirmation};
-use df_driver_api::{Engine, SchemaObjects, TableDefinition, TableDetails};
+use df_driver_api::{
+    Engine, HashFieldEdit, KeyPage, KeyValue, SchemaObjects, TableDefinition, TableDetails,
+};
 use tokio::sync::{mpsc, oneshot};
 
 pub use ddl::DdlRequest;
 pub use export::Export;
 pub use grid::{CellEdit, Edited, Page, Submitted, TableRows};
+pub use keys::{KeyAt, KeySearch};
 pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
 pub use source::{ActiveSource, DataSource, NO_SOURCE, profile_store};
 pub use staging::{Changed, NewRow, Original, RowAt, Staging};
@@ -87,6 +91,10 @@ pub enum BrowseCommand {
     GenerateDdl(Engine, DdlRequest, Reply<String>),
     /// Reads what the server has of one table.
     TableDefinition(String, String, Reply<TableDefinition>),
+    Keys(KeySearch, Reply<KeyPage>),
+    OpenKey(KeyAt, Reply<KeyValue>),
+    /// Saves a hash field and reads the hash again.
+    EditField(KeyAt, HashFieldEdit, Reply<KeyValue>),
 }
 
 /// The UI's handle on the core thread; cheap to clone into each panel.

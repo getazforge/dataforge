@@ -22,16 +22,8 @@ pub(super) struct Filter {
 impl ExplorerPanel {
     pub(super) fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let connects = self.backend.source().is_ok();
-        let buttons = h_flex()
-            .gap_1()
-            .px_1p5()
-            .py_0p5()
-            .child(self.new_data_source(cx))
-            .child(
-                icon_button("explorer-refresh", IconName::RefreshCw, "Refresh all")
-                    .disabled(!connects)
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh_all(cx))),
-            )
+        let buttons = self
+            .key_tools(cx)
             .child(
                 icon_button(
                     "explorer-collapse",
@@ -65,6 +57,21 @@ impl ExplorerPanel {
                 )
         });
         v_flex().flex_none().child(buttons).children(field)
+    }
+
+    /// The buttons that also serve a list of keys, which has its own search.
+    pub(super) fn key_tools(&self, cx: &mut Context<Self>) -> Div {
+        h_flex()
+            .flex_none()
+            .gap_1()
+            .px_1p5()
+            .py_0p5()
+            .child(self.new_data_source(cx))
+            .child(
+                icon_button("explorer-refresh", IconName::RefreshCw, "Refresh all")
+                    .disabled(self.backend.source().is_err())
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh_all(cx))),
+            )
     }
 
     /// Asks which engine, as the tiles of an empty explorer do.
