@@ -116,6 +116,7 @@ fn only_an_engine_with_schemas_in_a_database_has_a_node_for_it() {
         (Engine::Sqlite, "data/shop.db", Some("shop.db")),
         // Its schemas are the databases.
         (Engine::MySql, "shop", None),
+        (Engine::MariaDb, "shop", None),
     ];
     for (engine, database, node) in cases {
         let source = DataSource {
