@@ -34,8 +34,8 @@ Every console has its own session, opened at its first run and ended when the co
 closes. Run sends the statement under the caret, or the selection; Run script sends the
 whole text. Both stop at the first failure, and Stop cancels only that console's run.
 
-Right-clicking the editor, or Shift+F10 in it, opens its menu at the click or the caret. Go
-to definition shows the object under the caret in the explorer, if its schema was listed;
+Right-clicking the editor moves the caret there, unless it is on the selection, and opens
+its menu. Go to definition shows the object under the caret in the explorer, if its schema was listed;
 Find usages searches the console's own text for the name.
 
 The files dock lists the project's query files by data source. They are plain `.sql` files
