@@ -12,6 +12,6 @@ mod retype;
 mod schema_ddl;
 mod table;
 mod table_ddl;
-mod turn;
+pub(crate) mod turn;
 mod value_panel;
 mod view_ddl;
