@@ -12,7 +12,7 @@ use super::ExplorerPanel;
 use super::model::Node;
 use crate::backend::{Export, Import, TableRows};
 use crate::notifications::{Level, Notice, notify};
-use crate::production;
+use crate::production::{self, Question};
 use crate::transfer::{self, Transfer};
 
 /// Whether the core imports into the engine's tables.
@@ -100,7 +100,7 @@ impl ExplorerPanel {
                 this.start_import(path.clone(), format.clone(), &node, cx);
             });
         };
-        production::confirm(&source, what, run, window, cx);
+        production::ask(Question::production(&source, what), run, window, cx);
     }
 
     fn start_import(&self, path: PathBuf, format: Format, node: &Node, cx: &mut Context<Self>) {
