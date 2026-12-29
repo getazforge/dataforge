@@ -293,19 +293,22 @@ async fn reads_a_view_and_what_it_reads() {
 }
 
 #[tokio::test]
-async fn shows_the_types_only_mariadb_has_as_text() {
+async fn shows_the_types_it_sends_its_own_way() {
     let Some(mut s) = mariadb_session().await else {
         return;
     };
     run(
         &mut s,
-        "create temporary table df_it_types (a uuid, b inet6, c json)",
+        "create temporary table df_it_types (a uuid, b inet6, c json, d timestamp)",
     )
     .await;
     let id = "123e4567-e89b-12d3-a456-426655440000";
     run(
         &mut s,
-        &format!("insert into df_it_types values ('{id}', '::1', '{{\"a\": 1}}')"),
+        &format!(
+            "insert into df_it_types values ('{id}', '::1', '{{\"a\": 1}}', \
+             '2025-01-02 03:04:05')"
+        ),
     )
     .await;
 
@@ -313,8 +316,8 @@ async fn shows_the_types_only_mariadb_has_as_text() {
         panic!("expected rows");
     };
 
-    let shown = [id, "::1", "{\"a\": 1}"].map(|text| Some(text.to_owned()));
+    let shown = [id, "::1", "{\"a\": 1}", "2025-01-02 03:04:05"].map(|text| Some(text.to_owned()));
     assert_eq!(set.rows, [shown]);
     let types: Vec<&str> = set.columns.iter().map(|c| c.type_name.as_str()).collect();
-    assert_eq!(types, ["char", "char", "text"]);
+    assert_eq!(types, ["char", "char", "text", "timestamp"]);
 }
