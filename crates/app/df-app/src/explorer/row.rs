@@ -13,6 +13,7 @@ use gpui_kit::*;
 use super::model::{Kind, PartKind};
 use crate::engine_icon::engine_icon;
 use crate::source_label;
+use crate::theme::row_height;
 
 const HEIGHT: Pixels = px(22.);
 /// What each level is moved in by; the chevron takes as much.
@@ -112,9 +113,10 @@ pub(super) fn row(
                 open(cx);
             })
         });
-    ListItem::new(ix).h(HEIGHT).p_0().text_sm().child(
+    let height = row_height(HEIGHT, cx);
+    ListItem::new(ix).h(height).p_0().text_sm().child(
         h_flex()
-            .h(HEIGHT)
+            .h(height)
             .when_some(tint, |row, tint| row.bg(tint.opacity(TINT)))
             .px_1()
             .whitespace_nowrap()

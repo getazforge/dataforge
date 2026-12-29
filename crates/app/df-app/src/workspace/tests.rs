@@ -2,13 +2,12 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use df_core::Settings;
 use forge_secrets::MemoryStore;
 use gpui_kit::component::Root;
 use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::component::input::Position;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext, px};
+use gpui_kit::{App, AppContext, Entity, TestAppContext, VisualTestContext, px};
 
 use super::{EXPLORER_WIDTH, OUTPUT_HEIGHT, Setup, Workspace};
 use crate::backend::{Backend, BrowseCommand};
@@ -73,24 +72,27 @@ pub(crate) fn open_in(
     config_dir: Option<PathBuf>,
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, &mut VisualTestContext) {
-    open_set(backend, config_dir, Settings::default(), cx)
+    open_set(backend, config_dir, |_| {}, cx)
 }
 
+/// [`open_in`], once `change` has set the app up.
 pub(crate) fn open_set(
     backend: Backend,
     config_dir: Option<PathBuf>,
-    settings: Settings,
+    change: impl FnOnce(&mut App),
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, &mut VisualTestContext) {
     cx.update(gpui_kit::init);
-    cx.update(|cx| theme::init(config_dir.as_deref(), cx));
+    cx.update(|cx| {
+        theme::init(config_dir.as_deref(), cx);
+        change(cx);
+    });
     let mut workspace = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
         let secrets = Arc::new(MemoryStore::default());
         let setup = Setup {
             backend,
             config_dir,
-            settings,
             secrets,
         };
         let view = cx.new(|cx| Workspace::new(setup, DEFAULT_PROJECT.to_owned(), window, cx));

@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use df_core::Settings;
 use df_core::workspace::{QueryFileStore, QueryHistory, WorkspaceStore};
 use forge_secrets::SecretStore;
 use gpui_kit::component::dock::{
@@ -51,8 +50,6 @@ pub struct Setup {
     /// layouts nor query files, the data sources are read-only, and the project cannot be
     /// closed.
     pub config_dir: Option<PathBuf>,
-    /// New consoles start as these say.
-    pub settings: Settings,
     /// Where the data sources' passwords are kept.
     pub secrets: Arc<dyn SecretStore>,
 }
@@ -90,7 +87,6 @@ impl Workspace {
         let Setup {
             backend,
             config_dir,
-            settings,
             secrets,
         } = setup.clone();
         project_store::open(config_dir.clone(), &project, cx);
@@ -132,7 +128,6 @@ impl Workspace {
                 secrets,
                 history,
             )
-            .with_settings(settings)
             .with_files(store.clone())
         });
         let files = store

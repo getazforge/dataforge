@@ -17,6 +17,7 @@ forge-secrets.workspace = true
 gpui-kit = { version = "=0.13.0", features = ["tree-sitter-sql"] }
 jiff.workspace = true
 lsp-types = "0.97"
+serde_json.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]

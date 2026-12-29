@@ -19,7 +19,9 @@ mod main_menu;
 mod notifications;
 mod output;
 mod palette;
+mod password_prompt;
 mod popup;
+mod preferences;
 mod production;
 mod project_store;
 mod query_history;
@@ -36,10 +38,8 @@ mod title_bar;
 mod toolbar;
 mod workspace;
 
-use std::path::Path;
 use std::sync::Arc;
 
-use df_core::{Settings, SettingsStore};
 use forge_secrets::{KeychainStore, SecretStore};
 use gpui_kit::*;
 
@@ -52,7 +52,6 @@ fn main() -> anyhow::Result<()> {
             )
         })
         .ok();
-    let settings = load_settings(config_dir.as_deref());
     let source = backend::ActiveSource::first_saved(config_dir.as_deref(), secrets.clone());
     let backend = backend::Backend::start(source)?;
 
@@ -65,28 +64,14 @@ fn main() -> anyhow::Result<()> {
             let setup = workspace::Setup {
                 backend,
                 config_dir,
-                settings,
                 secrets,
             };
             gpui_kit::open_window(title_bar::window_options(bounds), cx, move |window, cx| {
+                theme::follow_system(window, cx);
                 let project = saved_tabs::DEFAULT_PROJECT.to_owned();
                 cx.new(|cx| workspace::Workspace::new(setup, project, window, cx))
             })
             .detach_and_log_err(cx);
         });
     Ok(())
-}
-
-/// The saved settings, or the defaults when they cannot be read. A damaged file stays
-/// as it is.
-fn load_settings(config_dir: Option<&Path>) -> Settings {
-    let Some(config_dir) = config_dir else {
-        return Settings::default();
-    };
-    SettingsStore::new(config_dir)
-        .load()
-        .unwrap_or_else(|error| {
-            eprintln!("settings keep their defaults: {error}");
-            Settings::default()
-        })
 }
