@@ -61,7 +61,9 @@ pub(crate) fn type_name(column: &Column) -> String {
         }
         other => return format!("{other:?}"),
     };
-    if flags.contains(ColumnFlags::UNSIGNED_FLAG) && column.column_type() != MYSQL_TYPE_YEAR {
+    // MariaDB also flags its `uuid` and `inet6`, which come as strings.
+    let is_number = !matches!(column.column_type(), MYSQL_TYPE_YEAR | MYSQL_TYPE_STRING);
+    if is_number && flags.contains(ColumnFlags::UNSIGNED_FLAG) {
         format!("{name} unsigned")
     } else {
         name.to_owned()

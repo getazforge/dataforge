@@ -6,14 +6,20 @@ use df_driver_api::{
 
 use crate::MySqlSession;
 use crate::catalog::{flag, query, text};
+use crate::flavor::Flavor;
 
 /// `column_type` is the type as declared, such as `varchar(20)` or `enum('a','b')`.
 /// What follows the third column is read only for a table's definition.
-const COLUMNS: &str = "select column_name, column_type, is_nullable = 'YES', data_type, \
-       collation_name, column_default, extra, generation_expression, column_comment, srs_id \
-     from information_schema.columns \
-     where table_schema = ? and table_name = ? \
-     order by ordinal_position";
+fn columns_query(flavor: Flavor) -> String {
+    format!(
+        "select column_name, column_type, is_nullable = 'YES', data_type, collation_name, \
+           column_default, extra, generation_expression, column_comment, {} \
+         from information_schema.columns \
+         where table_schema = ? and table_name = ? \
+         order by ordinal_position",
+        flavor.reference_system()
+    )
+}
 
 /// A foreign key may carry the name of a unique key, so its columns are left out.
 const KEYS: &str = "select c.constraint_name, c.constraint_type = 'PRIMARY KEY', k.column_name \
@@ -38,11 +44,15 @@ const FOREIGN_KEYS: &str = "select k.constraint_name, k.column_name, \
 
 /// One row per part of each index. What follows the second column is read only for a
 /// table's definition.
-const INDEXES: &str = "select index_name, non_unique = 0, column_name, sub_part, \
-       collation = 'D', expression, index_type, index_comment, is_visible = 'YES' \
-     from information_schema.statistics \
-     where table_schema = ? and table_name = ? \
-     order by index_name, seq_in_index";
+fn indexes_query(flavor: Flavor) -> String {
+    format!(
+        "select index_name, non_unique = 0, column_name, sub_part, collation = 'D', {} \
+         from information_schema.statistics \
+         where table_schema = ? and table_name = ? \
+         order by index_name, seq_in_index",
+        flavor.index_columns()
+    )
+}
 
 /// A table that does not exist has no columns. MySQL has no row address, so there is no
 /// row locator: the rows of a table without a primary key cannot be told apart.
@@ -87,12 +97,12 @@ pub(crate) fn params(schema: &str, table: &str) -> [Option<Param>; 2] {
     [schema, table].map(|name| Some(Param::Text(name.to_owned())))
 }
 
-/// The rows of [`COLUMNS`], in the table's order.
+/// The rows of [`columns_query`], in the table's order.
 pub(crate) async fn columns(
     session: &mut MySqlSession,
     params: &[Option<Param>],
 ) -> Result<Vec<Row>, DriverError> {
-    query(session, COLUMNS, params).await
+    query(session, &columns_query(session.flavor), params).await
 }
 
 /// The primary key and the unique constraints.
@@ -115,12 +125,12 @@ pub(crate) async fn foreign_keys(
     query(session, FOREIGN_KEYS, params).await
 }
 
-/// The rows of [`INDEXES`], those of one index together and in its order.
+/// The rows of [`indexes_query`], those of one index together and in its order.
 pub(crate) async fn index_parts(
     session: &mut MySqlSession,
     params: &[Option<Param>],
 ) -> Result<Vec<Row>, DriverError> {
-    query(session, INDEXES, params).await
+    query(session, &indexes_query(session.flavor), params).await
 }
 
 /// Appends one column of a key; the rows of a key come together, in key order.
