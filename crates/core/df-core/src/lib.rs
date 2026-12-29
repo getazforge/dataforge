@@ -9,6 +9,7 @@ pub mod compare;
 pub mod completion;
 pub mod connection;
 pub mod connection_form;
+pub mod definition;
 pub mod diagnostics;
 pub mod diagram;
 pub mod dump;

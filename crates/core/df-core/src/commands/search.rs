@@ -152,7 +152,13 @@ mod tests {
             (
                 "new",
                 &["new_query"],
-                &["new", "new_query", "new_table", "new_query_file", "clone_row"],
+                &[
+                    "new",
+                    "new_query",
+                    "new_table",
+                    "new_query_file",
+                    "clone_row",
+                ],
             ),
             ("  ", &["drop", "export"], &["drop", "export", "open_data"]),
             ("zzz", &["drop"], &[]),
