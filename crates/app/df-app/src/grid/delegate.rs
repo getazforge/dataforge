@@ -343,7 +343,7 @@ impl TableDelegate for GridDelegate {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> PopupMenu {
-        copy::row_menu(row_ix, menu, cx)
+        copy::row_menu(row_ix, self.engine, menu, cx)
     }
 
     fn cell_text(&self, row_ix: usize, col_ix: usize, _: &App) -> String {

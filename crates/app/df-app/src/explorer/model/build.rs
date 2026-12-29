@@ -16,11 +16,15 @@ use super::{
 struct Builder {
     nodes: HashMap<SharedString, Node>,
     parts: HashMap<SharedString, Part>,
+    tables_name: Option<&'static str>,
 }
 
 impl TreeModel {
     pub fn items(&mut self) -> Vec<TreeItem> {
-        let mut builder = Builder::default();
+        let mut builder = Builder {
+            tables_name: self.tables_name,
+            ..Builder::default()
+        };
         let items = self.database_items(&mut builder);
         self.nodes = builder.nodes;
         self.parts = builder.parts;
@@ -157,7 +161,7 @@ impl Builder {
             })
             .collect();
         [
-            ("tables", tables),
+            (self.tables_name.unwrap_or("tables"), tables),
             ("views", plain),
             ("materialized views", materialized),
             ("routines", routines),

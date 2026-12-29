@@ -8,6 +8,8 @@ mod keys;
 mod menu;
 mod model;
 #[cfg(test)]
+mod mongodb_tests;
+#[cfg(test)]
 mod mssql_tests;
 #[cfg(test)]
 mod mysql_tests;
@@ -79,6 +81,9 @@ impl ExplorerPanel {
             Ok(source) => TreeModel::of(&source.name, source.database_node()),
             Err(why) => TreeModel::unavailable(why),
         };
+        if engine == Engine::MongoDb {
+            model.call_tables("collections");
+        }
         let tree = cx.new(|cx| TreeState::new(cx).items(model.items()));
         let tree_events = cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| match event {
             TreeEvent::Expanded(id) => this.expanded(id, cx),

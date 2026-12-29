@@ -180,7 +180,10 @@ impl GridDelegate {
                     Some(Next::Submit(then_show)) => then_show,
                     _ => None,
                 };
-                if submitted.is_ok() {
+                if matches!(
+                    submitted,
+                    Ok(Submitted::Reloaded(_) | Submitted::ReloadFailed(_))
+                ) {
                     delegate.switch = then_show.or(queued).map(Switch::Open);
                 }
                 match submitted {
@@ -190,6 +193,13 @@ impl GridDelegate {
                         delegate.show_page(page);
                         state.refresh(cx);
                         state.scroll_to_row(first_row as usize, cx);
+                    }
+                    Ok(Submitted::Partly(page, err)) => {
+                        delegate.reads += 1;
+                        delegate.count = Count::Unknown;
+                        delegate.show_page(page);
+                        delegate.status = Status::Error(err);
+                        state.refresh(cx);
                     }
                     Ok(Submitted::ReloadFailed(err)) => {
                         delegate.reads += 1;

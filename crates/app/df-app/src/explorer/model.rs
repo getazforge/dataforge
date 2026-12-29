@@ -30,6 +30,8 @@ pub struct TreeModel {
     source: Option<SharedString>,
     /// The database that holds the schemas, when the engine has that level.
     database: Option<SharedString>,
+    /// What the engine calls its tables, when it is not that.
+    tables_name: Option<&'static str>,
     /// Why there is nothing to list, when there is no data source.
     unavailable: Option<SharedString>,
     /// `None` until the server answers.
@@ -86,6 +88,11 @@ impl TreeModel {
             unavailable: Some(why.to_owned().into()),
             ..Self::default()
         }
+    }
+
+    /// Names the group of a schema's tables as the engine calls them.
+    pub fn call_tables(&mut self, name: &'static str) {
+        self.tables_name = Some(name);
     }
 
     /// Replaces the schema list; a schema that is still there keeps what it holds.

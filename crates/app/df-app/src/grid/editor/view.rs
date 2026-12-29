@@ -4,10 +4,11 @@
 use std::cell::Cell as Flag;
 use std::rc::Rc;
 
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
-use gpui_kit::component::input::{Enter, Escape, IndentInline, Input};
+use gpui_kit::component::input::{Editor as TextEditor, Enter, Escape, IndentInline, Input};
 use gpui_kit::component::table::TableState;
-use gpui_kit::component::{ActiveTheme, IndexPath, Sizable, h_flex};
+use gpui_kit::component::{ActiveTheme, IndexPath, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -19,6 +20,7 @@ use crate::grid::rows::Place;
 use crate::grid::shown::Shown;
 
 const LIST_WIDTH: Pixels = px(220.);
+const NESTED_WIDTH: Pixels = px(480.);
 const LIST_HEIGHT: Pixels = px(240.);
 
 impl GridDelegate {
@@ -97,11 +99,46 @@ impl Editor {
     fn render(&self, text: SharedString, window: &mut Window, cx: &mut App) -> AnyElement {
         match &self.field {
             Field::Text(input) => self
-                .keys(div().id("grid-editor"))
+                .keys(div().id("grid-editor"), false)
                 .test_support()
                 .size_full()
                 .child(Input::new(input).xsmall().aria_label("Value"))
                 .into_any_element(),
+            Field::Nested(input) => {
+                let panel = self.panel.clone();
+                let done = Button::new("grid-editor-done")
+                    .label("Done")
+                    .primary()
+                    .small()
+                    .on_click(move |_, window, cx| {
+                        // The panel is gone only with its window.
+                        let _ = panel.update(cx, |panel, cx| {
+                            panel.commit_editor(Then::Grid, window, cx);
+                        });
+                    });
+                let popup = self
+                    .keys(v_flex().id("grid-editor"), true)
+                    .test_support()
+                    .occlude()
+                    .w(NESTED_WIDTH)
+                    .h(LIST_HEIGHT)
+                    .p_1()
+                    .gap_1()
+                    .bg(cx.theme().popover)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .child(TextEditor::new(input).aria_label("Value").size_full()),
+                    )
+                    .child(h_flex().justify_end().child(done));
+                div()
+                    .size_full()
+                    .child(deferred(anchored().snap_to_window().child(popup)).with_priority(1))
+                    .into_any_element()
+            }
             Field::Labels(state, labels, placed) => {
                 self.place(state, labels, placed, &text, window, cx);
                 let panel = self.panel.clone();
@@ -122,7 +159,7 @@ impl Editor {
                         });
                     });
                 let popup = self
-                    .keys(div().id("grid-editor"))
+                    .keys(div().id("grid-editor"), false)
                     .test_support()
                     .occlude()
                     .w(LIST_WIDTH)
@@ -165,15 +202,22 @@ impl Editor {
         });
     }
 
-    /// Enter and Tab commit, Escape cancels, ahead of what the field does with them.
-    fn keys(&self, element: Stateful<Div>) -> Stateful<Div> {
+    /// Enter and Tab commit, Escape cancels, ahead of what the field does with them. A
+    /// field that `breaks_lines` keeps both keys, and commits on Ctrl or Cmd with Enter.
+    fn keys(&self, element: Stateful<Div>, breaks_lines: bool) -> Stateful<Div> {
         let [enter, tab, escape] = [(); 3].map(|()| self.panel.clone());
         element
-            .capture_action(move |_: &Enter, window, cx| {
+            .capture_action(move |action: &Enter, window, cx| {
+                if breaks_lines && !action.secondary {
+                    return;
+                }
                 cx.stop_propagation();
                 let _ = enter.update(cx, |panel, cx| panel.commit_editor(Then::Grid, window, cx));
             })
             .capture_action(move |_: &IndentInline, window, cx| {
+                if breaks_lines {
+                    return;
+                }
                 cx.stop_propagation();
                 let _ = tab.update(cx, |panel, cx| panel.commit_editor(Then::Next, window, cx));
             })

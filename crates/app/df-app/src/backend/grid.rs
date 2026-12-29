@@ -63,6 +63,9 @@ pub enum Submitted {
     Reloaded(Page),
     /// The changes are kept on the server, but the rows could not be read again.
     ReloadFailed(String),
+    /// Only some changes were kept, where the server takes them one by one; the page has
+    /// the rest pending.
+    Partly(Page, String),
 }
 
 impl Backend {
@@ -218,6 +221,9 @@ impl Core {
             Ok(()) => Ok(Submitted::Reloaded(page(grid))),
             // The core forgets the changes only once the server has kept them.
             Err(err) if grid.pending().is_empty() => Ok(Submitted::ReloadFailed(err.to_string())),
+            Err(err @ CoreError::PartlySubmitted { .. }) => {
+                Ok(Submitted::Partly(page(grid), err.to_string()))
+            }
             Err(err) => Err(err),
         }
     }
