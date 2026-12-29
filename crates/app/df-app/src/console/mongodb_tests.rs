@@ -6,6 +6,8 @@ use gpui_kit::test::TestWindowExt;
 
 use super::tests::sent;
 use crate::backend::{Backend, QueryCommand};
+use crate::data_sources::tests::label;
+use crate::workspace::event_tests::{PRODUCTION, label_source};
 use crate::workspace::tests::{click, open_with, write};
 
 #[gpui_kit::test]
@@ -27,4 +29,37 @@ fn run_sends_the_whole_expression_under_the_caret(cx: &mut TestAppContext) {
             assert!(window.try_find(id).is_none(), "{id}");
         }
     });
+}
+
+#[gpui_kit::test]
+fn a_delete_without_a_filter_is_asked_about(cx: &mut TestAppContext) {
+    let (backend, mut commands) = Backend::fake_on(Engine::MongoDb);
+    let (workspace, cx) = open_with(backend, cx);
+    write(&workspace, "db.orders.deleteMany({})", cx);
+
+    click("run", cx);
+
+    assert!(sent(&mut commands, cx).is_none(), "nothing runs unasked");
+    let effects = label("production-effects", cx);
+    assert_eq!(effects.as_deref(), Some("Delete every document of orders"));
+    click("production-run", cx);
+    assert!(matches!(
+        sent(&mut commands, cx),
+        Some(QueryCommand::Run { .. })
+    ));
+}
+
+#[gpui_kit::test]
+fn production_lets_a_read_run_unasked(cx: &mut TestAppContext) {
+    let (backend, mut commands) = Backend::fake_on(Engine::MongoDb);
+    let (workspace, cx) = open_with(backend, cx);
+    label_source(PRODUCTION, cx);
+    write(&workspace, "db.orders.find({})", cx);
+
+    click("run", cx);
+
+    assert!(matches!(
+        sent(&mut commands, cx),
+        Some(QueryCommand::Run { .. })
+    ));
 }

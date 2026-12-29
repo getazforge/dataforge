@@ -24,15 +24,17 @@ pub fn statement_at(engine: Engine, script: &str, offset: usize) -> Option<State
 }
 
 /// The statements of `script` that change every row of a table, or empty or drop an
-/// object, with what each takes away. An engine without SQL has none.
+/// object, with what each takes away; on MongoDB, documents of a collection. Redis has none.
 pub fn losses(engine: Engine, script: &str) -> Vec<(Statement<'_>, Vec<Loss>)> {
-    let Ok(dialect) = dialect::of(engine) else {
-        return Vec::new();
-    };
+    let dialect = dialect::of(engine).ok();
     split(engine, script)
         .into_iter()
         .map(|statement| {
-            let losses = df_sql::losses(dialect, statement.text);
+            let losses = match dialect {
+                Some(dialect) => df_sql::losses(dialect, statement.text),
+                None if engine == Engine::MongoDb => mongo::losses(statement.text),
+                None => Vec::new(),
+            };
             (statement, losses)
         })
         .filter(|(_, losses)| !losses.is_empty())
@@ -44,7 +46,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn losses_are_listed_by_statement_and_only_for_sql() {
+    fn losses_are_listed_by_statement_and_not_for_redis() {
         let script = "select 1; delete from a; update b set x = 1 where y = 2";
         let losing = losses(Engine::MariaDb, script);
         assert_eq!(losing.len(), 1);
@@ -52,6 +54,10 @@ mod tests {
         assert_eq!(losing[0].1[0].to_string(), "Delete every row of a");
 
         assert!(losses(Engine::Redis, script).is_empty());
-        assert!(losses(Engine::MongoDb, script).is_empty());
+
+        let script = "db.a.find()\ndb.a.deleteMany({})";
+        let losing = losses(Engine::MongoDb, script);
+        assert_eq!(losing.len(), 1);
+        assert_eq!(losing[0].0.text, "db.a.deleteMany({})");
     }
 }

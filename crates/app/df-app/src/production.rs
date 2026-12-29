@@ -9,7 +9,7 @@ mod typed_name;
 use df_core::connection::Environment;
 use df_core::query;
 use df_driver_api::Engine;
-use df_sql::Statement;
+use df_sql::{Statement, mongo};
 use gpui_kit::App;
 
 use crate::source_label;
@@ -26,8 +26,12 @@ pub fn is_production(source: &str, cx: &App) -> bool {
 
 /// Whether running `script` may change something. What cannot be told to only read counts
 /// as a write: a question too many costs less than one too few.
-pub fn may_write(script: &str) -> bool {
-    df_sql::split(script).iter().any(statement_may_write)
+pub fn may_write(engine: Engine, script: &str) -> bool {
+    let statements = query::split(engine, script);
+    match engine {
+        Engine::MongoDb => statements.iter().any(|one| mongo::may_write(one.text)),
+        _ => statements.iter().any(statement_may_write),
+    }
 }
 
 fn statement_may_write(statement: &Statement) -> bool {
@@ -51,7 +55,7 @@ pub fn question(source: &str, engine: Engine, script: &str, cx: &App) -> Option<
     let production = is_production(source, cx);
     let mut losing = query::losses(engine, script);
     if production {
-        let asks = !losing.is_empty() || may_write(script);
+        let asks = !losing.is_empty() || may_write(engine, script);
         let losses = losing.into_iter().flat_map(|(_, losses)| losses).collect();
         return asks.then(|| Question::production(source, script.to_owned()).about(losses));
     }
