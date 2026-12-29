@@ -2,8 +2,9 @@
 
 use std::future::Future;
 
-use df_core::completion::{Suggestion, complete};
+use df_core::completion::{Suggestion, complete, complete_documents};
 use df_core::{CoreError, Explorer};
+use df_driver_api::Engine;
 
 use super::{Backend, BrowseCommand, Core, Reply, answer, get_or_open};
 
@@ -36,6 +37,11 @@ impl Core {
         // It comes with typing, which must not bring up a question for the password.
         let open = async { Ok(Explorer::new(self.session_without_asking().await?)) };
         let explorer = get_or_open(&mut explorer, open).await?;
+        let config = self.config();
+        if config.engine == Engine::MongoDb {
+            let database = df_core::completion::database(&config);
+            return complete_documents(text, caret, database, explorer).await;
+        }
         // No current schema, as in the console's runs: a PostgreSQL tab cannot name the
         // one the server's search path gives it.
         complete(text, caret, None, explorer).await
@@ -44,8 +50,6 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
-    use df_driver_api::Engine;
-
     use super::super::tests::container;
     use super::*;
 

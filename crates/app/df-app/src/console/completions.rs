@@ -1,5 +1,5 @@
-//! The console editor's completion: what the core offers at the caret, on PostgreSQL,
-//! then the keywords that match the word being typed.
+//! The console editor's completion: what the core offers at the caret, on PostgreSQL and
+//! MongoDB, and on SQL the keywords that match the word being typed.
 
 use anyhow::Result;
 use df_core::completion::{Suggestion, SuggestionKind};
@@ -20,21 +20,23 @@ const KEYWORDS: [&str; 16] = [
 ];
 
 #[derive(Debug)]
-pub(super) struct SqlCompletions {
-    /// `None` unless the source is PostgreSQL, whose naming rules the core reads and
-    /// quotes names by.
+pub(super) struct ConsoleCompletions {
+    /// `None` unless the source is MongoDB or PostgreSQL, whose naming rules the core
+    /// reads and quotes names by.
     core: Option<Backend>,
+    /// MongoDB's expressions have no keywords, and name things in other places.
+    documents: bool,
     /// Knows whether the source is connected.
     explorer: WeakEntity<ExplorerPanel>,
 }
 
-impl SqlCompletions {
+impl ConsoleCompletions {
     pub(super) fn new(backend: &Backend, explorer: WeakEntity<ExplorerPanel>) -> Self {
-        let postgres = backend
-            .source()
-            .is_ok_and(|source| source.engine == Engine::Postgres);
+        let engine = backend.source().map(|source| source.engine);
+        let known = matches!(engine, Ok(Engine::Postgres | Engine::MongoDb));
         Self {
-            core: postgres.then(|| backend.clone()),
+            core: known.then(|| backend.clone()),
+            documents: engine == Ok(Engine::MongoDb),
             explorer,
         }
     }
@@ -47,7 +49,7 @@ impl SqlCompletions {
     }
 }
 
-impl CompletionProvider for SqlCompletions {
+impl CompletionProvider for ConsoleCompletions {
     fn completions(
         &self,
         text: &Rope,
@@ -62,13 +64,20 @@ impl CompletionProvider for SqlCompletions {
             text.offset_to_position(start),
             text.offset_to_position(offset),
         );
-        let keywords = keyword_items(&word, range);
+        let keywords = match self.documents {
+            true => Vec::new(),
+            false => keyword_items(&word, range),
+        };
         let before = text.slice(0..start).to_string();
-        // A name is only ever offered after a dot or a space.
+        let named = match self.documents {
+            true => names_in_documents(&before, &word),
+            // A name is only ever offered after a dot or a space.
+            false => before.ends_with(|c: char| c == '.' || c.is_whitespace()),
+        };
         let core = self
             .core
             .as_ref()
-            .filter(|_| before.ends_with(|c: char| c == '.' || c.is_whitespace()))
+            .filter(|_| named)
             .filter(|core| self.is_connected(core, cx));
         let Some(core) = core else {
             return Task::ready(Ok(CompletionResponse::Array(keywords)));
@@ -107,6 +116,8 @@ fn item(suggestion: Suggestion, word: &str, range: Range) -> CompletionItem {
         SuggestionKind::Table => (inserted, "table".to_owned()),
         SuggestionKind::View => (inserted, "view".to_owned()),
         SuggestionKind::MaterializedView => (inserted, "materialized view".to_owned()),
+        SuggestionKind::Collection => (suggestion.name, "collection".to_owned()),
+        SuggestionKind::Method => (suggestion.name, "method".to_owned()),
     };
     // The menu paints as many bytes of the label as this has.
     let matched = if label.to_lowercase().starts_with(word) {
@@ -124,6 +135,17 @@ fn item(suggestion: Suggestion, word: &str, range: Range) -> CompletionItem {
         ))),
         ..Default::default()
     }
+}
+
+/// Whether an expression may name something after `before`. A bracket, a comma or a space
+/// offers nothing until a word is started: the menu would take the Enter that only breaks
+/// the line.
+fn names_in_documents(before: &str, word: &str) -> bool {
+    before.ends_with(['.', '"', '\''])
+        || before.ends_with("\"$")
+        || before.ends_with("'$")
+        || (!word.is_empty()
+            && before.ends_with(|c: char| matches!(c, '{' | ',' | '(') || c.is_whitespace()))
 }
 
 /// None until a word is started.

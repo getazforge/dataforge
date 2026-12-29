@@ -1,7 +1,9 @@
 //! What the editor offers at the caret (DG-EDT-004): the columns of a table after its
 //! alias or its name and a dot, the tables and views of a schema after its name and a
-//! dot, the tables to join after `join`, and the tables to read after `from`.
+//! dot, the tables to join after `join`, and the tables to read after `from`. MongoDB's
+//! expressions have their own.
 
+mod documents;
 mod from;
 mod join;
 mod resolve;
@@ -13,6 +15,8 @@ use df_sql::statement_at;
 
 use self::resolve::{CurrentSchema, is_alias_or_table, schema_of};
 use crate::{CoreError, Explorer};
+pub use df_driver_mongodb::database;
+pub use documents::complete_documents;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Suggestion {
@@ -32,6 +36,10 @@ pub enum SuggestionKind {
     Table,
     View,
     MaterializedView,
+    /// A MongoDB collection or view.
+    Collection,
+    /// A method of the MongoDB shell.
+    Method,
 }
 
 /// The suggestions for a caret at byte `caret` of `text`. After `join`, the tables that a

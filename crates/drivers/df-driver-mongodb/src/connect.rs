@@ -70,7 +70,7 @@ async fn log_in(client: &Client, failure: &mut mpsc::Receiver<Error>) -> Result<
 }
 
 /// The database of the session; as in the shell, `test` when none is named.
-fn database(config: &ConnectionConfig) -> &str {
+pub fn database(config: &ConnectionConfig) -> &str {
     match config.database.trim() {
         "" => "test",
         name => name,

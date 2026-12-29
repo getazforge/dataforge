@@ -6,4 +6,5 @@
 #[path = "../../../../../drivers/df-driver-mongodb/tests/it/support.rs"]
 mod support;
 
+mod completion;
 mod grid;

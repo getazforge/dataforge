@@ -4,13 +4,14 @@
 use std::rc::Rc;
 
 use df_core::{TxMode, TxState};
+use df_driver_api::Engine;
 use gpui_kit::component::Sizable;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::*;
 
-use super::completions::SqlCompletions;
+use super::completions::ConsoleCompletions;
 use super::{ConsolePanel, is_sql, unknown_tables};
 use crate::backend::{Backend, TxRequest};
 use crate::engine_icon::engine_icon;
@@ -30,11 +31,12 @@ pub(super) fn set_language(
     cx: &mut App,
 ) {
     let sql = is_sql(backend.engine());
+    let completes = sql || backend.engine() == Engine::MongoDb;
     editor.update(cx, |state, cx| {
         state.set_highlighter(if sql { "sql" } else { "text" }, cx);
         let lsp = state.lsp_mut();
-        lsp.completion_provider =
-            sql.then(|| Rc::new(SqlCompletions::new(backend, explorer.downgrade())) as Rc<_>);
+        lsp.completion_provider = completes
+            .then(|| Rc::new(ConsoleCompletions::new(backend, explorer.downgrade())) as Rc<_>);
         // A join with its `on` condition is longer than a name.
         lsp.completion_menu.max_width = px(640.);
     });

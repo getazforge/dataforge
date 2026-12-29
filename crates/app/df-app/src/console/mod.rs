@@ -87,8 +87,8 @@ pub struct Script {
     pub text: String,
 }
 
-/// The console: a highlighted editor with completion for SQL, a plain one for Redis and
-/// MongoDB.
+/// The console: a highlighted editor with completion for SQL, a plain one for Redis, and
+/// for MongoDB a plain one that completes names.
 /// Run sends the statement under the caret, or the selection, to the console's own
 /// session, and Run script the whole text; both fill the console's output. Stop cancels
 /// its run on the server. In manual mode, Commit and Roll back end the transaction.
