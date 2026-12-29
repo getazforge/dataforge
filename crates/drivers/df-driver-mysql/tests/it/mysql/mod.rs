@@ -1,3 +1,4 @@
+mod cancel;
 mod definition;
 mod diagnostics;
 mod driver;

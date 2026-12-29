@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use df_driver_api::{DriverError, ErrorKind};
 use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Opts};
-use tokio::sync::watch;
+use tokio::sync::{Mutex, watch};
 
 use crate::error;
 
@@ -17,6 +17,8 @@ pub(crate) struct Link {
     connection_id: u32,
     closed: watch::Sender<bool>,
     cancel_requested: AtomicBool,
+    /// Held while a cancel is on its way to the server.
+    cancelling: Mutex<()>,
 }
 
 // `Opts` holds the password: never print it.
@@ -35,6 +37,7 @@ impl Link {
             connection_id,
             closed: watch::Sender::new(false),
             cancel_requested: AtomicBool::new(false),
+            cancelling: Mutex::new(()),
         }
     }
 
@@ -50,12 +53,26 @@ impl Link {
         self.cancel_requested.store(false, Ordering::Release);
     }
 
-    pub(crate) fn request_cancel(&self) {
+    /// Stops the running statement, whether the server is executing it or only prepared it.
+    pub(crate) async fn cancel_statement(&self) -> Result<(), DriverError> {
+        let _cancelling = self.cancelling.lock().await;
         self.cancel_requested.store(true, Ordering::Release);
+        self.kill("QUERY").await
     }
 
     pub(crate) fn cancel_requested(&self) -> bool {
         self.cancel_requested.load(Ordering::Acquire)
+    }
+
+    /// Fails if a cancel came while the statement was being prepared: the server ignores a
+    /// `KILL QUERY` that finds the session idle, so the statement must not be executed.
+    /// Waits for that `KILL` to be over, or it would stop the session's next statement.
+    pub(crate) async fn check_not_cancelled(&self) -> Result<(), DriverError> {
+        if !self.cancel_requested() {
+            return Ok(());
+        }
+        drop(self.cancelling.lock().await);
+        Err(error::cancelled())
     }
 
     /// Runs `KILL <what> <this session>` on a connection of its own.
