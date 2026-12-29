@@ -13,6 +13,7 @@ df-driver-api.workspace = true
 df-driver-mssql.workspace = true
 df-driver-mysql.workspace = true
 df-driver-postgres.workspace = true
+df-driver-redis.workspace = true
 df-driver-sqlite.workspace = true
 df-sql.workspace = true
 serde.workspace = true

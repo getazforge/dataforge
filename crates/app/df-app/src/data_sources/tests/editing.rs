@@ -17,7 +17,14 @@ fn the_picker_searches_the_engines_and_its_choice_fills_the_form(cx: &mut TestAp
     click("source-add", cx);
     assert_eq!(
         offered(cx),
-        ["PostgreSQL", "MySQL", "MariaDB", "SQLite", "SQL Server"]
+        [
+            "PostgreSQL",
+            "MySQL",
+            "MariaDB",
+            "SQLite",
+            "SQL Server",
+            "Redis"
+        ]
     );
     type_text("lite", cx);
     assert_eq!(offered(cx), ["SQLite"]);
@@ -77,6 +84,22 @@ fn a_mariadb_source_is_its_own_engine_on_its_own_port(cx: &mut TestAppContext) {
     );
     click("source-apply", cx);
     assert_eq!(on_disk(&folder)[0].engine, Engine::MariaDb);
+}
+
+#[gpui_kit::test]
+fn a_redis_source_starts_on_the_local_server_without_a_user(cx: &mut TestAppContext) {
+    let folder = Folder::new("sources-redis");
+    let (workspace, cx) = open(&folder, cx);
+
+    add("redis", cx);
+
+    assert_eq!(
+        form(&workspace, cx),
+        ["Redis", "localhost", "6379", "", "", ""]
+    );
+    click("source-apply", cx);
+    assert_eq!(on_disk(&folder)[0].engine, Engine::Redis);
+    assert_eq!(on_disk(&folder)[0].user, None);
 }
 
 #[gpui_kit::test]

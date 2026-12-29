@@ -130,6 +130,12 @@ pub enum CoreError {
         value: String,
         labels: String,
     },
+    /// Refused before anything is sent.
+    #[error("this data source has tables, not keys")]
+    NoKeys,
+    /// Saving stopped before anything was written.
+    #[error("the field {0} changed or was deleted since it was read, so nothing was saved")]
+    FieldChanged(String),
     /// Submitting stopped and nothing it sent was kept.
     #[error(
         "the row changed or was deleted since it was read: `{sql}` changed {rows} rows instead of 1, so nothing was saved"
