@@ -14,6 +14,7 @@ use crate::explorer::tests::dialog_open;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{Folder, click, open_in, write};
 
+mod quit;
 mod reopen;
 
 type Commands = UnboundedReceiver<Command>;

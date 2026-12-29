@@ -19,7 +19,7 @@ use crate::data_sources::{Applied, CloseRequested, DataSourcesPanel, PANEL_NAME}
 use crate::settings_page::StorageChanged;
 
 /// What follows Discard, or an Apply once everything is written.
-type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(super) type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Changes to the data sources were written.
 pub struct SourcesApplied;
@@ -161,24 +161,24 @@ impl EditorArea {
         self.ask_about_unsaved_sources(Rc::new(remove), window, cx);
     }
 
-    /// Whether the window may close now. With unsaved data sources it may not: that is
-    /// asked about first, and `close` runs when the answer lets the window go.
-    pub fn may_close_window(
+    /// Whether the window may close as far as the data sources go. With unsaved changes it
+    /// may not: they are asked about first, and `then` runs once they are out of the way.
+    pub(super) fn sources_let_close(
         &mut self,
-        close: impl Fn(&mut Window, &mut App) + 'static,
+        then: Then,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if let Some(tab) = &mut self.data_sources
             && tab.panel.read(cx).is_applying()
         {
-            tab.then.push(Rc::new(close));
+            tab.then.push(then);
             return false;
         }
         if !self.has_unsaved_sources(cx) {
             return true;
         }
-        self.ask_about_unsaved_sources(Rc::new(close), window, cx);
+        self.ask_about_unsaved_sources(then, window, cx);
         false
     }
 

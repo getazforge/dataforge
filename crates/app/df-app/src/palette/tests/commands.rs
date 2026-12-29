@@ -49,7 +49,8 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
             "Join lines",
             "Toggle case",
             "Data sources",
-            "Settings"
+            "Settings",
+            "Quit"
         ]
     );
 
@@ -83,7 +84,8 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
             "Join lines",
             "Toggle case",
             "Data sources",
-            "Settings"
+            "Settings",
+            "Quit"
         ]
     );
 
@@ -106,7 +108,8 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
             "Join lines",
             "Toggle case",
             "Data sources",
-            "Settings"
+            "Settings",
+            "Quit"
         ]
     );
 }
@@ -127,7 +130,7 @@ fn an_empty_query_lists_the_registry_in_the_cores_order(cx: &mut TestAppContext)
     assert_eq!(drawn, titles[..drawn.len()]);
     // Up skips the disabled rows and wraps around to the last enabled one.
     keys("up", cx);
-    assert_eq!(highlighted(cx).as_deref(), Some("Settings"));
+    assert_eq!(highlighted(cx).as_deref(), Some("Quit"));
 }
 
 #[gpui_kit::test]

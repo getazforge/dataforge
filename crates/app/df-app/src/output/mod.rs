@@ -128,6 +128,14 @@ impl OutputPanel {
         cx.notify();
     }
 
+    /// The open table's name, while it has changes not submitted.
+    pub fn pending_changes(&self, cx: &App) -> Option<SharedString> {
+        let table = self.table.read(cx);
+        table
+            .has_pending_changes(cx)
+            .then(|| table.table_name(cx))?
+    }
+
     /// The schema and name of the table opened last.
     pub fn table_opened(&self) -> Option<(&str, &str)> {
         let (schema, table) = self.open_table.as_ref()?;

@@ -27,7 +27,8 @@ use crate::files::{self, FilesPanel};
 use crate::layouts::Layouts;
 use crate::output::OutputPanel;
 use crate::palette::{
-    self, CloseProjectRequested, OpenCommands, OpenObjects, OpenSettings, PaletteHost,
+    self, CloseProjectRequested, OpenCommands, OpenObjects, OpenSettings, PaletteHost, Quit,
+    QuitRequested,
 };
 use crate::production;
 use crate::project_store;
@@ -77,6 +78,7 @@ pub struct Workspace {
     _add_data_source: Subscription,
     _ddl: Subscription,
     _close_project: Subscription,
+    _quit: Subscription,
     _events: events::Events,
     saving: Option<Saving>,
     /// What the project was opened with, to open the next one with.
@@ -197,6 +199,13 @@ impl Workspace {
             )
         });
         let close_project = cx.subscribe_in(&palette, window, Self::close_project);
+        let quit = cx.subscribe_in(
+            &palette,
+            window,
+            |this, _, _: &QuitRequested, window, cx| {
+                this.quit(window, cx);
+            },
+        );
 
         let events = events::watch(&setup, &explorer, &editors, window, cx);
 
@@ -224,6 +233,7 @@ impl Workspace {
             _add_data_source: add_data_source,
             _ddl: ddl,
             _close_project: close_project,
+            _quit: quit,
             _events: events,
             saving,
             setup,
@@ -253,8 +263,8 @@ impl Workspace {
         });
     }
 
-    /// Leaves the project for the start window, asking first about unsaved data
-    /// sources, as closing the window does.
+    /// Leaves the project for the start window, asking first about what would be
+    /// lost, as closing the window does.
     fn close_project(
         &mut self,
         _: &Entity<PaletteHost>,
@@ -272,6 +282,29 @@ impl Workspace {
         if may_leave {
             self.leave(window, cx);
         }
+    }
+
+    /// Closes the window as its own button does, and the app with it: macOS would keep it
+    /// running without one.
+    fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let workspace = cx.entity();
+        let leave = move |window: &mut Window, cx: &mut App| {
+            workspace.update(cx, |workspace, cx| workspace.save_and_quit(window, cx));
+        };
+        let may_quit = self.editors.update(cx, |editors, cx| {
+            editors.may_close_window(leave, window, cx)
+        });
+        if may_quit {
+            self.save_and_quit(window, cx);
+        }
+    }
+
+    fn save_and_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(saving) = &self.saving {
+            saving.now(cx);
+        }
+        window.remove_window();
+        cx.quit();
     }
 
     /// Saves the project, ends its sessions and replaces the window's content.
@@ -389,6 +422,7 @@ impl Render for Workspace {
                 this.editors
                     .update(cx, |editors, cx| editors.open_settings(window, cx));
             }))
+            .on_action(cx.listener(|this, _: &Quit, window, cx| this.quit(window, cx)))
             .on_action(cx.listener(|this, _: &EditTable, window, cx| {
                 this.explorer
                     .update(cx, |explorer, cx| explorer.edit_selected(window, cx));

@@ -30,6 +30,7 @@ pub enum AppCommand {
     NewQueryFile,
     Files,
     CloseProject,
+    Quit,
     FindObject,
     FindAction,
     Layout(LayoutCommand),
@@ -43,6 +44,7 @@ impl AppCommand {
             (Action::Settings, Self::Settings),
             (Action::FindObject, Self::FindObject),
             (Action::FindAction, Self::FindAction),
+            (Action::Quit, Self::Quit),
         ]
         .into_iter()
         .find_map(|(action, app)| (command.id() == action.id()).then_some(app))
@@ -95,6 +97,7 @@ impl Targets<'_> {
                 AppCommand::NewQueryFile | AppCommand::Files => self.available.files,
                 AppCommand::Settings
                 | AppCommand::DataSources
+                | AppCommand::Quit
                 | AppCommand::FindObject
                 | AppCommand::FindAction => true,
             })

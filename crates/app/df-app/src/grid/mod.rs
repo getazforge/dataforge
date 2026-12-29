@@ -152,6 +152,11 @@ impl GridPanel {
         name.map(|(schema, table)| format!("{schema}.{table}").into())
     }
 
+    /// Whether the open table has changes that would be lost with it.
+    pub fn has_pending_changes(&self, cx: &App) -> bool {
+        self.table.read(cx).delegate().has_unsent_changes()
+    }
+
     pub fn show_result(&mut self, rows: &RowSet, cx: &mut Context<Self>) {
         self.table.update(cx, |state, cx| {
             state.delegate_mut().show_result(rows);

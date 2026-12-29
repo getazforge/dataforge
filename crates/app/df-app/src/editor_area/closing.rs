@@ -1,6 +1,8 @@
 //! Closing a console. One with an open transaction first asks what to do with it,
 //! and stays open unless the transaction ends as answered.
 
+use std::rc::Rc;
+
 use df_core::{CloseAnswer, TxState};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dialog::DialogId;
@@ -10,6 +12,9 @@ use gpui_kit::*;
 use super::EditorArea;
 use crate::backend::TxRequest;
 use crate::console::ConsolePanel;
+
+/// What follows the end of a transaction.
+type AfterEnd = Rc<dyn Fn(&mut EditorArea, &mut Window, &mut Context<EditorArea>)>;
 
 enum CloseEvent {
     /// Commit or roll back, then close.
@@ -138,11 +143,30 @@ impl EditorArea {
         let Some(console) = self.consoles.get(&number) else {
             return;
         };
-        let panel = console.panel.clone();
-        if !panel.read(cx).tx_state().is_open() {
+        if !console.panel.read(cx).tx_state().is_open() {
             self.remove(number, window, cx);
             return;
         }
+        let remove = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.remove(number, window, cx);
+        };
+        self.ask_about_transaction(number, remove, window, cx);
+    }
+
+    /// Asks what becomes of a console's open transaction; `then` follows once it ended as
+    /// answered.
+    pub(super) fn ask_about_transaction(
+        &mut self,
+        number: u64,
+        then: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(console) = self.consoles.get(&number) else {
+            return;
+        };
+        let panel = console.panel.clone();
+        let then: AfterEnd = Rc::new(then);
         let title = SharedString::from(format!("Close {}", panel.read(cx).name()));
         let connection = self.backend.source_name();
         let view = cx.new(|cx| CloseView::new(panel, connection, cx));
@@ -153,20 +177,21 @@ impl EditorArea {
             move |this, view, event: &CloseEvent, window, cx| match *event {
                 CloseEvent::Stop => this.backend.stop(number),
                 CloseEvent::Answer(answer) => {
-                    this.end_and_close(number, answer, view.clone(), dialog, window, cx);
+                    let asked = (view.clone(), dialog);
+                    this.end_transaction(number, answer, asked, then.clone(), window, cx);
                 }
             },
         ));
     }
 
-    /// Ends the transaction as answered, then closes the console; a failure stays in
-    /// the dialog.
-    fn end_and_close(
+    /// Ends the transaction as answered, then goes on with `then`; a failure
+    /// stays in the dialog.
+    fn end_transaction(
         &mut self,
         number: u64,
         answer: CloseAnswer,
-        view: Entity<CloseView>,
-        dialog: DialogId,
+        (view, dialog): (Entity<CloseView>, DialogId),
+        then: AfterEnd,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -182,7 +207,7 @@ impl EditorArea {
             this.update_in(cx, |this, window, cx| match ended {
                 Ok(()) => {
                     window.close_dialog_by_id(dialog, cx);
-                    this.remove(number, window, cx);
+                    then(this, window, cx);
                 }
                 Err(error) => view.update(cx, |view, cx| view.failed(error, cx)),
             })
