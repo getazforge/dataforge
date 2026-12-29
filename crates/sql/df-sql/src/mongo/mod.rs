@@ -9,7 +9,7 @@ mod parse;
 mod split;
 mod value;
 
-pub use cell::{CellError, MIXED, common_type};
+pub use cell::{CellError, MIXED, UNKNOWN, common_type};
 pub use operation::{Call, Operation};
 pub use split::{split, statement_at};
 pub use value::Value;

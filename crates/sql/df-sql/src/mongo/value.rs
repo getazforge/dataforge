@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use super::lexer::{is_word, is_word_start};
+use super::lexer::{Kind, Lexer, is_word, is_word_start};
 
 /// A BSON value, with the types a document can hold.
 #[derive(Clone, Debug, PartialEq)]
@@ -241,11 +241,41 @@ fn key(name: &str) -> String {
     }
 }
 
-/// A literal when it can be one: an empty pattern would be a comment, and a line break
-/// would end it.
+/// A literal when it reads back as the same expression: not one that would be a comment,
+/// such as `*a`, or that would not end, such as `[a`. The shell also ends a line at `\r` and
+/// at the two separators.
 fn regex(pattern: &str, options: &str) -> String {
-    if pattern.is_empty() || pattern.contains(['\n', '\r', '\u{2028}', '\u{2029}', '/']) {
-        return format!("RegExp({}, {})", quoted(pattern), quoted(options));
+    let literal = format!("/{pattern}/{options}");
+    let same = Kind::Regex {
+        pattern: pattern.to_owned(),
+        options: options.to_owned(),
+    };
+    let read = Lexer::new(&literal).next().ok().flatten();
+    let whole = read.is_some_and(|token| token.kind == same && token.span.end == literal.len());
+    if whole && !pattern.contains(['\r', '\u{2028}', '\u{2029}']) {
+        return literal;
     }
-    format!("/{pattern}/{options}")
+    format!("RegExp({}, {})", quoted(pattern), quoted(options))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_regex_that_is_no_literal_is_constructed() {
+        let written = |pattern: &str| {
+            let value = Value::Regex {
+                pattern: pattern.to_owned(),
+                options: "i".to_owned(),
+            };
+            let text = value.shell();
+            assert_eq!(Value::from_cell(&text, "regex"), Ok(value), "{text}");
+            text
+        };
+        assert_eq!(written(r"^\d[/]+$"), r"/^\d[/]+$/i");
+        for pattern in ["", "*a", "/a", "a/b", "[a", "a\\", "a\nb", "a\u{2028}b"] {
+            assert!(written(pattern).starts_with("RegExp("), "{pattern}");
+        }
+    }
 }

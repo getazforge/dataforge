@@ -7,6 +7,8 @@ use super::value::{Value, double};
 
 /// The type of a column whose values share none.
 pub const MIXED: &str = "mixed";
+/// The type of a column without a value to tell it by; what is typed there says its own.
+pub const UNKNOWN: &str = "null";
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("`{text}` is not a value of type {type_name}")]
@@ -22,8 +24,9 @@ pub fn common_type<'v>(values: impl IntoIterator<Item = &'v Value>) -> &'static 
         .filter(|value| **value != Value::Null)
         .map(Value::type_name);
     match types.next() {
+        None => UNKNOWN,
         Some(first) if types.all(|other| other == first) => first,
-        _ => MIXED,
+        Some(_) => MIXED,
     }
 }
 
@@ -71,7 +74,7 @@ impl Value {
                 },
                 _ => None,
             },
-            MIXED => literal(trimmed).or_else(|| bare_string(text)),
+            MIXED | UNKNOWN => literal(trimmed).or_else(|| bare_string(text)),
             _ => literal(trimmed),
         };
         read.ok_or_else(|| CellError {
@@ -180,7 +183,7 @@ mod tests {
         assert_eq!(cells(&[five.clone(), Value::Null]), [some("5"), None]);
         assert_eq!(cells(std::slice::from_ref(&number)), [some("5")]);
         assert_eq!(cells(&[five, number]), [some("\"5\""), some("5")]);
-        assert_eq!(common_type(&[Value::Null]), MIXED);
+        assert_eq!(common_type(&[Value::Null]), UNKNOWN);
     }
 
     #[test]
