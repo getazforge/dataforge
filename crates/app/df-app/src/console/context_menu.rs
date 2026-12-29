@@ -2,6 +2,7 @@
 //! and the name under the caret, which a right-click moves first.
 
 use df_core::commands;
+use df_core::keymap::{Chord, Key, Keymap};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Copy, Cut, Paste, SelectAll};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
@@ -46,15 +47,39 @@ impl Builder {
             .commands(menu, &["execute", "run_script", "explain"])
             .separator()
             .item(
-                self.edit("cut", "Cut", IconName::Scissors, Cut)
-                    .disabled(!selected),
+                self.edit(
+                    "cut",
+                    "Cut",
+                    IconName::Scissors,
+                    Chord::ctrl(Key::Char('X')),
+                    Cut,
+                )
+                .disabled(!selected),
             )
             .item(
-                self.edit("copy", "Copy", IconName::Copy, Copy)
-                    .disabled(!selected),
+                self.edit(
+                    "copy",
+                    "Copy",
+                    IconName::Copy,
+                    Chord::ctrl(Key::Char('C')),
+                    Copy,
+                )
+                .disabled(!selected),
             )
-            .item(self.edit("paste", "Paste", IconName::Clipboard, Paste))
-            .item(self.edit("select-all", "Select all", None, SelectAll))
+            .item(self.edit(
+                "paste",
+                "Paste",
+                IconName::Clipboard,
+                Chord::ctrl(Key::Char('V')),
+                Paste,
+            ))
+            .item(self.edit(
+                "select-all",
+                "Select all",
+                None,
+                Chord::ctrl(Key::Char('A')),
+                SelectAll,
+            ))
             .separator();
         let menu = self
             .commands(menu, &["go_to_definition", "find_usages"])
@@ -74,8 +99,13 @@ impl Builder {
         } else {
             menu
         };
-        menu.separator()
-            .item(self.edit("query-history", "Query history", None, ShowQueryHistory))
+        menu.separator().item(self.edit(
+            "query-history",
+            "Query history",
+            None,
+            Chord::ctrl_alt(Key::Char('E')),
+            ShowQueryHistory,
+        ))
     }
 
     /// An item for each of these commands of the registry.
@@ -89,7 +119,7 @@ impl Builder {
                 let title = on_selection
                     .find(|(on, _)| self.selected && *on == runs)
                     .map_or(command.title(), |(_, title)| title);
-                let chord = command.chord(&df_core::keymap::Keymap::base());
+                let chord = command.chord(&Keymap::base());
                 let console = self.console.clone();
                 let item = menu_item(command.id(), title, command_icon(command), chord)
                     .disabled(!self.available.accepts(runs))
@@ -111,10 +141,11 @@ impl Builder {
         id: &'static str,
         title: &'static str,
         icon: impl Into<Option<IconName>>,
+        chord: Chord,
         action: impl gpui_kit::Action + Clone,
     ) -> PopupMenuItem {
         let console = self.console.clone();
-        menu_item(id, title, icon.into(), None).on_click(move |_, window, cx| {
+        menu_item(id, title, icon.into(), Some(chord)).on_click(move |_, window, cx| {
             let (console, action) = (console.clone(), action.clone());
             after_menu(window, cx, move |window, cx| {
                 // The console is gone only while its tab closes.
