@@ -1,3 +1,4 @@
+mod ai_access;
 mod closing_window;
 mod connecting;
 mod ddl;
@@ -206,6 +207,7 @@ pub(super) fn save(folder: &Folder, names: &[&str]) {
                 ddl: None,
             },
             storage: PasswordStorage::Never,
+            ai_access: Default::default(),
         };
         store.save(&saved, None).expect("the profile is written");
     }

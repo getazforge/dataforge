@@ -46,6 +46,7 @@ pub fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
         &SavedProfile {
             profile,
             storage: PasswordStorage::Never,
+            ai_access: Default::default(),
         },
         None,
     )?;

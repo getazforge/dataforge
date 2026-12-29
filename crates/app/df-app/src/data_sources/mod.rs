@@ -30,6 +30,7 @@ use crate::source_label;
 use choices::{Section, ssl_mode_name, ssl_modes};
 use connection_test::Test;
 use form::{Field, Inputs};
+pub use label::ai_access_name;
 pub use picker::{EnginePicker, PICKER_WIDTH, PickerEvent};
 pub use view::PANEL_NAME;
 
