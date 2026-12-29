@@ -22,15 +22,17 @@ pub(super) enum Driver {
     MariaDb,
     Sqlite,
     SqlServer,
+    Redis,
 }
 
 impl Driver {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Postgres,
         Self::MySql,
         Self::MariaDb,
         Self::Sqlite,
         Self::SqlServer,
+        Self::Redis,
     ];
 
     pub(super) fn for_engine(engine: Engine) -> Option<Self> {
@@ -66,6 +68,11 @@ impl Driver {
                 Engine::SqlServer,
                 df_driver_mssql::NAME,
                 df_driver_mssql::VERSION,
+            ),
+            Self::Redis => (
+                Engine::Redis,
+                df_driver_redis::NAME,
+                df_driver_redis::VERSION,
             ),
         };
         BundledDriver {
