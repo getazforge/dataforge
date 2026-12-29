@@ -1,6 +1,9 @@
 //! The DataForge desktop app: an explorer dock, SQL consoles and an output dock,
 //! driving the headless core on a Tokio thread of its own (see `backend`).
 
+// Without this, Windows opens a console beside the window. Debug builds keep it for messages.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod backend;
 mod config_dir;
 mod console;

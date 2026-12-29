@@ -1,9 +1,55 @@
 [package]
 name = "df-app"
+description = "Native, cross-platform database IDE"
 version.workspace = true
+authors.workspace = true
+repository.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+
+# Packages install the binary, the desktop entry and the icon under this name, and Linux
+# finds the last two by the window's `app_id`: keep the three equal.
+[[bin]]
+name = "dataforge"
+path = "src/main.rs"
+
+# Read by `cargo packager`, from this folder; the version, authors and description come
+# from above.
+[package.metadata.packager]
+product-name = "DataForge"
+identifier = "io.github.getazforge.dataforge"
+publisher = "AZForge"
+homepage = "https://github.com/getazforge/dataforge"
+copyright = "The DataForge authors, MIT OR Apache-2.0"
+category = "DeveloperTool"
+before-packaging-command = "cargo run --release --locked -p df-icon -- ../../../target/package-icons"
+icons = ["../../../target/package-icons/*"]
+resources = ["../../../LICENSE-APACHE", "../../../LICENSE-MIT"]
+
+[package.metadata.packager.deb]
+package-name = "dataforge"
+section = "database"
+# What the binary links, then what it opens at run time.
+depends = [
+    "libc6 (>= 2.35)",
+    "libgcc-s1",
+    "libxcb1",
+    "libxkbcommon0",
+    "libxkbcommon-x11-0",
+    "libegl1",
+    "libvulkan1",
+    "libwayland-client0",
+    "libwayland-egl1",
+    "mesa-vulkan-drivers | vulkan-icd",
+]
+
+[package.metadata.packager.deb.files]
+"../../../LICENSE-MIT" = "usr/share/doc/dataforge/copyright"
+
+# No certificate: an ad hoc signature, without which macOS calls a downloaded app damaged.
+[package.metadata.packager.macos]
+signing-identity = "-"
 
 [lints]
 workspace = true
@@ -19,6 +65,14 @@ jiff.workspace = true
 lsp-types = "0.97"
 serde_json.workspace = true
 tokio.workspace = true
+
+# The type GPUI takes the window's icon in.
+[target.'cfg(target_os = "linux")'.dependencies]
+image.workspace = true
+
+[build-dependencies]
+df-icon.workspace = true
+embed-resource.workspace = true
 
 [dev-dependencies]
 gpui-kit = { version = "=0.13.0", features = ["test-support"] }
