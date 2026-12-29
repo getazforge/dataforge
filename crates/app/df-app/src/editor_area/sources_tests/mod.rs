@@ -11,7 +11,7 @@ use df_core::grid::Window as RowWindow;
 use df_core::keymap::Action;
 use df_core::workspace::{Caret, SavedTab, WorkspaceStore};
 use df_core::{CoreError, ScriptRun, TxState};
-use df_driver_api::{Column, Engine};
+use df_driver_api::{Column, Engine, KeyContent, KeyValue};
 use forge_secrets::MemoryStore;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, SharedString, TestAppContext, VisualTestContext};
@@ -20,8 +20,8 @@ use tokio::sync::oneshot;
 
 use crate::backend::tests::profile;
 use crate::backend::{
-    Backend, BrowseCommand, Command, Page, QueryCommand, RunReport, SourceKey, Sources, TxReport,
-    TxRequest, profile_store,
+    Backend, BrowseCommand, Command, KeyAt, Page, QueryCommand, RunReport, SourceKey, Sources,
+    TxReport, TxRequest, profile_store,
 };
 use crate::data_sources::tests::{click, label, shows};
 use crate::explorer::Connection;
@@ -382,4 +382,35 @@ fn a_name_is_looked_for_on_every_source_and_only_there_opens(cx: &mut TestAppCon
 
     assert_eq!(table(&workspace, cx).0, "s.t [south]");
     assert!(asked(&mut north, cx).is_empty());
+}
+
+#[gpui_kit::test]
+fn a_key_read_before_its_source_disconnected_cannot_be_changed(cx: &mut TestAppContext) {
+    let (redis, mut commands) = Backend::fake_as(key(NORTH), "north", Engine::Redis);
+    let (workspace, cx) = open_in(redis.clone(), None, cx);
+    let at = KeyAt {
+        database: "0".into(),
+        key: b"k".to_vec(),
+    };
+    let output = workspace.read_with(cx, |workspace, _| workspace.output().clone());
+    output.update(cx, |output, cx| output.open_key(redis, at, cx));
+    let read = asked(&mut commands, cx)
+        .into_iter()
+        .find_map(|command| match command {
+            Command::Browse(BrowseCommand::OpenKey(_, reply)) => Some(reply),
+            _ => None,
+        });
+    let value = KeyValue {
+        content: KeyContent::Hash(vec![(b"f".to_vec(), b"v".to_vec())]),
+        expires_in: None,
+        has_more: false,
+    };
+    let sent = read.expect("the key is read").send(Ok(value));
+    sent.expect("the viewer waits");
+    assert!(shows("key-type", cx));
+
+    let sources = workspace.read_with(cx, |workspace, _| workspace.sources().clone());
+    sources.update(cx, |sources, cx| sources.disconnect(key(NORTH), cx));
+
+    assert!(!shows("key-type", cx));
 }

@@ -59,13 +59,17 @@ impl OutputPanel {
         }
     }
 
-    /// A table read on a session that has ended is not shown as if it could go on.
+    /// A table or a key read on a session that has ended is not shown as if it could go on.
     fn follow_source(&mut self, _: Entity<Sources>, event: &SourceEvent, cx: &mut Context<Self>) {
         match event {
             SourceEvent::Ended { key, .. } => {
                 let open = self.table_opened(cx);
                 if open.is_some_and(|open| open.source.key() == *key) {
                     self.table.update(cx, |grid, cx| grid.disconnected(cx));
+                }
+                let viewer = self.key.read(cx);
+                if viewer.key_name().is_some() && viewer.source().key() == *key {
+                    self.key.update(cx, |viewer, cx| viewer.disconnected(cx));
                 }
             }
             // The tabs name the source.

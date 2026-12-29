@@ -88,6 +88,16 @@ impl KeyViewer {
         self.read(cx);
     }
 
+    /// The session the key was read on ended: it has to be read again.
+    pub fn disconnected(&mut self, cx: &mut Context<Self>) {
+        self.generation += 1;
+        self.loading = false;
+        self.saving = false;
+        self.close_editor(cx);
+        self.show(None, cx);
+        self.error = Some("Disconnected".into());
+    }
+
     /// Reads the key, leaving what is shown of it until the answer.
     fn read(&mut self, cx: &mut Context<Self>) {
         let Some(at) = self.at.clone() else {
