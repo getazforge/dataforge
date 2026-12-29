@@ -182,6 +182,17 @@ impl Env {
         sources::profile(data_source)
     }
 
+    /// The saved connection to the server a case calls `engine`.
+    pub fn engine_profile(&self, engine: &str) -> Result<ConnectionProfile> {
+        sources::profile(match engine {
+            "postgres" => sources::DEFAULT_SERVICE,
+            "postgres-tls" => sources::TLS_SERVICE,
+            MONGODB_ENGINE => sources::MONGODB_SERVICE,
+            // The others are named after their engine.
+            other => other,
+        })
+    }
+
     /// This environment with `profile` as its default data source and its native client.
     async fn case_on(&self, profile: ConnectionProfile) -> Result<Env> {
         Ok(Env {

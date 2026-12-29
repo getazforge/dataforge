@@ -7,7 +7,7 @@ use crate::env::{
     MYSQL_ENGINE, MYSQL_OPS, NO_ENGINE, REDIS_ENGINE, REDIS_OPS, SQLITE_ENGINE, SQLITE_OPS,
     SUPPORTED_ENGINES, SqliteCase, mssql_skipped,
 };
-use crate::ops::{self, OpError};
+use crate::ops::{self, OpError, Params};
 
 #[derive(Debug)]
 pub enum Verdict {
@@ -75,37 +75,38 @@ pub async fn run_case(env: &Env, case: &Case) -> Verdict {
 
 /// Whether the run reaches the MySQL server, so that it is started only then.
 pub fn needs_mysql(case: &Case) -> bool {
-    // `list_drivers` proves every bundled driver, the MySQL one included.
-    case.action.op == "list_drivers"
-        || (case.engine == MYSQL_ENGINE && unsupported_on(case).is_none())
+    needs(case, MYSQL_ENGINE)
 }
 
 /// Whether the run reaches the MariaDB server.
 pub fn needs_mariadb(case: &Case) -> bool {
-    // As `needs_mysql`: `list_drivers` also proves the driver on MariaDB.
-    case.action.op == "list_drivers"
-        || (case.engine == MARIADB_ENGINE && unsupported_on(case).is_none())
+    needs(case, MARIADB_ENGINE)
 }
 
 /// Whether the run reaches SQL Server, unless it is skipped.
 pub fn needs_mssql(case: &Case) -> bool {
-    // As `needs_mysql`: `list_drivers` also proves the SQL Server driver.
-    case.action.op == "list_drivers"
-        || (case.engine == MSSQL_ENGINE && unsupported_on(case).is_none())
+    needs(case, MSSQL_ENGINE)
 }
 
 /// Whether the run reaches Redis.
 pub fn needs_redis(case: &Case) -> bool {
-    // As `needs_mysql`: `list_drivers` also proves the Redis driver.
-    case.action.op == "list_drivers"
-        || (case.engine == REDIS_ENGINE && unsupported_on(case).is_none())
+    needs(case, REDIS_ENGINE)
 }
 
 /// Whether the run reaches MongoDB.
 pub fn needs_mongodb(case: &Case) -> bool {
-    // As `needs_mysql`: `list_drivers` also proves the MongoDB driver.
-    case.action.op == "list_drivers"
-        || (case.engine == MONGODB_ENGINE && unsupported_on(case).is_none())
+    needs(case, MONGODB_ENGINE)
+}
+
+fn needs(case: &Case, engine: &str) -> bool {
+    match case.action.op.as_str() {
+        // Proves every bundled driver.
+        "list_drivers" => true,
+        "open_connections" => Params::new(&case.action.params)
+            .strings("engines")
+            .is_ok_and(|engines| engines.contains(&engine)),
+        _ => case.engine == engine && unsupported_on(case).is_none(),
+    }
 }
 
 /// The name of the case's engine when its operation does not work there yet.
@@ -279,6 +280,17 @@ mod tests {
         assert!(needs("none", "list_drivers"));
         assert!(!needs("mongodb", "export"), "pending, so never run");
         assert!(!needs("mysql", "grid_edit"));
+    }
+
+    #[test]
+    fn open_connections_needs_the_servers_it_lists() {
+        let mut case = case("none", "expect: {}");
+        case.action = serde_yaml::from_str(
+            "{op: open_connections, params: {engines: [postgres, mysql, redis], idle_s: 1}}",
+        )
+        .expect("a well-formed action");
+        assert!(needs_mysql(&case) && needs_redis(&case));
+        assert!(!needs_mariadb(&case) && !needs_mssql(&case) && !needs_mongodb(&case));
     }
 
     #[test]

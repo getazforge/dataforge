@@ -1,10 +1,10 @@
 //! `list_drivers`: what the build bundles, each driver proven by a session and a query.
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 use df_core::{BundledDriver, ConnectionProfile};
-use df_driver_api::{Engine, ExecOutcome};
+use df_driver_api::Engine;
 
-use super::{Check, OpError, OpOutcome, OpResult, Params, report_checks};
+use super::{Check, OpError, OpOutcome, OpResult, Params, report_checks, trivial_query};
 use crate::case::Case;
 use crate::env::{Env, mssql_skipped};
 
@@ -63,30 +63,23 @@ async fn try_driver(env: &Env, case: &Case, driver: BundledDriver) -> Result<()>
         !driver.name.is_empty() && !driver.version.is_empty(),
         "no driver name or version"
     );
-    match driver.engine {
-        Engine::Postgres => query(env, &env.default_profile(), "select 1", "1").await,
-        Engine::MySql => query(env, &env.profile("mysql")?, "select 1", "1").await,
-        Engine::MariaDb => query(env, &env.profile("mariadb")?, "select 1", "1").await,
-        Engine::SqlServer => query(env, &env.profile("mssql")?, "select 1", "1").await,
-        Engine::Redis => query(env, &env.profile("redis")?, "PING", "PONG").await,
-        Engine::MongoDb => {
-            // Whatever the database holds, no document has this field.
-            let count = "db.cf_none.countDocuments({cf_none: 1})";
-            query(env, &env.profile("mongo")?, count, "0").await
-        }
+    let profile = match driver.engine {
+        Engine::Postgres => env.default_profile(),
+        Engine::MySql => env.profile("mysql")?,
+        Engine::MariaDb => env.profile("mariadb")?,
+        Engine::SqlServer => env.profile("mssql")?,
+        Engine::Redis => env.profile("redis")?,
+        Engine::MongoDb => env.profile("mongo")?,
         Engine::Sqlite => {
             // A new file in the work directory, removed when `file` is dropped.
             let file = env.sqlite_case(&case.id)?;
-            query(&file.env, &file.env.default_profile(), "select 1", "1").await
+            return query(&file.env, &file.env.default_profile()).await;
         }
-    }
+    };
+    query(env, &profile).await
 }
 
-/// Runs `sql`, whose one value is to be `expected`.
-async fn query(env: &Env, profile: &ConnectionProfile, sql: &str, expected: &str) -> Result<()> {
+async fn query(env: &Env, profile: &ConnectionProfile) -> Result<()> {
     let mut session = df_core::open_session(profile, env.secrets.as_ref()).await?;
-    match session.execute(sql, 1).await? {
-        ExecOutcome::Rows(set) if set.rows == [[Some(expected.to_owned())]] => Ok(()),
-        other => bail!("`{sql}` answered {other:?}"),
-    }
+    trivial_query::check(session.as_mut(), profile.config.engine).await
 }

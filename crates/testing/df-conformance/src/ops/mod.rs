@@ -42,6 +42,7 @@ mod modify_index;
 mod modify_table;
 mod modify_view;
 mod object_actions;
+mod open_connections;
 mod open_table;
 mod open_value_panel;
 mod params;
@@ -55,6 +56,7 @@ mod save_connection;
 mod sessions;
 mod switch_schema;
 mod test_connection;
+mod trivial_query;
 
 use std::collections::BTreeMap;
 
@@ -176,6 +178,7 @@ pub async fn run(env: &Env, case: &Case) -> OpResult {
         "local_history" => local_history::run(env, case, &params),
         "locate_setting" => locate_setting::run(case, &params),
         "object_actions" => object_actions::run(env, case, &params).await,
+        "open_connections" => open_connections::run(env, case, &params).await,
         "open_table" => open_table::run(env, case, &params).await,
         "open_value_panel" => open_value_panel::run(env, case, &params).await,
         "reformat" => reformat::run(env, case, &params).await,
