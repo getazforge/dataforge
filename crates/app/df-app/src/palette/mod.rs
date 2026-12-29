@@ -10,14 +10,10 @@ mod view;
 use df_core::commands::Command;
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::dialog::DialogId;
-use gpui_kit::component::dock::{DockArea, DockPlacement};
 use gpui_kit::*;
 
-use crate::console::{
-    ConsolePanel, DuplicateLine, Find, JoinLines, Replace, ToggleCase, ToggleLineComment,
-};
 use crate::editor_area::EditorArea;
-use crate::explorer::{ExplorerPanel, Node};
+use crate::explorer::ExplorerPanel;
 use crate::grid;
 use crate::layouts::Layouts;
 use crate::popup;
@@ -31,7 +27,6 @@ pub struct CloseProjectRequested;
 
 /// Opens the palette and does what is chosen in it.
 pub struct PaletteHost {
-    dock_area: Entity<DockArea>,
     explorer: Entity<ExplorerPanel>,
     editors: Entity<EditorArea>,
     layouts: Entity<Layouts>,
@@ -44,14 +39,12 @@ pub struct PaletteHost {
 
 impl PaletteHost {
     pub fn new(
-        dock_area: Entity<DockArea>,
         explorer: Entity<ExplorerPanel>,
         editors: Entity<EditorArea>,
         layouts: Entity<Layouts>,
         can_close_project: bool,
     ) -> Self {
         Self {
-            dock_area,
             explorer,
             editors,
             layouts,
@@ -79,9 +72,11 @@ impl PaletteHost {
     }
 
     fn available(&self, rows: bool, cx: &App) -> Available {
+        let console = self.editors.read(cx).active_console();
         Available {
             rows,
-            console: self.editors.read(cx).active_console().is_some(),
+            console: console
+                .map_or_else(Default::default, |console| console.read(cx).available(cx)),
             layouts: self.layouts.read(cx).available(),
             project: self.can_close_project,
         }
@@ -112,7 +107,9 @@ impl PaletteHost {
         }
         match event {
             PaletteEvent::Run(command) => self.run(command, window, cx),
-            PaletteEvent::Reveal(node) => self.reveal(node, window, cx),
+            PaletteEvent::Reveal(node) => self
+                .editors
+                .update(cx, |editors, cx| editors.reveal_object(node, window, cx)),
             PaletteEvent::OpenData(node) => {
                 self.explorer
                     .update(cx, |explorer, cx| explorer.open_data(node, cx));
@@ -126,25 +123,11 @@ impl PaletteHost {
         self.recent.retain(|id| *id != command.id());
         self.recent.insert(0, command.id());
         match AppCommand::of(command) {
-            Some(AppCommand::Execute) => self.in_console(window, cx, ConsolePanel::execute),
-            Some(AppCommand::ToggleLineComment) => self.in_console(window, cx, |console, w, cx| {
-                console.toggle_line_comment(&ToggleLineComment, w, cx)
-            }),
-            Some(AppCommand::DuplicateLine) => self.in_console(window, cx, |console, w, cx| {
-                console.duplicate(&DuplicateLine, w, cx)
-            }),
-            Some(AppCommand::JoinLines) => self.in_console(window, cx, |console, w, cx| {
-                console.join_lines(&JoinLines, w, cx)
-            }),
-            Some(AppCommand::ToggleCase) => self.in_console(window, cx, |console, w, cx| {
-                console.toggle_case(&ToggleCase, w, cx)
-            }),
-            Some(AppCommand::Find) => {
-                self.in_console(window, cx, |console, w, cx| console.find(&Find, w, cx))
+            Some(AppCommand::Console(command)) => {
+                if let Some(console) = self.editors.read(cx).active_console().cloned() {
+                    console.update(cx, |console, cx| console.run_command(command, window, cx));
+                }
             }
-            Some(AppCommand::Replace) => self.in_console(window, cx, |console, w, cx| {
-                console.replace(&Replace, w, cx)
-            }),
             Some(AppCommand::Settings) => self
                 .editors
                 .update(cx, |editors, cx| editors.open_settings(window, cx)),
@@ -165,33 +148,6 @@ impl PaletteHost {
                 }
             }),
         }
-    }
-
-    /// Runs `does` on the active console, which takes the focus: the keys that follow,
-    /// such as undo, are meant for it.
-    fn in_console(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        does: impl FnOnce(&mut ConsolePanel, &mut Window, &mut Context<ConsolePanel>),
-    ) {
-        let Some(console) = self.editors.read(cx).active_console().cloned() else {
-            return;
-        };
-        console.focus_handle(cx).focus(window, cx);
-        console.update(cx, |console, cx| does(console, window, cx));
-    }
-
-    fn reveal(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) {
-        self.dock_area.update(cx, |area, cx| {
-            // A zoomed panel covers the docks.
-            area.set_zoomed_out(window, cx);
-            if !area.is_dock_open(DockPlacement::Left) {
-                area.toggle_dock(DockPlacement::Left, window, cx);
-            }
-        });
-        self.explorer
-            .update(cx, |explorer, cx| explorer.reveal(node, window, cx));
     }
 }
 

@@ -1,9 +1,13 @@
 mod background;
 #[cfg(test)]
 mod background_tests;
+mod commands;
 mod completions;
 #[cfg(test)]
 mod completions_tests;
+mod context_menu;
+#[cfg(test)]
+mod context_menu_tests;
 mod error_mark;
 #[cfg(test)]
 mod error_mark_tests;
@@ -29,6 +33,8 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::component::input::{Editor, EditorState};
+use gpui_kit::component::menu::ContextMenuExt;
+use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::component::{Icon, Sizable, v_flex};
 use gpui_kit::*;
 
@@ -43,6 +49,7 @@ use crate::output::ConsoleOutput;
 use crate::production;
 use crate::query_history::{self, HistoryDialog, ShowQueryHistory};
 use crate::source_label;
+pub use commands::{Available, ConsoleCommand, ShowObject};
 use completions::SqlCompletions;
 pub use find::{Find, Replace};
 pub use line_edits::{DuplicateLine, JoinLines, ToggleCase, ToggleLineComment};
@@ -99,6 +106,8 @@ pub struct ConsolePanel {
     runs: u64,
     /// The Find and Replace bar, while it is open.
     find: Option<find::FindBar>,
+    /// What the names in the text can stand for.
+    explorer: Entity<ExplorerPanel>,
     /// Keeps the unknown tables marked; `None` where none are judged.
     _unknown_tables: Option<[Subscription; 2]>,
 }
@@ -136,6 +145,7 @@ impl ConsolePanel {
         reformat::bind_keys(cx);
         line_edits::bind_keys(cx);
         find::bind_keys(cx);
+        commands::bind_keys(cx);
         let data_source = backend.source_name();
         let unknown_tables = unknown_tables::watch(&editor, &explorer, &backend, cx);
         Self {
@@ -152,6 +162,7 @@ impl ConsolePanel {
             history_dialog: None,
             runs: 0,
             find: None,
+            explorer,
             _unknown_tables: unknown_tables,
         }
     }
@@ -312,6 +323,8 @@ impl EventEmitter<Reveal> for ConsolePanel {}
 
 impl EventEmitter<Displayed> for ConsolePanel {}
 
+impl EventEmitter<ShowObject> for ConsolePanel {}
+
 /// Focusing a console, as clicking its tab does, puts the caret in its editor.
 impl Focusable for ConsolePanel {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
@@ -368,7 +381,21 @@ impl Panel for ConsolePanel {
 
 impl Render for ConsolePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
+        let this = cx.weak_entity();
+        let editor = div()
+            .id("editor")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .child(
+                Editor::new(&self.editor)
+                    // Its own menu moves the caret and then shows nothing: ours follows.
+                    .context_menu(|_, _, _| NativeMenu::new())
+                    .bordered(false)
+                    .size_full(),
+            )
+            .context_menu(move |menu, _, cx| context_menu::build(menu, &this, cx));
+        self.on_commands(v_flex(), cx)
             .size_full()
             .key_context(query_history::CONTEXT)
             .on_action(cx.listener(Self::show_history))
@@ -382,11 +409,6 @@ impl Render for ConsolePanel {
             .on_action(cx.listener(Self::close_find))
             .child(self.toolbar(cx))
             .children(self.find.as_ref().map(|bar| bar.render(cx)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(Editor::new(&self.editor).bordered(false).size_full()),
-            )
+            .child(editor)
     }
 }

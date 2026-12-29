@@ -33,8 +33,10 @@ use gpui_kit::component::{Placement, WindowExt};
 use gpui_kit::*;
 
 use crate::backend::Backend;
-use crate::console::{CloseRequested, ConsolePanel, Displayed, Reveal, Script, ShowOutput};
-use crate::explorer::ExplorerPanel;
+use crate::console::{
+    CloseRequested, ConsolePanel, Displayed, Reveal, Script, ShowObject, ShowOutput,
+};
+use crate::explorer::{ExplorerPanel, Node};
 use crate::output::{ConsoleOutput, OutputPanel};
 
 pub use data_sources::SourcesApplied;
@@ -71,7 +73,7 @@ pub struct EditorArea {
 
 struct Console {
     panel: Entity<ConsolePanel>,
-    _subscriptions: [Subscription; 7],
+    _subscriptions: [Subscription; 8],
 }
 
 /// A tab group as the dock area holds it.
@@ -315,6 +317,9 @@ impl EditorArea {
                 window,
                 move |this, _, _: &ShowOutput, window, cx| this.show_output(number, window, cx),
             ),
+            cx.subscribe_in(&panel, window, |this, _, show: &ShowObject, window, cx| {
+                this.reveal_object(&show.0, window, cx)
+            }),
             cx.subscribe_in(&panel, window, move |this, _, _: &Reveal, window, cx| {
                 this.reveal(number, window, cx)
             }),
@@ -344,6 +349,19 @@ impl EditorArea {
         self.dock_area
             .update(cx, |area, cx| area.select_panel(id, window, cx));
         self.focus(number, window, cx);
+    }
+
+    /// Selects an object in the explorer, opening its dock when it is closed.
+    pub fn reveal_object(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) {
+        self.dock_area.update(cx, |area, cx| {
+            // A zoomed panel covers the docks.
+            area.set_zoomed_out(window, cx);
+            if !area.is_dock_open(DockPlacement::Left) {
+                area.toggle_dock(DockPlacement::Left, window, cx);
+            }
+        });
+        self.explorer
+            .update(cx, |explorer, cx| explorer.reveal(node, window, cx));
     }
 
     /// Puts a console's output on screen, opening the output dock when it is closed.

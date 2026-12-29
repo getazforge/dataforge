@@ -65,13 +65,8 @@ fn item(
         .disabled(!enabled)
         .on_click(move |_, window, cx| {
             let palette = palette.clone();
-            // The command runs once the menu has closed and given the focus back, as it
-            // does after the palette's dialog. The menu closes on an event queued after
-            // this handler, hence the two turns.
-            window.defer(cx, move |window, cx| {
-                window.defer(cx, move |window, cx| {
-                    palette.update(cx, |palette, cx| palette.run(command, window, cx));
-                });
+            popup::after_menu(window, cx, move |window, cx| {
+                palette.update(cx, |palette, cx| palette.run(command, window, cx));
             });
         })
 }

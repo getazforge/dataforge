@@ -9,6 +9,7 @@ use gpui_kit::component::command::CommandItem;
 use gpui_kit::component::{ActiveTheme, Disableable};
 use gpui_kit::*;
 
+use crate::console::{self, ConsoleCommand};
 use crate::explorer::{self, Node, object_icon};
 use crate::grid::RowCommand;
 use crate::layouts::{self, LayoutCommand};
@@ -22,13 +23,7 @@ const MAX_OBJECTS: usize = 50;
 /// A command of the application itself that it can run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppCommand {
-    Execute,
-    ToggleLineComment,
-    DuplicateLine,
-    JoinLines,
-    ToggleCase,
-    Find,
-    Replace,
+    Console(ConsoleCommand),
     Settings,
     DataSources,
     CloseProject,
@@ -41,13 +36,6 @@ pub enum AppCommand {
 impl AppCommand {
     pub fn of(command: &Command) -> Option<Self> {
         [
-            (Action::Execute, Self::Execute),
-            (Action::ToggleLineComment, Self::ToggleLineComment),
-            (Action::DuplicateLine, Self::DuplicateLine),
-            (Action::JoinLines, Self::JoinLines),
-            (Action::ToggleCase, Self::ToggleCase),
-            (Action::Find, Self::Find),
-            (Action::Replace, Self::Replace),
             (Action::Settings, Self::Settings),
             (Action::FindObject, Self::FindObject),
             (Action::FindAction, Self::FindAction),
@@ -59,6 +47,7 @@ impl AppCommand {
             "data_sources" => Some(Self::DataSources),
             _ => None,
         })
+        .or_else(|| ConsoleCommand::of(command).map(Self::Console))
         .or_else(|| LayoutCommand::of(command).map(Self::Layout))
         .or_else(|| RowCommand::of(command).map(Self::Rows))
     }
@@ -76,7 +65,7 @@ pub struct Targets<'a> {
 /// What the application's own commands can run on, as it was when the palette opened.
 #[derive(Clone, Copy)]
 pub struct Available {
-    pub console: bool,
+    pub console: console::Available,
     pub layouts: layouts::Available,
     /// Whether the project can be saved and listed again, which closing it needs.
     pub project: bool,
@@ -88,13 +77,7 @@ impl Targets<'_> {
     pub fn accept(&self, command: &Command) -> bool {
         if command.group() == Group::App {
             AppCommand::of(command).is_some_and(|app| match app {
-                AppCommand::Execute
-                | AppCommand::ToggleLineComment
-                | AppCommand::DuplicateLine
-                | AppCommand::JoinLines
-                | AppCommand::ToggleCase
-                | AppCommand::Find
-                | AppCommand::Replace => self.available.console,
+                AppCommand::Console(command) => self.available.console.accepts(command),
                 AppCommand::Layout(command) => self.available.layouts.accepts(command),
                 AppCommand::CloseProject => self.available.project,
                 AppCommand::Rows(_) => self.available.rows,

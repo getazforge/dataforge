@@ -172,7 +172,6 @@ impl Workspace {
         let layouts = cx.new(|_| Layouts::new(config_dir, dock_area.clone(), editors.clone()));
         let palette = cx.new(|_| {
             PaletteHost::new(
-                dock_area.clone(),
                 explorer.clone(),
                 editors.clone(),
                 layouts,
