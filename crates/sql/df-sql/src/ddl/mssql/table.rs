@@ -26,10 +26,11 @@ pub fn create_table(design: &TableDesign) -> String {
     )
 }
 
-/// The non-unique index a table design asks for. Its name is bare: it lives in its table.
+/// The index a table design asks for. Its name is bare: it lives in its table.
 pub fn create_design_index(schema: &str, table: &str, index: &Index) -> String {
     format!(
-        "create index {} on {} ({})",
+        "create {}index {} on {} ({})",
+        if index.unique { "unique " } else { "" },
         quote(&index.name),
         qualified_with(quote, schema, table),
         names(&index.columns, quote)
@@ -87,6 +88,7 @@ mod tests {
         let index = Index {
             name: "By Name".to_owned(),
             columns: strings(&["last", "first"]),
+            unique: false,
         };
         assert_eq!(
             create_design_index("dbo", "t", &index),

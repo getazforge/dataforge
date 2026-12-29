@@ -13,6 +13,7 @@ mod mongodb_tests;
 mod mssql_tests;
 #[cfg(test)]
 mod mysql_tests;
+mod new_index;
 mod new_popup;
 mod new_table;
 mod row;

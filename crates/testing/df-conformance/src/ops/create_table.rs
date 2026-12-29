@@ -90,6 +90,7 @@ fn index(params: &Params<'_>) -> Result<Index, OpError> {
     Ok(Index {
         name: params.str("name")?.to_owned(),
         columns: names(params, "columns")?,
+        unique: false,
     })
 }
 
