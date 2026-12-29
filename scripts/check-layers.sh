@@ -21,4 +21,15 @@ for manifest in crates/*/*/Cargo.toml; do
         status=1
     fi
 done
+# The app reaches the servers it is told to and nothing else: no HTTP client, and so no
+# telemetry, in what is shipped. The toolkit has one in its build for browsers only.
+clients='(gpui-pre-)?reqwest|hyper|ureq|curl|isahc|surf|attohttpc|minreq|sentry|opentelemetry'
+for target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc aarch64-apple-darwin; do
+    tree=$(cargo tree -p df-app -e normal --target "$target" --prefix none)
+    if offending=$(grep -E "^($clients) v" <<<"$tree"); then
+        echo "error: the app can make HTTP requests on $target through:" >&2
+        sort -u <<<"$offending" >&2
+        status=1
+    fi
+done
 exit $status
