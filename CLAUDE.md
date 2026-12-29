@@ -46,6 +46,11 @@ These rules apply to every change, by people and by agents.
 - Tests use only the `dfaudit-*` containers and synthetic data.
 - No DataGrip icons, brand text or code. DataForge has its own visual identity.
 - Build output goes to disk, never to `/tmp`: `CARGO_TARGET_DIR=~/.cache/dataforge-target`.
+- Build output stays small:
+  - One build folder per working copy. Do not make another one for a single check.
+  - A build folder is capped at 6 GB. Past that, delete its `debug`, then its `release` if that is not enough.
+  - Automated builds set `CARGO_INCREMENTAL=0`.
+  - A new test goes into an existing test binary: every file directly under `tests/` links one more whole binary.
 
 ## graphify
 
