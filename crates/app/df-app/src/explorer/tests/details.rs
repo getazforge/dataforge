@@ -20,7 +20,7 @@ pub(in crate::explorer) fn toggle(node: SharedString, cx: &mut VisualTestContext
 }
 
 fn columns_id() -> SharedString {
-    format!("d{SEP}s{SEP}t{SEP}columns").into()
+    format!("0{SEP}d{SEP}s{SEP}t{SEP}columns").into()
 }
 
 fn shows(id: SharedString, cx: &mut VisualTestContext) -> bool {
@@ -78,7 +78,7 @@ fn a_chevron_lists_the_table_once_and_a_click_opens_it(cx: &mut TestAppContext) 
 
     // A column is not an object the commands could act on.
     click(columns_id(), cx);
-    click(format!("d{SEP}s{SEP}t{SEP}columns{SEP}id").into(), cx);
+    click(format!("0{SEP}d{SEP}s{SEP}t{SEP}columns{SEP}id").into(), cx);
     assert_eq!(selected(cx), None);
     assert!(commands.try_recv().is_err());
 }

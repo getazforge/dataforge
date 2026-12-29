@@ -21,7 +21,7 @@ use super::look::Look;
 use super::navigate::Going;
 use super::pages::Pages;
 use super::range::Extent;
-use super::switch::Switch;
+use super::switch::{Switch, TableName};
 use crate::backend::{Backend, Page};
 use crate::preferences;
 use df_core::grid::Dml;
@@ -55,8 +55,8 @@ pub enum Status {
 pub struct GridDelegate {
     pub(super) backend: Backend,
     pub(super) engine: Engine,
-    /// The open table's schema and name; a query's result has none.
-    pub(super) table_name: Option<(String, String)>,
+    /// The open table, which is on `backend`; a query's result has none.
+    pub(super) table_name: Option<TableName>,
     pub(super) columns: Vec<Column>,
     /// The same columns as the core names and types them.
     pub(super) schema: Vec<CoreColumn>,
@@ -114,11 +114,11 @@ pub struct GridDelegate {
 }
 
 impl GridDelegate {
-    pub fn new(backend: Backend, engine: Engine, look: Look) -> Self {
+    pub fn new(backend: Backend, look: Look) -> Self {
         Self {
             page_size: backend.page_size(),
+            engine: backend.engine(),
             backend,
-            engine,
             table_name: None,
             columns: Vec::new(),
             schema: Vec::new(),
@@ -168,13 +168,23 @@ impl GridDelegate {
         }
     }
 
-    /// Shows `schema.table`: its first page now, later pages as the user scrolls.
-    pub fn open_table(&mut self, schema: &str, table: &str, cx: &mut Context<TableState<Self>>) {
+    /// Goes on with another source.
+    pub fn follow_source(&mut self, backend: &Backend) {
+        if self.backend != *backend {
+            self.stop_count();
+            self.backend = backend.clone();
+            self.engine = backend.engine();
+        }
+    }
+
+    /// Shows a table: its first page now, later pages as the user scrolls.
+    pub fn open_table(&mut self, to: &TableName, cx: &mut Context<TableState<Self>>) {
+        self.follow_source(&to.source);
         let setting = preferences::get(cx).page_size as usize;
         self.page_size = self.backend.follow_page_size(setting);
-        let answer = self.backend.open_table(schema, table);
+        let answer = self.backend.open_table(&to.schema, &to.table);
         let generation = self.reset("opening");
-        self.table_name = Some((schema.to_owned(), table.to_owned()));
+        self.table_name = Some(to.clone());
         cx.spawn(async move |state, cx| {
             let window = answer.await;
             state.update(cx, |state, cx| {
@@ -256,6 +266,14 @@ impl GridDelegate {
         } else {
             String::new()
         });
+    }
+
+    /// The session of the open table ended: it has to be opened again.
+    pub fn disconnected(&mut self) {
+        let table = self.table_name.take();
+        self.reset("");
+        self.table_name = table;
+        self.status = Status::Error("Disconnected".into());
     }
 
     fn reset(&mut self, action: &str) -> u64 {

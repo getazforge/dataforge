@@ -31,9 +31,13 @@ impl ConsolePanel {
         cx: &mut Context<Self>,
     ) -> Task<Result<(), String>> {
         let answer = self.backend.transaction(self.number, request);
+        let session = self.session;
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| {
+                if this.session != session {
+                    return Err("Disconnected".to_owned());
+                }
                 this.transaction_answered(request, answer, cx)
             })
             .map_err(|_| "the console has closed".to_owned())?
@@ -78,15 +82,17 @@ impl ConsolePanel {
         tx_state: fn(&T) -> TxState,
         cx: &mut Context<Self>,
     ) -> impl Future<Output = Result<T, String>> + 'static {
-        let this = cx.weak_entity();
+        let (this, session) = (cx.weak_entity(), self.session);
         let mut cx = cx.to_async();
         async move {
             let answer = answer.await;
             if let Ok(report) = &answer {
                 // A closed console has no badge left to update.
                 let _ = this.update(&mut cx, |this, cx| {
-                    this.tx_state = tx_state(report);
-                    cx.notify();
+                    if this.session == session {
+                        this.tx_state = tx_state(report);
+                        cx.notify();
+                    }
                 });
             }
             answer

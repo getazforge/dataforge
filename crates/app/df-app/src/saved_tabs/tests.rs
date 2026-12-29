@@ -10,7 +10,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, px};
 
 use super::{DEFAULT_PROJECT as PROJECT, docks};
-use crate::backend::{Backend, BrowseCommand, Command};
+use crate::backend::{Backend, Command};
 use crate::output::log::Outcome;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{Folder, click, open, open_in, shown};
@@ -91,12 +91,8 @@ fn saved_tabs_come_back_in_order_and_open_no_session(cx: &mut TestAppContext) {
         active(&workspace, cx),
         ("Console 1".to_owned(), "2:5".to_owned())
     );
-    // Only the explorer asks for something: it lists the schemas on every start.
-    let asked: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
-    assert!(matches!(
-        asked.as_slice(),
-        [Command::Browse(BrowseCommand::Schemas(_))]
-    ));
+    // No tab is on the only source there is, so nothing connects.
+    assert!(commands.try_recv().is_err());
 
     // A source the app does not know keeps its name through the next save.
     close_window(cx);

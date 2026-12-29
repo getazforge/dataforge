@@ -38,7 +38,7 @@ impl GridPanel {
     pub(super) fn export(&mut self, format: Format, cx: &mut Context<Self>) {
         let delegate = self.table.read(cx).delegate();
         let table = delegate.table_name.as_ref();
-        let name = table.map_or("result", |(_, table)| table);
+        let name = table.map_or("result", |open| &open.table);
         let name = format!("{name}.{}", format.extension());
         let shown = delegate.opened;
         let chosen = transfer::new_file(&name, cx);

@@ -2,12 +2,8 @@
 //! With unsaved changes, closing it or the window first asks what to do with them.
 
 use std::rc::Rc;
-#[cfg(test)]
-use std::sync::Arc;
 
 use df_core::connection::BundledDriver;
-#[cfg(test)]
-use forge_secrets::SecretStore;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::dock::{PanelId, panel_handle, register_panel};
@@ -20,11 +16,6 @@ use crate::settings_page::StorageChanged;
 
 /// What follows Discard, or an Apply once everything is written.
 pub(super) type Then = Rc<dyn Fn(&mut Window, &mut App)>;
-
-/// Changes to the data sources were written.
-pub struct SourcesApplied;
-
-impl EventEmitter<SourcesApplied> for EditorArea {}
 
 pub(super) struct Tab {
     panel: Entity<DataSourcesPanel>,
@@ -72,14 +63,13 @@ impl EditorArea {
             .update(cx, |panel, cx| panel.create(driver, window, cx));
     }
 
-    /// The store the tab is to be opened on.
-    #[cfg(test)]
-    pub fn set_secret_store(&mut self, secrets: Arc<dyn SecretStore>) {
-        self.secrets = secrets;
-    }
-
-    pub fn shows_data_sources(&self) -> bool {
-        self.data_sources.as_ref().is_some_and(|tab| !tab.closing)
+    /// Shows the data sources tab with the one saved as `name` in its form.
+    pub fn edit_data_source(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_data_sources(window, cx);
+        if let Some(tab) = &self.data_sources {
+            tab.panel
+                .update(cx, |panel, cx| panel.edit_saved(name, window, cx));
+        }
     }
 
     #[cfg(test)]
@@ -116,8 +106,8 @@ impl EditorArea {
             return tab.panel.clone();
         }
         let config_dir = self.config_dir.as_deref();
-        let secrets = self.secrets.clone();
-        let panel = cx.new(|cx| DataSourcesPanel::new(config_dir, secrets, window, cx));
+        let sources = self.sources.clone();
+        let panel = cx.new(|cx| DataSourcesPanel::new(config_dir, sources, window, cx));
         let focus_handle = panel.focus_handle(cx);
         let id = PanelId::from(panel.entity_id());
         let subscriptions = [
@@ -250,7 +240,6 @@ impl EditorArea {
                 if closing {
                     self.data_sources = None;
                 }
-                cx.emit(SourcesApplied);
                 for then in then {
                     window.defer(cx, move |window, cx| then(window, cx));
                 }

@@ -1,13 +1,13 @@
 use df_core::CoreError;
 use df_core::grid::Window as RowWindow;
-use df_driver_api::{Column, Engine, RowSet};
+use df_driver_api::{Column, RowSet};
 use gpui_kit::component::Root;
 use gpui_kit::component::table::TableDelegate;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::GridPanel;
+use super::{GridPanel, TableName};
 use crate::backend::{Backend, BrowseCommand, Command, Page};
 
 /// The core's end of the fake backend.
@@ -24,7 +24,7 @@ impl Commands {
             match self.received.try_recv().ok()? {
                 Command::Browse(read @ BrowseCommand::GotoRow(..)) => self.pages.push(read),
                 Command::Browse(command) => return Some(command),
-                Command::Query(_) => {}
+                _ => {}
             }
         }
     }
@@ -46,6 +46,15 @@ pub(super) fn page(values: &[&str], has_more: bool) -> Page {
     window(values, has_more).into()
 }
 
+/// A table of the schema `s` of the fake backend's source.
+pub(super) fn table_named(table: &str) -> TableName {
+    TableName {
+        source: Backend::disconnected(),
+        schema: "s".to_owned(),
+        table: table.to_owned(),
+    }
+}
+
 /// A grid showing `s.t`, whose first page holds 1, 2 and 3 of more rows.
 pub(super) fn open(
     cx: &mut TestAppContext,
@@ -58,7 +67,7 @@ pub(super) fn open(
     cx.update(gpui_kit::init);
     let mut panel = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| GridPanel::new(backend, Engine::Postgres, window, cx));
+        let view = cx.new(|cx| GridPanel::new(backend, window, cx));
         panel = Some(view.clone());
         Root::new(view, window, cx)
     });
@@ -74,7 +83,7 @@ fn open_table(
     commands: &mut Commands,
     cx: &mut VisualTestContext,
 ) {
-    panel.update(cx, |panel, cx| panel.open_table("s", table, cx));
+    panel.update(cx, |panel, cx| panel.open_table(table_named(table), cx));
     let BrowseCommand::OpenTable(_, _, reply) = sent(commands) else {
         panic!("expected the table to be opened");
     };

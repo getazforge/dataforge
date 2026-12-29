@@ -8,33 +8,38 @@ mod node;
 mod shown;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
+use df_core::ObjectKind;
 use df_driver_api::{SchemaObjects, TableDetails};
 use gpui_kit::component::tree::TreeItem;
 use gpui_kit::*;
 
+use crate::backend::SourceKey;
 pub use details::{Part, PartKind};
-pub use node::{Connection, Kind, Node};
+pub use node::{Kind, Node};
 
 /// Separates the parts of a node id; it cannot appear in a name typed by a user.
-const SEP: char = '\u{1f}';
+pub const SEP: char = '\u{1f}';
 
 /// The id of the data source's node.
-const SOURCE: &str = "source";
+pub const SOURCE: &str = "source";
 
 /// The id of the database's node.
 const DATABASE: &str = "database";
 
 #[derive(Debug, Default)]
 pub struct TreeModel {
+    /// The data source its nodes say they are of.
+    key: SourceKey,
     /// The data source's name; without one the schemas are the roots.
     source: Option<SharedString>,
     /// The database that holds the schemas, when the engine has that level.
     database: Option<SharedString>,
     /// What the engine calls its tables, when it is not that.
     tables_name: Option<&'static str>,
-    /// Why there is nothing to list, when there is no data source.
-    unavailable: Option<SharedString>,
+    /// Whether the databases stay out of the tree, for a source shown as a list of keys.
+    lists_keys: bool,
     /// `None` until the server answers.
     schemas: Option<Result<Vec<Schema>, String>>,
     /// The schemas left out of the tree, listed or not.
@@ -52,7 +57,7 @@ pub struct TreeModel {
 struct Schema {
     name: String,
     /// `None` until the schema is first expanded and listed.
-    objects: Option<Result<SchemaObjects, String>>,
+    objects: Option<Result<Arc<SchemaObjects>, String>>,
     /// Whether the server was asked for its objects.
     asked: bool,
     /// The tables and views that were expanded, by name.
@@ -75,22 +80,29 @@ pub enum Unlisted {
 }
 
 impl TreeModel {
-    /// The tree of the data source `name`, open.
-    pub fn of(name: &str, database: Option<&str>) -> Self {
-        Self {
-            source: Some(name.to_owned().into()),
-            database: database.map(|name| name.to_owned().into()),
-            expanded: HashSet::from([SOURCE.into(), DATABASE.into()]),
+    /// The tree of the data source `name`, closed.
+    pub fn of(key: SourceKey, name: &str, database: Option<&str>) -> Self {
+        let mut model = Self {
+            key,
+            expanded: HashSet::from([DATABASE.into()]),
             ..Self::default()
-        }
+        };
+        model.name(name, database);
+        model
     }
 
-    /// A tree that only says why it lists nothing.
-    pub fn unavailable(why: &str) -> Self {
-        Self {
-            unavailable: Some(why.to_owned().into()),
-            ..Self::default()
-        }
+    pub fn name(&mut self, source: &str, database: Option<&str>) {
+        self.source = Some(source.to_owned().into());
+        self.database = database.map(|name| name.to_owned().into());
+    }
+
+    pub fn list_keys(&mut self) {
+        self.lists_keys = true;
+    }
+
+    /// Forgets what was listed. What was expanded is so again once it is listed.
+    pub fn forget(&mut self) {
+        self.schemas = None;
     }
 
     /// Names the group of a schema's tables as the engine calls them.
@@ -98,7 +110,8 @@ impl TreeModel {
         self.tables_name = Some(name);
     }
 
-    /// Replaces the schema list; a schema that is still there keeps what it holds.
+    /// Replaces the schema list; a schema that is still there keeps what it holds, and one
+    /// that could not be listed is asked for again.
     pub fn set_schemas(&mut self, schemas: Result<Vec<String>, String>) {
         let mut listed = match self.schemas.take() {
             Some(Ok(schemas)) => schemas,
@@ -109,8 +122,10 @@ impl TreeModel {
                 .into_iter()
                 .map(
                     |name| match listed.iter().position(|schema| schema.name == name) {
-                        Some(ix) => listed.swap_remove(ix),
-                        None => Schema {
+                        Some(ix) if !matches!(listed[ix].objects, Some(Err(_))) => {
+                            listed.swap_remove(ix)
+                        }
+                        _ => Schema {
                             name,
                             objects: None,
                             asked: false,
@@ -124,7 +139,7 @@ impl TreeModel {
 
     /// Replaces the schema's objects. What the open tables hold may have changed too, so
     /// it is asked for again, and shown as it was until then.
-    pub fn set_objects(&mut self, schema: &str, objects: Result<SchemaObjects, String>) {
+    pub fn set_objects(&mut self, schema: &str, objects: Result<Arc<SchemaObjects>, String>) {
         let expanded = &self.expanded;
         if let Some(Ok(schemas)) = &mut self.schemas
             && let Some(node) = schemas.iter_mut().find(|s| s.name == schema)
@@ -158,18 +173,24 @@ impl TreeModel {
     /// it: it is not returned again.
     pub fn take_unlisted(&mut self) -> Vec<Unlisted> {
         let mut unlisted = Vec::new();
+        let filtered = !self.filter.is_empty();
         for schema in self.schemas.iter_mut().flatten().flatten() {
             let name = &schema.name;
             if self.hidden.contains(name) {
                 continue;
             }
-            if !schema.asked && self.expanded.contains(&schema_id(name)) {
+            let expanded = self.expanded.contains(&schema_id(name));
+            if !schema.asked && expanded {
                 schema.asked = true;
                 unlisted.push(Unlisted::Schema(name.clone()));
             }
             let Some(Ok(objects)) = &schema.objects else {
                 continue;
             };
+            // The tables of a closed one are out of sight, and may be thousands.
+            if !expanded && !filtered {
+                continue;
+            }
             let open = |table: &&String| self.expanded.contains(&relation_id(name, table));
             for table in relations(objects).filter(open) {
                 let relation = schema.relations.entry(table.clone()).or_default();
@@ -184,13 +205,23 @@ impl TreeModel {
         unlisted
     }
 
-    pub fn connection(&self) -> Connection {
-        match &self.schemas {
-            _ if self.unavailable.is_some() => Connection::None,
-            None => Connection::Opening,
-            Some(Ok(_)) => Connection::Open,
-            Some(Err(_)) => Connection::Failed,
-        }
+    /// The next schema shown that the server was not asked for yet, for the caller to ask:
+    /// it is not returned again.
+    pub fn take_unasked(&mut self) -> Option<String> {
+        let mut schemas = self.schemas.iter_mut().flatten().flatten();
+        let next = schemas.find(|schema| !schema.asked && !self.hidden.contains(&schema.name))?;
+        next.asked = true;
+        Some(next.name.clone())
+    }
+
+    /// Whether the tree shows what the schema holds.
+    pub fn shows_objects(&self, schema: &str) -> bool {
+        !self.filter.is_empty() || self.expanded.contains(&schema_id(schema))
+    }
+
+    /// Why the schemas could not be listed.
+    pub fn failure(&self) -> Option<&str> {
+        self.schemas.as_ref()?.as_ref().err().map(String::as_str)
     }
 
     /// Shows what has `text` in its name, in any case; everything when it is blank.
@@ -204,7 +235,7 @@ impl TreeModel {
     }
 
     /// The schemas whose objects are listed.
-    pub fn listed(&self) -> impl Iterator<Item = (&str, &SchemaObjects)> {
+    pub fn listed(&self) -> impl Iterator<Item = (&str, &Arc<SchemaObjects>)> {
         let schemas = self.schemas.iter().flatten().flatten();
         schemas.filter_map(|schema| {
             let objects = schema.objects.as_ref()?.as_ref().ok()?;
@@ -215,6 +246,17 @@ impl TreeModel {
     /// Records the ancestors of the object's node as expanded and returns its id; the
     /// first one for overloads, which share a name.
     pub fn reveal(&mut self, node: &Node) -> Option<SharedString> {
+        // What a closed schema holds is not among the items.
+        let schema = schema_id(&node.schema);
+        let opened = self.expanded.insert(schema.clone());
+        let id = self.find(node);
+        if opened && (id.is_none() || node.kind == ObjectKind::Schema) {
+            self.expanded.remove(&schema);
+        }
+        id
+    }
+
+    fn find(&mut self, node: &Node) -> Option<SharedString> {
         let items = self.items();
         // By name, as `node` may lack the signature the tree's routines have.
         let named = |found: &Node| {
@@ -271,7 +313,7 @@ fn path_to(
     })
 }
 
-fn schema_id(schema: &str) -> SharedString {
+pub fn schema_id(schema: &str) -> SharedString {
     format!("s{SEP}{schema}").into()
 }
 

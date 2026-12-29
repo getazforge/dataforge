@@ -52,9 +52,15 @@ fn renamed_data_sources_keep_their_passwords_through_swapped_names() {
     editor.rename(a, "aside").unwrap();
     editor.rename(b, "a").unwrap();
     editor.rename(a, "b").unwrap();
+    let names = |editor: &DataSourceEditor| {
+        let mut names = editor.stored_names();
+        [a, b].map(|id| names.find(|(other, _)| *other == id).unwrap().1.to_owned())
+    };
+    assert_eq!(names(&editor), ["a", "b"]);
 
     editor.apply(&store).unwrap();
     assert!(!editor.has_unsaved_changes());
+    assert_eq!(names(&editor), ["b", "a"]);
     assert_eq!(on_disk(&fixture), [entry("a", "pw-b"), entry("b", "pw-a")]);
     assert_eq!(fixture.keychain.get(&old).unwrap(), None);
 }

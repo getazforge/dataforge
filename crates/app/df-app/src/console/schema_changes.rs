@@ -6,7 +6,7 @@ use df_sql::affected::{Affected, affected};
 use gpui_kit::*;
 
 use super::ConsolePanel;
-use crate::backend::RunReport;
+use crate::backend::{RunReport, SourceKey};
 
 #[cfg(test)]
 mod tests;
@@ -21,6 +21,7 @@ impl ConsolePanel {
         let this = cx.weak_entity();
         let mut cx = cx.to_async();
         let sql = self.takes_sql();
+        let (source, session) = (self.backend.key(), self.session);
         async move {
             let answer = answer.await;
             if let Ok(report) = &answer
@@ -28,8 +29,14 @@ impl ConsolePanel {
             {
                 // A closed console has no transaction left to wait for.
                 let _ = this.update(&mut cx, |this, cx| {
-                    this.changes.extend(changes(&report.run));
-                    this.tell_changes(cx);
+                    let changes = changes(&report.run);
+                    if this.session == session {
+                        this.changes.extend(changes);
+                        this.tell_changes(cx);
+                    } else {
+                        // Its session has ended, and any transaction with it.
+                        this.tell(source, &changes.collect::<Vec<_>>(), cx);
+                    }
                 });
             }
             answer
@@ -43,8 +50,13 @@ impl ConsolePanel {
             return;
         }
         let changes = std::mem::take(&mut self.changes);
-        self.explorer
-            .update(cx, |explorer, cx| explorer.follow_changes(&changes, cx));
+        self.tell(self.backend.key(), &changes, cx);
+    }
+
+    fn tell(&self, source: SourceKey, changes: &[Affected], cx: &mut Context<Self>) {
+        self.explorer.update(cx, |explorer, cx| {
+            explorer.follow_changes(source, changes, cx);
+        });
     }
 }
 

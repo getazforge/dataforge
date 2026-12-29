@@ -1,16 +1,30 @@
 //! Another table takes the grid. While changes wait, the user says what becomes of
 //! them first.
 
+use std::fmt;
+
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{WindowExt, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::GridPanel;
+use crate::backend::Backend;
 use crate::dialog::{DialogBody, open_dialog};
 
-/// A table by schema and name.
-pub type TableName = (String, String);
+/// A table and the data source it is on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableName {
+    pub source: Backend,
+    pub schema: String,
+    pub table: String,
+}
+
+impl fmt::Display for TableName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.schema, self.table)
+    }
+}
 
 /// What the delegate asks of the panel about another table.
 #[derive(Debug)]
@@ -26,10 +40,9 @@ struct SwitchView {
 }
 
 impl GridPanel {
-    /// Shows `schema.table`, asking first when that would drop changes. The open table
+    /// Shows the table `to`, asking first when that would drop changes. The open table
     /// itself is left as it is while it has any.
-    pub fn open_table(&mut self, schema: &str, table: &str, cx: &mut Context<Self>) {
-        let to = (schema.to_owned(), table.to_owned());
+    pub fn open_table(&mut self, to: TableName, cx: &mut Context<Self>) {
         let delegate = self.table.read(cx).delegate();
         if !delegate.has_unsent_changes() {
             self.show_table(&to, cx);
@@ -48,16 +61,16 @@ impl GridPanel {
         }
     }
 
-    fn show_table(&mut self, (schema, table): &TableName, cx: &mut Context<Self>) {
+    fn show_table(&mut self, to: &TableName, cx: &mut Context<Self>) {
         self.table.update(cx, |state, cx| {
-            state.delegate_mut().open_table(schema, table, cx);
+            state.delegate_mut().open_table(to, cx);
             state.refresh(cx);
         });
     }
 
     fn ask(&mut self, to: TableName, window: &mut Window, cx: &mut Context<Self>) {
         let question = match &self.table.read(cx).delegate().table_name {
-            Some((schema, table)) => format!("{schema}.{table} has pending changes"),
+            Some(open) => format!("{open} has pending changes"),
             None => return,
         };
         let panel = cx.weak_entity();

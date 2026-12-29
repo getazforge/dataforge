@@ -105,7 +105,7 @@ fn a_table_created_in_the_console_shows_up_in_the_explorer(cx: &mut TestAppConte
     });
     assert_eq!(selected.as_deref(), Some("t"));
     // Its folder is still open, and holds the new table too.
-    let added = SharedString::from(format!("t{SEP}s{SEP}added"));
+    let added = SharedString::from(format!("0{SEP}t{SEP}s{SEP}added"));
     cx.update(|window, cx| {
         window.render_frame(cx);
         assert!(window.try_find(added).is_some());

@@ -6,7 +6,7 @@ use df_core::ObjectKind;
 use gpui_kit::SharedString;
 use gpui_kit::component::tree::TreeItem;
 
-use super::{DATABASE, Kind, Node, SEP, SOURCE, TreeModel, relation_id};
+use super::{DATABASE, Kind, Node, SEP, SOURCE, TreeModel, relation_id, schema_id};
 
 impl TreeModel {
     pub fn hidden(&self) -> &BTreeSet<String> {
@@ -45,6 +45,9 @@ impl TreeModel {
 
     /// Opens every node whose children are listed, and none that would have to be.
     pub fn expand_all(&mut self) {
+        // What a closed schema holds is not among the items.
+        let listed: Vec<_> = self.listed().map(|(schema, _)| schema_id(schema)).collect();
+        self.expanded.extend(listed);
         let items = self.items();
         self.expand_listed(&items);
     }
@@ -99,6 +102,7 @@ impl TreeModel {
         let materialized =
             || has(&objects.materialized_views).then_some(ObjectKind::MaterializedView);
         Some(Node {
+            source: self.key,
             kind: table.or_else(view).or_else(materialized)?,
             schema: schema.to_owned(),
             name: name.to_owned(),

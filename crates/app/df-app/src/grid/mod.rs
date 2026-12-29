@@ -61,7 +61,7 @@ mod switch_tests;
 mod tests;
 mod toolbar;
 
-use df_driver_api::{Engine, RowSet};
+use df_driver_api::RowSet;
 use gpui_kit::component::table::{DataTable, TableState};
 use gpui_kit::component::{Sizable, v_flex};
 use gpui_kit::*;
@@ -77,6 +77,7 @@ use filter::FilterFields;
 use look::{Look, row_height};
 pub use range::SelectionSummary;
 use range::Summary;
+pub use switch::TableName;
 
 /// The height of the header at the usual font size.
 const HEADER: Pixels = px(26.);
@@ -93,14 +94,9 @@ pub struct GridPanel {
 }
 
 impl GridPanel {
-    pub fn new(
-        backend: Backend,
-        engine: Engine,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
         editor::bind_keys(cx);
-        let delegate = GridDelegate::new(backend, engine, Look::of(preferences::get(cx)));
+        let delegate = GridDelegate::new(backend, Look::of(preferences::get(cx)));
         // Cells are selected, to be edited or copied; a row is, from the margin at
         // its start.
         let table = cx.new(|cx| {
@@ -148,13 +144,31 @@ impl GridPanel {
 
     /// The open table as `schema.table`, once one was opened.
     pub fn table_name(&self, cx: &App) -> Option<SharedString> {
-        let name = self.table.read(cx).delegate().table_name.as_ref();
-        name.map(|(schema, table)| format!("{schema}.{table}").into())
+        Some(self.open(cx)?.to_string().into())
     }
 
-    /// Whether the open table has changes that would be lost with it.
-    pub fn has_pending_changes(&self, cx: &App) -> bool {
+    /// The open table.
+    pub fn open<'a>(&self, cx: &'a App) -> Option<&'a TableName> {
+        self.table.read(cx).delegate().table_name.as_ref()
+    }
+
+    /// Sends what follows to `backend`, for the grid of a console.
+    pub fn follow_source(&mut self, backend: &Backend, cx: &mut Context<Self>) {
+        self.table
+            .update(cx, |state, _| state.delegate_mut().follow_source(backend));
+    }
+
+    /// Whether changes to the open table are not on the server yet.
+    pub fn has_unsent_changes(&self, cx: &App) -> bool {
         self.table.read(cx).delegate().has_unsent_changes()
+    }
+
+    /// The session of the open table ended, and the changes pending on it with it.
+    pub fn disconnected(&mut self, cx: &mut Context<Self>) {
+        self.table.update(cx, |state, cx| {
+            state.delegate_mut().disconnected();
+            state.refresh(cx);
+        });
     }
 
     pub fn show_result(&mut self, rows: &RowSet, cx: &mut Context<Self>) {

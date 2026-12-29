@@ -90,7 +90,7 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
     );
 
     // A folder is not an object.
-    click(format!("g{SEP}sales{SEP}tables").into(), cx);
+    click(format!("0{SEP}g{SEP}sales{SEP}tables").into(), cx);
     assert_eq!(
         enabled_commands(cx),
         [

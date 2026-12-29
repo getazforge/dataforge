@@ -61,7 +61,7 @@ impl Workspace {
         if let Some(saving) = &self.saving {
             saving.now(cx);
         }
-        self.editors.read(cx).end_sessions();
+        self.setup.sources.read(cx).disconnect_all();
         start_window::follow_close(self.setup.clone(), &store, window, cx);
     }
 }

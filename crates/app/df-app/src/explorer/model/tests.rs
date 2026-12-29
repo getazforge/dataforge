@@ -1,20 +1,31 @@
+use std::sync::Arc;
+
 use df_core::ObjectKind;
 use df_driver_api::{RoutineEntry, RoutineKind, SchemaObjects, TableEntry};
 
 use gpui_kit::component::tree::TreeItem;
 
-use super::{Connection, Kind, Node, TreeModel, Unlisted};
+use super::{Kind, Node, SOURCE, TreeModel, Unlisted, schema_id};
+use crate::backend::SourceKey;
 
 mod details;
 mod shown;
 
 fn node(kind: ObjectKind, name: &str) -> Node {
     Node {
+        source: SourceKey::default(),
         kind,
         schema: "sales".into(),
         name: name.into(),
         routine: None,
     }
+}
+
+/// The open tree of a data source.
+fn tree(name: &str, database: Option<&str>) -> TreeModel {
+    let mut model = TreeModel::of(SourceKey::default(), name, database);
+    model.expand(&SOURCE.into());
+    model
 }
 
 fn labels(items: &[TreeItem]) -> Vec<&str> {
@@ -42,7 +53,7 @@ fn lists_a_schema_once_when_it_is_first_expanded() {
     let id = model.items()[0].id.clone();
     model.expand(&id);
     assert_eq!(model.take_unlisted(), [Unlisted::Schema("sales".into())]);
-    model.set_objects("sales", Ok(objects()));
+    model.set_objects("sales", Ok(objects().into()));
     model.expand(&id);
     assert_eq!(model.take_unlisted(), []);
 
@@ -58,7 +69,7 @@ fn knows_the_object_behind_each_node() {
     model.set_schemas(Ok(vec!["sales".into()]));
     model.set_objects(
         "sales",
-        Ok(SchemaObjects {
+        Ok(Arc::new(SchemaObjects {
             materialized_views: vec!["totals".into()],
             routines: ["integer", "text"]
                 .map(|arguments| RoutineEntry {
@@ -68,8 +79,9 @@ fn knows_the_object_behind_each_node() {
                 })
                 .into(),
             ..objects()
-        }),
+        })),
     );
+    model.expand(&schema_id("sales"));
 
     let items = model.items();
     let schema = &items[0];
@@ -123,7 +135,7 @@ fn reveals_the_first_overload_of_a_routine_known_by_name() {
         routines: routines.into(),
         ..objects()
     };
-    model.set_objects("sales", Ok(objects));
+    model.set_objects("sales", Ok(objects.into()));
 
     let id = model.reveal(&node(ObjectKind::Routine, "add"));
 
@@ -136,7 +148,8 @@ fn reveals_the_first_overload_of_a_routine_known_by_name() {
 fn a_new_schema_list_keeps_what_was_listed() {
     let mut model = TreeModel::default();
     model.set_schemas(Ok(vec!["sales".into(), "old".into()]));
-    model.set_objects("sales", Ok(objects()));
+    model.set_objects("sales", Ok(objects().into()));
+    model.expand(&schema_id("sales"));
 
     model.set_schemas(Ok(vec!["new".into(), "sales".into()]));
 
@@ -155,9 +168,9 @@ fn shows_the_server_error() {
 
 /// `sales`, listed, and `audit`, not listed yet, in `shop` under the data source `pg`.
 fn source_model() -> TreeModel {
-    let mut model = TreeModel::of("pg", Some("shop"));
+    let mut model = tree("pg", Some("shop"));
     model.set_schemas(Ok(vec!["sales".into(), "audit".into()]));
-    model.set_objects("sales", Ok(objects()));
+    model.set_objects("sales", Ok(objects().into()));
     model
 }
 
@@ -169,6 +182,8 @@ fn schemas_of(model: &mut TreeModel) -> Vec<TreeItem> {
 #[test]
 fn the_data_source_holds_the_database_and_each_node_knows_its_kind() {
     let mut model = source_model();
+    model.expand(&schema_id("sales"));
+    model.expand(&schema_id("audit"));
     let items = model.items();
     assert_eq!(labels(&items), ["pg"]);
     assert!(items[0].is_expanded());
@@ -198,8 +213,33 @@ fn the_data_source_holds_the_database_and_each_node_knows_its_kind() {
 }
 
 #[test]
+fn a_closed_schema_does_not_build_what_it_holds() {
+    let mut model = source_model();
+    assert_eq!(labels(&schemas_of(&mut model)[0].children), ["loading…"]);
+
+    model.expand(&schema_id("sales"));
+
+    let schemas = schemas_of(&mut model);
+    assert_eq!(labels(&schemas[0].children), ["tables", "views"]);
+    assert_eq!(model.take_unlisted(), []);
+}
+
+#[test]
+fn the_schemas_nobody_expanded_are_asked_for_once_each() {
+    let mut model = source_model();
+    model.set_hidden(["audit".to_owned()].into());
+    assert_eq!(model.take_unasked(), None);
+
+    model.set_hidden(Default::default());
+    assert_eq!(model.take_unasked().as_deref(), Some("audit"));
+    assert_eq!(model.take_unasked(), None);
+    model.expand(&schema_id("audit"));
+    assert_eq!(model.take_unlisted(), []);
+}
+
+#[test]
 fn an_engine_without_databases_lists_the_schemas_under_the_source() {
-    let mut model = TreeModel::of("my", None);
+    let mut model = tree("my", None);
     model.set_schemas(Ok(vec!["shop".into(), "test".into()]));
     assert_eq!(labels(&model.items()[0].children), ["shop", "test"]);
 }
@@ -259,18 +299,4 @@ fn collapsing_all_leaves_the_schemas_in_sight() {
     let database = &items[0].children[0];
     assert!(items[0].is_expanded() && database.is_expanded());
     assert!(!database.children[0].is_expanded());
-}
-
-#[test]
-fn the_first_answer_tells_whether_it_is_connected() {
-    let mut model = TreeModel::of("pg", Some("shop"));
-    assert_eq!(model.connection(), Connection::Opening);
-    model.set_schemas(Err("refused".into()));
-    assert_eq!(model.connection(), Connection::Failed);
-    model.set_schemas(Ok(Vec::new()));
-    assert_eq!(model.connection(), Connection::Open);
-    assert_eq!(
-        TreeModel::unavailable("none").connection(),
-        Connection::None
-    );
 }

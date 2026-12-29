@@ -3,13 +3,13 @@
 use df_core::ObjectKind;
 use df_driver_api::TableDetails;
 
-use super::{TreeModel, Unlisted, labels, node, objects};
+use super::{TreeModel, Unlisted, labels, node, objects, tree};
 use crate::explorer::model::{relation_id, schema_id};
 
 fn model() -> TreeModel {
-    let mut model = TreeModel::of("pg", Some("shop"));
+    let mut model = tree("pg", Some("shop"));
     model.set_schemas(Ok(vec!["audit".into(), "sales".into()]));
-    model.set_objects("sales", Ok(objects()));
+    model.set_objects("sales", Ok(objects().into()));
     model
 }
 
@@ -73,6 +73,7 @@ fn expanding_all_asks_for_nothing() {
 #[test]
 fn a_node_knows_its_schema_and_its_table() {
     let mut model = model();
+    model.expand(&schema_id("sales"));
     model.items();
     let table = relation_id("sales", "orders");
     let column = String::from("d\u{1f}sales\u{1f}orders\u{1f}columns\u{1f}id").into();
