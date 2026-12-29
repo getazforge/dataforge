@@ -12,12 +12,13 @@ pub enum Section {
 }
 
 impl Section {
-    /// The ones with something to set. The MySQL driver encrypts nothing yet, and SQL
-    /// Server has no read-only session.
+    /// The ones with something to set. The MySQL and Redis drivers encrypt nothing yet, and
+    /// SQL Server and Redis have no read-only session.
     pub fn of(engine: Engine) -> &'static [Self] {
         match engine {
             Engine::Sqlite => &[Self::General, Self::Options],
             Engine::MySql | Engine::MariaDb => &[Self::General, Self::Ssh, Self::Options],
+            Engine::Redis => &[Self::General, Self::Ssh],
             Engine::SqlServer => &[Self::General, Self::Ssh, Self::Ssl],
             _ => &[Self::General, Self::Ssh, Self::Ssl, Self::Options],
         }

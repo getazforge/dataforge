@@ -10,7 +10,6 @@ impl Canceller for Link {
         if self.is_closed() {
             return Ok(());
         }
-        self.request_cancel();
-        self.kill("QUERY").await
+        self.cancel_statement().await
     }
 }

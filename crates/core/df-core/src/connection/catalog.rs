@@ -40,7 +40,8 @@ mod tests {
                 Engine::MySql,
                 Engine::MariaDb,
                 Engine::Sqlite,
-                Engine::SqlServer
+                Engine::SqlServer,
+                Engine::Redis
             ]
         );
         assert_eq!(search_engines(""), bundled_drivers().collect::<Vec<_>>());

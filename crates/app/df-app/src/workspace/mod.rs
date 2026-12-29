@@ -99,8 +99,15 @@ impl Workspace {
         dock_skin.set_toggle_button_visible(false, cx);
         dock_skin.set_collapsed_tab_bar_visible(false, cx);
         let output = cx.new(|cx| OutputPanel::new(backend.clone(), window, cx));
-        let explorer =
-            cx.new(|cx| ExplorerPanel::new(backend.clone(), backend.engine(), output.clone(), cx));
+        let explorer = cx.new(|cx| {
+            ExplorerPanel::new(
+                backend.clone(),
+                backend.engine(),
+                output.clone(),
+                window,
+                cx,
+            )
+        });
         if config_dir.is_some() && nothing_saved(&backend) {
             explorer.update(cx, |explorer, cx| explorer.offer_engines(cx));
         }

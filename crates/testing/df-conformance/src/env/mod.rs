@@ -1,5 +1,5 @@
 //! The test environment: the `dfaudit` containers, the data sources the cases name,
-//! the database a MySQL, MariaDB, SQL Server or SQLite case runs on, and an independent
+//! the database a MySQL, MariaDB, SQL Server, SQLite or Redis case runs on, and an independent
 //! native client for setup, teardown and state checks.
 
 mod compose;
@@ -7,6 +7,7 @@ pub mod fixtures;
 mod mssql;
 mod mysql;
 mod native;
+mod redis;
 mod sources;
 mod sqlite;
 
@@ -67,6 +68,11 @@ pub const MSSQL_OPS: &[&str] = &[
     "run_script",
 ];
 
+pub const REDIS_ENGINE: &str = "redis";
+
+/// The operations that work on Redis; its other cases are reported pending.
+pub const REDIS_OPS: &[&str] = &["connect", "key_edit", "run_statement"];
+
 /// Engines whose cases this harness can run today; the others are reported pending.
 pub const SUPPORTED_ENGINES: &[&str] = &[
     "postgres",
@@ -75,6 +81,7 @@ pub const SUPPORTED_ENGINES: &[&str] = &[
     MARIADB_ENGINE,
     MSSQL_ENGINE,
     SQLITE_ENGINE,
+    REDIS_ENGINE,
     NO_ENGINE,
 ];
 
@@ -84,6 +91,7 @@ pub struct Servers {
     pub mysql: bool,
     pub mariadb: bool,
     pub mssql: bool,
+    pub redis: bool,
 }
 
 #[derive(Debug)]
@@ -101,7 +109,7 @@ pub struct Env {
 
 impl Env {
     /// Starts the PostgreSQL container if needed and connects the native client. MySQL,
-    /// MariaDB and SQL Server are started and waited for only when `servers` asks for them.
+    /// MariaDB, SQL Server and Redis are started and waited for only when `servers` asks for them.
     pub async fn start(
         repo_root: &Path,
         manage_containers: bool,
@@ -136,6 +144,13 @@ impl Env {
                 compose::start(&compose_file(repo_root), sources::MSSQL_SERVICE).await?;
             }
             mssql::wait_for_seed(secrets.as_ref(), manage_containers).await?;
+        }
+        if servers.redis {
+            if manage_containers {
+                compose::start(&compose_file(repo_root), sources::REDIS_SERVICE).await?;
+            }
+            // Retries until the server answers, which a new container does at once.
+            Native::connect(&sources::redis(), secrets.as_ref()).await?;
         }
         let work_dir = work_dir();
         std::fs::create_dir_all(&work_dir)?;

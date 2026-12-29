@@ -15,6 +15,7 @@ mod new_popup;
 mod new_table;
 mod row;
 mod schema_chooser;
+mod shortcuts;
 #[cfg(test)]
 pub(crate) mod tests;
 mod tools;
@@ -34,10 +35,11 @@ use actions::OpenConfirmation;
 pub use actions::can_run;
 pub use ddl::DdlAnswered;
 pub use engine_tiles::AddDataSourceRequested;
-pub use keys::bind_keys;
+use keys::KeysPanel;
 pub use model::{Connection, Node};
 use model::{Kind, TreeModel, Unlisted};
 pub(crate) use row::object_icon;
+pub use shortcuts::bind_keys;
 
 /// New query was chosen on an object.
 pub struct NewQueryRequested;
@@ -68,6 +70,9 @@ pub struct ExplorerPanel {
     /// What replaces the tree's own state since the connection was lost, until the
     /// schemas are listed again.
     lost: Option<Connection>,
+    /// Shown in place of the tree on an engine that has keys instead of tables. The model
+    /// then holds the databases alone.
+    keys: Option<Entity<KeysPanel>>,
     /// The last dialog a command opened.
     confirmation: Option<OpenConfirmation>,
     _tree_events: Subscription,
@@ -83,8 +88,13 @@ impl ExplorerPanel {
         backend: Backend,
         engine: Engine,
         output: Entity<OutputPanel>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let keys = (engine == Engine::Redis).then(|| {
+            let (backend, output) = (backend.clone(), output.clone());
+            cx.new(|cx| KeysPanel::new(backend, output, window, cx))
+        });
         let mut model = match backend.source() {
             Ok(source) => TreeModel::of(&source.name, source.database_node()),
             Err(why) => TreeModel::unavailable(why),
@@ -115,6 +125,7 @@ impl ExplorerPanel {
             popup: None,
             chooser: None,
             lost: None,
+            keys,
             confirmation: None,
             _tree_events: tree_events,
             _targets: targets,
@@ -137,6 +148,9 @@ impl ExplorerPanel {
             let schemas = schemas.await;
             this.update(cx, |this, cx| {
                 this.lost = None;
+                if let Some(keys) = &this.keys {
+                    keys.update(cx, |keys, cx| keys.set_databases(schemas.clone(), cx));
+                }
                 this.update_model(cx, |model| model.set_schemas(schemas))
             })
         })
@@ -340,6 +354,12 @@ impl Render for ExplorerPanel {
         .size_full();
         let content = if self.offers_engines {
             self.engine_tiles(cx).into_any_element()
+        } else if let Some(keys) = self.keys.clone() {
+            v_flex()
+                .size_full()
+                .child(self.key_tools(cx))
+                .child(div().flex_1().min_h_0().child(keys))
+                .into_any_element()
         } else {
             v_flex()
                 .size_full()
@@ -351,14 +371,16 @@ impl Render for ExplorerPanel {
             .id("explorer")
             .test_support()
             .size_full()
-            .key_context(keys::CONTEXT)
+            .key_context(shortcuts::CONTEXT)
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(|this, _: &keys::New, window, cx| this.open_new(window, cx)))
-            .on_action(cx.listener(|this, _: &keys::Refresh, _, cx| this.refresh_selected(cx)))
-            .on_action(cx.listener(|this, _: &keys::OpenData, window, cx| {
+            .on_action(
+                cx.listener(|this, _: &shortcuts::New, window, cx| this.open_new(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &shortcuts::Refresh, _, cx| this.refresh_selected(cx)))
+            .on_action(cx.listener(|this, _: &shortcuts::OpenData, window, cx| {
                 this.run_on_selected(Action::OpenData.id(), window, cx)
             }))
-            .on_action(cx.listener(|this, _: &keys::EditTable, window, cx| {
+            .on_action(cx.listener(|this, _: &shortcuts::EditTable, window, cx| {
                 this.run_on_selected(Action::EditTable.id(), window, cx)
             }))
             .child(content)

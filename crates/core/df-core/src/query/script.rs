@@ -1,6 +1,7 @@
 //! Running a whole script: what happens after a failure, and whether the script is one
 //! transaction.
 
+use super::statements::split;
 use super::tab::{ParamValues, QueryTab, StatementResult};
 use super::transaction::{TxEffect, effect_of, leaves_outcome_unknown, transaction_id};
 use super::tx_words::{goes_on_to_move, may_have_moved};
@@ -100,7 +101,7 @@ impl ScriptRun {
 impl QueryTab {
     /// Runs every statement of `script` in order.
     pub async fn run_script(&mut self, script: &str, mode: ScriptMode) -> ScriptRun {
-        let statements = df_sql::split(script);
+        let statements = split(self.engine, script);
         self.run_statements(script, &statements, mode).await
     }
 

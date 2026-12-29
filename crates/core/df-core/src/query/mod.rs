@@ -8,6 +8,7 @@ mod script;
 mod script_tx_tests;
 #[cfg(test)]
 mod scripted;
+mod statements;
 mod tab;
 mod transaction;
 #[cfg(test)]
@@ -17,6 +18,7 @@ mod tx_words;
 pub use close::{CloseAnswer, CloseOutcome, ClosePrompt};
 pub use results::{ResultTab, ResultTabs};
 pub use script::{OnError, ScriptMode, ScriptRun, TxEnd};
+pub use statements::{split, statement_at};
 pub use tab::{ParamValues, QueryTab, StatementResult};
 pub(crate) use transaction::{
     TxEffect, after_failed_commit, begin_statement, effect_of, release_statement,

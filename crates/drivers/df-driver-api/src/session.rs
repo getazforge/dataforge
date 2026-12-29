@@ -4,9 +4,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::{
-    Column, DriverError, ErrorKind, ExecOutcome, IndexDefinition, Param, Row, SchemaDefaults,
-    SchemaObjects, SequenceDefinition, TableDefinition, TableDetails, TypeDefinition,
-    ViewDefinition,
+    Column, DriverError, ErrorKind, ExecOutcome, IndexDefinition, KeyValueStore, Param, Row,
+    SchemaDefaults, SchemaObjects, SequenceDefinition, TableDefinition, TableDetails,
+    TypeDefinition, ViewDefinition,
 };
 
 /// One open connection. Statements on a session run one at a time; the core owns the
@@ -110,6 +110,11 @@ pub trait Session: Send + fmt::Debug {
     /// such as `schema.name(integer)`.
     async fn routine_source(&mut self, _signature: &str) -> Result<String, DriverError> {
         Err(unsupported("routine source"))
+    }
+
+    /// The session as a store of keys; `None` on an engine with tables.
+    fn key_value(&mut self) -> Option<&mut dyn KeyValueStore> {
+        None
     }
 
     /// Cancels whatever the session is running; usable while `execute` is awaited.

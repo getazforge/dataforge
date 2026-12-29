@@ -70,7 +70,7 @@ impl MySqlSession {
         link.start_statement();
         self.sent.push(sql.to_owned());
         let outcome = link
-            .guard(execute::run(conn, sql, params, max_rows))
+            .guard(execute::run(conn, link, sql, params, max_rows))
             .await?;
         // An interrupted `sleep()` succeeds instead of failing. A command that succeeded
         // did change the data, so it is reported as done.

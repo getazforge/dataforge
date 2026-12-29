@@ -27,6 +27,7 @@ fn each_engine_has_the_sections_it_can_use(cx: &mut TestAppContext) {
         ("maria", Engine::MariaDb),
         ("lite", Engine::Sqlite),
         ("server", Engine::SqlServer),
+        ("redis", Engine::Redis),
     ] {
         add(query, cx);
         for section in every {
