@@ -3,9 +3,9 @@
 use crate::case::Case;
 use crate::check;
 use crate::env::{
-    Env, MARIADB_ENGINE, MARIADB_OPS, MSSQL_ENGINE, MSSQL_OPS, MYSQL_ENGINE, MYSQL_OPS, NO_ENGINE,
-    REDIS_ENGINE, REDIS_OPS, SQLITE_ENGINE, SQLITE_OPS, SUPPORTED_ENGINES, SqliteCase,
-    mssql_skipped,
+    Env, MARIADB_ENGINE, MARIADB_OPS, MONGODB_ENGINE, MONGODB_OPS, MSSQL_ENGINE, MSSQL_OPS,
+    MYSQL_ENGINE, MYSQL_OPS, NO_ENGINE, REDIS_ENGINE, REDIS_OPS, SQLITE_ENGINE, SQLITE_OPS,
+    SUPPORTED_ENGINES, SqliteCase, mssql_skipped,
 };
 use crate::ops::{self, OpError};
 
@@ -101,6 +101,13 @@ pub fn needs_redis(case: &Case) -> bool {
         || (case.engine == REDIS_ENGINE && unsupported_on(case).is_none())
 }
 
+/// Whether the run reaches MongoDB.
+pub fn needs_mongodb(case: &Case) -> bool {
+    // As `needs_mysql`: `list_drivers` also proves the MongoDB driver.
+    case.action.op == "list_drivers"
+        || (case.engine == MONGODB_ENGINE && unsupported_on(case).is_none())
+}
+
 /// The name of the case's engine when its operation does not work there yet.
 fn unsupported_on(case: &Case) -> Option<&'static str> {
     let (name, ops) = match case.engine.as_str() {
@@ -109,6 +116,7 @@ fn unsupported_on(case: &Case) -> Option<&'static str> {
         MSSQL_ENGINE => ("SQL Server", MSSQL_OPS),
         SQLITE_ENGINE => ("SQLite", SQLITE_OPS),
         REDIS_ENGINE => ("Redis", REDIS_OPS),
+        MONGODB_ENGINE => ("MongoDB", MONGODB_OPS),
         _ => return None,
     };
     (!ops.contains(&case.action.op.as_str())).then_some(name)
@@ -116,7 +124,7 @@ fn unsupported_on(case: &Case) -> Option<&'static str> {
 
 /// A case's environment when it is not the shared PostgreSQL one.
 enum OwnEnv {
-    /// MySQL, MariaDB, SQL Server or Redis.
+    /// MySQL, MariaDB, SQL Server, Redis or MongoDB.
     Server(Env),
     Sqlite(SqliteCase),
 }
@@ -127,6 +135,7 @@ async fn own_env(env: &Env, case: &Case) -> anyhow::Result<Option<OwnEnv>> {
         MARIADB_ENGINE => Some(OwnEnv::Server(env.mariadb_case().await?)),
         MSSQL_ENGINE => Some(OwnEnv::Server(env.mssql_case().await?)),
         REDIS_ENGINE => Some(OwnEnv::Server(env.redis_case().await?)),
+        MONGODB_ENGINE => Some(OwnEnv::Server(env.mongodb_case().await?)),
         SQLITE_ENGINE => Some(OwnEnv::Sqlite(env.sqlite_case(&case.id)?)),
         _ => None,
     })
@@ -189,7 +198,8 @@ async fn setup_and_run(env: &Env, case: &Case) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::{
-        database_use_without_engine, needs_mariadb, needs_mssql, needs_mysql, needs_redis,
+        database_use_without_engine, needs_mariadb, needs_mongodb, needs_mssql, needs_mysql,
+        needs_redis,
     };
     use crate::case::Case;
 
@@ -256,6 +266,19 @@ mod tests {
         assert!(needs("none", "list_drivers"));
         assert!(!needs("redis", "export"), "pending, so never run");
         assert!(!needs("mysql", "connect"));
+    }
+
+    #[test]
+    fn mongodb_is_needed_only_by_cases_that_reach_it() {
+        let needs = |engine: &str, op: &str| {
+            let mut case = case(engine, "expect: {}");
+            case.action.op = op.to_owned();
+            needs_mongodb(&case)
+        };
+        assert!(needs("mongodb", "grid_edit"));
+        assert!(needs("none", "list_drivers"));
+        assert!(!needs("mongodb", "export"), "pending, so never run");
+        assert!(!needs("mysql", "grid_edit"));
     }
 
     #[test]

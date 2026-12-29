@@ -1,9 +1,10 @@
 //! The test environment: the `dfaudit` containers, the data sources the cases name,
-//! the database a MySQL, MariaDB, SQL Server, SQLite or Redis case runs on, and an independent
-//! native client for setup, teardown and state checks.
+//! the database a MySQL, MariaDB, SQL Server, SQLite, MongoDB or Redis case runs on, and an
+//! independent native client for setup, teardown and state checks.
 
 mod compose;
 pub mod fixtures;
+mod mongodb;
 mod mssql;
 mod mysql;
 mod native;
@@ -73,6 +74,11 @@ pub const REDIS_ENGINE: &str = "redis";
 /// The operations that work on Redis; its other cases are reported pending.
 pub const REDIS_OPS: &[&str] = &["connect", "key_edit", "run_statement"];
 
+pub const MONGODB_ENGINE: &str = "mongodb";
+
+/// The operations that work on MongoDB; its other cases are reported pending.
+pub const MONGODB_OPS: &[&str] = &["grid_edit", "introspect"];
+
 /// Engines whose cases this harness can run today; the others are reported pending.
 pub const SUPPORTED_ENGINES: &[&str] = &[
     "postgres",
@@ -82,6 +88,7 @@ pub const SUPPORTED_ENGINES: &[&str] = &[
     MSSQL_ENGINE,
     SQLITE_ENGINE,
     REDIS_ENGINE,
+    MONGODB_ENGINE,
     NO_ENGINE,
 ];
 
@@ -92,6 +99,7 @@ pub struct Servers {
     pub mariadb: bool,
     pub mssql: bool,
     pub redis: bool,
+    pub mongodb: bool,
 }
 
 #[derive(Debug)]
@@ -109,7 +117,7 @@ pub struct Env {
 
 impl Env {
     /// Starts the PostgreSQL container if needed and connects the native client. MySQL,
-    /// MariaDB, SQL Server and Redis are started and waited for only when `servers` asks for them.
+    /// MariaDB, SQL Server, Redis and MongoDB are started and waited for only when `servers` asks for them.
     pub async fn start(
         repo_root: &Path,
         manage_containers: bool,
@@ -151,6 +159,12 @@ impl Env {
             }
             // Retries until the server answers, which a new container does at once.
             Native::connect(&sources::redis(), secrets.as_ref()).await?;
+        }
+        if servers.mongodb {
+            if manage_containers {
+                compose::start(&compose_file(repo_root), sources::MONGODB_SERVICE).await?;
+            }
+            Native::connect(&sources::mongodb(), secrets.as_ref()).await?;
         }
         let work_dir = work_dir();
         std::fs::create_dir_all(&work_dir)?;

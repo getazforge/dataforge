@@ -69,12 +69,16 @@ async fn try_driver(env: &Env, case: &Case, driver: BundledDriver) -> Result<()>
         Engine::MariaDb => query(env, &env.profile("mariadb")?, "select 1", "1").await,
         Engine::SqlServer => query(env, &env.profile("mssql")?, "select 1", "1").await,
         Engine::Redis => query(env, &env.profile("redis")?, "PING", "PONG").await,
+        Engine::MongoDb => {
+            // Whatever the database holds, no document has this field.
+            let count = "db.cf_none.countDocuments({cf_none: 1})";
+            query(env, &env.profile("mongo")?, count, "0").await
+        }
         Engine::Sqlite => {
             // A new file in the work directory, removed when `file` is dropped.
             let file = env.sqlite_case(&case.id)?;
             query(&file.env, &file.env.default_profile(), "select 1", "1").await
         }
-        other => bail!("the harness has no local database for {other}"),
     }
 }
 
