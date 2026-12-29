@@ -1,5 +1,6 @@
 //! What a source's core is asked for.
 
+use df_core::compare::data::DataDiff;
 use df_core::grid::Dml;
 use df_core::{Confirmation, CoreError, ScriptConfirmation};
 use df_driver_api::{
@@ -9,8 +10,8 @@ use tokio::sync::oneshot;
 
 use super::completion::CompletionRequest;
 use super::{
-    ActiveSource, CellEdit, Changed, DdlRequest, Edited, Export, Import, KeyAt, KeySearch, Page,
-    QueryCommand, Staging, SubmitFrom, Submitted, TableRows,
+    ActiveSource, CellEdit, Changed, CompareRequest, CopyRequest, DdlRequest, Edited, Export,
+    Import, KeyAt, KeySearch, Lent, Page, QueryCommand, Staging, SubmitFrom, Submitted, TableRows,
 };
 
 pub(super) type Reply<T> = oneshot::Sender<Result<T, CoreError>>;
@@ -47,6 +48,9 @@ pub enum BrowseCommand {
     CountRows(Reply<u64>),
     Export(Export, Reply<u64>),
     Import(Import, Reply<u64>),
+    LendSession(Reply<Lent>),
+    Copy(CopyRequest, Reply<u64>),
+    Compare(CompareRequest, Reply<DataDiff>),
     /// Cancels the count on the server.
     StopCount,
     /// Runs the statement the user confirmed.

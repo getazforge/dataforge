@@ -3,16 +3,13 @@
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::atomic::AtomicBool;
 
 use df_core::import::{self, ImportOptions, OnError};
 use df_core::{CoreError, Format};
 
+use super::stop::stoppable;
 use super::{Backend, BrowseCommand, Core};
-
-/// How often a running import looks whether it was stopped.
-const STOP_CHECK: Duration = Duration::from_millis(50);
 
 #[derive(Debug)]
 pub struct Import {
@@ -57,19 +54,8 @@ impl Core {
             options,
             &mut progress,
         );
-        tokio::pin!(imported);
-        loop {
-            tokio::select! {
-                report = &mut imported => return report.map(|report| report.imported),
-                () = tokio::time::sleep(STOP_CHECK) => {}
-            }
-            // Until one reaches a statement: between two there is nothing to cancel.
-            if import.cancel.load(Ordering::Relaxed)
-                && let Err(err) = canceller.cancel().await
-            {
-                eprintln!("df-app: cancel failed: {err}");
-            }
-        }
+        let report = stoppable(imported, &import.cancel, &[canceller]).await;
+        report.map(|report| report.imported)
     }
 }
 

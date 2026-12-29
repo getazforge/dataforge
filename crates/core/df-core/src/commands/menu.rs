@@ -42,12 +42,12 @@ mod tests {
             (
                 ObjectKind::Table,
                 "open_data new_query edit_table | copy_name copy_qualified_name | generate_ddl \
-                 | export import | refresh rename truncate | drop",
+                 | export import copy_table compare_data | refresh rename truncate | drop",
             ),
             (
                 partition,
                 "open_data new_query | copy_name copy_qualified_name | generate_ddl \
-                 | export import | refresh rename truncate | drop",
+                 | export import copy_table compare_data | refresh rename truncate | drop",
             ),
             (
                 ObjectKind::View,

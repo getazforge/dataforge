@@ -13,6 +13,7 @@
 mod action;
 mod command;
 mod completion;
+mod copy;
 mod ddl;
 mod export;
 mod grid;
@@ -29,6 +30,7 @@ mod sources_tests;
 mod staging;
 #[cfg(test)]
 mod staging_tests;
+mod stop;
 #[cfg(test)]
 pub(crate) mod tests;
 mod worker;
@@ -45,6 +47,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 
 use command::Reply;
 pub use command::{BrowseCommand, Command};
+pub use copy::{CompareRequest, CopyRequest, Lent};
 pub use ddl::DdlRequest;
 pub use export::Export;
 pub use grid::{CellEdit, Edited, Failure, Page, SubmitFrom, Submitted, TableRows};

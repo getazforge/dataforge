@@ -31,12 +31,26 @@ impl TypedName {
         }
     }
 
+    /// Asks for another name, as when the object to be named changes.
+    pub fn expect(&mut self, expected: SharedString, window: &mut Window, cx: &mut App) {
+        if self.expected != expected {
+            self.input.update(cx, |input, cx| {
+                input.set_placeholder(expected.clone(), window, cx);
+            });
+            self.expected = expected;
+        }
+    }
+
     pub fn input(&self) -> &Entity<InputState> {
         &self.input
     }
 
+    pub fn typed(&self, cx: &App) -> String {
+        self.input.read(cx).value().trim().to_owned()
+    }
+
     pub fn is_typed(&self, cx: &App) -> bool {
-        self.input.read(cx).value().trim() == self.expected.trim()
+        self.typed(cx) == self.expected.trim()
     }
 
     pub fn render(&self) -> impl IntoElement + use<> {
