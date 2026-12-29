@@ -48,6 +48,23 @@ pub(super) fn one_document(call: &Call, takes: &str) -> Result<Document, Refusal
     Ok(documents.into_iter().next().unwrap_or_default())
 }
 
+/// The last argument of a call, when it is there: a document with no other names than
+/// `known`. One that is not sent would change what the call does without saying so.
+pub(super) fn options(call: &Call, args: &[Value], known: &[&str]) -> Result<Document, Refusal> {
+    let takes = || wrong(call, &format!("options among {}", known.join(", ")));
+    let options = match args {
+        [] => return Ok(Document::new()),
+        [Value::Object(fields)] => {
+            value::document(fields).map_err(|err| Refusal::new(call, err))?
+        }
+        _ => return Err(takes()),
+    };
+    match options.keys().all(|name| known.contains(&name.as_str())) {
+        true => Ok(options),
+        false => Err(takes()),
+    }
+}
+
 pub(super) fn bson(call: &Call, arg: &Value) -> Result<Bson, Refusal> {
     value::write(arg).map_err(|err| Refusal::new(call, err))
 }

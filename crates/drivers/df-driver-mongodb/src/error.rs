@@ -44,10 +44,15 @@ pub(crate) fn check_write(reply: &RawDocument) -> Result<(), DriverError> {
         .and_then(|errors| errors.get_document(0))
         .or_else(|_| reply.get_document("writeConcernError"));
     match failed {
-        Ok(err) => Err(server(
-            err.get_i32("code").unwrap_or_default(),
-            err.get_str("errmsg").unwrap_or("the write failed"),
-        )),
+        Ok(err) => {
+            let message = err.get_str("errmsg").unwrap_or("the write failed");
+            // Of several documents, those before the one that failed stay written.
+            let message = match reply.get_i32("n") {
+                Ok(written @ 1..) => format!("{message} ({written} written before the failure)"),
+                _ => message.to_owned(),
+            };
+            Err(server(err.get_i32("code").unwrap_or_default(), &message))
+        }
         // The reply has neither.
         Err(_) => Ok(()),
     }
@@ -102,8 +107,13 @@ mod tests {
         };
         let expected = (Some("11000".to_owned()), "E11000 dup".to_owned());
         assert_eq!(failed(duplicate), Err(expected));
+        let partly = rawdoc! {
+            "ok": 1.0, "n": 2, "writeErrors": [{"index": 2, "code": 11000, "errmsg": "E11000 dup"}],
+        };
+        let expected = "E11000 dup (2 written before the failure)".to_owned();
+        assert_eq!(failed(partly), Err((Some("11000".to_owned()), expected)));
         let concern = rawdoc! {
-            "ok": 1.0, "n": 1, "writeConcernError": {"code": 64, "errmsg": "waiting timed out"},
+            "ok": 1.0, "n": 0, "writeConcernError": {"code": 64, "errmsg": "waiting timed out"},
         };
         let expected = (Some("64".to_owned()), "waiting timed out".to_owned());
         assert_eq!(failed(concern), Err(expected));

@@ -103,6 +103,10 @@ impl MongoSession {
                 let rows_affected = value::count(&reply)?.unsigned_abs();
                 return Ok(ExecOutcome::Command { rows_affected });
             }
+            Reply::Done => {
+                self.link.command(database, command).await?;
+                return Ok(ExecOutcome::Command { rows_affected: 0 });
+            }
         };
         Ok(ExecOutcome::Rows(rows))
     }

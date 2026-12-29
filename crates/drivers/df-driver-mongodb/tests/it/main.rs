@@ -8,3 +8,4 @@ mod documents;
 mod session;
 mod stop;
 mod support;
+mod writes;
