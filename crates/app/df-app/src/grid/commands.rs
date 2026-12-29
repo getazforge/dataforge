@@ -1,4 +1,4 @@
-//! The row commands of the open table: their keys, which work while the grid has the
+//! The commands of the grid, on the open table's rows and on the columns: their keys, which work while the grid has the
 //! focus, and what the palette and the main menu need to run them from there.
 
 use df_core::commands::Command;
@@ -11,21 +11,29 @@ use crate::shortcuts::bind;
 
 actions!(
     grid,
-    [AddRow, CloneRow, DeleteRows, RevertSelected, PreviewChanges]
+    [
+        AddRow,
+        CloneRow,
+        DeleteRows,
+        RevertSelected,
+        PreviewChanges,
+        ManageColumns
+    ]
 );
 
 /// A command of the grid, as the palette and the main menu name it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RowCommand {
+pub enum GridCommand {
     Add,
     Clone,
     Delete,
     Revert,
     Preview,
     Submit,
+    ManageColumns,
 }
 
-impl RowCommand {
+impl GridCommand {
     pub fn of(command: &Command) -> Option<Self> {
         [
             (Action::AddRow.id(), Self::Add),
@@ -34,9 +42,10 @@ impl RowCommand {
             (Action::RevertSelected.id(), Self::Revert),
             ("preview_changes", Self::Preview),
             (Action::Submit.id(), Self::Submit),
+            (Action::ManageColumns.id(), Self::ManageColumns),
         ]
         .into_iter()
-        .find_map(|(id, row)| (command.id() == id).then_some(row))
+        .find_map(|(id, does)| (command.id() == id).then_some(does))
     }
 
     /// What the grid that has the focus is sent.
@@ -48,13 +57,37 @@ impl RowCommand {
             Self::Revert => Box::new(RevertSelected),
             Self::Preview => Box::new(PreviewChanges),
             Self::Submit => Box::new(SubmitChanges),
+            Self::ManageColumns => Box::new(ManageColumns),
         }
     }
 }
 
-/// Whether `focus` is in the grid of an open table, which the row commands act on.
-pub fn takes_row_commands(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
-    window.is_action_available_in(&AddRow, focus, cx)
+/// Which commands the grid that has the focus takes. The columns of a console's result
+/// can be managed too, but its rows cannot be changed.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Takes {
+    rows: bool,
+    columns: bool,
+}
+
+impl Takes {
+    /// None unless `focus` is in a grid.
+    pub fn of(focus: Option<&FocusHandle>, window: &Window, cx: &App) -> Self {
+        let Some(focus) = focus else {
+            return Self::default();
+        };
+        Self {
+            rows: window.is_action_available_in(&AddRow, focus, cx),
+            columns: window.is_action_available_in(&ManageColumns, focus, cx),
+        }
+    }
+
+    pub fn accept(self, command: GridCommand) -> bool {
+        match command {
+            GridCommand::ManageColumns => self.columns,
+            _ => self.rows,
+        }
+    }
 }
 
 pub(super) fn bind_keys(cx: &mut App) {
@@ -63,6 +96,7 @@ pub(super) fn bind_keys(cx: &mut App) {
     bind(Action::DeleteRows, DeleteRows, CONTEXT, cx);
     bind(Action::RevertSelected, RevertSelected, CONTEXT, cx);
     bind(Action::Submit, SubmitChanges, CONTEXT, cx);
+    bind(Action::ManageColumns, ManageColumns, CONTEXT, cx);
 }
 
 impl GridPanel {

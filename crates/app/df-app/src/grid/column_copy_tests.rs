@@ -3,10 +3,11 @@
 use df_core::grid::Window;
 use df_driver_api::Engine;
 use gpui_kit::component::table::TableSelection;
+use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::GridPanel;
-use super::copy_tests::{build, copy, pick, rows, select, table, table_of};
+use super::copy_tests::{build, clipboard, copy, pick, rows, select, table, table_of};
 use super::tests::{click, enter};
 use crate::backend::{Backend, BrowseCommand, Command, Edited, Page};
 
@@ -36,9 +37,15 @@ fn hold(panel: &Entity<GridPanel>, page: Page, cx: &mut VisualTestContext) {
 fn assert_copies_nothing(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) {
     select(panel, TableSelection::Column(0), cx);
     assert_eq!(copy(cx), "before");
-    assert_eq!(pick("column-0", 0, cx), "before");
-    cx.simulate_keystrokes("escape");
-    assert_eq!(pick("column-0", 1, cx), "before");
+    for item in ["copy-column", "copy-in-list"] {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.right_click("column-0", cx);
+        });
+        click(item, cx);
+        assert_eq!(clipboard(cx), "before");
+        cx.simulate_keystrokes("escape");
+    }
 }
 
 #[gpui_kit::test]

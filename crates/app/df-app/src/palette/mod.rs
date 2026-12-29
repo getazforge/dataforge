@@ -14,7 +14,7 @@ use gpui_kit::*;
 
 use crate::editor_area::EditorArea;
 use crate::explorer::ExplorerPanel;
-use crate::grid;
+use crate::grid::Takes;
 use crate::layouts::Layouts;
 use crate::popup;
 pub use keys::{CONTEXT, OpenCommands, OpenObjects, OpenSettings, bind_keys};
@@ -63,18 +63,18 @@ impl PaletteHost {
         let explorer = self.explorer.clone();
         let recent = self.recent.clone();
         let focus = window.focused(cx);
-        let rows = focus.is_some_and(|focus| grid::takes_row_commands(&focus, window, cx));
-        let available = self.available(rows, cx);
+        let grid = Takes::of(focus.as_ref(), window, cx);
+        let available = self.available(grid, cx);
         let palette = cx.new(|cx| Palette::new(query, explorer, recent, available, window, cx));
         let events = cx.subscribe_in(&palette, window, Self::chosen);
         let dialog = popup::open_search(&palette, window, cx);
         self.open = Some((dialog, events));
     }
 
-    fn available(&self, rows: bool, cx: &App) -> Available {
+    fn available(&self, grid: Takes, cx: &App) -> Available {
         let console = self.editors.read(cx).active_console();
         Available {
-            rows,
+            grid,
             console: console
                 .map_or_else(Default::default, |console| console.read(cx).available(cx)),
             layouts: self.layouts.read(cx).available(),
@@ -82,14 +82,14 @@ impl PaletteHost {
         }
     }
 
-    /// Whether the palette would offer `command` as enabled now; `rows` says whether
-    /// the focus is in the grid of an open table.
-    pub fn can_run(&self, command: &Command, rows: bool, cx: &App) -> bool {
+    /// Whether the palette would offer `command` as enabled now, with the focus
+    /// in what takes `grid`.
+    pub fn can_run(&self, command: &Command, grid: Takes, cx: &App) -> bool {
         let explorer = self.explorer.read(cx);
         Targets {
             node: explorer.selected_node(cx),
             engine: explorer.engine(),
-            available: self.available(rows, cx),
+            available: self.available(grid, cx),
         }
         .accept(command)
     }
@@ -141,7 +141,7 @@ impl PaletteHost {
                 .layouts
                 .update(cx, |layouts, cx| layouts.run(command, window, cx)),
             // The focus is back in the grid, whose handlers take it from there.
-            Some(AppCommand::Rows(rows)) => window.dispatch_action(rows.action(), cx),
+            Some(AppCommand::Grid(command)) => window.dispatch_action(command.action(), cx),
             None => self.explorer.update(cx, |explorer, cx| {
                 if let Some(node) = explorer.selected_node(cx).cloned() {
                     explorer.run_command(command, &node, window, cx);

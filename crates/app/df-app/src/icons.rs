@@ -52,6 +52,7 @@ icon_assets!(
         ScanEye,
         ScanSearch,
         Scissors,
+        SquareCheck,
         SquareFunction,
         Table2,
         TableProperties,

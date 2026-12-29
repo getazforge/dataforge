@@ -11,7 +11,7 @@ use gpui_kit::*;
 
 use crate::console::{self, ConsoleCommand};
 use crate::explorer::{self, Node, object_icon};
-use crate::grid::RowCommand;
+use crate::grid::{GridCommand, Takes};
 use crate::layouts::{self, LayoutCommand};
 use crate::popup;
 
@@ -30,7 +30,7 @@ pub enum AppCommand {
     FindObject,
     FindAction,
     Layout(LayoutCommand),
-    Rows(RowCommand),
+    Grid(GridCommand),
 }
 
 impl AppCommand {
@@ -49,7 +49,7 @@ impl AppCommand {
         })
         .or_else(|| ConsoleCommand::of(command).map(Self::Console))
         .or_else(|| LayoutCommand::of(command).map(Self::Layout))
-        .or_else(|| RowCommand::of(command).map(Self::Rows))
+        .or_else(|| GridCommand::of(command).map(Self::Grid))
     }
 }
 
@@ -69,8 +69,8 @@ pub struct Available {
     pub layouts: layouts::Available,
     /// Whether the project can be saved and listed again, which closing it needs.
     pub project: bool,
-    /// The focus was in the grid of an open table.
-    pub rows: bool,
+    /// What the grid that had the focus takes.
+    pub grid: Takes,
 }
 
 impl Targets<'_> {
@@ -80,7 +80,7 @@ impl Targets<'_> {
                 AppCommand::Console(command) => self.available.console.accepts(command),
                 AppCommand::Layout(command) => self.available.layouts.accepts(command),
                 AppCommand::CloseProject => self.available.project,
-                AppCommand::Rows(_) => self.available.rows,
+                AppCommand::Grid(command) => self.available.grid.accept(command),
                 AppCommand::Settings
                 | AppCommand::DataSources
                 | AppCommand::FindObject

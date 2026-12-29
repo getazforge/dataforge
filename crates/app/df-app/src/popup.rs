@@ -168,6 +168,7 @@ pub fn command_icon(command: &Command) -> Option<IconName> {
         "revert_selected" => IconName::Undo2,
         "preview_changes" => IconName::Eye,
         "submit" => IconName::Check,
+        "manage_columns" => IconName::Columns3,
         _ => return None,
     })
 }

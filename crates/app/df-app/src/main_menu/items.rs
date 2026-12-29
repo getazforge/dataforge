@@ -8,16 +8,17 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
+use crate::grid::Takes;
 use crate::palette::PaletteHost;
 use crate::popup::{self, menu_icon};
 
-/// Fills `popup` with the sections of `menu`, as they can run when it opens (`rows`:
-/// the focus was in the grid of an open table), and
-/// puts the focus handles of its submenus in `submenus`.
+/// Fills `popup` with the sections of `menu`, as they can run when it opens (`grid`:
+/// what the grid that had the focus takes), and puts the focus handles of its submenus in
+/// `submenus`.
 pub(super) fn fill(
     mut popup: PopupMenu,
     menu: &Menu,
-    rows: bool,
+    grid: Takes,
     palette: &Entity<PaletteHost>,
     submenus: &Rc<RefCell<Vec<FocusHandle>>>,
     window: &mut Window,
@@ -39,13 +40,13 @@ pub(super) fn fill(
                 popup = popup.submenu_with_icon(icon, title, window, cx, move |submenu, _, cx| {
                     submenus.borrow_mut().push(submenu.focus_handle(cx));
                     section.iter().fold(submenu, |submenu, command| {
-                        submenu.item(item(command, rows, &palette, cx))
+                        submenu.item(item(command, grid, &palette, cx))
                     })
                 });
             }
             None => {
                 for command in section {
-                    popup = popup.item(item(command, rows, palette, cx));
+                    popup = popup.item(item(command, grid, palette, cx));
                 }
             }
         }
@@ -55,11 +56,11 @@ pub(super) fn fill(
 
 fn item(
     command: &'static Command,
-    rows: bool,
+    grid: Takes,
     palette: &Entity<PaletteHost>,
     cx: &App,
 ) -> PopupMenuItem {
-    let enabled = palette.read(cx).can_run(command, rows, cx);
+    let enabled = palette.read(cx).can_run(command, grid, cx);
     let palette = palette.clone();
     popup::command_item(command)
         .disabled(!enabled)

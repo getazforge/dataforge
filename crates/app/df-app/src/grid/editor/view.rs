@@ -79,15 +79,7 @@ impl GridDelegate {
             .text_size(theme.mono_font_size)
             .when(number, |cell| cell.justify_end());
         match shown {
-            // One line of a value that has several is all a row has room for.
-            Shown::Value(value) => {
-                let line = value.lines().next().map(str::len).unwrap_or_default();
-                let shown = match line < value.len() {
-                    true => format!("{} …", &value[..line]).into(),
-                    false => value,
-                };
-                cell.child(div().min_w_0().truncate().child(shown))
-            }
+            Shown::Value(_) => cell.child(div().min_w_0().truncate().child(shown.line())),
             Shown::Word(word) => cell
                 .italic()
                 .text_color(theme.muted_foreground.opacity(0.7))

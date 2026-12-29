@@ -290,17 +290,20 @@ fn select_after(
     use gpui_kit::component::table::TableDelegate;
 
     let columns = state.delegate().columns_count(cx);
+    let Some(position) = state.delegate().layout.position(cell.column) else {
+        return;
+    };
     let rows = state.delegate().rows_count(cx);
     let current = match cell.row {
         Place::Held(row) => row,
         Place::New(row) => state.delegate().known_rows() + row,
     };
-    let (row, column) = if cell.column + 1 < columns {
-        (current, cell.column + 1)
+    let (row, column) = if position + 1 < columns {
+        (current, position + 1)
     } else if current + 1 < rows {
         (current + 1, 0)
     } else {
-        (current, cell.column)
+        (current, position)
     };
     state.set_selected_cell(row, column, cx);
     state.scroll_to_col(column, cx);
