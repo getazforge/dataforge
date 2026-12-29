@@ -29,6 +29,7 @@ mod layout;
 mod layout_saved_tests;
 #[cfg(test)]
 mod layout_tests;
+mod look;
 mod manage_columns;
 mod navigate;
 #[cfg(test)]
@@ -42,6 +43,8 @@ mod range_tests;
 #[cfg(test)]
 mod row_tests;
 mod rows;
+#[cfg(test)]
+mod settings_tests;
 mod shown;
 mod submit;
 #[cfg(test)]
@@ -59,13 +62,19 @@ use gpui_kit::component::{Sizable, v_flex};
 use gpui_kit::*;
 
 use crate::backend::Backend;
+use crate::preferences::{self, Preferences};
+use crate::theme;
 use commands::ManageColumns;
 pub use commands::{GridCommand, Takes};
 use delegate::GridDelegate;
 use editor::{EditCell, SubmitChanges};
 use filter::FilterFields;
+use look::{Look, row_height};
 pub use range::SelectionSummary;
 use range::Summary;
+
+/// The height of the header at the usual font size.
+const HEADER: Pixels = px(26.);
 
 pub struct GridPanel {
     table: Entity<TableState<GridDelegate>>,
@@ -75,6 +84,7 @@ pub struct GridPanel {
     fields_shown: bool,
     summary: Summary,
     _follow_table: [Subscription; 2],
+    _follow_settings: Subscription,
 }
 
 impl GridPanel {
@@ -85,7 +95,7 @@ impl GridPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         editor::bind_keys(cx);
-        let delegate = GridDelegate::new(backend, engine);
+        let delegate = GridDelegate::new(backend, engine, Look::of(preferences::get(cx)));
         // Cells are selected, to be edited or copied; a row is, from the margin at
         // its start.
         let table = cx.new(|cx| {
@@ -127,6 +137,7 @@ impl GridPanel {
             fields_shown: true,
             summary: Summary::default(),
             _follow_table: [shown, moved],
+            _follow_settings: cx.observe_global::<Preferences>(Self::follow_settings),
         }
     }
 
@@ -163,6 +174,12 @@ impl Render for GridPanel {
         let is_table = self.table.read(cx).delegate().table_rows().is_some();
         let fields =
             (is_table && self.fields_shown).then(|| self.fields.render(cx).into_any_element());
+        let settings = preferences::get(cx);
+        let table = DataTable::new(&self.table)
+            .with_size(row_height(settings))
+            .header_row_height(theme::row_height(HEADER, cx))
+            .stripe(settings.zebra_rows)
+            .bordered(false);
         let grid = div()
             .key_context(editor::CONTEXT)
             .on_action(cx.listener(|this, _: &EditCell, window, cx| {
@@ -176,7 +193,7 @@ impl Render for GridPanel {
             .on_key_down(cx.listener(Self::type_on_cell))
             .flex_1()
             .min_h_0()
-            .child(DataTable::new(&self.table).xsmall().bordered(false));
+            .child(table);
         let grid = self.on_ranges(self.on_layout(grid, cx), cx);
         let grid = if self.has_columns(cx) {
             grid.on_action(cx.listener(|this, _: &ManageColumns, window, cx| {

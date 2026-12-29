@@ -14,17 +14,26 @@ use super::GridPanel;
 use super::delegate::{GridDelegate, Source};
 use crate::backend::Export;
 use crate::notifications::{Level, Notice, notify};
-use crate::tasks;
+use crate::{preferences, tasks};
 
 /// The formats offered, by name.
-pub(super) fn formats(engine: Engine) -> [(&'static str, Format); 5] {
-    [
-        ("CSV", Format::Csv),
-        ("TSV", Format::Tsv),
-        ("JSON", Format::Json),
-        ("Markdown", Format::Markdown),
-        ("SQL INSERT", Format::Insert(engine)),
-    ]
+pub(super) fn formats(engine: Engine, cx: &App) -> Vec<(SharedString, Format)> {
+    let described = preferences::get(cx).csv_formats.iter();
+    let described = described.map(|format| {
+        (
+            format.name.clone().into(),
+            Format::Delimited(format.clone()),
+        )
+    });
+    [("CSV".into(), Format::Csv), ("TSV".into(), Format::Tsv)]
+        .into_iter()
+        .chain(described)
+        .chain([
+            ("JSON".into(), Format::Json),
+            ("Markdown".into(), Format::Markdown),
+            ("SQL INSERT".into(), Format::Insert(engine)),
+        ])
+        .collect()
 }
 
 impl GridDelegate {

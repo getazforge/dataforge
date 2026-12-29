@@ -13,12 +13,13 @@ use super::GridPanel;
 use super::column_copy::lines;
 use super::delegate::{GridDelegate, Source};
 use super::range::selectable;
-use crate::popup::menu_item;
+use crate::popup::{menu_icon, menu_item};
+use crate::preferences;
 
 actions!(grid, [CopySelection]);
 
 /// What a copied row is written as.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum CopyAs {
     /// As a file export writes it.
     File(Format),
@@ -26,9 +27,12 @@ enum CopyAs {
     SqlInsert,
 }
 
-const ROW_FORMATS: [(&str, &str, CopyAs); 5] = [
+const DELIMITED: [(&str, &str, CopyAs); 2] = [
     ("copy-tsv", "Copy (TSV)", CopyAs::File(Format::Tsv)),
     ("copy-csv", "Copy as CSV", CopyAs::File(Format::Csv)),
+];
+/// After the formats the settings describe.
+const OTHERS: [(&str, &str, CopyAs); 3] = [
     ("copy-json", "Copy as JSON", CopyAs::File(Format::Json)),
     ("copy-markdown", "Copy as Markdown", CopyAs::Markdown),
     ("copy-insert", "Copy as SQL INSERT", CopyAs::SqlInsert),
@@ -141,14 +145,25 @@ pub(super) fn row_menu(
     menu: PopupMenu,
     cx: &mut Context<TableState<GridDelegate>>,
 ) -> PopupMenu {
-    ROW_FORMATS
+    let own = |(id, label, kind)| (copy_item(id, label), kind);
+    let described = preferences::get(cx).csv_formats.iter().map(|format| {
+        let item = PopupMenuItem::new(format!("Copy as {}", format.name))
+            .icon(menu_icon(Some(IconName::Copy)));
+        (item, CopyAs::File(Format::Delimited(format.clone())))
+    });
+    DELIMITED
         .into_iter()
-        .fold(menu, |menu, (id, label, kind)| {
+        .map(own)
+        .chain(described)
+        .chain(OTHERS.into_iter().map(own))
+        .fold(menu, |menu, (item, kind)| {
             let table = cx.weak_entity();
-            menu.item(copy_item(id, label).on_click(move |_, _, cx| {
+            menu.item(item.on_click(move |_, _, cx| {
                 // The table is gone only with its window.
                 let _ = table.update(cx, |state, cx| {
-                    let text = state.delegate().copied(TableSelection::Row(row), kind);
+                    let text = state
+                        .delegate()
+                        .copied(TableSelection::Row(row), kind.clone());
                     if let Some(text) = text {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
                     }

@@ -8,6 +8,7 @@ use gpui_kit::*;
 
 use super::delegate::{Count, GridDelegate, Source, Status};
 use crate::backend::{Page, TableRows};
+use crate::preferences;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GoTo {
@@ -112,6 +113,9 @@ impl GridDelegate {
         if !self.can_reload() || self.pending > 0 || self.page_size == size {
             return;
         }
+        // A setting changed before is older than this choice.
+        self.backend
+            .follow_page_size(preferences::get(cx).page_size as usize);
         self.page_size = size;
         let page = self.backend.resize_pages(size, rows);
         self.replace_rows(

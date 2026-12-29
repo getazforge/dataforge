@@ -10,7 +10,9 @@ use gpui_kit::*;
 use super::delegate::{GridDelegate, Source};
 use super::rows::Place;
 
+/// Of a digit at the usual font size of the window.
 const DIGIT: f32 = 7.5;
+const FONT_SIZE: f32 = 14.;
 const PADDING: f32 = 10.;
 /// Digits there is room for even when no number has them, so that the first pages read
 /// do not move the columns.
@@ -21,7 +23,8 @@ pub(super) const TINT: f32 = 0.18;
 impl GridDelegate {
     pub(super) fn gutter(&self, cx: &App) -> Pixels {
         let digits = self.rows_count(cx).to_string().len().max(MIN_DIGITS);
-        px(digits as f32 * DIGIT + PADDING)
+        let scale = f32::from(cx.theme().font_size) / FONT_SIZE;
+        px(digits as f32 * DIGIT * scale + PADDING)
     }
 
     /// The colour of the row's pending insert or delete.
@@ -53,7 +56,7 @@ impl GridDelegate {
         let change = self.row_color(row, cx);
         let number = change
             .or_else(|| self.has_edits(row).then_some(theme.warning))
-            .unwrap_or(theme.muted_foreground.opacity(0.7));
+            .unwrap_or(theme.muted_foreground);
         tr.when_some(change, |tr, color| tr.bg(color.opacity(TINT)))
             .child(
                 h_flex()

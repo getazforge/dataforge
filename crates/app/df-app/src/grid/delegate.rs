@@ -16,11 +16,13 @@ use super::column::columns;
 use super::column_menu;
 use super::copy;
 use super::editor::Editor;
+use super::look::Look;
 use super::navigate::Going;
 use super::pages::Pages;
 use super::range::Extent;
 use super::switch::Switch;
 use crate::backend::{Backend, Page};
+use crate::preferences;
 use df_core::grid::Dml;
 use df_core::workspace::{ColumnLayout, SavedColumn};
 
@@ -70,6 +72,7 @@ pub struct GridDelegate {
     /// Set to stop the export that is running.
     pub(super) exporting: Option<Arc<AtomicBool>>,
     pub(super) source: Source,
+    pub(super) look: Look,
     /// Bumped whenever the source changes, so answers for an older one are dropped.
     pub(super) generation: u64,
     pub(super) fetching: bool,
@@ -106,7 +109,7 @@ pub struct GridDelegate {
 }
 
 impl GridDelegate {
-    pub fn new(backend: Backend, engine: Engine) -> Self {
+    pub fn new(backend: Backend, engine: Engine, look: Look) -> Self {
         Self {
             page_size: backend.page_size(),
             backend,
@@ -120,6 +123,7 @@ impl GridDelegate {
             going: None,
             exporting: None,
             source: Source::Empty,
+            look,
             generation: 0,
             fetching: false,
             reads: 0,
@@ -159,6 +163,8 @@ impl GridDelegate {
 
     /// Shows `schema.table`: its first page now, later pages as the user scrolls.
     pub fn open_table(&mut self, schema: &str, table: &str, cx: &mut Context<TableState<Self>>) {
+        let setting = preferences::get(cx).page_size as usize;
+        self.page_size = self.backend.follow_page_size(setting);
         let answer = self.backend.open_table(schema, table);
         let generation = self.reset("opening");
         self.table_name = Some((schema.to_owned(), table.to_owned()));
@@ -234,7 +240,7 @@ impl GridDelegate {
     /// Shows the rows a console's run returned.
     pub fn show_result(&mut self, set: &RowSet) {
         self.reset("");
-        self.columns = columns(&set.columns, &set.rows);
+        self.columns = columns(&set.columns, set.rows.iter(), &self.look);
         self.schema = set.columns.clone();
         self.layout = ColumnLayout::new(self.schema.len());
         self.source = Source::Result(set.rows.clone());
@@ -289,7 +295,7 @@ impl GridDelegate {
     /// they were.
     pub(super) fn show_page(&mut self, page: Page) {
         let laid_out = self.layout.saved(&self.names());
-        self.columns = columns(&page.window.columns, &page.window.rows);
+        self.columns = columns(&page.window.columns, page.window.rows.iter(), &self.look);
         self.schema = page.window.columns.clone();
         self.layout = ColumnLayout::of(&laid_out, &self.names());
         let mut pages = Pages::new(page.window.clone(), self.page_size);
