@@ -168,6 +168,7 @@ pub fn command_icon(command: &Command) -> Option<IconName> {
         "settings" => IconName::Settings,
         "close_project" => IconName::FolderX,
         "quit" => IconName::LogOut,
+        "about" => IconName::Info,
         "revert_selected" => IconName::Undo2,
         "preview_changes" => IconName::Eye,
         "submit" => IconName::Check,
