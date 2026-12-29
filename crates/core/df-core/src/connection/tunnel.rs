@@ -211,6 +211,7 @@ mod tests {
                 key_file: "id_ed25519".into(),
                 known_hosts: "known_hosts".into(),
             }),
+            ddl: None,
         };
 
         let local = at_local_end(&profile, (Ipv4Addr::LOCALHOST, 40123).into());
