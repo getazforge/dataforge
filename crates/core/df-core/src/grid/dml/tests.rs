@@ -241,6 +241,7 @@ fn keyless(engine: Engine, locator: (&str, &str), cells: &[Shown]) -> TableGrid 
         shown_query: String::new(),
         locators: vec![locator.1.into()],
         pending: Vec::new(),
+        failed: None,
         mode: TxMode::Auto,
         state: TxState::Idle,
     }

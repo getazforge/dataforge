@@ -32,7 +32,7 @@ const fn destructive(
 
 /// In menu order, with the commands of a group next to each other.
 #[rustfmt::skip]
-static COMMANDS: [Command; 45] = [
+static COMMANDS: [Command; 46] = [
     action(Action::OpenData, "Open data", Group::Open, RELATIONS),
     own("new_query", "New query", Group::Open, EVERY_KIND),
     own("new_table", "New table", Group::Open, Kinds::SCHEMA),
@@ -72,6 +72,7 @@ static COMMANDS: [Command; 45] = [
     own("data_sources", "Data sources", Group::App, Kinds::NONE),
     action(Action::Settings, "Settings", Group::App, Kinds::NONE),
     own("close_project", "Close project", Group::App, Kinds::NONE),
+    action(Action::Quit, "Quit", Group::App, Kinds::NONE),
     action(Action::AddRow, "Add row", Group::App, Kinds::NONE),
     action(Action::CloneRow, "Clone row", Group::App, Kinds::NONE),
     action(Action::DeleteRows, "Delete rows", Group::App, Kinds::NONE),

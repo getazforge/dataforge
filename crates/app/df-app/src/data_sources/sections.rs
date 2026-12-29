@@ -24,9 +24,8 @@ const CHOICE_WIDTH: Pixels = px(180.);
 impl DataSourcesPanel {
     pub(super) fn form(&self, saved: &SavedProfile, cx: &mut Context<Self>) -> AnyElement {
         let engine = saved.profile.config.engine;
-        let error = self.name_error.clone().map(|error| {
-            row("").child(line("source-name-error", error).text_color(cx.theme().danger))
-        });
+        let error = self.name_error.clone();
+        let error = error.map(|error| error_row("source-name-error", error, cx));
         let ddl = saved.profile.ddl.as_ref();
         let fields = match self.section {
             _ if ddl.is_some() => ddl.map_or_else(Vec::new, |ddl| self.ddl_rows(ddl, cx)),
@@ -87,12 +86,15 @@ impl DataSourcesPanel {
         if engine == Engine::Sqlite {
             return vec![self.labelled(Field::Database, engine, false, cx)];
         }
-        vec![
-            self.address(Field::Host, Field::Port, engine, false, cx),
-            self.labelled(Field::User, engine, false, cx),
-            self.labelled(Field::Password, engine, false, cx),
-            self.labelled(Field::Database, engine, false, cx),
-        ]
+        let error = self.host_error.clone();
+        let error = error.map(|error| error_row("source-host-error", error, cx));
+        let mut rows = vec![self.address(Field::Host, Field::Port, engine, false, cx)];
+        rows.extend(error);
+        rows.extend(
+            [Field::User, Field::Password, Field::Database]
+                .map(|field| self.labelled(field, engine, false, cx)),
+        );
+        rows
     }
 
     fn ssh(&self, saved: &SavedProfile, cx: &mut Context<Self>) -> Vec<Div> {
@@ -187,8 +189,21 @@ impl DataSourcesPanel {
                     ),
             );
         }
+        if field == Field::Host {
+            let panel = cx.weak_entity();
+            input = input.on_paste(move |clipboard, window, cx| {
+                // The form is gone with its panel.
+                panel
+                    .update(cx, |panel, cx| panel.pasted_in_host(clipboard, window, cx))
+                    .unwrap_or(false)
+            });
+        }
         div().id(field.id()).test_support().child(input)
     }
+}
+
+fn error_row(id: &'static str, error: SharedString, cx: &App) -> Div {
+    row("").child(line(id, error).text_color(cx.theme().danger))
 }
 
 fn choice(id: &'static str, state: &Choice, label: &'static str) -> Div {

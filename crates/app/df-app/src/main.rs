@@ -37,6 +37,7 @@ mod tasks;
 mod theme;
 mod title_bar;
 mod toolbar;
+mod transfer;
 mod workspace;
 
 use std::sync::Arc;

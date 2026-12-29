@@ -10,19 +10,10 @@ use super::changes::Next;
 use super::delegate::{GridDelegate, Source, Status};
 use super::editor::{Then, focus_cells};
 use super::navigate::reveal;
-use crate::backend::{Changed, Original, RowAt, Staging};
+use crate::backend::{Changed, Original, Place, RowAt, Staging};
 
 /// Shown for a column of a new row that nothing was typed into.
 pub(super) const DEFAULT: &str = "DEFAULT";
-
-/// Which row a row of the grid is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Place {
-    /// One the server holds, by its position in the table's current order.
-    Held(usize),
-    /// One waiting to be inserted, numbered in the order they were added.
-    New(usize),
-}
 
 /// The selected row of the grid, and the position its column is shown at when one of its
 /// cells is selected.

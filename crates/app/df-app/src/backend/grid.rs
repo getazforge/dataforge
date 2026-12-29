@@ -8,7 +8,7 @@ use df_core::grid::{Change, Value, Window};
 use df_core::{CoreError, TableGrid};
 use df_driver_api::Row;
 
-use super::staging::{NewRow, new_rows};
+use super::staging::{NewRow, Place, new_rows};
 use super::{Backend, BrowseCommand, Command, Core, query};
 
 /// A window of the open table, with what the grid needs to edit it.
@@ -57,6 +57,23 @@ pub enum Edited {
     Moved(Page),
 }
 
+/// What a submit is asked with.
+#[derive(Debug)]
+pub struct SubmitFrom {
+    /// 0-based, the first row on screen: its page is the one read again.
+    pub first_row: u64,
+    /// The rows with a pending change, to find the one that fails.
+    pub changed: Vec<u64>,
+}
+
+/// The change a submit stopped at.
+#[derive(Debug)]
+pub struct Failure {
+    pub message: String,
+    /// `None` when the row could not be found again.
+    pub row: Option<Place>,
+}
+
 /// What a submit that reached the server's transaction left behind.
 #[derive(Debug)]
 pub enum Submitted {
@@ -65,7 +82,9 @@ pub enum Submitted {
     ReloadFailed(String),
     /// Only some changes were kept, where the server takes them one by one; the page has
     /// the rest pending.
-    Partly(Page, String),
+    Partly(Page, Failure),
+    /// The server refused a change, and none was kept.
+    Refused(Failure),
 }
 
 impl Backend {
@@ -112,13 +131,12 @@ impl Backend {
         self.browse(move |reply| BrowseCommand::EditCell(edit, reply))
     }
 
-    /// Sends every pending change, then reads the page from the 0-based `first_row`,
-    /// the first one on screen.
+    /// Sends every pending change, then reads the page on screen again.
     pub fn submit(
         &self,
-        first_row: u64,
+        from: SubmitFrom,
     ) -> impl Future<Output = Result<Submitted, String>> + use<> {
-        self.browse(move |reply| BrowseCommand::Submit(first_row, reply))
+        self.browse(move |reply| BrowseCommand::Submit(from, reply))
     }
 
     /// Drops every pending change.
@@ -210,20 +228,27 @@ impl Core {
         Ok(Edited::Staged(grid.pending().len()))
     }
 
-    pub(super) async fn submit(&self, first_row: u64) -> Result<Submitted, CoreError> {
+    pub(super) async fn submit(&self, from: SubmitFrom) -> Result<Submitted, CoreError> {
         // A count is out of date after a submit, and it holds the grid.
         self.stop_grid();
         let mut grid = self.grid.lock().await;
         let grid = grid.as_mut().ok_or_else(no_table)?;
         // A submit reads its window again, which is then the one on screen.
-        grid.goto_row(first_row + 1).await?;
+        grid.goto_row(from.first_row + 1).await?;
         match grid.submit().await {
             Ok(()) => Ok(Submitted::Reloaded(page(grid))),
             // The core forgets the changes only once the server has kept them.
             Err(err) if grid.pending().is_empty() => Ok(Submitted::ReloadFailed(err.to_string())),
             Err(err @ CoreError::PartlySubmitted { .. }) => {
-                Ok(Submitted::Partly(page(grid), err.to_string()))
+                // Rows deleted before it moved those that follow, so only the page tells.
+                let row = failed_row(grid, &[]).await;
+                let message = err.to_string();
+                Ok(Submitted::Partly(page(grid), Failure { message, row }))
             }
+            Err(err) if grid.failed_change().is_some() => Ok(Submitted::Refused(Failure {
+                row: failed_row(grid, &from.changed).await,
+                message: err.to_string(),
+            })),
             Err(err) => Err(err),
         }
     }
@@ -255,6 +280,33 @@ pub(super) async fn locate(
     }
     let window = grid.window();
     Ok(index_in(window, row).filter(|&ix| window.rows[ix].starts_with(shown)))
+}
+
+/// The row whose change the last submit stopped at. Paging may have left it outside the
+/// core's window, so the pages of the rows `changed` are then read to find it.
+async fn failed_row(grid: &mut TableGrid, changed: &[u64]) -> Option<Place> {
+    let failed = grid.failed_change()?;
+    if let Some(new) = new_rows(grid).position(|(index, _)| index == failed) {
+        return Some(Place::New(new));
+    }
+    if let Some(row) = failed_in_window(grid, failed) {
+        return Some(row);
+    }
+    for &row in changed {
+        if index_in(grid.window(), row).is_none() {
+            grid.goto_row(row + 1).await.ok()?;
+            if let Some(row) = failed_in_window(grid, failed) {
+                return Some(row);
+            }
+        }
+    }
+    None
+}
+
+fn failed_in_window(grid: &TableGrid, failed: usize) -> Option<Place> {
+    let window = grid.window();
+    let index = (0..window.rows.len()).find(|&row| grid.pending_index(row) == Some(failed))?;
+    Some(Place::Held(window.first_row as usize + index))
 }
 
 /// Where the table's 0-based `row` is in `window`, if it is there.

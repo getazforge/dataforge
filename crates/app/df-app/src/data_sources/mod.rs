@@ -8,6 +8,7 @@ mod edits;
 mod form;
 mod label;
 mod list;
+mod paste;
 mod picker;
 mod sections;
 #[cfg(test)]
@@ -34,6 +35,13 @@ pub use view::PANEL_NAME;
 
 /// The close button of the tab was clicked.
 pub struct CloseRequested;
+
+/// How writing the changes ended.
+pub enum Applied {
+    Written,
+    /// Something could not be written, and the tab says why.
+    Refused,
+}
 
 /// The saved profiles and the working copy of them.
 struct Session {
@@ -62,30 +70,43 @@ impl Session {
         })
     }
 
-    /// Writes every change. Answers with the names that were changed, as they were and as
-    /// they are, also when something else failed.
-    fn apply(&mut self) -> (Vec<(String, String)>, Result<(), String>) {
-        let names = |editor: &DataSourceEditor| -> Vec<_> {
-            let names = editor.stored_names();
-            names.map(|(id, name)| (id, name.to_owned())).collect()
-        };
-        let before = names(&self.editor);
-        let applied = self.editor.apply(&self.store);
-        let after = names(&self.editor);
-        let renamed = before.into_iter().filter_map(|(id, from)| {
-            let (_, to) = after.iter().find(|(other, _)| *other == id)?;
-            (from != *to).then(|| (from, to.clone()))
-        });
-        let applied = applied.map_err(|error| error.to_string());
-        (renamed.collect(), applied)
-    }
-
     /// Lets go of the passwords that are written, or dropped.
     fn forget_written(&mut self) {
         let unwritten: Vec<_> = self.editor.changes().iter().map(|c| c.id).collect();
         self.typed_passwords
             .retain(|(id, _)| unwritten.contains(id));
         self.copies.retain(|(id, _)| unwritten.contains(id));
+    }
+}
+
+/// What came of writing the changes.
+struct Written {
+    /// As writing left it.
+    editor: DataSourceEditor,
+    /// The names that were changed, as they were and as they are, also when something
+    /// else failed.
+    renamed: Vec<(String, String)>,
+    applied: Result<(), String>,
+}
+
+impl Written {
+    fn new(mut editor: DataSourceEditor, store: &ProfileStore) -> Self {
+        let names = |editor: &DataSourceEditor| -> Vec<_> {
+            let names = editor.stored_names();
+            names.map(|(id, name)| (id, name.to_owned())).collect()
+        };
+        let before = names(&editor);
+        let applied = editor.apply(store).map_err(|error| error.to_string());
+        let after = names(&editor);
+        let renamed = before.into_iter().filter_map(|(id, from)| {
+            let (_, to) = after.iter().find(|(other, _)| *other == id)?;
+            (from != *to).then(|| (from, to.clone()))
+        });
+        Self {
+            renamed: renamed.collect(),
+            editor,
+            applied,
+        }
     }
 }
 
@@ -106,8 +127,12 @@ pub struct DataSourcesPanel {
     /// while the one typed is refused.
     name_before: String,
     name_error: Option<SharedString>,
+    /// Why what Host holds is not kept.
+    host_error: Option<SharedString>,
     /// Why the changes could not be written, or a file not chosen.
     failure: Option<SharedString>,
+    /// While the changes are written, when the tab takes no others.
+    applying: Option<Task<()>>,
     test: Option<Test>,
     /// The engine picker, while adding.
     picker: Option<(Entity<EnginePicker>, Subscription)>,
@@ -156,7 +181,9 @@ impl DataSourcesPanel {
             mapping,
             name_before: String::new(),
             name_error: None,
+            host_error: None,
             failure: None,
+            applying: None,
             test: None,
             picker: None,
             focus_handle: cx.focus_handle(),
@@ -175,19 +202,50 @@ impl DataSourcesPanel {
 
     /// Whether applying would write what the tab shows.
     pub fn can_apply(&self) -> bool {
-        self.name_error.is_none() && self.has_unsaved_changes()
+        !self.has_refused_text() && self.has_unsaved_changes() && !self.is_applying()
     }
 
-    /// Writes every change. What could not be written stays unsaved, and why shows.
-    pub fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Ok(session) = &mut self.session else {
-            return false;
+    /// Whether a field holds something that is not kept.
+    fn has_refused_text(&self) -> bool {
+        self.name_error.is_some() || self.host_error.is_some()
+    }
+
+    /// Whether the changes are being written.
+    pub fn is_applying(&self) -> bool {
+        self.applying.is_some()
+    }
+
+    /// Writes every change, out of the window's way: the keychain may take its time, or wait
+    /// for the user to unlock it. [`Applied`] says how it ended.
+    pub fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Ok(session), None) = (&self.session, &self.applying) else {
+            return;
         };
-        let (renamed, applied) = session.apply();
+        let (editor, store) = (session.editor.clone(), session.store.clone());
+        let written = cx.background_spawn(async move { Written::new(editor, &store) });
+        self.failure = None;
+        self.applying = Some(cx.spawn_in(window, async move |this, cx| {
+            let written = written.await;
+            // The window may be gone.
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.applying = None;
+                this.written(written, window, cx);
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Takes the editor back as writing left it. What could not be written stays unsaved,
+    /// and why shows.
+    fn written(&mut self, written: Written, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(session) = &mut self.session else {
+            return;
+        };
+        session.editor = written.editor;
         // Also when something failed: the rest is written.
         source_label::reload(&session.store, cx);
         self.sources
-            .update(cx, |sources, cx| sources.reload(&renamed, cx));
+            .update(cx, |sources, cx| sources.reload(&written.renamed, cx));
         session.forget_written();
         // A password that is still to write stays in its field.
         let unwritten = self.selected.filter(|selected| {
@@ -202,15 +260,19 @@ impl DataSourcesPanel {
                 .get(Field::Password)
                 .update(cx, |input, cx| input.set_value(typed, window, cx));
         }
-        self.failure = applied.err().map(SharedString::from);
-        self.failure.is_none()
+        self.failure = written.applied.err().map(Into::into);
+        cx.emit(match self.failure {
+            None => Applied::Written,
+            Some(_) => Applied::Refused,
+        });
     }
 
-    /// Applies, then closes the tab unless something could not be written.
+    /// Applies and closes the tab, which comes back if something could not be written.
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.has_unsaved_changes() || self.apply(window, cx) {
-            cx.emit(CloseRequested);
+        if self.has_unsaved_changes() {
+            self.apply(window, cx);
         }
+        cx.emit(CloseRequested);
     }
 
     pub fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -244,6 +306,7 @@ impl DataSourcesPanel {
         }
         self.name_before = profile.map(|p| p.config.name.clone()).unwrap_or_default();
         self.name_error = None;
+        self.host_error = None;
         self.forget_outcome();
         self.picker = None;
         cx.notify();

@@ -18,6 +18,7 @@ use crate::backend::Sources;
 use crate::engine_icon::{LARGE, large_engine_icon};
 use crate::icons::project_badge;
 use crate::list_row::{list_heading, list_row};
+use crate::palette::{self, Quit};
 use crate::saved_tabs;
 use crate::title_bar::system_draws_title;
 use crate::workspace::{Setup, Workspace};
@@ -29,6 +30,8 @@ pub struct StartWindow {
     recent: Vec<Recent>,
     /// Why the projects cannot be listed, or the one chosen cannot be opened.
     error: Option<SharedString>,
+    /// Has the focus, without which no shortcut arrives.
+    focus_handle: FocusHandle,
 }
 
 struct Recent {
@@ -62,10 +65,13 @@ pub fn follow_close(setup: Setup, store: &WorkspaceStore, window: &mut Window, c
     });
     window.set_window_title("DataForge");
     window.replace_root(cx, |window, cx| {
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
         let view = cx.new(|_| StartWindow {
             setup,
             recent,
             error,
+            focus_handle,
         });
         Root::new(view, window, cx)
     });
@@ -163,6 +169,9 @@ impl Render for StartWindow {
             );
         v_flex()
             .size_full()
+            .key_context(palette::CONTEXT)
+            .track_focus(&self.focus_handle)
+            .on_action(|_: &Quit, _, cx| cx.quit())
             .children((!system_draws_title(window)).then(|| {
                 TitleBar::new()
                     .pl_2()

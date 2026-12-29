@@ -85,6 +85,13 @@ impl Pages {
         self.deleted.contains(&row)
     }
 
+    /// The rows with a pending change, in order.
+    pub fn changed(&self) -> Vec<u64> {
+        let edited = self.edits.keys().map(|(row, _)| *row);
+        let rows: BTreeSet<u64> = edited.chain(self.deleted.iter().copied()).collect();
+        rows.into_iter().collect()
+    }
+
     pub fn inserted(&self) -> &[NewRow] {
         &self.inserted
     }

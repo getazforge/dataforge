@@ -6,11 +6,12 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::connection_test::Test;
 use super::picker::PICKER_WIDTH;
-use super::{CloseRequested, DataSourcesPanel};
+use super::{Applied, CloseRequested, DataSourcesPanel};
 use crate::editor_area::{TabTitle, tab_list};
 use crate::form_layout::line;
 
@@ -65,7 +66,7 @@ impl DataSourcesPanel {
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let editable = self.session.is_ok() && self.name_error.is_none() && self.picker.is_none();
+        let editable = self.session.is_ok() && !self.has_refused_text() && self.picker.is_none();
         let testing = matches!(self.test, Some(Test::Running(_)));
         let trust = matches!(self.test, Some(Test::UnknownHost(_))).then(|| {
             Button::new("source-trust-host")
@@ -97,7 +98,7 @@ impl DataSourcesPanel {
                     .outline()
                     .small()
                     .label("Revert")
-                    .disabled(!self.has_unsaved_changes() && self.name_error.is_none())
+                    .disabled(!self.has_unsaved_changes() && !self.has_refused_text())
                     .on_click(cx.listener(|this, _, window, cx| this.discard(window, cx))),
             )
             .child(
@@ -105,10 +106,9 @@ impl DataSourcesPanel {
                     .outline()
                     .small()
                     .label("Apply")
+                    .loading(self.is_applying())
                     .disabled(!self.can_apply())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.apply(window, cx);
-                    })),
+                    .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
             )
             .child(
                 Button::new("source-ok")
@@ -124,6 +124,8 @@ impl DataSourcesPanel {
 impl EventEmitter<PanelEvent> for DataSourcesPanel {}
 
 impl EventEmitter<CloseRequested> for DataSourcesPanel {}
+
+impl EventEmitter<Applied> for DataSourcesPanel {}
 
 impl Focusable for DataSourcesPanel {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -178,6 +180,7 @@ impl Render for DataSourcesPanel {
             .id("data-sources")
             .test_support()
             .track_focus(&self.focus_handle)
+            .relative()
             .size_full()
             .items_start()
             .text_sm()
@@ -197,5 +200,10 @@ impl Render for DataSourcesPanel {
                     )
                     .child(self.footer(cx)),
             )
+            // What was typed or clicked now would not be kept.
+            .when(self.is_applying(), |tab| {
+                tab.capture_key_down(|_, _, cx| cx.stop_propagation())
+                    .child(div().absolute().inset_0().occlude())
+            })
     }
 }

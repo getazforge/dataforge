@@ -24,11 +24,12 @@ pub enum Action {
     Submit,
     GoToDefinition,
     ManageColumns,
+    Quit,
     RecordView,
 }
 
 impl Action {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Execute,
         Self::Refresh,
         Self::OpenData,
@@ -52,6 +53,7 @@ impl Action {
         Self::Submit,
         Self::GoToDefinition,
         Self::ManageColumns,
+        Self::Quit,
         Self::RecordView,
     ];
 
@@ -81,6 +83,7 @@ impl Action {
             Self::Submit => "submit",
             Self::GoToDefinition => "go_to_definition",
             Self::ManageColumns => "manage_columns",
+            Self::Quit => "quit",
             Self::RecordView => "record_view",
         }
     }

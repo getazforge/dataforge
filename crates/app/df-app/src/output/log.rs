@@ -1,9 +1,11 @@
 //! The messages log of one console: what each statement it ran did.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use df_core::StatementResult;
 use df_driver_api::ExecOutcome;
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 
 use crate::backend::RunReport;
 
@@ -102,19 +104,17 @@ pub fn first_line(sql: &str) -> String {
     sql.trim().lines().next().unwrap_or_default().to_owned()
 }
 
-/// The time of day, in UTC: the standard library knows no time zone.
+/// The local time of day.
 pub fn clock(time: SystemTime) -> String {
-    let seconds = time
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        % 86_400;
-    format!(
-        "{:02}:{:02}:{:02} UTC",
-        seconds / 3600,
-        seconds / 60 % 60,
-        seconds % 60
-    )
+    clock_in(time, TimeZone::system())
+}
+
+fn clock_in(time: SystemTime, zone: TimeZone) -> String {
+    // Out of range only past the year 9999.
+    let time = Timestamp::try_from(time).unwrap_or_default();
+    time.to_zoned_datetime(zone)
+        .strftime("%H:%M:%S")
+        .to_string()
 }
 
 pub fn duration(elapsed: Duration) -> String {
@@ -155,6 +155,8 @@ pub fn row_count(outcome: &Outcome) -> Option<String> {
 mod tests {
     use df_core::{CoreError, ScriptRun, TxState};
     use df_driver_api::RowSet;
+
+    use std::time::UNIX_EPOCH;
 
     use super::*;
 
@@ -250,7 +252,9 @@ mod tests {
     #[test]
     fn times_durations_and_counts_read_as_text() {
         let time = UNIX_EPOCH + Duration::from_secs(86_400 + 3723);
-        assert_eq!(clock(time), "01:02:03 UTC");
+        assert_eq!(clock_in(time, TimeZone::UTC), "01:02:03");
+        let west = TimeZone::fixed(jiff::tz::offset(-4));
+        assert_eq!(clock_in(time, west), "21:02:03");
         assert_eq!(duration(Duration::from_millis(999)), "999 ms");
         assert_eq!(duration(Duration::from_millis(5250)), "5.25 s");
         let rows = |count, more| row_count(&Outcome::Rows { count, more });

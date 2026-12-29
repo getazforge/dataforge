@@ -14,8 +14,8 @@ use gpui_kit::*;
 use super::GridPanel;
 use super::delegate::{GridDelegate, Source};
 use super::editor::Surface;
-use super::rows::Place;
 use super::views::View;
+use crate::backend::Place;
 
 actions!(grid, [ExtendUp, ExtendDown, ExtendLeft, ExtendRight]);
 

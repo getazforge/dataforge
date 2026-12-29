@@ -5,6 +5,7 @@ mod editing;
 mod labels;
 mod order;
 mod password;
+mod paste;
 mod sections;
 mod tab;
 

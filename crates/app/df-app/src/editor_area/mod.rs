@@ -5,6 +5,7 @@
 mod active;
 mod batch;
 mod closing;
+mod closing_window;
 mod data_sources;
 mod file_dialog;
 mod files;

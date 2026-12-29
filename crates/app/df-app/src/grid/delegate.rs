@@ -16,6 +16,7 @@ use super::column::columns;
 use super::column_menu;
 use super::copy;
 use super::editor::{Editor, Surface};
+use super::failed::FailedRow;
 use super::look::Look;
 use super::navigate::{Going, reveal};
 use super::pages::Pages;
@@ -101,8 +102,12 @@ pub struct GridDelegate {
     pub(super) writing: bool,
     /// What was asked for while a change was on its way.
     pub(super) next: Option<Next>,
+    /// The row the last submit stopped at.
+    pub(super) failed: Option<FailedRow>,
     /// The statements to show, until the panel has opened them.
     pub(super) preview: Option<Vec<Dml>>,
+    /// Listens to the header's menu while it is open.
+    pub(super) header_menu: Option<Subscription>,
     /// Another table to ask about or to show, until the panel has done so.
     pub(super) switch: Option<Switch>,
     /// The row to scroll to, until the panel has told the view on screen.
@@ -143,7 +148,9 @@ impl GridDelegate {
             extent: Extent::default(),
             writing: false,
             next: None,
+            failed: None,
             preview: None,
+            header_menu: None,
             switch: None,
             reveal: None,
             view_focus: None,

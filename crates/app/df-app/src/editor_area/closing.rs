@@ -9,6 +9,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, WindowExt, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::EditorArea;
+use super::data_sources::Then;
 use crate::backend::{Backend, TxRequest};
 use crate::console::ConsolePanel;
 
@@ -16,6 +17,8 @@ use crate::console::ConsolePanel;
 #[derive(Clone)]
 pub(super) enum After {
     Close,
+    /// The window closes, unless something else would be lost.
+    CloseWindow(Then),
     /// It goes on with this source.
     Take(Backend),
 }
@@ -163,7 +166,9 @@ impl EditorArea {
             return self.session_may_end(number, then, window, cx);
         }
         let title = match &then {
-            After::Close => format!("Close {}", panel.read(cx).name()).into(),
+            After::Close | After::CloseWindow(_) => {
+                format!("Close {}", panel.read(cx).name()).into()
+            }
             After::Take(_) => SharedString::from("Change data source"),
         };
         let connection = panel.read(cx).backend().source_name();
@@ -192,6 +197,7 @@ impl EditorArea {
     ) {
         match then {
             After::Close => self.remove(number, window, cx),
+            After::CloseWindow(close) => self.close_window(close, window, cx),
             After::Take(source) => self.take_source(number, source, cx),
         }
     }

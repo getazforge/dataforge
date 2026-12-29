@@ -15,6 +15,7 @@ mod mongodb_tests;
 mod mssql_tests;
 #[cfg(test)]
 mod mysql_tests;
+mod new_index;
 mod new_popup;
 mod new_table;
 mod roots;
@@ -24,6 +25,7 @@ mod shortcuts;
 #[cfg(test)]
 pub(crate) mod tests;
 mod tools;
+mod transfer;
 
 use df_core::ObjectIndex;
 use df_core::keymap::Action;
@@ -42,7 +44,7 @@ pub use engine_tiles::AddDataSourceRequested;
 pub use model::Node;
 use roots::Root;
 pub(crate) use row::object_icon;
-pub use shortcuts::bind_keys;
+pub use shortcuts::{EditTable, bind_keys};
 
 /// How much of the dock the keys of a store of keys take.
 const KEYS_HEIGHT: DefiniteLength = relative(0.7);
@@ -315,9 +317,6 @@ impl Render for ExplorerPanel {
             .on_action(cx.listener(|this, _: &shortcuts::Refresh, _, cx| this.refresh_selected(cx)))
             .on_action(cx.listener(|this, _: &shortcuts::OpenData, window, cx| {
                 this.run_on_selected(Action::OpenData.id(), window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &shortcuts::EditTable, window, cx| {
-                this.run_on_selected(Action::EditTable.id(), window, cx)
             }))
             .child(content)
     }

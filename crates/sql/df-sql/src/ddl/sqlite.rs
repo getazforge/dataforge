@@ -20,10 +20,11 @@ pub fn create_table(design: &TableDesign) -> String {
     table_statement(design, &Partitioning::default(), quote, referenced, [])
 }
 
-/// The non-unique index a table design asks for.
+/// The index a table design asks for.
 pub fn create_design_index(schema: &str, table: &str, index: &Index) -> String {
     format!(
-        "create index {} on {} ({})",
+        "create {}index {} on {} ({})",
+        if index.unique { "unique " } else { "" },
         qualified_with(quote, schema, &index.name),
         quote(table),
         names(&index.columns, quote)
@@ -159,6 +160,7 @@ mod tests {
             let index = Index {
                 name: name.to_owned(),
                 columns: strings(columns),
+                unique: false,
             };
             assert_eq!(create_design_index("main", table, &index), expected);
         }
