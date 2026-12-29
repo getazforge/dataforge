@@ -288,3 +288,30 @@ fn profiles_keep_the_order_they_are_given() {
     store.duplicate("b", "e", SecretRef::new("e")).unwrap();
     assert_eq!(names(), ["z", "b", "a", "d", "e"]);
 }
+
+#[test]
+fn a_password_no_longer_stored_is_gone_and_one_given_is_stored_again() {
+    let fixture = Fixture::new("manage-storage");
+    let store = fixture.open();
+    let original = saved("prod", PasswordStorage::Keychain);
+    store.save(&original, secret("stored")).unwrap();
+    let reference = SecretRef::new("ref-1");
+
+    store
+        .set_storage("prod", PasswordStorage::Never, None)
+        .unwrap();
+    let never = store.load("prod").unwrap();
+    assert_eq!(never, saved("prod", PasswordStorage::Never));
+    assert_eq!(fixture.keychain.get(&reference).unwrap(), None);
+    assert_eq!(resolve(&store, &never, "typed"), ("typed".into(), true));
+
+    store
+        .set_storage("prod", PasswordStorage::Keychain, secret("again"))
+        .unwrap();
+    let kept = store.load("prod").unwrap();
+    assert_eq!(kept, original);
+    assert_eq!(store.password(&kept, no_prompt).unwrap(), secret("again"));
+
+    let missing = store.set_storage("gone", PasswordStorage::Never, None);
+    assert!(matches!(missing, Err(ProfileError::NotFound(_))));
+}

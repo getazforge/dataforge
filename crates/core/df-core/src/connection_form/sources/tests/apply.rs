@@ -281,3 +281,33 @@ fn a_label_is_a_change_like_any_other() {
         assert_eq!(editor.label(id(&editor, name)), Some(label), "{name}");
     }
 }
+
+#[test]
+fn a_storage_mode_written_elsewhere_is_not_undone_by_applying() {
+    let fixture = Fixture::new("apply-storage");
+    let store = stored(&fixture, &["a", "b"]);
+    let mut editor = DataSourceEditor::load(&store).unwrap();
+    let a = id(&editor, "a");
+    editor.rename(a, "renamed").unwrap();
+    store
+        .set_storage("a", PasswordStorage::Never, None)
+        .unwrap();
+
+    editor.storage_written("a", PasswordStorage::Never);
+    assert_eq!(
+        changes(&editor),
+        [(ChangeKind::Changed, "renamed".to_owned())]
+    );
+    editor.apply(&store).unwrap();
+
+    let storage = |name: &str| store.load(name).unwrap().storage;
+    assert_eq!(storage("renamed"), PasswordStorage::Never);
+    assert_eq!(storage("b"), PasswordStorage::Keychain);
+    assert_eq!(
+        on_disk(&fixture),
+        [
+            ("b".to_owned(), Some("pw-b".to_owned())),
+            ("renamed".to_owned(), None)
+        ]
+    );
+}

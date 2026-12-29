@@ -1,8 +1,8 @@
 //! Delete, rename and duplicate: what the connections list does with a saved profile.
 
-use forge_secrets::SecretRef;
+use forge_secrets::{Secret, SecretRef};
 
-use super::{Listing, ProfileError, ProfileStore, SavedProfile, file};
+use super::{Listing, PasswordStorage, ProfileError, ProfileStore, SavedProfile, file};
 
 impl SavedProfile {
     /// The same profile as `name`. One that uses a password gets `reference`.
@@ -24,6 +24,19 @@ impl ProfileStore {
             self.forget(reference)?;
         }
         file::remove(&file::path(&self.directory, name))
+    }
+
+    /// Has the profile's password kept as `storage` says: [`PasswordStorage::Never`]
+    /// removes the one stored. A `password` given replaces the one remembered.
+    pub fn set_storage(
+        &self,
+        name: &str,
+        storage: PasswordStorage,
+        password: Option<Secret>,
+    ) -> Result<(), ProfileError> {
+        let (mut saved, _) = self.existing(name)?;
+        saved.storage = storage;
+        self.save(&saved, password)
     }
 
     /// Moves the profile and its password to `new_name`, under `new_reference`.
