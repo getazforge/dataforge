@@ -9,6 +9,7 @@ pub mod compare;
 pub mod completion;
 pub mod connection;
 pub mod connection_form;
+pub mod csv_format;
 pub mod definition;
 pub mod diagnostics;
 pub mod diagram;
@@ -39,6 +40,7 @@ pub use connection::{
     BundledDriver, ConnectionProfile, OpenSessions, SessionId, SessionInfo, bundled_drivers,
     open_session, test_connection,
 };
+pub use csv_format::{CsvFormat, CsvFormatError};
 pub use df_driver_api::ServerInfo;
 pub use diagram::{
     Diagram, DiagramCloseOutcome, DiscardAnswer, DiscardPrompt, Loss, NodeAction, Note, Position,

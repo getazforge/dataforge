@@ -1,8 +1,8 @@
 //! Reads the records of a file to import. Delimited files are read a record at a time;
 //! a JSON file is parsed whole.
 //!
-//! Delimited text follows what export writes (RFC 4180 for commas): an empty unquoted
-//! field is NULL and `""` is the empty string.
+//! Delimited text follows what export writes: an unquoted field that holds the format's
+//! NULL text is NULL. For CSV and TSV that is an empty field, and `""` is the empty string.
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -10,7 +10,7 @@ use std::path::Path;
 use tokio::fs::File;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use crate::{CoreError, Format};
+use crate::{CoreError, CsvFormat, Format};
 
 /// One record and where it starts: the line for delimited text, the object's position
 /// (from 1) for JSON.
@@ -24,7 +24,7 @@ pub(super) struct Record {
 pub(super) enum Reader {
     Delimited {
         lines: BufReader<File>,
-        separator: char,
+        format: CsvFormat,
         lines_read: u64,
     },
     Json(VecDeque<Record>),
@@ -35,23 +35,19 @@ impl Reader {
     /// `header` is set (delimited), the keys of the first object (JSON), else `None`.
     pub async fn open(
         path: &Path,
-        format: Format,
+        format: &Format,
         header: bool,
     ) -> Result<(Self, Option<Vec<String>>), CoreError> {
-        let separator = match format {
-            Format::Csv => ',',
-            Format::Tsv => '\t',
-            Format::Json => {
-                let (names, records) = json_records(&tokio::fs::read(path).await?)?;
-                return Ok((Self::Json(records.into()), Some(names)));
-            }
-            Format::Markdown | Format::Insert(_) | Format::Update(_) | Format::Where(_) => {
-                return Err(CoreError::UnsupportedImportFormat(format.extension()));
-            }
-        };
+        if matches!(format, Format::Json) {
+            let (names, records) = json_records(&tokio::fs::read(path).await?)?;
+            return Ok((Self::Json(records.into()), Some(names)));
+        }
+        let unsupported = || CoreError::UnsupportedImportFormat(format.extension());
+        let format = format.delimited(header).ok_or_else(unsupported)?;
+        let header = format.header;
         let mut reader = Self::Delimited {
             lines: BufReader::new(File::open(path).await?),
-            separator,
+            format,
             lines_read: 0,
         };
         let names = match header {
@@ -72,9 +68,9 @@ impl Reader {
             Self::Json(records) => Ok(records.pop_front()),
             Self::Delimited {
                 lines,
-                separator,
+                format,
                 lines_read,
-            } => next_delimited(lines, *separator, lines_read).await,
+            } => next_delimited(lines, format, lines_read).await,
         }
     }
 }
@@ -83,7 +79,7 @@ impl Reader {
 /// Blank lines are skipped.
 async fn next_delimited(
     lines: &mut BufReader<File>,
-    separator: char,
+    format: &CsvFormat,
     lines_read: &mut u64,
 ) -> Result<Option<Record>, CoreError> {
     let mut text = String::new();
@@ -101,7 +97,7 @@ async fn next_delimited(
                 });
             }
             *lines_read += 1;
-            if text.bytes().filter(|&b| b == b'"').count() % 2 == 0 {
+            if text.chars().filter(|&c| c == format.quote).count() % 2 == 0 {
                 break;
             }
         }
@@ -110,13 +106,13 @@ async fn next_delimited(
         if !record.is_empty() {
             return Ok(Some(Record {
                 line: start,
-                fields: fields(record, separator),
+                fields: fields(record, format),
             }));
         }
     }
 }
 
-fn fields(record: &str, separator: char) -> Vec<Option<String>> {
+fn fields(record: &str, format: &CsvFormat) -> Vec<Option<String>> {
     let mut fields = Vec::new();
     let mut current = String::new();
     let mut quoted = false;
@@ -124,27 +120,28 @@ fn fields(record: &str, separator: char) -> Vec<Option<String>> {
     let mut chars = record.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
-            '"' if in_quotes && chars.peek() == Some(&'"') => {
-                current.push('"');
+            c if c == format.quote && in_quotes && chars.peek() == Some(&c) => {
+                current.push(c);
                 chars.next();
             }
-            '"' => {
+            c if c == format.quote => {
                 in_quotes = !in_quotes;
                 quoted = true;
             }
-            c if c == separator && !in_quotes => {
-                fields.push(field(&mut current, quoted));
+            c if c == format.separator && !in_quotes => {
+                fields.push(field(&mut current, quoted, format));
                 quoted = false;
             }
             c => current.push(c),
         }
     }
-    fields.push(field(&mut current, quoted));
+    fields.push(field(&mut current, quoted, format));
     fields
 }
 
-fn field(current: &mut String, quoted: bool) -> Option<String> {
-    (quoted || !current.is_empty()).then(|| std::mem::take(current))
+fn field(current: &mut String, quoted: bool, format: &CsvFormat) -> Option<String> {
+    let text = std::mem::take(current);
+    (quoted || text != format.null_text).then_some(text)
 }
 
 /// The keys of the first object and one record per object, values in key order.
@@ -192,10 +189,34 @@ mod tests {
     #[test]
     fn null_empty_and_quoted_separators() {
         assert_eq!(
-            fields("1,,\"\",\"a, \"\"b\"\"\"", ','),
+            fields("1,,\"\",\"a, \"\"b\"\"\"", &CsvFormat::csv(false)),
             owned(&[Some("1"), None, Some(""), Some("a, \"b\"")])
         );
-        assert_eq!(fields("a,b\tc", '\t'), owned(&[Some("a,b"), Some("c")]));
+        assert_eq!(
+            fields("a,b\tc", &CsvFormat::tsv(false)),
+            owned(&[Some("a,b"), Some("c")])
+        );
+    }
+
+    #[test]
+    fn a_described_format_reads_its_own_null_and_quotes() {
+        let format = CsvFormat {
+            separator: '|',
+            quote: '\'',
+            null_text: "NULL".into(),
+            ..CsvFormat::csv(false)
+        };
+        assert_eq!(
+            fields("NULL||'NULL'|'it''s'|'a|b'|\"c\"", &format),
+            owned(&[
+                None,
+                Some(""),
+                Some("NULL"),
+                Some("it's"),
+                Some("a|b"),
+                Some("\"c\"")
+            ])
+        );
     }
 
     #[test]

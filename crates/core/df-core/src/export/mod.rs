@@ -29,10 +29,10 @@ use crate::{CoreError, Format};
 /// Rows read and written per step; also how often cancellation is checked.
 const BATCH_ROWS: usize = 1_000;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ExportOptions {
     pub format: Format,
-    /// First line holds the column names (CSV and TSV only).
+    /// First line holds the column names (CSV and TSV only: a described format says so itself).
     pub header: bool,
 }
 
@@ -110,7 +110,7 @@ async fn write(
     let mut file = File::create(path).await?;
     let columns = stream.columns().to_vec();
     let mut buffer = Vec::new();
-    begin(&mut buffer, options, &columns);
+    begin(&mut buffer, &options, &columns);
     let mut total = 0u64;
     loop {
         if cancel.load(Ordering::Relaxed) {
@@ -122,7 +122,7 @@ async fn write(
         }
         rows(
             &mut buffer,
-            options.format,
+            &options.format,
             table,
             &columns,
             &batch,
@@ -133,37 +133,46 @@ async fn write(
         total += batch.len() as u64;
         progress(total);
     }
-    end(&mut buffer, options.format, total > 0);
+    end(&mut buffer, &options.format, total > 0);
     file.write_all(&buffer).await?;
     file.flush().await?;
     Ok(total)
 }
 
-fn begin(out: &mut Vec<u8>, options: ExportOptions, columns: &[Column]) {
+fn begin(out: &mut Vec<u8>, options: &ExportOptions, columns: &[Column]) {
+    if let Some(format) = options.format.delimited(options.header) {
+        if format.header {
+            delimited::header(out, &format, columns);
+        }
+        return;
+    }
     match options.format {
-        Format::Csv if options.header => delimited::header(out, b',', columns),
-        Format::Tsv if options.header => delimited::header(out, b'\t', columns),
         Format::Json => json::begin(out),
         Format::Markdown => {
             let mut text = String::new();
             markdown::header(&mut text, columns);
             out.extend_from_slice(text.as_bytes());
         }
-        Format::Csv | Format::Tsv | Format::Insert(_) | Format::Update(_) | Format::Where(_) => {}
+        _ => {}
     }
 }
 
 fn rows(
     out: &mut Vec<u8>,
-    format: Format,
+    format: &Format,
     table: Option<&Table>,
     columns: &[Column],
     batch: &[Row],
     first: bool,
 ) -> Result<(), CoreError> {
-    match format {
-        Format::Csv => delimited::rows(out, b',', batch),
-        Format::Tsv => delimited::rows(out, b'\t', batch),
+    // The header is written by now.
+    if let Some(format) = format.delimited(false) {
+        delimited::rows(out, &format, batch);
+        return Ok(());
+    }
+    match *format {
+        // Written above.
+        Format::Csv | Format::Tsv | Format::Delimited(_) => {}
         Format::Json => json::rows(out, columns, batch, first),
         Format::Markdown => {
             let mut text = String::new();
@@ -189,7 +198,7 @@ fn rows(
     Ok(())
 }
 
-fn end(out: &mut Vec<u8>, format: Format, wrote_rows: bool) {
+fn end(out: &mut Vec<u8>, format: &Format, wrote_rows: bool) {
     match format {
         Format::Json => json::end(out, wrote_rows),
         Format::Where(_) => where_clause::end(out, wrote_rows),

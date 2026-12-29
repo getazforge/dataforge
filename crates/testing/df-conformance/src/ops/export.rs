@@ -39,7 +39,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     let table = params.str("table")?;
     let header = params.bool("header", true)?;
     let options = ExportOptions {
-        format: formats[0],
+        format: formats[0].clone(),
         header,
     };
 
@@ -70,7 +70,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     let mut last_progress = 0u64;
     let never = AtomicBool::new(false);
     let rows = grid
-        .export(&path, options, &never, &mut |total| {
+        .export(&path, options.clone(), &never, &mut |total| {
             batches += 1;
             last_progress = total;
             if batches.is_multiple_of(RSS_SAMPLE_EVERY) {
@@ -83,11 +83,14 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     let lines = count_lines(&path)?;
     let first_line = first_line(&path)?;
     let output = keep_small(&path)?;
-    let mut files = vec![(options.format, path)];
+    let mut files = vec![(options.format.clone(), path)];
 
     let mut extras = Vec::new();
-    for &format in &formats[1..] {
-        let options = ExportOptions { format, header };
+    for format in &formats[1..] {
+        let options = ExportOptions {
+            format: format.clone(),
+            header,
+        };
         extras.push(compare_extra(&mut grid, env, case, options, &mut files).await?);
     }
     let extras_ok = extras.iter().all(|(_, ok)| *ok);
@@ -209,7 +212,7 @@ async fn compare_extra(
     };
     let golden = Path::new(golden).with_extension(ext);
     let path = env.work_dir.join(format!("{}.{ext}", case.id));
-    grid.export(&path, options, &AtomicBool::new(false), &mut |_| {})
+    grid.export(&path, options.clone(), &AtomicBool::new(false), &mut |_| {})
         .await?;
     let actual = std::fs::read(&path)?;
     files.push((options.format, path));
@@ -300,7 +303,7 @@ async fn round_trip(
     for (format, file) in files {
         let mut session = open_session(env, None).await?;
         let options = ImportOptions {
-            format: *format,
+            format: format.clone(),
             header,
             create_table: false,
             on_error: OnError::Abort,
