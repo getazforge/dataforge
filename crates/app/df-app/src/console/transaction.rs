@@ -49,6 +49,7 @@ impl ConsolePanel {
         let error = match answer {
             Ok(report) => {
                 self.tx_state = report.state;
+                self.tell_changes(cx);
                 report.error
             }
             Err(error) => Some(error),

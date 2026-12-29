@@ -2,6 +2,7 @@
 
 use df_core::commands::{Command, commands};
 use df_core::keymap::Action;
+use df_sql::affected::Affected;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -193,6 +194,27 @@ impl ExplorerPanel {
         self.list_schemas(cx);
         let listed: Vec<String> = self.listed().map(|(schema, _)| schema.to_owned()).collect();
         for schema in listed {
+            self.list_schema(schema, cx);
+        }
+    }
+
+    /// Lists again what `changes` may have changed, of what is listed.
+    pub fn follow_changes(&mut self, changes: &[Affected], cx: &mut Context<Self>) {
+        let mut named = Vec::new();
+        for change in changes {
+            match change {
+                Affected::Schemas(schemas) => named.extend(schemas),
+                Affected::Unknown => return self.refresh_all(cx),
+            }
+        }
+        let changed: Vec<String> = self
+            .listed()
+            .map(|(schema, _)| schema)
+            // An unquoted name is written in any case.
+            .filter(|schema| named.iter().any(|name| name.eq_ignore_ascii_case(schema)))
+            .map(str::to_owned)
+            .collect();
+        for schema in changed {
             self.list_schema(schema, cx);
         }
     }

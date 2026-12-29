@@ -24,6 +24,7 @@ mod redis_tests;
 mod reformat;
 #[cfg(test)]
 mod reformat_tests;
+mod schema_changes;
 #[cfg(test)]
 mod tests;
 mod toolbar;
@@ -45,6 +46,7 @@ use gpui_kit::*;
 use df_core::workspace::{HistoryEntry, QueryHistory};
 use df_core::{TxMode, TxState, query};
 use df_driver_api::Engine;
+use df_sql::affected::Affected;
 
 use crate::backend::{Backend, RunReport};
 use crate::editor_area::{TabTitle, tab_list};
@@ -106,6 +108,8 @@ pub struct ConsolePanel {
     /// As the console's session last reported them.
     mode: TxMode,
     tx_state: TxState,
+    /// What its DDL changed and the explorer has not been told.
+    changes: Vec<Affected>,
     /// The app's one history.
     history: Entity<QueryHistory>,
     /// The last history popup opened from this console.
@@ -181,6 +185,7 @@ impl ConsolePanel {
             running: false,
             mode: TxMode::Auto,
             tx_state: TxState::Idle,
+            changes: Vec::new(),
             history,
             history_dialog: None,
             runs: 0,
@@ -283,6 +288,7 @@ impl ConsolePanel {
         let answer = self.backend.run(self.number, &sql);
         let answer = self.listing(&sql, answer, cx);
         let answer = self.learning_tx_state(answer, |report| report.tx_state, cx);
+        let answer = self.noting_changes(answer, cx);
         let answer = self.recording(answer, cx);
         let answer = self.marking(&sql, offset, answer, cx);
         let answer = self.announcing(answer, window, cx);

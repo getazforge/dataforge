@@ -38,7 +38,7 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &mut VisualTes
 }
 
 /// [`open`] with these objects in `s`.
-pub(super) fn open_listing(
+pub(crate) fn open_listing(
     objects: SchemaObjects,
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, Commands, &mut VisualTestContext) {
@@ -60,7 +60,7 @@ pub(super) fn open_listing(
     (workspace, commands, cx)
 }
 
-pub(super) fn objects() -> SchemaObjects {
+pub(crate) fn objects() -> SchemaObjects {
     SchemaObjects {
         tables: vec![TableEntry {
             name: "t".into(),
@@ -91,7 +91,7 @@ pub(super) fn schema_id() -> SharedString {
     format!("s{SEP}s").into()
 }
 
-pub(super) fn table_id() -> SharedString {
+pub(crate) fn table_id() -> SharedString {
     format!("t{SEP}s{SEP}t").into()
 }
 
