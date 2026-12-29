@@ -86,7 +86,8 @@ The DataGrip column was measured. A DataForge result is a limit that the named c
 | Idle memory, no connections | 1.8–2.0 GB | | under 150 MB |
 | Memory per extra SQL connection | 130–270 MB (a separate JVM each) | ten idle connections add at most 150 MB (`CON-015`) | under 15 MB |
 | Memory with 8 connections open | 6.1 GB across 11 processes | | under 400 MB in one process |
-| First 500 rows of a 5 M-row table, warm | 308–323 ms (server time 1–2 ms) | under 100 ms (`GRD-001`) | under 50 ms |
+| First 500 rows of a 5 M-row table, warm | 308–323 ms (server time 1–2 ms) | | under 50 ms |
+| First 500 rows of a small table (`sales.orders`) | not measured | under 100 ms (`GRD-001`) | |
 | First page of a 200-column table, warm | 350–438 ms | | under 50 ms |
 | One-row result (any engine) | about 300 ms minimum | | one frame after the server answers |
 | Large results | pages of 500 rows | jumping to row 5,000,000 adds at most 50 MB and holds at most 5,000 rows (`GRD-002`) | continuous scroll over a streamed, bounded window |
