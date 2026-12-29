@@ -1,13 +1,19 @@
 use super::{Token, TokenKind};
+use crate::Dialect;
 
 pub(super) struct Scanner<'a> {
+    dialect: Dialect,
     source: &'a str,
     pos: usize,
 }
 
 impl<'a> Scanner<'a> {
-    pub(super) fn new(source: &'a str) -> Self {
-        Self { source, pos: 0 }
+    pub(super) fn new(dialect: Dialect, source: &'a str) -> Self {
+        Self {
+            dialect,
+            source,
+            pos: 0,
+        }
     }
 
     pub(super) fn next_token(&mut self) -> Option<Token> {
@@ -15,18 +21,22 @@ impl<'a> Scanner<'a> {
         let c = self.peek(0)?;
         let kind = match c {
             c if c.is_whitespace() => self.whitespace(),
-            '-' if self.peek(1) == Some('-') => self.line_comment(),
+            '-' if self.peek(1) == Some('-') && self.dashes_comment() => self.line_comment(),
+            '#' if self.dialect == Dialect::MySql => self.line_comment(),
             '/' if self.peek(1) == Some('*') => self.block_comment(),
-            '\'' => self.quoted('\'', false),
-            'e' | 'E' if self.peek(1) == Some('\'') => {
+            '\'' => self.quoted('\'', self.dialect == Dialect::MySql),
+            'e' | 'E' if self.dialect == Dialect::Postgres && self.peek(1) == Some('\'') => {
                 self.bump();
                 self.quoted('\'', true)
             }
-            '"' => {
-                self.quoted('"', false);
-                TokenKind::QuotedIdent
+            '"' => self.quoted_ident('"'),
+            '`' if matches!(self.dialect, Dialect::MySql | Dialect::Sqlite) => {
+                self.quoted_ident('`')
             }
-            '$' => self.dollar(),
+            '[' if matches!(self.dialect, Dialect::SqlServer | Dialect::Sqlite) => {
+                self.quoted_ident(']')
+            }
+            '$' if self.dialect == Dialect::Postgres => self.dollar(),
             ';' => self.single(TokenKind::Semicolon),
             '(' => self.single(TokenKind::OpenParen),
             ')' => self.single(TokenKind::CloseParen),
@@ -82,14 +92,20 @@ impl<'a> Scanner<'a> {
         TokenKind::Comment
     }
 
-    /// PostgreSQL block comments nest.
+    /// MySQL reads `--` as two minus signs unless a blank follows.
+    fn dashes_comment(&self) -> bool {
+        self.dialect != Dialect::MySql || self.peek(2).is_none_or(char::is_whitespace)
+    }
+
+    /// Block comments nest in PostgreSQL and SQL Server.
     fn block_comment(&mut self) -> TokenKind {
         self.pos += 2;
+        let nests = matches!(self.dialect, Dialect::Postgres | Dialect::SqlServer);
         let mut depth = 1;
         while depth > 0 {
             match (self.peek(0), self.peek(1)) {
                 (None, _) => break,
-                (Some('/'), Some('*')) => {
+                (Some('/'), Some('*')) if nests => {
                     self.pos += 2;
                     depth += 1;
                 }
@@ -105,8 +121,15 @@ impl<'a> Scanner<'a> {
         TokenKind::Comment
     }
 
-    /// A quoted string or identifier; a doubled quote stands for itself, and in
-    /// `E'..'` strings a backslash escapes the next character.
+    /// An identifier that ends at `close`.
+    fn quoted_ident(&mut self, close: char) -> TokenKind {
+        self.quoted(close, self.dialect == Dialect::MySql && close == '"');
+        TokenKind::QuotedIdent
+    }
+
+    /// A quoted string or identifier that ends at `quote`; a doubled one stands for
+    /// itself, and in PostgreSQL's `E'..'` strings and all of MySQL's a backslash escapes
+    /// the next character.
     fn quoted(&mut self, quote: char, backslash_escapes: bool) -> TokenKind {
         self.bump();
         while let Some(c) = self.bump() {
