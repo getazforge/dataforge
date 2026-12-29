@@ -116,7 +116,11 @@ impl TableGrid {
     }
 
     /// Adds a new row with `values`.
-    pub fn insert_row(&mut self, values: Vec<(String, Value)>) -> Result<(), CoreError> {
+    pub fn insert_row(&mut self, mut values: Vec<(String, Value)>) -> Result<(), CoreError> {
+        if self.engine == Engine::MongoDb {
+            // An empty cell of a new document is a field it does not have.
+            values.retain(|(_, value)| value.is_some());
+        }
         for (column, value) in &values {
             self.check_value(column, value.as_deref())?;
         }

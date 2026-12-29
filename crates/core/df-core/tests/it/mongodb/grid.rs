@@ -64,7 +64,7 @@ async fn two_cells_of_a_document_are_one_update() {
 #[tokio::test]
 async fn inserts_and_deletes_documents() {
     let documents = [
-        "{_id: ObjectId('65a000000000000000000001'), name: 'a'}",
+        "{_id: ObjectId('65a000000000000000000001'), name: 'a', 'a.b': 1}",
         "{_id: ObjectId('65a000000000000000000002'), name: 'b'}",
     ];
     let Some(mut stored) = stored("core_insert", &documents).await else {
@@ -72,8 +72,9 @@ async fn inserts_and_deletes_documents() {
     };
     let mut grid = grid(&stored, 100).await;
     grid.delete_row(0).unwrap();
-    grid.insert_row(vec![("name".into(), Some("c".into()))])
-        .unwrap();
+    // As a copy of a row, which has a cell for every column.
+    let copy = vec![("name".into(), Some("c".into())), ("a.b".into(), None)];
+    grid.insert_row(copy).unwrap();
     grid.submit().await.unwrap();
 
     let names = stored.rows("find({}, {_id: 0}).sort({name: 1})").await.rows;
