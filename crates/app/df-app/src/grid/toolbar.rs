@@ -5,6 +5,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::GridPanel;
@@ -38,18 +39,11 @@ impl GridPanel {
         };
         bar.child(self.status(cx))
             .children(is_table.then(|| self.filter_toggle(cx)))
-            .children(
-                self.has_columns(cx)
-                    .then(|| {
-                        [
-                            self.columns_control(cx).into_any_element(),
-                            self.record_toggle(cx).into_any_element(),
-                            self.views_control(cx).into_any_element(),
-                        ]
-                    })
-                    .into_iter()
-                    .flatten(),
-            )
+            .when(self.has_columns(cx), |bar| {
+                bar.child(self.columns_control(cx))
+                    .child(self.record_toggle(cx))
+                    .child(self.views_control(cx))
+            })
             .child(self.export_control(cx))
     }
 

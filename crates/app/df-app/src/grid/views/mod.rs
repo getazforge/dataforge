@@ -21,6 +21,7 @@ use gpui_kit::*;
 use super::delegate::GridDelegate;
 use super::editor::{Then, focus_cells};
 use super::look::row_height;
+use super::navigate::reveal;
 use super::{GridPanel, HEADER};
 use crate::icons::icon_button;
 use crate::popup::menu_item;
@@ -117,8 +118,8 @@ impl<V: GridView> Linked<V> {
         }
     }
 
-    /// Shows what the grid holds and has selected now.
-    fn follow(&self, cx: &mut App) {
+    /// Shows what the grid holds and has selected now, scrolled to the row `to`.
+    fn follow(&self, to: Option<usize>, cx: &mut App) {
         self.table.update(cx, |state, cx| {
             if state.delegate_mut().follow(cx) {
                 state.refresh(cx);
@@ -134,13 +135,11 @@ impl<V: GridView> Linked<V> {
                     state.scroll_to_col(column, cx);
                 }
             }
+            if let Some(row) = to {
+                V::scroll_to(state, row, cx);
+            }
             cx.notify();
         });
-    }
-
-    fn scroll_to(&self, row: usize, cx: &mut App) {
-        self.table
-            .update(cx, |state, cx| V::scroll_to(state, row, cx));
     }
 
     fn render(&self, cx: &App) -> AnyElement {
@@ -209,7 +208,7 @@ impl GridPanel {
             let delegate = state.delegate_mut();
             delegate.view_focus = focus;
             let first = delegate.visible.start as usize;
-            super::navigate::reveal(state, first, cx);
+            reveal(state, first, cx);
             focus_cells(state, window, cx);
         });
         cx.notify();
@@ -222,18 +221,8 @@ impl GridPanel {
             .update(cx, |state, _| state.delegate_mut().reveal.take());
         match &mut self.view {
             View::Table => {}
-            View::Transposed(view) => {
-                view.follow(cx);
-                if let Some(row) = to {
-                    view.scroll_to(row, cx);
-                }
-            }
-            View::Tree(view) => {
-                view.follow(cx);
-                if let Some(row) = to {
-                    view.scroll_to(row, cx);
-                }
-            }
+            View::Transposed(view) => view.follow(to, cx),
+            View::Tree(view) => view.follow(to, cx),
             View::Text(text) => text.follow(&self.table, to, window, cx),
         }
     }

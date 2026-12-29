@@ -283,7 +283,7 @@ impl GridPanel {
                         Some((
                             delegate.schema.get(column)?.name.clone(),
                             heading(column, delegate, cx),
-                            shown.text(),
+                            delegate.line(column, &shown),
                             delegate.render_cell(row, column, shown, Surface::Record, window, cx),
                             delegate.row_color(row, cx),
                             active,
