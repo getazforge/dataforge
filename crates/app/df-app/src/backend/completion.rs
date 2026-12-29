@@ -2,8 +2,8 @@
 
 use std::future::Future;
 
-use df_core::CoreError;
 use df_core::completion::{Suggestion, complete};
+use df_core::{CoreError, Explorer};
 
 use super::{Backend, BrowseCommand, Core, Reply, answer, get_or_open};
 
@@ -33,7 +33,9 @@ impl Core {
 
     async fn suggestions(&self, text: &str, caret: usize) -> Result<Vec<Suggestion>, CoreError> {
         let mut explorer = self.explorer.lock().await;
-        let explorer = get_or_open(&mut explorer, self.explorer_session()).await?;
+        // It comes with typing, which must not bring up a question for the password.
+        let open = async { Ok(Explorer::new(self.session_without_asking().await?)) };
+        let explorer = get_or_open(&mut explorer, open).await?;
         // No current schema, as in the console's runs: a PostgreSQL tab cannot name the
         // one the server's search path gives it.
         complete(text, caret, None, explorer).await

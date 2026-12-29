@@ -23,7 +23,8 @@ pub enum Place {
     New(usize),
 }
 
-/// The selected row of the grid, and the column when one of its cells is selected.
+/// The selected row of the grid, and the position its column is shown at when one of its
+/// cells is selected.
 fn selected(selection: TableSelection) -> Option<(usize, Option<usize>)> {
     match selection {
         TableSelection::Cell(row, column) => Some((row, Some(column))),
@@ -38,6 +39,15 @@ impl GridDelegate {
         match &self.source {
             Source::Table(pages) => pages.known_rows() as usize,
             _ => 0,
+        }
+    }
+
+    /// Every row of the grid, those waiting to be inserted too.
+    pub(super) fn row_count(&self) -> usize {
+        match &self.source {
+            Source::Empty => 0,
+            Source::Table(pages) => pages.known_rows() as usize + pages.inserted().len(),
+            Source::Result(rows) => rows.len(),
         }
     }
 
@@ -100,10 +110,11 @@ impl GridDelegate {
 
     /// The revert of the selected row's change, or of the selected cell's.
     pub(super) fn reversion(&self, selection: TableSelection) -> Option<Staging> {
-        let (row, column) = selected(selection)?;
+        let (row, position) = selected(selection)?;
         match self.place(row) {
             Place::New(new) => Some(Staging::DropNew(new)),
             Place::Held(held) => {
+                let column = position.and_then(|position| self.layout.source(position));
                 // A deletion is of the whole row, whichever cell is selected.
                 let column = column
                     .filter(|_| !self.is_deleted(held))
@@ -116,10 +127,11 @@ impl GridDelegate {
 
     /// Whether the selection has a pending change of its own.
     pub(super) fn can_revert(&self, selection: TableSelection) -> bool {
-        let (Some((row, column)), Source::Table(pages)) = (selected(selection), &self.source)
+        let (Some((row, position)), Source::Table(pages)) = (selected(selection), &self.source)
         else {
             return false;
         };
+        let column = position.and_then(|position| self.layout.source(position));
         match self.place(row) {
             Place::New(_) => true,
             Place::Held(row) => {

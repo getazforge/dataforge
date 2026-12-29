@@ -1,6 +1,6 @@
 //! What the user does to the data source shown: typing, choosing, testing.
 
-use df_core::connection::SavedProfile;
+use df_core::connection::{SavedProfile, SourceLabel};
 use df_core::connection_form::SourceId;
 use forge_secrets::Secret;
 use gpui_kit::*;
@@ -9,6 +9,7 @@ use super::DataSourcesPanel;
 use super::choices::ssl_mode;
 use super::connection_test::{self, Request, Test};
 use super::form::{Field, set_field, set_root_cert};
+use crate::settings_page::StorageChanged;
 
 impl DataSourcesPanel {
     pub(super) fn typed(&mut self, field: Field, text: &str, cx: &mut Context<Self>) {
@@ -81,6 +82,14 @@ impl DataSourcesPanel {
         set_root_cert(&mut mode, &self.inputs.text(Field::RootCert, cx));
         self.edit(|saved| saved.profile.config.ssl_mode = mode);
         cx.notify();
+    }
+
+    /// Takes a storage mode the settings tab has written.
+    pub fn storage_changed(&mut self, changed: &StorageChanged) {
+        if let Ok(session) = &mut self.session {
+            let storage = changed.storage;
+            session.editor.storage_written(&changed.source, storage);
+        }
     }
 
     pub(super) fn set_read_only(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -200,5 +209,13 @@ impl DataSourcesPanel {
 
     pub(super) fn shown_source(&self) -> Option<&SavedProfile> {
         self.session.as_ref().ok()?.editor.get(self.selected?)
+    }
+
+    pub(super) fn shown_label(&self) -> SourceLabel {
+        let session = self.session.as_ref().ok();
+        session
+            .zip(self.selected)
+            .and_then(|(session, id)| session.editor.label(id))
+            .unwrap_or_default()
     }
 }

@@ -125,8 +125,16 @@ impl Render for CloseView {
 }
 
 impl EditorArea {
-    /// Closes a console, asking first when its transaction is open.
+    /// Closes a console once its query file is saved, asking first when that fails or
+    /// its transaction is open.
     pub(super) fn close(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
+        match self.save_file(number, cx) {
+            Ok(()) => self.close_saved(number, window, cx),
+            Err(error) => self.ask_about_file(number, &error, true, window, cx),
+        }
+    }
+
+    pub(super) fn close_saved(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(console) = self.consoles.get(&number) else {
             return;
         };

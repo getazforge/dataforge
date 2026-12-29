@@ -1,43 +1,50 @@
 //! The settings tab: the pages of the settings table on the left, the chosen page's
-//! settings on the right. A change is saved at once.
+//! settings on the right. A change is saved at once, and the whole app follows it.
 
+mod csv;
+mod fields;
+mod passwords;
 #[cfg(test)]
 mod tests;
 mod view;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Arc;
 
-use df_core::settings::settings;
-use df_core::{Settings, SettingsStore};
-use gpui_kit::component::ThemeMode;
+use df_core::connection::PasswordStorage;
+use df_core::settings::{Setting, settings};
+use forge_secrets::SecretStore;
 use gpui_kit::component::input::{Escape, InputEvent, InputState};
 use gpui_kit::*;
 
-use crate::theme;
+use crate::preferences;
+use csv::CsvPage;
+use fields::Fields;
+use passwords::Passwords;
 pub use view::PANEL_NAME;
-
-/// The page of what only the app has settings for.
-const APPEARANCE: &str = "Appearance";
-const THEME: &str = "Theme";
-
-const NO_FOLDER: &str = "No configuration folder: can't save";
 
 /// The close button of the tab was clicked.
 pub struct CloseRequested;
 
-/// The settings as now saved.
-pub struct SettingsChanged(pub Settings);
+/// How a data source's password is kept was changed, and written.
+pub struct StorageChanged {
+    pub source: String,
+    pub storage: PasswordStorage,
+}
+
+/// The page of what is kept with each data source and not among the settings.
+const PASSWORDS: &str = "Passwords";
 
 pub struct SettingsPanel {
     /// Its tab is the one its group shows.
     shown: bool,
-    /// Without a configuration folder nothing can be saved.
-    store: Option<SettingsStore>,
-    config_dir: Option<PathBuf>,
-    settings: Settings,
     page: &'static str,
     search: Entity<InputState>,
-    save_error: Option<SharedString>,
+    fields: Fields,
+    csv: CsvPage,
+    passwords: Passwords,
+    /// Why the last change was not saved, and the setting it was to.
+    error: Option<(&'static str, SharedString)>,
     focus_handle: FocusHandle,
     _search_events: Subscription,
 }
@@ -45,7 +52,7 @@ pub struct SettingsPanel {
 impl SettingsPanel {
     pub fn new(
         config_dir: Option<&Path>,
-        settings_now: Settings,
+        secrets: Arc<dyn SecretStore>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -57,12 +64,12 @@ impl SettingsPanel {
         });
         Self {
             shown: false,
-            store: config_dir.map(SettingsStore::new),
-            config_dir: config_dir.map(Path::to_owned),
-            settings: settings_now,
-            page: pages("").first().copied().unwrap_or(APPEARANCE),
+            page: pages("").first().copied().unwrap_or_default(),
             search,
-            save_error: None,
+            fields: Fields::new(window, cx),
+            csv: CsvPage::new(window, cx),
+            passwords: Passwords::new(config_dir, secrets),
+            error: None,
             focus_handle: cx.focus_handle(),
             _search_events: search_events,
         }
@@ -90,32 +97,19 @@ impl SettingsPanel {
         cx.notify();
     }
 
-    /// Saves the setting switched; when that fails it stays as it was, and why shows.
-    fn switch(&mut self, key: &str, on: bool, cx: &mut Context<Self>) {
-        let mut changed = self.settings;
-        changed.set(key, on);
-        let saved = match &self.store {
-            Some(store) => store.save(&changed).map_err(|error| error.to_string()),
-            None => Err(NO_FOLDER.to_owned()),
-        };
-        match saved {
-            Ok(()) => {
-                self.settings = changed;
-                self.save_error = None;
-                cx.emit(SettingsChanged(changed));
-            }
-            Err(error) => self.save_error = Some(error.into()),
-        }
-        cx.notify();
-    }
-
-    /// Shows the app in `mode` once that is saved, or why it is not.
-    fn choose_theme(&mut self, mode: ThemeMode, cx: &mut Context<Self>) {
-        let chosen = match &self.config_dir {
-            Some(folder) => theme::choose(mode, folder, cx).map_err(|error| error.to_string()),
-            None => Err(NO_FOLDER.to_owned()),
-        };
-        self.save_error = chosen.err().map(SharedString::from);
+    /// Saves the setting's new value; when that fails it stays as it was, and why shows.
+    fn change(
+        &mut self,
+        key: &'static str,
+        value: impl Into<serde_json::Value>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut changed = preferences::get(cx).clone();
+        let saved = changed
+            .set(key, value)
+            .map_err(|error| error.to_string())
+            .and_then(|()| preferences::save(changed, cx));
+        self.error = saved.err().map(|error| (key, error.into()));
         cx.notify();
     }
 }
@@ -123,19 +117,29 @@ impl SettingsPanel {
 /// The pages whose name, or the label of one of whose settings, contains `query`,
 /// ignoring case. An empty query finds every page.
 fn pages(query: &str) -> Vec<&'static str> {
-    let query = query.trim().to_lowercase();
-    let labels = settings()
-        .iter()
-        .map(|setting| (setting.page, setting.label))
-        .chain([(APPEARANCE, THEME)]);
     let mut pages = Vec::new();
-    for (page, label) in labels {
-        let found = [page, label]
-            .iter()
-            .any(|text| text.to_lowercase().contains(&query));
-        if found && !pages.contains(&page) {
-            pages.push(page);
+    for setting in settings() {
+        if finds(query, setting) && !pages.contains(&setting.page) {
+            pages.push(setting.page);
         }
     }
+    if contains(PASSWORDS, query) {
+        pages.push(PASSWORDS);
+    }
     pages
+}
+
+/// The settings of `page` that `query` finds; all of them when it finds the page itself.
+fn found_on(page: &str, query: &str) -> impl Iterator<Item = &'static Setting> {
+    settings()
+        .iter()
+        .filter(move |setting| setting.page == page && finds(query, setting))
+}
+
+fn finds(query: &str, setting: &Setting) -> bool {
+    contains(setting.page, query) || contains(setting.label, query)
+}
+
+fn contains(text: &str, query: &str) -> bool {
+    text.to_lowercase().contains(&query.trim().to_lowercase())
 }

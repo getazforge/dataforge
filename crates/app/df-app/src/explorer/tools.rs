@@ -1,17 +1,17 @@
 //! The buttons above the tree, and the filter they open.
 
-use df_core::connection::search_engines;
+use df_core::commands::{Command, commands};
+use df_core::keymap::Action;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::DropdownMenu;
-use gpui_kit::component::{Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::{AddDataSourceRequested, ExplorerPanel};
-use crate::engine_icon::engine_icon;
-use crate::icons::icon_button;
-use crate::popup::marked_item;
+use super::actions::can_run;
+use super::model::{Node, TreeModel};
+use super::{DataSourcesRequested, ExplorerPanel, NewQueryRequested};
+use crate::icons::{action_button, icon_button};
 
 /// The field that filters the tree, while it is open.
 pub(super) struct Filter {
@@ -21,28 +21,19 @@ pub(super) struct Filter {
 
 impl ExplorerPanel {
     pub(super) fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let connects = self.backend.source().is_ok();
-        let buttons = self
-            .key_tools(cx)
-            .child(
-                icon_button(
-                    "explorer-collapse",
-                    IconName::ChevronsDownUp,
-                    "Collapse all",
-                )
-                .disabled(!connects)
-                .on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.update_model(cx, |model| model.collapse_all())
-                    }),
-                ),
-            )
-            .child(
-                icon_button("explorer-filter", IconName::Funnel, "Filter")
-                    .disabled(!connects)
-                    .selected(self.filter.is_some())
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_filter(window, cx))),
-            );
+        let border = cx.theme().border;
+        let line = || div().flex_none().w_px().h_4().mx_1().bg(border);
+        let buttons = h_flex()
+            // Narrower than it opens, the dock keeps every button on a second row.
+            .flex_wrap()
+            .gap_0p5()
+            .px_1p5()
+            .py_0p5()
+            .children(self.source_buttons(cx))
+            .child(line())
+            .children(self.object_buttons(cx))
+            .child(line())
+            .children(self.tree_buttons(cx));
         let field = self.filter.as_ref().map(|filter| {
             div()
                 .id("explorer-filter-field")
@@ -59,37 +50,137 @@ impl ExplorerPanel {
         v_flex().flex_none().child(buttons).children(field)
     }
 
-    /// The buttons that also serve a list of keys, which has its own search.
-    pub(super) fn key_tools(&self, cx: &mut Context<Self>) -> Div {
+    /// The buttons over a list of keys, which has its own search.
+    pub(super) fn key_tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
         h_flex()
             .flex_none()
-            .gap_1()
+            .gap_0p5()
             .px_1p5()
             .py_0p5()
-            .child(self.new_data_source(cx))
-            .child(
-                icon_button("explorer-refresh", IconName::RefreshCw, "Refresh all")
-                    .disabled(self.backend.source().is_err())
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh_all(cx))),
-            )
+            .children(self.source_buttons(cx))
     }
 
-    /// Asks which engine, as the tiles of an empty explorer do.
-    fn new_data_source(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let this = cx.weak_entity();
-        let button: Button = icon_button("explorer-add", IconName::Plus, "New data source");
-        button.dropdown_menu(move |menu, _, _| {
-            search_engines("").into_iter().fold(menu, |menu, driver| {
-                let this = this.clone();
-                let item = marked_item(driver.display_name(), move |cx| {
-                    engine_icon(driver.engine, cx)
-                });
-                menu.item(item.on_click(move |_, _, cx| {
-                    // The explorer is gone only while the window closes.
-                    let _ = this.update(cx, |_, cx| cx.emit(AddDataSourceRequested(driver)));
-                }))
-            })
-        })
+    fn source_buttons(&self, cx: &mut Context<Self>) -> [AnyElement; 3] {
+        [
+            self.new_button(cx).into_any_element(),
+            icon_button(
+                "explorer-data-source",
+                IconName::SlidersHorizontal,
+                "Data source properties",
+            )
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(DataSourcesRequested)))
+            .into_any_element(),
+            action_button(
+                "explorer-refresh",
+                IconName::RefreshCw,
+                "Refresh",
+                Action::Refresh,
+            )
+            .disabled(!self.connects())
+            .on_click(cx.listener(|this, _, _, cx| this.refresh_selected(cx)))
+            .into_any_element(),
+        ]
+    }
+
+    /// What is done with the selected object.
+    fn object_buttons(&self, cx: &mut Context<Self>) -> [Button; 3] {
+        let (open_data, generate_ddl) = (Action::OpenData.id(), "generate_ddl");
+        [
+            icon_button("explorer-new-query", IconName::SquareTerminal, "New query")
+                .disabled(!self.connects())
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(NewQueryRequested))),
+            action_button(
+                "explorer-open-data",
+                IconName::Table2,
+                "Open data",
+                Action::OpenData,
+            )
+            .disabled(self.runnable(open_data, cx).is_none())
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.run_on_selected(open_data, window, cx)),
+            ),
+            icon_button("explorer-ddl", IconName::FileCode, "Generate DDL")
+                .disabled(self.runnable(generate_ddl, cx).is_none())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.run_on_selected(generate_ddl, window, cx)
+                })),
+        ]
+    }
+
+    /// How much of the tree is in sight.
+    fn tree_buttons(&self, cx: &mut Context<Self>) -> [Button; 4] {
+        let connects = self.connects();
+        [
+            icon_button(
+                "explorer-locate",
+                IconName::LocateFixed,
+                "Locate open table",
+            )
+            .disabled(self.open_table(cx).is_none())
+            .on_click(cx.listener(|this, _, window, cx| {
+                if let Some(node) = this.open_table(cx) {
+                    this.reveal(&node, window, cx);
+                }
+            })),
+            icon_button("explorer-expand", IconName::ChevronsUpDown, "Expand all")
+                .disabled(!connects)
+                .on_click(
+                    cx.listener(|this, _, _, cx| this.update_model(cx, TreeModel::expand_all)),
+                ),
+            icon_button(
+                "explorer-collapse",
+                IconName::ChevronsDownUp,
+                "Collapse all",
+            )
+            .disabled(!connects)
+            .on_click(cx.listener(|this, _, _, cx| this.update_model(cx, TreeModel::collapse_all))),
+            icon_button("explorer-filter", IconName::Funnel, "Filter")
+                .disabled(!connects)
+                .selected(self.filter.is_some())
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_filter(window, cx))),
+        ]
+    }
+
+    pub(super) fn connects(&self) -> bool {
+        self.backend.source().is_ok()
+    }
+
+    /// The node of the table open in the output dock, while its schema is listed.
+    fn open_table(&self, cx: &App) -> Option<Node> {
+        let (schema, table) = self.output.read(cx).table_opened()?;
+        self.model.relation(schema, table)
+    }
+
+    /// The command `id` and the selected object, when it can run on it.
+    fn runnable(&self, id: &str, cx: &App) -> Option<(&'static Command, &Node)> {
+        let command = commands().iter().find(|command| command.id() == id)?;
+        let node = self.selected_node(cx)?;
+        can_run(command, node, self.engine).then_some((command, node))
+    }
+
+    pub(super) fn run_on_selected(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((command, node)) = self.runnable(id, cx) {
+            let node = node.clone();
+            self.run_command(command, &node, window, cx);
+        }
+    }
+
+    /// Lists the schema of the selected node again; everything when it is in none.
+    pub(super) fn refresh_selected(&mut self, cx: &mut Context<Self>) {
+        if !self.connects() {
+            return;
+        }
+        let selected = self.tree.read(cx).selected_item();
+        let schema = selected.and_then(|item| self.model.schema_of(&item.id));
+        match schema.map(str::to_owned) {
+            Some(schema) => self.list_schema(schema, cx),
+            None => self.refresh_all(cx),
+        }
     }
 
     /// Lists the schemas again, and the objects of those that were listed.

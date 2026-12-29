@@ -1,29 +1,147 @@
+//! What the settings page shows of each setting, and which values each one takes.
+
+use serde_json::Value;
+
 /// The results toolbar of each console, as a place to change a setting.
 pub const RESULTS_TOOLBAR: &str = "results toolbar";
 
-/// What the settings page shows of one setting.
+pub const APPEARANCE: &str = "Appearance";
+pub const EDITOR: &str = "Editor";
+pub const DATA_GRID: &str = "Data grid";
+pub const CSV_FORMATS: &str = "CSV formats";
+pub const QUERY_EXECUTION: &str = "Query execution";
+
+/// What the settings page shows of one setting. Its default is that of
+/// [`Settings::default`](super::Settings::default).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Setting {
     /// Its name in the settings file.
     pub key: &'static str,
     pub label: &'static str,
     pub page: &'static str,
-    pub default: bool,
+    pub kind: Kind,
     /// Where else than its settings page it can be changed.
     pub also_in: &'static [&'static str],
 }
 
-pub(super) const OPEN_RESULTS_IN_NEW_TAB: Setting = Setting {
-    key: "open_results_in_new_tab",
-    label: "Open results in new tabs",
-    page: "Query execution",
-    default: false,
-    also_in: &[RESULTS_TOOLBAR],
-};
+/// The values a setting takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Toggle,
+    /// One of these: its name in the file and its label.
+    Choice(&'static [(&'static str, &'static str)]),
+    /// A whole number between the two, both included.
+    Number(u32, u32),
+    Text,
+    /// The name of an installed font; empty for the default one.
+    Font,
+    /// The list of named delimited formats.
+    CsvFormats,
+}
 
-static SETTINGS: [Setting; 1] = [OPEN_RESULTS_IN_NEW_TAB];
+impl Kind {
+    /// Whether a setting of this kind can hold `value`, as far as the kind tells.
+    pub(super) fn takes(self, value: &Value) -> bool {
+        match self {
+            Self::Toggle => value.is_boolean(),
+            Self::Choice(choices) => choices.iter().any(|(name, _)| value == *name),
+            Self::Number(min, max) => value
+                .as_u64()
+                .is_some_and(|number| (u64::from(min)..=u64::from(max)).contains(&number)),
+            Self::Text | Self::Font => value.is_string(),
+            Self::CsvFormats => value.is_array(),
+        }
+    }
+}
 
-/// Every setting.
+const fn setting(
+    page: &'static str,
+    key: &'static str,
+    label: &'static str,
+    kind: Kind,
+) -> Setting {
+    Setting {
+        key,
+        label,
+        page,
+        kind,
+        also_in: &[],
+    }
+}
+
+const FONT_SIZE: Kind = Kind::Number(8, 32);
+
+static SETTINGS: [Setting; 16] = [
+    setting(
+        APPEARANCE,
+        "theme",
+        "Theme",
+        Kind::Choice(&[("system", "System"), ("dark", "Dark"), ("light", "Light")]),
+    ),
+    setting(APPEARANCE, "ui_font", "Interface font", Kind::Font),
+    setting(
+        APPEARANCE,
+        "ui_font_size",
+        "Interface font size",
+        Kind::Number(10, 24),
+    ),
+    setting(
+        APPEARANCE,
+        "density",
+        "Density",
+        Kind::Choice(&[("comfortable", "Comfortable"), ("compact", "Compact")]),
+    ),
+    setting(EDITOR, "editor_font", "Editor font", Kind::Font),
+    setting(EDITOR, "editor_font_size", "Editor font size", FONT_SIZE),
+    setting(DATA_GRID, "page_size", "Page size", Kind::Number(1, 10_000)),
+    setting(
+        DATA_GRID,
+        "max_cell_bytes",
+        "Max bytes per cell",
+        Kind::Number(16, 1_048_576),
+    ),
+    setting(DATA_GRID, "null_text", "NULL text", Kind::Text),
+    setting(
+        DATA_GRID,
+        "date_format",
+        "Date format",
+        Kind::Choice(&[
+            ("iso", "2026-12-31"),
+            ("day_first", "31/12/2026"),
+            ("month_first", "12/31/2026"),
+        ]),
+    ),
+    setting(
+        DATA_GRID,
+        "number_format",
+        "Number format",
+        Kind::Choice(&[
+            ("plain", "1234.5"),
+            ("comma", "1,234.5"),
+            ("point", "1.234,5"),
+        ]),
+    ),
+    setting(DATA_GRID, "grid_font", "Grid font", Kind::Font),
+    setting(DATA_GRID, "grid_font_size", "Grid font size", FONT_SIZE),
+    setting(
+        DATA_GRID,
+        "zebra_rows",
+        "Alternate row colors",
+        Kind::Toggle,
+    ),
+    setting(CSV_FORMATS, "csv_formats", "Formats", Kind::CsvFormats),
+    Setting {
+        also_in: &[RESULTS_TOOLBAR],
+        ..setting(
+            QUERY_EXECUTION,
+            "open_results_in_new_tab",
+            "Open results in new tabs",
+            Kind::Toggle,
+        )
+    },
+];
+
+/// Every setting, in the order the pages show them.
 pub fn settings() -> &'static [Setting] {
     &SETTINGS
 }

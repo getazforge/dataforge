@@ -9,10 +9,10 @@ use super::{ExportOptions, begin, end, rows};
 /// and [`super::to_update`] does.
 pub fn to_text(columns: &[Column], batch: &[Row], options: ExportOptions) -> String {
     let mut out = Vec::new();
-    begin(&mut out, options, columns);
+    begin(&mut out, &options, columns);
     // Only UPDATE statements can fail, for want of a table, and then write nothing.
-    let _ = rows(&mut out, options.format, None, columns, batch, true);
-    end(&mut out, options.format, !batch.is_empty());
+    let _ = rows(&mut out, &options.format, None, columns, batch, true);
+    end(&mut out, &options.format, !batch.is_empty());
     // Nothing is lost: the writers only copy `str` contents and add ASCII.
     String::from_utf8_lossy(&out).into_owned()
 }
@@ -26,7 +26,7 @@ mod tests {
 
     use super::super::write;
     use super::*;
-    use crate::Format;
+    use crate::{CsvFormat, Format};
 
     struct Held {
         columns: Vec<Column>,
@@ -82,6 +82,38 @@ mod tests {
         );
     }
 
+    fn custom() -> CsvFormat {
+        CsvFormat {
+            name: "Mine".into(),
+            separator: ';',
+            quote: '\'',
+            header: true,
+            null_text: "NULL".into(),
+        }
+    }
+
+    #[test]
+    fn a_described_format_has_its_own_header_and_null() {
+        let rows = [
+            None,
+            Some(""),
+            Some("NULL"),
+            Some("a;b"),
+            Some("it's"),
+            Some("a,\"b\""),
+        ]
+        .map(|note| vec![Some("1".to_owned()), note.map(str::to_owned)]);
+        let options = ExportOptions {
+            format: Format::Delimited(custom()),
+            header: false,
+        };
+
+        assert_eq!(
+            to_text(&columns(), &rows, options),
+            "id;note\n1;NULL\n1;''\n1;'NULL'\n1;'a;b'\n1;'it''s'\n1;a,\"b\"\n"
+        );
+    }
+
     #[test]
     fn tsv_without_the_header() {
         assert_eq!(
@@ -110,6 +142,7 @@ mod tests {
         let formats = [
             Format::Csv,
             Format::Tsv,
+            Format::Delimited(custom()),
             Format::Json,
             Format::Markdown,
             Format::Insert(Engine::Postgres),
@@ -118,8 +151,11 @@ mod tests {
         for format in formats {
             for header in [true, false] {
                 for rows in [sample(), Vec::new()] {
-                    let options = ExportOptions { format, header };
-                    let expected = to_text(&columns(), &rows, options);
+                    let options = ExportOptions {
+                        format: format.clone(),
+                        header,
+                    };
+                    let expected = to_text(&columns(), &rows, options.clone());
                     let mut stream = Held {
                         columns: columns(),
                         rows,

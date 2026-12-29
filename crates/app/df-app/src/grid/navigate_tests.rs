@@ -1,13 +1,13 @@
-//! Paging, the page size, reading again and exporting, against the fake backend.
+//! Paging, the page size, and reading again, against the fake backend.
 
-use df_core::{CoreError, Format};
+use df_core::CoreError;
 use gpui_kit::component::table::TableSelection;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use tokio::sync::oneshot::Sender;
 
 use super::GridPanel;
-use super::tests::{Commands, click, count, label, open, page, rows, sent, shown};
+use super::tests::{Commands, click, count, label, open, page, rows, shown};
 use super::{row_tests, tests};
 use crate::backend::{BrowseCommand, Page};
 
@@ -126,26 +126,6 @@ fn a_row_is_deleted_from_the_toolbar_once_selected(cx: &mut TestAppContext) {
     row_tests::select(&panel, TableSelection::Row(1), cx);
 
     assert!(enabled("delete-row", cx));
-}
-
-#[gpui_kit::test]
-fn an_export_writes_every_row_and_can_be_stopped(cx: &mut TestAppContext) {
-    let (panel, mut commands, cx) = open(cx);
-    let path = std::path::PathBuf::from("rows.csv");
-
-    panel.update(cx, |panel, cx| {
-        panel.export_to(path.clone(), Format::Csv, cx)
-    });
-    let BrowseCommand::Export(export, reply) = sent(&mut commands) else {
-        panic!("expected an export");
-    };
-    assert_eq!((export.rows.table.as_str(), &export.path), ("t", &path));
-    click("stop-export", cx);
-    assert!(export.cancel.load(std::sync::atomic::Ordering::Relaxed));
-    reply.send(Ok(3)).expect("the grid waits");
-
-    assert_eq!(label("grid-status", cx).as_deref(), Some("3 rows exported"));
-    assert!(shown("export-rows", cx));
 }
 
 #[gpui_kit::test]

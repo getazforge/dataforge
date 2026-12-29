@@ -6,6 +6,9 @@ use std::sync::Arc;
 
 use df_driver_api::SchemaObjects;
 
+/// Where PostgreSQL and SQL Server look for a name without a schema.
+const DEFAULT_SCHEMAS: [&str; 2] = ["public", "dbo"];
+
 /// What a found object is, which is also the folder of the tree that holds it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ObjectKind {
@@ -114,6 +117,21 @@ impl ObjectIndex {
         let room = limit - prefixed.len();
         prefixed.extend(containing.into_iter().take(room));
         prefixed
+    }
+
+    /// The object called `name`, in `schema` if one is given. Without one an engine's
+    /// default schema wins, and the same case wins over another.
+    pub fn named(&self, schema: Option<&str>, name: &str) -> Option<&ObjectPath> {
+        let key = name.to_lowercase();
+        self.entries
+            .iter()
+            .filter(|entry| entry.key == key)
+            .map(|entry| &entry.path)
+            .filter(|path| schema.is_none_or(|schema| path.schema.eq_ignore_ascii_case(schema)))
+            .min_by_key(|path| {
+                let default = DEFAULT_SCHEMAS.contains(&path.schema.as_str());
+                (path.name != name, !default)
+            })
     }
 }
 

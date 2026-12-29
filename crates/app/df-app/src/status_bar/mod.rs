@@ -1,3 +1,5 @@
+mod running;
+
 use df_core::TxState;
 use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex};
@@ -10,6 +12,11 @@ use crate::console::tx_badge;
 use crate::editor_area::EditorArea;
 use crate::engine_icon::engine_icon;
 use crate::explorer::{Connection, ExplorerPanel};
+use crate::icons::icon_button;
+use crate::notifications::{self, NoticeLog};
+use crate::output::OutputPanel;
+use crate::source_label;
+use crate::tasks::{self, Tasks};
 
 /// The bar under the docks: where the active console is, and its transaction, caret and
 /// text format, then whether the data source is connected.
@@ -17,7 +24,10 @@ pub struct StatusLine {
     backend: Backend,
     explorer: Entity<ExplorerPanel>,
     editors: Entity<EditorArea>,
-    _observe: [Subscription; 2],
+    output: Entity<OutputPanel>,
+    tasks: Entity<Tasks>,
+    notices: Entity<NoticeLog>,
+    _observe: [Subscription; 5],
 }
 
 impl StatusLine {
@@ -25,16 +35,24 @@ impl StatusLine {
         backend: Backend,
         explorer: Entity<ExplorerPanel>,
         editors: Entity<EditorArea>,
+        output: Entity<OutputPanel>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let (tasks, notices) = (tasks::tasks(cx), notifications::log(cx));
         let observe = [
             cx.observe(&editors, |_, _, cx| cx.notify()),
             cx.observe(&explorer, |_, _, cx| cx.notify()),
+            cx.observe(&output, |_, _, cx| cx.notify()),
+            cx.observe(&tasks, |_, _, cx| cx.notify()),
+            cx.observe(&notices, |_, _, cx| cx.notify()),
         ];
         Self {
             backend,
             explorer,
             editors,
+            output,
+            tasks,
+            notices,
             _observe: observe,
         }
     }
@@ -88,7 +106,10 @@ impl StatusLine {
         let places = [self.data_source(), self.database(), self.console(cx)];
         let mut trail = h_flex().gap_1();
         if let Ok(source) = self.backend.source() {
-            trail = trail.child(engine_icon(source.engine, cx));
+            let color = source_label::color_of(&source.name, cx);
+            trail = trail
+                .children(color.map(source_label::dot))
+                .child(engine_icon(source.engine, cx));
         }
         for (position, place) in places.into_iter().flatten().enumerate() {
             if position > 0 {
@@ -97,6 +118,21 @@ impl StatusLine {
             trail = trail.child(place);
         }
         trail
+    }
+
+    /// The cells selected in the output dock's grid, when they are several.
+    fn selection(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let summary = self.output.read(cx).selection_summary(cx)?;
+        let sum = summary.sum.map(|sum| format!("Sum {sum}"));
+        let parts = [Some(format!("Count {}", summary.count)), sum];
+        let text = SharedString::from(parts.into_iter().flatten().collect::<Vec<_>>().join(" · "));
+        let view = div()
+            .id("selection-summary")
+            .test_support()
+            .role(Role::Label)
+            .aria_label(text.clone())
+            .child(text);
+        Some(view)
     }
 
     fn connection(&self, cx: &App) -> Option<impl IntoElement + use<>> {
@@ -115,21 +151,35 @@ impl StatusLine {
             .gap_1p5()
             .child(div().size_1p5().rounded_full().bg(color))
             .child(text);
-        Some(state)
+        let failed = self.explorer.read(cx).connection() == Connection::Failed;
+        let explorer = self.explorer.clone();
+        let reconnect = failed.then(|| {
+            icon_button("reconnect", IconName::RefreshCw, "Reconnect")
+                .xsmall()
+                .on_click(move |_, _, cx| {
+                    explorer.update(cx, |explorer, cx| explorer.reconnect(cx))
+                })
+        });
+        Some(h_flex().gap_1().child(state).children(reconnect))
     }
 }
 
 impl Render for StatusLine {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let separator = self.line_separator(cx);
+        let environment = source_label::of(&self.backend.source_name(), cx).environment;
         let state = h_flex()
             .gap_4()
+            .children(self.selection(cx))
+            .children(running::running(&self.tasks, cx))
             .children(tx_badge(self.tx_state(cx)))
             .children(self.caret(cx))
             .children(separator)
             // The only one an editor holds.
             .children(separator.map(|_| "UTF-8"))
-            .children(self.connection(cx));
+            .children(self.connection(cx))
+            .children(environment.map(source_label::environment_tag))
+            .child(notifications::bell(&self.notices, cx));
         let bar = StatusBar::new()
             .px_3()
             .left(self.breadcrumb(cx))

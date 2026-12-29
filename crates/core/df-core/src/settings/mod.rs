@@ -4,6 +4,7 @@
 mod registry;
 #[cfg(test)]
 mod tests;
+mod values;
 
 use std::fs;
 use std::io;
@@ -12,13 +13,40 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::csv_format::{self, CsvFormat, CsvFormatError};
 use crate::json_file;
-pub use registry::{RESULTS_TOOLBAR, Setting, settings};
+pub use registry::{
+    APPEARANCE, CSV_FORMATS, DATA_GRID, EDITOR, Kind, QUERY_EXECUTION, RESULTS_TOOLBAR, Setting,
+    settings,
+};
+pub use values::{DateFormat, Density, NumberFormat, ThemeChoice};
 
 /// Every setting. One the file does not name has its default.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub theme: ThemeChoice,
+    /// Empty for the system's.
+    pub ui_font: String,
+    /// In pixels, as every font size.
+    pub ui_font_size: u32,
+    pub density: Density,
+    /// Empty for the platform's monospace font.
+    pub editor_font: String,
+    pub editor_font_size: u32,
+    /// Rows a table grid reads per page.
+    pub page_size: u32,
+    /// How much of a value a cell shows; copying and editing always take all of it.
+    pub max_cell_bytes: u32,
+    pub null_text: String,
+    pub date_format: DateFormat,
+    pub number_format: NumberFormat,
+    /// Empty for the editor's.
+    pub grid_font: String,
+    pub grid_font_size: u32,
+    pub zebra_rows: bool,
+    /// The formats offered beside CSV and TSV to copy, export and import.
+    pub csv_formats: Vec<CsvFormat>,
     /// What a new console starts with; each console can then be switched on its own.
     pub open_results_in_new_tab: bool,
 }
@@ -26,26 +54,88 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            open_results_in_new_tab: registry::OPEN_RESULTS_IN_NEW_TAB.default,
+            theme: ThemeChoice::default(),
+            ui_font: String::new(),
+            ui_font_size: 14,
+            density: Density::default(),
+            editor_font: String::new(),
+            editor_font_size: 13,
+            page_size: 200,
+            max_cell_bytes: 1_024,
+            null_text: "NULL".to_owned(),
+            date_format: DateFormat::default(),
+            number_format: NumberFormat::default(),
+            grid_font: String::new(),
+            grid_font_size: 13,
+            zebra_rows: false,
+            csv_formats: csv_format::defaults(),
+            open_results_in_new_tab: false,
         }
     }
 }
 
+/// Why a setting does not take a value.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum InvalidSetting {
+    #[error("there is no setting `{0}`")]
+    Unknown(String),
+    #[error("Between {0} and {1}")]
+    OutOfRange(u32, u32),
+    #[error("`{0}` does not take that value")]
+    Value(&'static str),
+    #[error(transparent)]
+    CsvFormat(#[from] CsvFormatError),
+}
+
 impl Settings {
-    /// Whether the setting the file names `key` is on; `None` for an unknown key.
-    pub fn is_on(mut self, key: &str) -> Option<bool> {
-        self.field(key).map(|on| *on)
+    /// What the setting the file names `key` holds; `None` for an unknown key.
+    pub fn value(&self, key: &str) -> Option<Value> {
+        self.to_map().remove(key)
     }
 
-    /// Switches the setting the file names `key`; an unknown key changes nothing.
-    pub fn set(&mut self, key: &str, on: bool) {
-        if let Some(field) = self.field(key) {
-            *field = on;
+    /// Gives the setting the file names `key` another value, or changes nothing.
+    pub fn set(&mut self, key: &str, value: impl Into<Value>) -> Result<(), InvalidSetting> {
+        let unknown = || InvalidSetting::Unknown(key.to_owned());
+        let setting = settings().iter().find(|setting| setting.key == key);
+        let setting = setting.ok_or_else(unknown)?;
+        let value = value.into();
+        if !setting.kind.takes(&value) {
+            return Err(match setting.kind {
+                Kind::Number(min, max) => InvalidSetting::OutOfRange(min, max),
+                _ => InvalidSetting::Value(setting.key),
+            });
+        }
+        let mut map = self.to_map();
+        map.insert(key.to_owned(), value);
+        let changed: Self = serde_json::from_value(Value::Object(map))
+            .map_err(|_| InvalidSetting::Value(setting.key))?;
+        csv_format::check(&changed.csv_formats)?;
+        *self = changed;
+        Ok(())
+    }
+
+    fn to_map(&self) -> Map<String, Value> {
+        match serde_json::to_value(self) {
+            Ok(Value::Object(map)) => map,
+            // A struct of plain values is always written as an object.
+            _ => Map::new(),
         }
     }
 
-    fn field(&mut self, key: &str) -> Option<&mut bool> {
-        (key == registry::OPEN_RESULTS_IN_NEW_TAB.key).then_some(&mut self.open_results_in_new_tab)
+    /// Brings every number typed into the file by hand into its range.
+    fn clamped(mut self) -> Self {
+        for setting in settings() {
+            let Kind::Number(min, max) = setting.kind else {
+                continue;
+            };
+            let number = self.value(setting.key).and_then(|value| value.as_u64());
+            let clamped = number.map(|number| number.clamp(min.into(), max.into()));
+            if let Some(clamped) = clamped.filter(|clamped| Some(*clamped) != number) {
+                // It is in range now, so it is taken.
+                let _ = self.set(setting.key, clamped);
+            }
+        }
+        self
     }
 }
 
@@ -83,10 +173,7 @@ impl SettingsStore {
     /// it would lose its content.
     pub fn save(&self, settings: &Settings) -> Result<(), SettingsError> {
         let (mut file, _) = self.read()?;
-        let known = serde_json::to_value(settings).map_err(|error| self.io_error(error.into()))?;
-        if let Value::Object(known) = known {
-            file.extend(known);
-        }
+        file.extend(settings.to_map());
         json_file::replace(&self.path, &file).map_err(|source| self.io_error(source))
     }
 
@@ -102,8 +189,9 @@ impl SettingsStore {
         // Read as an object first: serde would also fill the struct from an array.
         serde_json::from_slice::<Map<String, Value>>(&bytes)
             .and_then(|object| {
-                let settings = serde_json::from_value(Value::Object(object.clone()))?;
-                Ok((object, settings))
+                let settings: Settings = serde_json::from_value(Value::Object(object.clone()))?;
+                csv_format::check(&settings.csv_formats).map_err(serde::de::Error::custom)?;
+                Ok((object, settings.clamped()))
             })
             .map_err(|source| SettingsError::Parse {
                 path: self.path.clone(),

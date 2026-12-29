@@ -241,3 +241,48 @@ fn another_table_from_the_explorer_asks_before_dropping_changes(cx: &mut TestApp
     // The changes asked about are on screen.
     assert_eq!(shown, (true, Some("sales.orders".into())));
 }
+
+fn managing_columns(cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.try_find("columns-visible").is_some()
+    })
+}
+
+#[gpui_kit::test]
+fn the_palette_and_the_menu_manage_the_columns_of_the_focused_grid(cx: &mut TestAppContext) {
+    let (workspace, _commands, cx) = open(cx);
+    focus_console(&workspace, cx);
+    assert!(!command_enabled("Manage columns", cx));
+    assert!(!menu_enabled("Manage columns", cx));
+
+    focus_grid(&workspace, cx);
+    run_command("Manage columns", cx);
+    assert!(managing_columns(cx));
+    keys("escape", cx);
+    assert!(!managing_columns(cx));
+
+    assert!(menu_enabled("Manage columns", cx));
+    open_menu("Edit", cx);
+    cx.update(|window, cx| window.render_frame(cx));
+    click("manage_columns".into(), cx);
+    assert!(managing_columns(cx));
+}
+
+#[gpui_kit::test]
+fn the_columns_of_a_result_can_be_managed_but_not_its_rows(cx: &mut TestAppContext) {
+    let (workspace, _commands, cx) = open(cx);
+    // The same panel shows a result as a console's does.
+    let result = df_driver_api::RowSet {
+        columns: page().window.columns,
+        rows: page().window.rows,
+        has_more: false,
+    };
+    let grid = grid(&workspace, cx);
+    grid.update(cx, |grid, cx| grid.show_result(&result, cx));
+    focus_grid(&workspace, cx);
+
+    assert!(command_enabled("Manage columns", cx));
+    assert!(!command_enabled("Add row", cx));
+}

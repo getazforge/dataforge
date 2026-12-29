@@ -11,7 +11,8 @@ use crate::backend::DdlRequest;
 #[cfg(test)]
 mod tests;
 
-/// The server's answer to Generate DDL.
+/// A script to open in a console: the server's answer to Generate DDL, or the start of a
+/// new object.
 pub struct DdlAnswered {
     /// The object's own name.
     pub name: String,

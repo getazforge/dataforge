@@ -1,4 +1,4 @@
-//! The engine picker that adds a data source: a search field over the engines with a
+//! The engine picker that adds a data source, here and in the explorer: a search field over the engines with a
 //! bundled driver. It adds nothing, and says which was chosen.
 
 use df_core::connection::{BundledDriver, search_engines};
@@ -10,6 +10,7 @@ use gpui_kit::*;
 use crate::engine_icon::engine_icon;
 use crate::palette::restart_highlight;
 
+pub const PICKER_WIDTH: Pixels = px(360.);
 const LIST_HEIGHT: Pixels = px(320.);
 
 pub enum PickerEvent {

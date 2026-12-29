@@ -4,11 +4,13 @@ use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 
-use df_core::{CoreError, Explorer, KeyBrowser, QueryTab, TableGrid, open_session};
+use df_core::{CoreError, Explorer, KeyBrowser, QueryTab, TableGrid};
 use df_driver_api::{ConnectionConfig, SchemaObjects, Session, TableDetails};
 use tokio::sync::{Mutex, mpsc};
 
-use super::{ActiveSource, BrowseCommand, Command, Reply, default_page_size, query};
+use super::{
+    ActiveSource, BrowseCommand, Command, Reply, default_page_size, password::Passwords, query,
+};
 
 pub(super) async fn serve(core: Arc<Core>, mut commands: mpsc::UnboundedReceiver<Command>) {
     let mut queries = query::QuerySessions::new(core.clone());
@@ -27,7 +29,8 @@ pub(super) async fn serve(core: Arc<Core>, mut commands: mpsc::UnboundedReceiver
 /// The core objects behind the UI, one session each.
 #[derive(Debug)]
 pub(super) struct Core {
-    source: ActiveSource,
+    pub(super) source: ActiveSource,
+    pub(super) passwords: Passwords,
     pub(super) explorer: Mutex<Option<Explorer>>,
     pub(super) grid: Mutex<Option<TableGrid>>,
     /// Rows the grid reads per page.
@@ -46,6 +49,8 @@ impl Core {
     pub(super) fn new(source: ActiveSource) -> Self {
         Self {
             source,
+            // Nobody to ask until the backend puts its own.
+            passwords: Passwords::new().0,
             explorer: Mutex::default(),
             grid: Mutex::default(),
             page_size: default_page_size(),
@@ -93,6 +98,7 @@ impl Core {
             BrowseCommand::RunScript(confirmation, reply) => {
                 answer(reply, self.run_script(confirmation).await)
             }
+            BrowseCommand::Reconnect => self.drop_sessions().await,
             BrowseCommand::StopAction => query::cancel(&self.action_canceller),
             BrowseCommand::GenerateDdl(engine, request, reply) => {
                 answer(reply, self.generate_ddl(engine, request).await)
@@ -108,21 +114,16 @@ impl Core {
         }
     }
 
-    /// Opens a session, reading the password from where the source keeps it. Nothing
-    /// asks for one yet: a source that would have to be asked fails instead.
-    pub(super) async fn session(&self) -> Result<Box<dyn Session>, CoreError> {
-        let ActiveSource { store, saved } = &self.source;
-        store
-            .with_password(
-                saved,
-                |_| None,
-                async |secrets| open_session(&saved.profile, &secrets).await,
-            )
-            .await
-    }
-
     pub(super) async fn explorer_session(&self) -> Result<Explorer, CoreError> {
         Ok(Explorer::new(self.session().await?))
+    }
+
+    /// The grid keeps its own: opening a table always starts another.
+    async fn drop_sessions(&self) {
+        *self.explorer.lock().await = None;
+        *self.action_tab.lock().await = None;
+        *self.ddl_session.lock().await = None;
+        *self.keys.lock().await = None;
     }
 
     async fn schemas(&self) -> Result<Vec<String>, CoreError> {

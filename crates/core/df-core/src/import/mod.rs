@@ -27,10 +27,11 @@ const BATCH_ROWS: usize = 500;
 /// Records read to propose column types.
 const SAMPLE_ROWS: usize = 1_000;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ImportOptions {
     pub format: Format,
-    /// The first record holds the column names (CSV and TSV).
+    /// The first record holds the column names (CSV and TSV: a described format says
+    /// so itself).
     pub header: bool,
     /// Create the table, with the proposed column types, before inserting.
     pub create_table: bool,
@@ -102,7 +103,7 @@ pub async fn preview(
     format: Format,
     header: bool,
 ) -> Result<Vec<ProposedColumn>, CoreError> {
-    let (mut reader, names) = Reader::open(path, format, header).await?;
+    let (mut reader, names) = Reader::open(path, &format, header).await?;
     let sample = read_up_to(&mut reader, SAMPLE_ROWS).await?;
     Ok(propose(engine, names, &sample))
 }
@@ -121,7 +122,7 @@ pub async fn to_table(
     if engine.speaks_mysql() {
         return Err(CoreError::UnsupportedImport(engine));
     }
-    let (reader, names) = Reader::open(path, options.format, options.header).await?;
+    let (reader, names) = Reader::open(path, &options.format, options.header).await?;
     session.execute(begin_statement(engine), 0).await?;
     let target = Target::new(engine, schema, table);
     match load(session, reader, names, target, options, progress).await {
@@ -253,7 +254,7 @@ mod tests {
         ] {
             let mut session = Scripted::default();
             let options = ImportOptions {
-                format,
+                format: format.clone(),
                 header: true,
                 create_table: false,
                 on_error: OnError::Abort,

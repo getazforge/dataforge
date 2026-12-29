@@ -1,10 +1,11 @@
 use df_core::Settings;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
 
 use super::tests::{Commands, answer, on_screen, open, rows, run_request, statement, titles};
 use super::{ConsoleOutput, View};
 use crate::backend::Backend;
+use crate::preferences;
 use crate::workspace::tests::{click, open_set};
 
 const A: &str = "select * from s.a";
@@ -71,8 +72,10 @@ fn the_choice_belongs_to_one_console(cx: &mut TestAppContext) {
 fn a_new_console_starts_as_the_setting_says_and_switches_alone(cx: &mut TestAppContext) {
     let settings = Settings {
         open_results_in_new_tab: true,
+        ..Settings::default()
     };
-    let (workspace, cx) = open_set(Backend::disconnected(), None, settings, cx);
+    let set = |cx: &mut App| preferences::set(settings, cx);
+    let (workspace, cx) = open_set(Backend::disconnected(), None, set, cx);
     let chosen = |output: &Entity<ConsoleOutput>, cx: &mut VisualTestContext| {
         output.read_with(cx, |output, _| output.results_in_new_tabs())
     };

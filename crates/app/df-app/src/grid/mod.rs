@@ -7,6 +7,7 @@ mod column;
 mod column_copy;
 #[cfg(test)]
 mod column_copy_tests;
+mod column_menu;
 #[cfg(test)]
 mod command_tests;
 mod commands;
@@ -21,18 +22,35 @@ mod documents_tests;
 mod edit_tests;
 mod editor;
 mod export;
+#[cfg(test)]
+mod export_tests;
 mod filter;
 mod gutter;
+mod layout;
+#[cfg(test)]
+mod layout_saved_tests;
+#[cfg(test)]
+mod layout_tests;
+mod look;
+mod manage_columns;
 mod navigate;
 #[cfg(test)]
 mod navigate_tests;
 mod pages;
 mod paging;
 mod preview;
+mod range;
+#[cfg(test)]
+mod range_tests;
 #[cfg(test)]
 mod row_tests;
 mod rows;
+#[cfg(test)]
+mod settings_tests;
 mod shown;
+mod submit;
+#[cfg(test)]
+mod submit_tests;
 mod switch;
 #[cfg(test)]
 mod switch_tests;
@@ -46,10 +64,19 @@ use gpui_kit::component::{Sizable, v_flex};
 use gpui_kit::*;
 
 use crate::backend::Backend;
-pub use commands::{RowCommand, takes_row_commands};
+use crate::preferences::{self, Preferences};
+use crate::theme;
+use commands::ManageColumns;
+pub use commands::{GridCommand, Takes};
 use delegate::GridDelegate;
 use editor::{EditCell, SubmitChanges};
 use filter::FilterFields;
+use look::{Look, row_height};
+pub use range::SelectionSummary;
+use range::Summary;
+
+/// The height of the header at the usual font size.
+const HEADER: Pixels = px(26.);
 
 pub struct GridPanel {
     table: Entity<TableState<GridDelegate>>,
@@ -57,7 +84,9 @@ pub struct GridPanel {
     /// What the fields were typed for; see `GridDelegate::opened`.
     fields_for: u64,
     fields_shown: bool,
-    _observe_table: Subscription,
+    summary: Summary,
+    _follow_table: [Subscription; 2],
+    _follow_settings: Subscription,
 }
 
 impl GridPanel {
@@ -68,7 +97,7 @@ impl GridPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         editor::bind_keys(cx);
-        let delegate = GridDelegate::new(backend, engine);
+        let delegate = GridDelegate::new(backend, engine, Look::of(preferences::get(cx)));
         // Cells are selected, to be edited or copied; a row is, from the margin at
         // its start.
         let table = cx.new(|cx| {
@@ -79,16 +108,19 @@ impl GridPanel {
         });
         // The toolbar above the table follows the delegate, and another table
         // starts with empty fields.
-        let observe_table = cx.observe_in(&table, window, |this, table, window, cx| {
+        let shown = cx.observe_in(&table, window, |this, table, window, cx| {
             let opened = table.read(cx).delegate().opened;
             if this.fields_for != opened {
                 this.fields_for = opened;
                 this.fields.clear(window, cx);
             }
             let (preview, switch) = table.update(cx, |state, _| {
+                let selection = state.selection();
                 let delegate = state.delegate_mut();
+                delegate.extent.follow(selection);
                 (delegate.preview.take(), delegate.switch.take())
             });
+            this.summary.follow(table.read(cx), cx);
             if let Some(statements) = preview {
                 this.show_preview(&statements, window, cx);
             }
@@ -97,12 +129,17 @@ impl GridPanel {
             }
             cx.notify();
         });
+        let moved = cx.subscribe(&table, |this, table, event, cx| {
+            this.moved(&table, event, cx);
+        });
         Self {
             table,
             fields: FilterFields::new(window, cx),
             fields_for: 0,
             fields_shown: true,
-            _observe_table: observe_table,
+            summary: Summary::default(),
+            _follow_table: [shown, moved],
+            _follow_settings: cx.observe_global::<Preferences>(Self::follow_settings),
         }
     }
 
@@ -118,6 +155,10 @@ impl GridPanel {
             state.refresh(cx);
             state.scroll_to_row(0, cx);
         });
+    }
+
+    fn has_columns(&self, cx: &App) -> bool {
+        !self.table.read(cx).delegate().columns.is_empty()
     }
 
     fn apply_filter(&mut self, cx: &mut Context<Self>) {
@@ -136,6 +177,12 @@ impl Render for GridPanel {
         let (is_table, engine) = (delegate.table_rows().is_some(), delegate.engine);
         let fields = (is_table && self.fields_shown)
             .then(|| self.fields.render(engine, cx).into_any_element());
+        let settings = preferences::get(cx);
+        let table = DataTable::new(&self.table)
+            .with_size(row_height(settings))
+            .header_row_height(theme::row_height(HEADER, cx))
+            .stripe(settings.zebra_rows)
+            .bordered(false);
         let grid = div()
             .key_context(editor::CONTEXT)
             .on_action(cx.listener(|this, _: &EditCell, window, cx| {
@@ -149,7 +196,15 @@ impl Render for GridPanel {
             .on_key_down(cx.listener(Self::type_on_cell))
             .flex_1()
             .min_h_0()
-            .child(DataTable::new(&self.table).xsmall().bordered(false));
+            .child(table);
+        let grid = self.on_ranges(self.on_layout(grid, cx), cx);
+        let grid = if self.has_columns(cx) {
+            grid.on_action(cx.listener(|this, _: &ManageColumns, window, cx| {
+                this.manage_columns(window, cx);
+            }))
+        } else {
+            grid
+        };
         // A query's result has no rows to add or delete.
         let grid = if is_table {
             self.on_row_commands(grid, cx)

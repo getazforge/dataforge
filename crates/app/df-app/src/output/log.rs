@@ -125,6 +125,19 @@ pub fn duration(elapsed: Duration) -> String {
     }
 }
 
+/// The rows of a run's last statement and the time all of them took.
+pub fn totals(report: &RunReport) -> String {
+    let statements = &report.run.statements;
+    let rows = statements
+        .last()
+        .and_then(|result| row_count(&entry(report.started, result).outcome));
+    let elapsed = duration(statements.iter().map(|result| result.elapsed).sum());
+    rows.into_iter()
+        .chain([elapsed])
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 /// `1 row`, `500+ rows`, `3 rows affected`.
 pub fn row_count(outcome: &Outcome) -> Option<String> {
     let rows = |count: u64, more: &str| match count {

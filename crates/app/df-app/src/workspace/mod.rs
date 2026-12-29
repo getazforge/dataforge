@@ -1,31 +1,42 @@
+#[cfg(test)]
+pub(crate) mod event_tests;
+mod events;
+mod welcome;
+
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use df_core::Settings;
-use df_core::workspace::{QueryHistory, WorkspaceStore};
+use df_core::workspace::{QueryFileStore, QueryHistory, WorkspaceStore};
 use forge_secrets::SecretStore;
 use gpui_kit::component::dock::{
     DockArea, DockAreaState, DockLayout, DockPlacement, DockSkin, Panel, panel_handle,
     register_panel,
 };
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::backend::{Backend, NO_SOURCE};
 use crate::console::Script;
 use crate::editor_area::EditorArea;
-use crate::explorer::{AddDataSourceRequested, DdlAnswered, ExplorerPanel, NewQueryRequested};
+use crate::explorer::{
+    self, AddDataSourceRequested, DdlAnswered, ExplorerPanel, NewQueryRequested,
+};
+use crate::files::{self, FilesPanel};
 use crate::layouts::Layouts;
 use crate::output::OutputPanel;
 use crate::palette::{
     self, CloseProjectRequested, OpenCommands, OpenObjects, OpenSettings, PaletteHost,
 };
+use crate::production;
+use crate::project_store;
 use crate::query_history;
 use crate::saved_tabs::{self, Saving};
+use crate::source_label;
 use crate::start_window;
 use crate::status_bar::StatusLine;
-use crate::stripe::stripe;
+use crate::stripe::{right_stripe, stripe};
 use crate::theme;
 use crate::title_bar::title_bar;
 
@@ -37,16 +48,16 @@ const OUTPUT_HEIGHT: Pixels = px(400.);
 pub struct Setup {
     pub backend: Backend,
     /// Without it no tabs or dock layout are restored or saved, there are no named
-    /// layouts, the data sources are read-only, and the project cannot be closed.
+    /// layouts nor query files, the data sources are read-only, and the project cannot be
+    /// closed.
     pub config_dir: Option<PathBuf>,
-    /// New consoles start as these say.
-    pub settings: Settings,
     /// Where the data sources' passwords are kept.
     pub secrets: Arc<dyn SecretStore>,
 }
 
 /// The window content: a title bar with the main menu and the toolbar, the explorer dock on
-/// the left, the consoles in the editor area, the output dock below it and a status bar.
+/// the left, the consoles in the editor area, the output dock below it, the files dock on
+/// the right and a status bar.
 pub struct Workspace {
     project: SharedString,
     dock_area: Entity<DockArea>,
@@ -54,6 +65,7 @@ pub struct Workspace {
     explorer: Entity<ExplorerPanel>,
     editors: Entity<EditorArea>,
     output: Entity<OutputPanel>,
+    files: Option<Entity<FilesPanel>>,
     status_line: Entity<StatusLine>,
     palette: Entity<PaletteHost>,
     /// Holds the focus when nothing else does, so that the shortcuts still arrive.
@@ -65,6 +77,7 @@ pub struct Workspace {
     _add_data_source: Subscription,
     _ddl: Subscription,
     _close_project: Subscription,
+    _events: events::Events,
     saving: Option<Saving>,
     /// What the project was opened with, to open the next one with.
     setup: Setup,
@@ -76,9 +89,9 @@ impl Workspace {
         let Setup {
             backend,
             config_dir,
-            settings,
             secrets,
         } = setup.clone();
+        project_store::open(config_dir.clone(), &project, cx);
         let (dock_area, dock_skin) = DockSkin::dock_area("df-app", Some(1), window, cx);
         // The toolbar is the one way to open and close a dock.
         dock_skin.set_toggle_button_visible(false, cx);
@@ -111,6 +124,9 @@ impl Workspace {
         });
 
         let history = cx.new(|_| QueryHistory::default());
+        let store = config_dir
+            .as_deref()
+            .map(|directory| QueryFileStore::new(directory, &project));
         let editors = cx.new(|_| {
             EditorArea::new(
                 dock_area.clone(),
@@ -121,8 +137,10 @@ impl Workspace {
                 secrets,
                 history,
             )
-            .with_settings(settings)
+            .with_files(store.clone())
         });
+        let files = store
+            .map(|store| files::add_dock(store, backend.clone(), &editors, &dock_area, window, cx));
         let saving = saved_tabs::restore(
             config_dir.clone(),
             project.clone(),
@@ -131,8 +149,16 @@ impl Workspace {
             window,
             cx,
         );
-        let status_line =
-            cx.new(|cx| StatusLine::new(backend.clone(), explorer.clone(), editors.clone(), cx));
+        let status_line = cx.new(|cx| {
+            let output = output.clone();
+            StatusLine::new(
+                backend.clone(),
+                explorer.clone(),
+                editors.clone(),
+                output,
+                cx,
+            )
+        });
         let new_query = cx.subscribe_in(
             &explorer,
             window,
@@ -158,18 +184,21 @@ impl Workspace {
         ];
 
         palette::bind_keys(cx);
+        explorer::bind_keys(cx);
         query_history::bind_keys(cx);
         let layouts = cx.new(|_| Layouts::new(config_dir, dock_area.clone(), editors.clone()));
         let palette = cx.new(|_| {
             PaletteHost::new(
-                dock_area.clone(),
                 explorer.clone(),
                 editors.clone(),
                 layouts,
+                files.clone(),
                 setup.config_dir.is_some(),
             )
         });
         let close_project = cx.subscribe_in(&palette, window, Self::close_project);
+
+        let events = events::watch(&setup, &explorer, &editors, window, cx);
 
         window.set_window_title(&project);
         let focus_lost = cx.on_focus_lost(window, Self::keep_focus);
@@ -188,12 +217,14 @@ impl Workspace {
             explorer,
             editors,
             output,
+            files,
             status_line,
             _observe_toolbar_state: observe_toolbar_state,
             _new_query: new_query,
             _add_data_source: add_data_source,
             _ddl: ddl,
             _close_project: close_project,
+            _events: events,
             saving,
             setup,
         }
@@ -314,6 +345,9 @@ impl Workspace {
         // app, so this window's panels are registered right before the load.
         register(&self.explorer, cx);
         register(&self.output, cx);
+        if let Some(files) = &self.files {
+            register(files, cx);
+        }
         self.editors
             .update(cx, |editors, cx| editors.restore(layout, window, cx))
     }
@@ -334,8 +368,13 @@ fn register<P: Panel>(panel: &Entity<P>, cx: &mut App) {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Every part of the window says that a mistake here is expensive.
+        let source = self.setup.backend.source_name();
+        let frame = production::is_production(&source, cx)
+            .then(|| source_label::color_of(&source, cx).unwrap_or(cx.theme().danger));
         v_flex()
             .size_full()
+            .when_some(frame, |this, color| this.border_2().border_color(color))
             .key_context(palette::CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &OpenCommands, window, cx| {
@@ -369,8 +408,11 @@ impl Render for Workspace {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .child(self.dock_area.clone()),
-                    ),
+                            .relative()
+                            .child(self.dock_area.clone())
+                            .children(self.welcome(cx)),
+                    )
+                    .children(right_stripe(&self.dock_area, cx)),
             )
             .child(self.status_line.clone())
     }

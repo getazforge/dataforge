@@ -1,0 +1,167 @@
+//! When a session asks for its password, and what it does with the answer.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use df_core::CoreError;
+use df_core::connection::{PasswordStorage, ProfileError, ProfileStore};
+use df_driver_api::Engine;
+use forge_secrets::{MemoryStore, Secret};
+use tokio::sync::mpsc::UnboundedReceiver;
+
+use super::password::{PasswordRequest, Passwords};
+use super::tests::profile;
+use super::{ActiveSource, Core, profile_store};
+use crate::workspace::tests::Folder;
+
+/// Nothing listens there, so a session that has its password is refused at once.
+const NO_SERVER: u16 = 1;
+
+fn source(storage: PasswordStorage, port: u16) -> ActiveSource {
+    let store = ProfileStore::new(Path::new("unused"), Arc::new(MemoryStore::default()));
+    let saved = profile("asked", Engine::Postgres, port, storage);
+    ActiveSource { store, saved }
+}
+
+fn asking(source: ActiveSource) -> (Core, UnboundedReceiver<PasswordRequest>) {
+    let (passwords, requests) = Passwords::new();
+    let mut core = Core::new(source);
+    core.passwords = passwords;
+    (core, requests)
+}
+
+fn secret(text: &str) -> Option<Secret> {
+    Some(Secret::new(text.to_owned()))
+}
+
+/// Answers the next request, which must be there by the time the core waits.
+async fn answer(requests: &mut UnboundedReceiver<PasswordRequest>, typed: Option<Secret>) {
+    let request = requests.recv().await.expect("the core is alive");
+    assert_eq!(request.source, "asked");
+    assert!(request.reply.send(typed).is_ok(), "the core waits");
+}
+
+fn is_missing(error: &CoreError) -> bool {
+    matches!(error, CoreError::Profile(ProfileError::MissingPassword(name)) if name == "asked")
+}
+
+async fn error_of(core: &Core) -> CoreError {
+    core.session().await.expect_err("no session can open")
+}
+
+#[tokio::test]
+async fn a_password_never_kept_is_asked_for_by_every_session() {
+    let (core, mut requests) = asking(source(PasswordStorage::Never, NO_SERVER));
+
+    for _ in 0..2 {
+        let (error, ()) = tokio::join!(error_of(&core), answer(&mut requests, secret("typed")));
+        // It went on to connect.
+        assert!(error.driver_error().is_some(), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn cancelling_fails_for_want_of_a_password() {
+    let (core, mut requests) = asking(source(PasswordStorage::Never, NO_SERVER));
+
+    let (error, ()) = tokio::join!(error_of(&core), answer(&mut requests, None));
+
+    assert!(is_missing(&error), "{error}");
+}
+
+#[tokio::test]
+async fn sessions_opened_together_ask_once_for_a_password_kept_for_the_session() {
+    let (core, mut requests) = asking(source(PasswordStorage::Session, NO_SERVER));
+
+    let (first, second, ()) = tokio::join!(
+        error_of(&core),
+        error_of(&core),
+        answer(&mut requests, secret("typed"))
+    );
+
+    assert!(first.driver_error().is_some(), "{first}");
+    assert!(second.driver_error().is_some(), "{second}");
+    assert!(requests.try_recv().is_err());
+    let kept = core
+        .source
+        .store
+        .password(&core.source.saved, |_| panic!("it is kept"));
+    assert_eq!(kept.expect("memory can be read"), secret("typed"));
+}
+
+#[tokio::test]
+async fn sessions_opened_together_ask_one_after_the_other() {
+    let (core, mut requests) = asking(source(PasswordStorage::Never, NO_SERVER));
+
+    let answers = async {
+        let first = requests.recv().await.expect("the first session asks");
+        tokio::task::yield_now().await;
+        assert!(requests.try_recv().is_err(), "the second waits its turn");
+        drop(first);
+        answer(&mut requests, None).await;
+    };
+    let (first, second, ()) = tokio::join!(error_of(&core), error_of(&core), answers);
+
+    assert!(is_missing(&first) && is_missing(&second));
+}
+
+#[tokio::test]
+async fn work_nobody_asked_for_fails_without_a_question() {
+    let (core, mut requests) = asking(source(PasswordStorage::Never, NO_SERVER));
+
+    let error = core.session_without_asking().await;
+
+    assert!(is_missing(&error.expect_err("no password is known")));
+    assert!(requests.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_storage_changed_on_disk_applies_to_the_next_session() {
+    let folder = Folder::new("password-storage-change");
+    let keychain = Arc::new(MemoryStore::default());
+    let settings = profile_store(&folder.0, keychain.clone());
+    let saved = profile(
+        "asked",
+        Engine::Postgres,
+        NO_SERVER,
+        PasswordStorage::Keychain,
+    );
+    settings
+        .save(&saved, secret("stored"))
+        .expect("the folder is writable");
+    let source = ActiveSource::first_saved(Some(&folder.0), keychain).expect("one is saved");
+    let (core, mut requests) = asking(source);
+    let error = error_of(&core).await;
+    assert!(error.driver_error().is_some(), "{error}");
+
+    let change = |storage, password| {
+        settings
+            .set_storage("asked", storage, password)
+            .expect("the folder is writable");
+    };
+    change(PasswordStorage::Never, None);
+    let (error, ()) = tokio::join!(error_of(&core), answer(&mut requests, None));
+    assert!(is_missing(&error), "{error}");
+
+    change(PasswordStorage::Keychain, secret("again"));
+    let error = error_of(&core).await;
+    assert!(error.driver_error().is_some(), "{error}");
+    assert!(requests.try_recv().is_err());
+}
+
+#[tokio::test]
+#[ignore = "needs the dfaudit-pg-a container"]
+async fn a_live_server_takes_the_typed_password_and_refuses_a_wrong_one() {
+    let (core, mut requests) = asking(source(PasswordStorage::Session, 55432));
+
+    let (error, ()) = tokio::join!(error_of(&core), answer(&mut requests, secret("wrong")));
+    assert!(error.driver_error().is_some(), "{error}");
+
+    // The wrong one was not kept, so it asks again.
+    let (session, ()) = tokio::join!(
+        core.session(),
+        answer(&mut requests, secret("Audit_pass1!"))
+    );
+    let mut session = session.expect("it connects");
+    session.server_info().await.expect("the server answers");
+}

@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use df_core::connection::{BundledDriver, search_engines};
+use df_core::connection::search_engines;
 use df_driver_api::Engine;
 use forge_secrets::MemoryStore;
 use gpui_kit::test::TestWindowExt;
@@ -12,6 +12,7 @@ use gpui_kit::{Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext}
 
 use crate::backend::{ActiveSource, Backend};
 use crate::data_sources::tests::{click, label, listed, name_is_focused};
+use crate::explorer::tests::bundled_engines;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{Folder, open_in};
 
@@ -54,11 +55,7 @@ fn with_no_profiles_each_bundled_engine_has_a_tile(cx: &mut TestAppContext) {
     let folder = Folder::new("tiles-empty");
     let (_, cx) = open(Some(folder.0.clone()), cx);
 
-    let engines: Vec<String> = search_engines("")
-        .iter()
-        .map(BundledDriver::display_name)
-        .collect();
-    assert_eq!(tiles(cx), engines);
+    assert_eq!(tiles(cx), bundled_engines());
     assert_eq!(label("unavailable", cx), None);
 }
 
