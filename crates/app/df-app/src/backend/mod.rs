@@ -2,12 +2,16 @@
 //! core's objects; the UI sends it commands over a channel and awaits each answer on a
 //! oneshot, so no frame ever waits on the network.
 //!
-//! The explorer, the table grid and every console own a session, as the core requires:
-//! a long query never holds up browsing or another console, and Stop reaches the server
-//! while the query is still running. The explorer's confirmed actions run on a session
-//! of their own too.
+//! Each data source has a [`Backend`] of its own, and [`Sources`] has them all. A panel
+//! holds the backend of the source it shows, so what it sends cannot reach another one.
+//!
+//! For each source the explorer, the table grid and every console own a session, as the
+//! core requires: a long query never holds up browsing or another console, and Stop
+//! reaches the server while the query is still running. The explorer's confirmed actions
+//! run on a session of their own too.
 
 mod action;
+mod command;
 mod completion;
 mod ddl;
 mod export;
@@ -18,6 +22,9 @@ mod password;
 mod password_tests;
 mod query;
 mod source;
+mod sources;
+#[cfg(test)]
+mod sources_tests;
 mod staging;
 #[cfg(test)]
 mod staging_tests;
@@ -25,26 +32,26 @@ mod staging_tests;
 pub(crate) mod tests;
 mod worker;
 
+use std::cell::RefCell;
 use std::future::Future;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use df_core::grid::Dml;
 use df_core::{Confirmation, CoreError, ScriptConfirmation};
-use df_driver_api::{
-    Engine, ErrorKind, HashFieldEdit, KeyPage, KeyValue, SchemaObjects, TableDefinition,
-    TableDetails,
-};
-use tokio::sync::{Mutex, Notify, mpsc, oneshot};
+use df_driver_api::{Engine, ErrorKind, SchemaObjects, TableDefinition, TableDetails};
+use tokio::sync::{Notify, mpsc, oneshot};
 
+use command::Reply;
+pub use command::{BrowseCommand, Command};
 pub use ddl::DdlRequest;
 pub use export::Export;
 pub use grid::{CellEdit, Edited, Page, Submitted, TableRows};
 pub use keys::{KeyAt, KeySearch};
 pub use password::PasswordRequest;
-use password::Passwords;
 pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
-pub use source::{ActiveSource, DataSource, NO_SOURCE, profile_store};
+pub use source::{ActiveSource, DataSource, SourceKey, profile_store};
+pub use sources::{SourceEvent, Sources};
 pub use staging::{Changed, NewRow, Original, RowAt, Staging};
 use worker::{Core, answer, get_or_open};
 
@@ -55,137 +62,137 @@ fn default_page_size() -> Arc<AtomicUsize> {
     Arc::new(AtomicUsize::new(PAGE_SIZE))
 }
 
-type Reply<T> = oneshot::Sender<Result<T, CoreError>>;
-
-pub enum Command {
-    Browse(BrowseCommand),
-    Query(QueryCommand),
+/// Rows the table grid reads per page, one choice for every source.
+#[derive(Clone, Debug)]
+struct PageSizes {
+    /// As the cores have it.
+    size: Arc<AtomicUsize>,
+    /// The setting `size` last followed.
+    setting: Arc<AtomicUsize>,
 }
 
-/// What the explorer and the table grid ask for.
-pub enum BrowseCommand {
-    Schemas(Reply<Vec<String>>),
-    Complete(completion::CompletionRequest),
-    Schema(String, Reply<SchemaObjects>),
-    /// Reads a table's columns, keys and indexes; kept until its schema is listed again.
-    TableDetails(String, String, Reply<TableDetails>),
-    OpenTable(String, String, Reply<Page>),
-    /// Opens the table again with pages of this many rows.
-    ResizePages(usize, TableRows, Reply<Page>),
-    /// Moves the open table's window to a 1-based row.
-    GotoRow(u64, Reply<Page>),
-    /// Applies a WHERE and ORDER BY to the open table.
-    ApplyFilter(String, String, Reply<Page>),
-    EditCell(CellEdit, Reply<Edited>),
-    /// Sends the pending changes; the number is the first row on screen.
-    Submit(u64, Reply<Submitted>),
-    Revert(Reply<()>),
-    /// Changes what is pending: a new or deleted row, or one change reverted.
-    Stage(Staging, Reply<Changed>),
-    Preview(Reply<Vec<Dml>>),
-    CountRows(Reply<u64>),
-    Export(Export, Reply<u64>),
-    /// Cancels the count on the server.
-    StopCount,
-    /// Runs the statement the user confirmed.
-    RunAction(Confirmation, Reply<()>),
-    /// Runs a confirmed script, such as a new table's, on the same session.
-    RunScript(ScriptConfirmation, Reply<()>),
-    /// Cancels either on the server.
-    StopAction,
-    /// Reads a DDL script, in the syntax of the engine.
-    GenerateDdl(Engine, DdlRequest, Reply<String>),
-    /// Reads what the server has of one table.
-    TableDefinition(String, String, Reply<TableDefinition>),
-    /// Drops the sessions a lost connection left behind; the next request opens others.
-    Reconnect,
-    Keys(KeySearch, Reply<KeyPage>),
-    OpenKey(KeyAt, Reply<KeyValue>),
-    /// Saves a hash field and reads the hash again.
-    EditField(KeyAt, HashFieldEdit, Reply<KeyValue>),
+impl Default for PageSizes {
+    fn default() -> Self {
+        Self {
+            size: default_page_size(),
+            setting: default_page_size(),
+        }
+    }
 }
 
-/// The UI's handle on the core thread; cheap to clone into each panel.
+/// What the UI knows of a source, shared by every handle on it.
+#[derive(Debug)]
+struct Known {
+    source: DataSource,
+    /// Why nothing can be asked of it.
+    refused: Option<String>,
+}
+
+/// The UI's handle on the core of one data source; cheap to clone into each panel. It
+/// stays on its source through renames, and refuses every request once that is removed.
 #[derive(Clone, Debug)]
 pub struct Backend {
+    key: SourceKey,
     commands: mpsc::UnboundedSender<Command>,
-    /// The source every session opens on, or why there is none.
-    source: Result<DataSource, Arc<str>>,
-    /// Rows the table grid reads per page, as the core has it.
-    page_size: Arc<AtomicUsize>,
-    /// The setting `page_size` last followed.
-    page_size_setting: Arc<AtomicUsize>,
+    known: Rc<RefCell<Known>>,
+    pages: PageSizes,
     /// Told when a request finds the server gone.
     lost: Arc<Notify>,
-    /// The passwords the core waits for; the project on screen takes them.
-    passwords: Arc<Mutex<mpsc::UnboundedReceiver<PasswordRequest>>>,
 }
 
+/// Whether both are the same data source.
+impl PartialEq for Backend {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl Eq for Backend {}
+
 impl Backend {
-    /// Starts the core thread on the active source. Sessions open on first use, so a
-    /// server that is down shows up as an error in the panel that needed it. Without a
-    /// source there is no core, and every request is refused with the reason.
-    pub fn start(active: Result<ActiveSource, String>) -> anyhow::Result<Self> {
-        let (commands, receiver) = mpsc::unbounded_channel();
-        let page_size = default_page_size();
-        let (passwords, requests) = Passwords::new();
-        let source = match active {
-            Ok(active) => {
-                let source = DataSource::from(&active);
-                let runtime = tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(2)
-                    .thread_name("df-core")
-                    .enable_all()
-                    .build()?;
-                let mut core = Core::new(active);
-                core.page_size = page_size.clone();
-                core.passwords = passwords;
-                let core = Arc::new(core);
-                std::thread::Builder::new()
-                    .name("df-core".into())
-                    .spawn(move || runtime.block_on(worker::serve(core, receiver)))?;
-                Ok(source)
-            }
-            Err(why) => Err(why.into()),
-        };
-        Ok(Self {
+    fn new(
+        key: SourceKey,
+        source: DataSource,
+        commands: mpsc::UnboundedSender<Command>,
+        pages: PageSizes,
+    ) -> Self {
+        Self {
+            key,
             commands,
-            source,
-            page_size,
-            page_size_setting: default_page_size(),
+            known: Rc::new(RefCell::new(Known {
+                source,
+                refused: None,
+            })),
+            pages,
             lost: Arc::default(),
-            passwords: Arc::new(Mutex::new(requests)),
-        })
+        }
+    }
+
+    /// A handle on no source, which says `why` to every request. `name` is that of the
+    /// source it stands for, if any.
+    pub fn refusing(name: String, why: &str) -> Self {
+        // Without a core nothing is ever read, so this engine is never used.
+        let source = DataSource {
+            name,
+            engine: Engine::Postgres,
+            database: String::new(),
+        };
+        let (commands, _) = mpsc::unbounded_channel();
+        let backend = Self::new(SourceKey::next(), source, commands, PageSizes::default());
+        backend.known.borrow_mut().refused = Some(why.to_owned());
+        backend
+    }
+
+    pub fn key(&self) -> SourceKey {
+        self.key
+    }
+
+    /// Takes the source as it is saved now, for the sessions opened from here on.
+    fn take(&self, source: ActiveSource) {
+        self.known.borrow_mut().source = DataSource::from(&source.saved);
+        self.send(Command::Take(Box::new(source)));
+    }
+
+    /// Ends the sessions of a source that is no longer saved, for good.
+    fn remove(&self) {
+        self.end_sessions();
+        let mut known = self.known.borrow_mut();
+        known.refused = Some(format!("Data source {} was removed", known.source.name));
+    }
+
+    fn end_sessions(&self) {
+        self.send(Command::EndSessions);
     }
 
     pub fn page_size(&self) -> usize {
-        self.page_size.load(Ordering::Relaxed)
+        self.pages.size.load(Ordering::Relaxed)
     }
 
     /// The page size of the next table: `setting` when it has changed, and otherwise the
     /// size chosen since.
     pub fn follow_page_size(&self, setting: usize) -> usize {
-        if self.page_size_setting.swap(setting, Ordering::Relaxed) != setting {
-            self.page_size.store(setting, Ordering::Relaxed);
+        if self.pages.setting.swap(setting, Ordering::Relaxed) != setting {
+            self.pages.size.store(setting, Ordering::Relaxed);
         }
         self.page_size()
     }
 
-    pub fn source(&self) -> Result<&DataSource, &str> {
-        self.source.as_ref().map_err(|why| why.as_ref())
+    /// The source, or why nothing can be asked of it.
+    pub fn source(&self) -> Result<DataSource, String> {
+        let known = self.known.borrow();
+        match &known.refused {
+            Some(why) => Err(why.clone()),
+            None => Ok(known.source.clone()),
+        }
     }
 
-    /// The active source's name; empty without one.
+    /// The source's name, also once it is removed; empty for a handle on none.
     pub fn source_name(&self) -> String {
-        self.source()
-            .map_or_else(|_| String::new(), |source| source.name.clone())
+        self.known.borrow().source.name.clone()
     }
 
-    /// The active source's engine. Without a source nothing is ever read, so the engine
-    /// given then is never used.
     pub fn engine(&self) -> Engine {
-        self.source()
-            .map_or(Engine::Postgres, |source| source.engine)
+        self.known.borrow().source.engine
     }
 
     /// A backend with no core behind it: every request fails, and nothing connects.
@@ -203,20 +210,23 @@ impl Backend {
     /// [`Self::fake`] for a source of `engine`.
     #[cfg(test)]
     pub fn fake_on(engine: Engine) -> (Self, mpsc::UnboundedReceiver<Command>) {
+        Self::fake_as(SourceKey::default(), "fixture", engine)
+    }
+
+    /// [`Self::fake`] for a test with several sources.
+    #[cfg(test)]
+    pub fn fake_as(
+        key: SourceKey,
+        name: &str,
+        engine: Engine,
+    ) -> (Self, mpsc::UnboundedReceiver<Command>) {
         let (commands, receiver) = mpsc::unbounded_channel();
-        let source = Ok(DataSource {
-            name: "fixture".to_owned(),
+        let source = DataSource {
+            name: name.to_owned(),
             engine,
             database: "shop".to_owned(),
-        });
-        let backend = Self {
-            commands,
-            source,
-            page_size: default_page_size(),
-            page_size_setting: default_page_size(),
-            lost: Arc::default(),
-            passwords: Arc::new(Mutex::new(Passwords::new().1)),
         };
+        let backend = Self::new(key, source, commands, PageSizes::default());
         (backend, receiver)
     }
 
@@ -382,15 +392,18 @@ impl Backend {
         F: FnOnce(Reply<T>) -> Command,
     {
         let (reply, answer) = oneshot::channel();
-        let stopped = || "the core thread has stopped".to_owned();
         let sent = match self.source() {
-            Ok(_) => self.commands.send(command(reply)).map_err(|_| stopped()),
-            Err(why) => Err(why.to_owned()),
+            Ok(_) => self
+                .commands
+                .send(command(reply))
+                .map_err(|_| "the core thread has stopped".to_owned()),
+            Err(why) => Err(why),
         };
         let lost = self.lost.clone();
         async move {
             sent?;
-            let answer = answer.await.map_err(|_| stopped())?;
+            // Dropped with the session it was to come from.
+            let answer = answer.await.map_err(|_| "Disconnected".to_owned())?;
             answer.map_err(|error| {
                 tell(&lost, &error);
                 error.to_string()

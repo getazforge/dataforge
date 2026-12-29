@@ -52,8 +52,8 @@ impl Content {
 
 impl ExplorerPanel {
     /// Whether there is a "+", which the engine tiles take the place of.
-    pub fn offers_new(&self) -> bool {
-        !self.offers_engines
+    pub fn offers_new(&self, cx: &App) -> bool {
+        !self.sources.read(cx).nothing_saved()
     }
 
     pub(super) fn new_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -88,11 +88,11 @@ impl ExplorerPanel {
 
     /// Opens what the "+" does.
     pub fn open_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.offers_new() || self.popup.is_some() {
+        if !self.offers_new(cx) || self.popup.is_some() {
             return;
         }
         let on_table = self.target_table(cx).is_some();
-        let engine = self.connects().then_some(self.engine);
+        let engine = self.current_root(cx).map(|root| root.backend.engine());
         let entries = entries(engine, on_table, project_store::is_open(cx));
         let popup = cx.new(|cx| NewPopup::new(entries, window, cx));
         let events = cx.subscribe_in(&popup, window, |this, _, event, window, cx| {
@@ -138,7 +138,7 @@ impl ExplorerPanel {
 
     fn create(&mut self, entry: Entry, window: &mut Window, cx: &mut Context<Self>) {
         match entry {
-            Entry::Console => cx.emit(NewQueryRequested),
+            Entry::Console => cx.emit(NewQueryRequested(self.current(cx))),
             Entry::File => cx.emit(NewQueryFileRequested),
             Entry::DataSource => self.open_engines(window, cx),
             Entry::Object(kind) => self.create_object(kind, window, cx),
@@ -146,9 +146,10 @@ impl ExplorerPanel {
     }
 
     fn create_object(&mut self, kind: NewObject, window: &mut Window, cx: &mut Context<Self>) {
-        let schema = self.target_schema(cx);
+        let (source, schema) = (self.current(cx), self.target_schema(cx));
         if let (NewObject::Table, Some(schema)) = (kind, &schema) {
             let node = Node {
+                source: source.key(),
                 kind: ObjectKind::Schema,
                 schema: schema.clone(),
                 name: schema.clone(),
@@ -163,11 +164,12 @@ impl ExplorerPanel {
             return;
         }
         let table = self.target_table(cx).map(|node| node.name.as_str());
-        let Some(script) = kind.template(self.engine, schema.as_deref(), table) else {
+        let Some(script) = kind.template(source.engine(), schema.as_deref(), table) else {
             return;
         };
         let name = format!("new_{}", kind.title().to_lowercase().replace(' ', "_"));
         cx.emit(DdlAnswered {
+            source,
             qualified_name: name.clone(),
             name,
             script: Ok(script),
@@ -175,27 +177,27 @@ impl ExplorerPanel {
     }
 
     fn target_table(&self, cx: &App) -> Option<&Node> {
-        let selected = self.tree.read(cx).selected_item()?;
-        self.model.table_of(&selected.id)
+        let (root, id) = self.selected(cx)?;
+        root.model.table_of(&id)
     }
 
     /// The selected node's schema, or the one the engine starts in, or the first shown.
     fn target_schema(&self, cx: &App) -> Option<String> {
-        let selected = self.tree.read(cx).selected_item();
-        if let Some(schema) = selected.and_then(|item| self.model.schema_of(&item.id)) {
+        if let Some((root, id)) = self.selected(cx)
+            && let Some(schema) = root.model.schema_of(&id)
+        {
             return Some(schema.to_owned());
         }
-        let default = match self.engine {
+        let root = self.current_root(cx)?;
+        let source = root.backend.source().ok()?;
+        let default = match source.engine {
             Engine::Postgres => "public",
             Engine::SqlServer => "dbo",
             Engine::Sqlite => "main",
-            Engine::MySql | Engine::MariaDb | Engine::MongoDb | Engine::Redis => {
-                let source = self.backend.source();
-                source.map_or("", |source| source.database.as_str())
-            }
+            Engine::MySql | Engine::MariaDb | Engine::MongoDb | Engine::Redis => &source.database,
         };
-        let mut shown = self.model.shown_schemas();
-        let first = self.model.shown_schemas().next();
+        let mut shown = root.model.shown_schemas();
+        let first = root.model.shown_schemas().next();
         let schema = shown.find(|name| *name == default).or(first);
         schema.map(str::to_owned)
     }

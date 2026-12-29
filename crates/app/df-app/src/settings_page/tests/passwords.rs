@@ -31,8 +31,8 @@ fn open_passwords(
     workspace.update(&mut cx, |workspace, cx| {
         let keychain = keychain.clone();
         workspace
-            .editors()
-            .update(cx, |editors, _| editors.set_secret_store(keychain));
+            .sources()
+            .update(cx, |sources, _| sources.set_store(&folder.0, keychain));
     });
     click("open-settings", &mut cx);
     show_page("Passwords", &mut cx);

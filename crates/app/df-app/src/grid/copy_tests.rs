@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use super::GridPanel;
-use super::tests::{click, enter};
+use super::tests::{click, enter, table_named};
 use crate::backend::{Backend, BrowseCommand, Command, Edited, Page};
 
 pub(super) fn rows() -> RowSet {
@@ -39,13 +39,12 @@ fn page() -> Page {
 
 pub(super) fn build(
     backend: Backend,
-    engine: Engine,
     cx: &mut TestAppContext,
 ) -> (Entity<GridPanel>, &mut VisualTestContext) {
     cx.update(gpui_kit::init);
     let mut panel = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| GridPanel::new(backend, engine, window, cx));
+        let view = cx.new(|cx| GridPanel::new(backend, window, cx));
         panel = Some(view.clone());
         Root::new(view, window, cx)
     });
@@ -72,9 +71,9 @@ pub(super) fn table_of(
     tokio::sync::mpsc::UnboundedReceiver<Command>,
     &mut VisualTestContext,
 ) {
-    let (backend, mut received) = Backend::fake();
-    let (panel, cx) = build(backend, engine, cx);
-    panel.update(cx, |panel, cx| panel.open_table("s", "t", cx));
+    let (backend, mut received) = Backend::fake_on(engine);
+    let (panel, cx) = build(backend, cx);
+    panel.update(cx, |panel, cx| panel.open_table(table_named("t"), cx));
     let Ok(Command::Browse(BrowseCommand::OpenTable(_, _, reply))) = received.try_recv() else {
         panic!("expected the table to be opened");
     };
@@ -223,7 +222,7 @@ fn an_insert_is_written_for_the_grids_engine(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_result_grid_copies_like_a_table_grid(cx: &mut TestAppContext) {
     let (backend, _received) = Backend::fake();
-    let (panel, cx) = build(backend, Engine::Postgres, cx);
+    let (panel, cx) = build(backend, cx);
     panel.update(cx, |panel, cx| panel.show_result(&rows(), cx));
     cx.run_until_parked();
 

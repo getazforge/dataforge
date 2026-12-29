@@ -51,7 +51,7 @@ fn assert_copies_nothing(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) 
 #[gpui_kit::test]
 fn a_column_of_a_result_copies_one_value_per_line(cx: &mut TestAppContext) {
     let (backend, _received) = Backend::fake();
-    let (panel, cx) = build(backend, Engine::Postgres, cx);
+    let (panel, cx) = build(backend, cx);
     panel.update(cx, |panel, cx| panel.show_result(&rows(), cx));
     cx.run_until_parked();
 

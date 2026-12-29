@@ -2,7 +2,7 @@
 //! are not where the server has them.
 
 use df_core::grid::Window as RowWindow;
-use df_driver_api::{Column, Engine, RowSet};
+use df_driver_api::{Column, RowSet};
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::table::{TableDelegate, TableSelection};
 use gpui_kit::test::TestWindowExt;
@@ -13,7 +13,7 @@ use gpui_kit::{
 
 use super::GridPanel;
 use super::copy_tests::{build, clipboard, copy, select};
-use super::tests::{Commands, click, enter, label, sent, shown};
+use super::tests::{Commands, click, enter, label, sent, shown, table_named};
 use crate::backend::{Backend, BrowseCommand, CellEdit, Edited, Page, Staging};
 
 /// Two rows of the columns `names`: `a1`, `b1`… and `a2`, `b2`…
@@ -50,7 +50,7 @@ pub(super) fn open(
         received,
         pages: Vec::new(),
     };
-    let (panel, cx) = build(backend, Engine::Postgres, cx);
+    let (panel, cx) = build(backend, cx);
     show_table("t", &["a", "b", "c", "d"], &panel, &mut commands, cx);
     (panel, commands, cx)
 }
@@ -62,7 +62,7 @@ pub(super) fn show_table(
     commands: &mut Commands,
     cx: &mut VisualTestContext,
 ) {
-    panel.update(cx, |panel, cx| panel.open_table("s", table, cx));
+    panel.update(cx, |panel, cx| panel.open_table(table_named(table), cx));
     let BrowseCommand::OpenTable(_, _, reply) = sent(commands) else {
         panic!("expected the table to be opened");
     };

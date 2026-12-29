@@ -8,12 +8,10 @@ mod passwords;
 mod tests;
 mod view;
 
-use std::path::Path;
 use std::sync::Arc;
 
-use df_core::connection::PasswordStorage;
+use df_core::connection::{PasswordStorage, ProfileStore};
 use df_core::settings::{Setting, settings};
-use forge_secrets::SecretStore;
 use gpui_kit::component::input::{Escape, InputEvent, InputState};
 use gpui_kit::*;
 
@@ -51,8 +49,7 @@ pub struct SettingsPanel {
 
 impl SettingsPanel {
     pub fn new(
-        config_dir: Option<&Path>,
-        secrets: Arc<dyn SecretStore>,
+        store: Option<Arc<ProfileStore>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -68,7 +65,7 @@ impl SettingsPanel {
             search,
             fields: Fields::new(window, cx),
             csv: CsvPage::new(window, cx),
-            passwords: Passwords::new(config_dir, secrets),
+            passwords: Passwords::new(store),
             error: None,
             focus_handle: cx.focus_handle(),
             _search_events: search_events,

@@ -96,7 +96,7 @@ impl GridDelegate {
             CopyAs::Markdown => to_markdown(columns, rows),
             CopyAs::SqlInsert => {
                 let table = self.table_name.as_ref();
-                let table = table.map(|(schema, name)| (schema.as_str(), name.as_str()));
+                let table = table.map(|open| (open.schema.as_str(), open.table.as_str()));
                 to_insert(self.engine, table, columns, rows)
             }
         }

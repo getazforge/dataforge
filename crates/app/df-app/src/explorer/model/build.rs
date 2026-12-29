@@ -7,6 +7,8 @@ use df_driver_api::{RoutineEntry, SchemaObjects, TableEntry};
 use gpui_kit::SharedString;
 use gpui_kit::component::tree::TreeItem;
 
+use crate::backend::SourceKey;
+
 use super::{
     DATABASE, Node, Part, SEP, SOURCE, Schema, TreeModel, details, relation_id, schema_id,
 };
@@ -17,12 +19,14 @@ struct Builder {
     nodes: HashMap<SharedString, Node>,
     parts: HashMap<SharedString, Part>,
     tables_name: Option<&'static str>,
+    source: SourceKey,
 }
 
 impl TreeModel {
     pub fn items(&mut self) -> Vec<TreeItem> {
         let mut builder = Builder {
             tables_name: self.tables_name,
+            source: self.key,
             ..Builder::default()
         };
         let items = self.database_items(&mut builder);
@@ -37,19 +41,20 @@ impl TreeModel {
     /// The database, or its schemas when the engine has no such level. Until the server
     /// answers, what there is to say instead.
     fn database_items(&self, builder: &mut Builder) -> Vec<TreeItem> {
-        if let Some(why) = &self.unavailable {
-            return vec![TreeItem::new("unavailable", why.clone())];
-        }
         let schemas = match &self.schemas {
             None => return vec![TreeItem::new("loading", "connecting…")],
             Some(Err(err)) => return vec![TreeItem::new("error", format!("error: {err}"))],
+            Some(Ok(_)) if self.lists_keys => return Vec::new(),
             Some(Ok(schemas)) => schemas,
         };
         let shown = schemas
             .iter()
             .filter(|schema| !self.hidden.contains(&schema.name));
         let items = shown
-            .filter_map(|schema| builder.schema(schema, &self.filter))
+            .filter_map(|schema| {
+                let open = self.shows_objects(&schema.name);
+                builder.schema(schema, &self.filter, open)
+            })
             .map(|item| self.restore(item))
             .collect();
         let items = match self.schema_counts() {
@@ -64,9 +69,11 @@ impl TreeModel {
         }
     }
 
-    /// The data source or the database. A filter opens them, to show what it found.
+    /// The data source or the database. A filter opens them, to show what it found, unless
+    /// there is nothing to search.
     fn container(&self, id: &'static str, name: &SharedString, items: Vec<TreeItem>) -> TreeItem {
-        let expanded = !self.filter.is_empty() || self.expanded.contains(id);
+        let searched = !self.filter.is_empty() && matches!(self.schemas, Some(Ok(_)));
+        let expanded = searched || self.expanded.contains(id);
         TreeItem::new(id, name.clone())
             .children(items)
             .expanded(expanded)
@@ -94,13 +101,23 @@ fn has(name: &str, filter: &str) -> bool {
     filter.is_empty() || name.to_lowercase().contains(filter)
 }
 
+/// What there is to say in place of the schema's objects.
+fn waiting(schema: &str, text: &'static str) -> TreeItem {
+    TreeItem::new(format!("p{SEP}{schema}"), text)
+}
+
 impl Builder {
-    /// `None` when `filter` finds neither the schema nor anything in it.
-    fn schema(&mut self, schema: &Schema, filter: &str) -> Option<TreeItem> {
+    /// `None` when `filter` finds neither the schema nor anything in it. One that is not
+    /// `open` has a placeholder for what it holds, which may be thousands of tables.
+    fn schema(&mut self, schema: &Schema, filter: &str, open: bool) -> Option<TreeItem> {
         let name = &schema.name;
         // A schema found by its own name shows all it holds.
         let named = has(name, filter);
-        let children = self.schema_children(schema, if named { "" } else { filter });
+        let children = if open {
+            self.schema_children(schema, if named { "" } else { filter })
+        } else {
+            vec![waiting(name, "loading…")]
+        };
         if !named && children.is_empty() {
             return None;
         }
@@ -114,7 +131,7 @@ impl Builder {
         let name = &schema.name;
         let objects = match &schema.objects {
             None | Some(Err(_)) if !filter.is_empty() => return Vec::new(),
-            None => return vec![TreeItem::new(format!("p{SEP}{name}"), "loading…")],
+            None => return vec![waiting(name, "loading…")],
             Some(Err(err)) => {
                 let id = format!("e{SEP}{name}");
                 return vec![TreeItem::new(id, format!("error: {err}"))];
@@ -130,7 +147,7 @@ impl Builder {
             })
             .collect();
         if children.is_empty() && filter.is_empty() {
-            vec![TreeItem::new(format!("p{SEP}{name}"), "(empty)")]
+            vec![waiting(name, "(empty)")]
         } else {
             children
         }
@@ -230,6 +247,7 @@ impl Builder {
         routine: Option<&RoutineEntry>,
     ) -> TreeItem {
         let node = Node {
+            source: self.source,
             kind,
             schema: schema.name.clone(),
             name: name.to_owned(),

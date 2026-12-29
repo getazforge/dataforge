@@ -44,13 +44,13 @@ fn page() -> Page {
 }
 
 fn click_table(name: &str, cx: &mut VisualTestContext) {
-    click(format!("t{SEP}sales{SEP}{name}").into(), cx);
+    click(format!("0{SEP}t{SEP}sales{SEP}{name}").into(), cx);
 }
 
 /// A window showing `sales.orders` with a pending change.
 fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &mut VisualTestContext) {
     let (workspace, mut commands, cx) = open_window(cx);
-    click(format!("g{SEP}sales{SEP}tables").into(), cx);
+    click(format!("0{SEP}g{SEP}sales{SEP}tables").into(), cx);
     click_table("orders", cx);
     let BrowseCommand::OpenTable(_, _, reply) = browse(&mut commands) else {
         panic!("expected the table to be opened");
@@ -88,7 +88,9 @@ fn asked(commands: &mut Commands) -> Option<BrowseCommand> {
     loop {
         match commands.try_recv().ok()? {
             Command::Browse(BrowseCommand::GotoRow(..) | BrowseCommand::Complete(_))
-            | Command::Query(_) => {}
+            | Command::Query(_)
+            | Command::Take(_)
+            | Command::EndSessions => {}
             Command::Browse(command) => return Some(command),
         }
     }

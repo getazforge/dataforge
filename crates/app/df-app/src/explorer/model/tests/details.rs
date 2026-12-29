@@ -5,7 +5,7 @@ use df_driver_api::{ColumnInfo, ForeignKey, IndexInfo, KeyInfo, TableDetails};
 use gpui_kit::SharedString;
 use gpui_kit::component::tree::TreeItem;
 
-use super::super::{Kind, PartKind, TreeModel, Unlisted, relation_id};
+use super::super::{Kind, PartKind, TreeModel, Unlisted, relation_id, schema_id};
 use super::{labels, node, objects, schemas_of, source_model};
 
 fn column(name: &str, type_name: &str, nullable: bool) -> ColumnInfo {
@@ -77,6 +77,7 @@ fn request(table: &str) -> Unlisted {
 /// [`source_model`] with the table `orders` expanded and asked for.
 fn expanded() -> TreeModel {
     let mut model = source_model();
+    model.expand(&schema_id("sales"));
     model.expand(&orders());
     assert_eq!(model.take_unlisted(), [request("orders")]);
     model
@@ -175,13 +176,13 @@ fn a_table_is_asked_for_once_and_again_when_its_schema_is_listed_again() {
     assert_eq!(model.take_unlisted(), []);
 
     // An open table keeps what it shows until the new answer.
-    model.set_objects("sales", Ok(objects()));
+    model.set_objects("sales", Ok(objects().into()));
     assert_eq!(labels(&held(&mut model))[0], "columns");
     assert_eq!(model.take_unlisted(), [request("orders")]);
 
     // A closed one is read again only when it is opened.
     model.collapse(&orders());
-    model.set_objects("sales", Ok(objects()));
+    model.set_objects("sales", Ok(objects().into()));
     assert_eq!(model.take_unlisted(), []);
     assert_eq!(labels(&held(&mut model)), ["partitions"]);
     model.expand(&orders());

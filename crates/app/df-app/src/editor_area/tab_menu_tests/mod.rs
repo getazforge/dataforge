@@ -143,7 +143,7 @@ fn sent(commands: &mut Commands, cx: &mut VisualTestContext) -> Vec<QueryCommand
     std::iter::from_fn(|| commands.try_recv().ok())
         .filter_map(|command| match command {
             Command::Query(command) => Some(command),
-            Command::Browse(_) => None,
+            _ => None,
         })
         .collect()
 }

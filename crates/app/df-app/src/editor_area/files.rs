@@ -56,12 +56,12 @@ impl OpenFile {
 }
 
 impl EditorArea {
-    /// Creates a file for the active data source and opens it.
+    /// Creates a file for the data source selected in the explorer and opens it.
     pub fn new_query_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(store) = &self.files else {
             return;
         };
-        match store.create(&self.backend.source_name()) {
+        match store.create(&self.explorer.read(cx).current(cx).source_name()) {
             Ok(file) => {
                 self.open_file(&file, window, cx);
                 cx.emit(FilesChanged);

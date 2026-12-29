@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use df_driver_api::{Column, Engine, RowSet};
+use df_driver_api::{Column, RowSet};
 use gpui_kit::component::table::TableSelection;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
@@ -19,7 +19,7 @@ fn result<'a>(
     cx: &'a mut TestAppContext,
 ) -> (Entity<GridPanel>, &'a mut VisualTestContext) {
     let (backend, _received) = Backend::fake();
-    let (panel, cx) = build(backend, Engine::Postgres, cx);
+    let (panel, cx) = build(backend, cx);
     let columns = names.iter().map(|name| Column {
         name: (*name).into(),
         type_name: if *name == "name" { "text" } else { "numeric" }.into(),
