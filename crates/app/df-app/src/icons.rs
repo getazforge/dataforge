@@ -41,6 +41,7 @@ icon_assets!(
         Hash,
         KeyRound,
         Layers,
+        LayoutList,
         LayoutPanelLeft,
         Link2,
         ListOrdered,

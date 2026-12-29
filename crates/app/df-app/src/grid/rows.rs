@@ -8,7 +8,8 @@ use gpui_kit::*;
 use super::GridPanel;
 use super::changes::Next;
 use super::delegate::{GridDelegate, Source, Status};
-use super::editor::Then;
+use super::editor::{Then, focus_cells};
+use super::navigate::reveal;
 use crate::backend::{Changed, Original, RowAt, Staging};
 
 /// Shown for a column of a new row that nothing was typed into.
@@ -25,7 +26,7 @@ pub enum Place {
 
 /// The selected row of the grid, and the position its column is shown at when one of its
 /// cells is selected.
-fn selected(selection: TableSelection) -> Option<(usize, Option<usize>)> {
+pub(super) fn selected(selection: TableSelection) -> Option<(usize, Option<usize>)> {
     match selection {
         TableSelection::Cell(row, column) => Some((row, Some(column))),
         TableSelection::Row(row) => Some((row, None)),
@@ -227,7 +228,7 @@ fn select_last_row(
         return;
     };
     state.set_selected_cell(row, 0, cx);
-    state.scroll_to_row(row, cx);
+    reveal(state, row, cx);
 }
 
 /// Drops a selection of a row that is no longer there.
@@ -245,7 +246,7 @@ impl GridPanel {
     pub(super) fn add_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_editor(Then::Grid, window, cx);
         self.table.update(cx, |state, cx| {
-            state.focus_handle(cx).focus(window, cx);
+            focus_cells(state, window, cx);
             state.delegate_mut().run(Next::Stage(Staging::AddRow), cx);
         });
     }

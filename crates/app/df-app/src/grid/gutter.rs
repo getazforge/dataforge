@@ -28,7 +28,7 @@ impl GridDelegate {
     }
 
     /// The colour of the row's pending insert or delete.
-    fn row_color(&self, row: usize, cx: &App) -> Option<Hsla> {
+    pub(super) fn row_color(&self, row: usize, cx: &App) -> Option<Hsla> {
         if matches!(self.place(row), Place::New(_)) {
             Some(cx.theme().success)
         } else {
@@ -39,6 +39,14 @@ impl GridDelegate {
     fn has_edits(&self, row: usize) -> bool {
         matches!(&self.source, Source::Table(pages)
             if (0..self.columns.len()).any(|column| pages.edit(row as u64, column).is_some()))
+    }
+
+    /// The colour of the row's number, which tells its pending change.
+    pub(super) fn number_color(&self, row: usize, cx: &App) -> Hsla {
+        let theme = cx.theme();
+        self.row_color(row, cx)
+            .or_else(|| self.has_edits(row).then_some(theme.warning))
+            .unwrap_or(theme.muted_foreground)
     }
 
     pub(super) fn numbered_row(
@@ -52,11 +60,7 @@ impl GridDelegate {
         if row >= self.rows_count(cx) {
             return tr;
         }
-        let theme = cx.theme();
         let change = self.row_color(row, cx);
-        let number = change
-            .or_else(|| self.has_edits(row).then_some(theme.warning))
-            .unwrap_or(theme.muted_foreground);
         tr.when_some(change, |tr, color| tr.bg(color.opacity(TINT)))
             .child(
                 h_flex()
@@ -66,9 +70,9 @@ impl GridDelegate {
                     .h_full()
                     .w(width)
                     .justify_end()
-                    .bg(theme.table_head)
+                    .bg(cx.theme().table_head)
                     .text_xs()
-                    .text_color(number)
+                    .text_color(self.number_color(row, cx))
                     .child((row + 1).to_string()),
             )
     }

@@ -171,6 +171,7 @@ pub fn command_icon(command: &Command) -> Option<IconName> {
         "preview_changes" => IconName::Eye,
         "submit" => IconName::Check,
         "manage_columns" => IconName::Columns3,
+        "record_view" => IconName::LayoutList,
         _ => return None,
     })
 }
