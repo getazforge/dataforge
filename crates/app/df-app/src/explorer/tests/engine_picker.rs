@@ -24,7 +24,14 @@ fn the_plus_searches_the_engines_and_enter_opens_the_form_of_the_first(cx: &mut 
     open_picker(cx);
     assert_eq!(
         offered(cx),
-        ["PostgreSQL", "MySQL", "MariaDB", "SQLite", "SQL Server"]
+        [
+            "PostgreSQL",
+            "MySQL",
+            "MariaDB",
+            "SQLite",
+            "SQL Server",
+            "Redis"
+        ]
     );
     type_text("lite", cx);
     assert_eq!(offered(cx), ["SQLite"]);
@@ -51,7 +58,7 @@ fn arrows_move_and_escape_closes_the_picker_of_the_plus(cx: &mut TestAppContext)
 
     // It starts over, without the last query.
     open_picker(cx);
-    assert_eq!(offered(cx).len(), 5);
+    assert_eq!(offered(cx).len(), 6);
     cx.simulate_keystrokes("down enter");
     assert_eq!(label("source-engine", cx), Some(Engine::MySql.to_string()));
 }
