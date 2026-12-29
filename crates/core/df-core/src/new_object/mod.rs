@@ -73,6 +73,19 @@ impl NewObject {
         }
     }
 
+    /// Whether it is added to a table that exists.
+    pub fn is_in_table(self) -> bool {
+        matches!(
+            self,
+            Self::Column
+                | Self::PrimaryKey
+                | Self::ForeignKey
+                | Self::Index
+                | Self::Check
+                | Self::Trigger
+        )
+    }
+
     /// The script that creates one in `schema`, on `table` for what a table holds. `None`
     /// where the engine lacks the kind or, as SQLite with keys and checks, cannot add it
     /// to a table that exists. Keys and indexes are on a column `id`.
