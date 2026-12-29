@@ -255,6 +255,10 @@ fn regex(pattern: &str, options: &str) -> String {
     if whole && !pattern.contains(['\r', '\u{2028}', '\u{2029}']) {
         return literal;
     }
+    constructor(pattern, options)
+}
+
+pub(super) fn constructor(pattern: &str, options: &str) -> String {
     format!("RegExp({}, {})", quoted(pattern), quoted(options))
 }
 

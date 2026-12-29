@@ -3,7 +3,7 @@
 //! without a common type is [`MIXED`] and shows each value as a literal.
 
 use super::parse::{Parser, extended, object_id, uuid};
-use super::value::{Value, double};
+use super::value::{Value, constructor, double};
 
 /// The type of a column whose values share none.
 pub const MIXED: &str = "mixed";
@@ -40,6 +40,7 @@ impl Value {
             Self::Long(number) if column == MIXED && i32::try_from(*number).is_err() => {
                 number.to_string()
             }
+            Self::Regex { pattern, options } if column == MIXED => constructor(pattern, options),
             _ if column == MIXED => self.shell(),
             Self::Long(number) => number.to_string(),
             Self::String(text)
@@ -74,6 +75,7 @@ impl Value {
                 },
                 _ => None,
             },
+            MIXED | UNKNOWN if is_plain(trimmed) => Some(Self::String(text.to_owned())),
             MIXED | UNKNOWN => literal(trimmed).or_else(|| bare_string(text)),
             _ => literal(trimmed),
         };
@@ -98,6 +100,15 @@ fn literal(text: &str) -> Option<Value> {
     extended(value)
 }
 
+/// Text that a literal would not keep as typed: a path such as `/srv/ana`, which reads as a
+/// regular expression, a phone number with its `+`, a code with leading zeros, or more digits
+/// than a number holds.
+fn is_plain(text: &str) -> bool {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let whole = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+    text.starts_with(['/', '+']) || (whole && text.parse::<i64>().is_err())
+}
+
 /// Text that opens a bracket or a quote was meant as a literal, so it is not taken for a
 /// string when it is not one.
 fn bare_string(text: &str) -> Option<Value> {
@@ -109,7 +120,10 @@ fn bare_string(text: &str) -> Option<Value> {
 fn date(text: &str) -> Option<Value> {
     let bytes = text.as_bytes();
     let day = bytes.len() >= 10 && bytes[4] == b'-' && bytes[7] == b'-';
-    (day || text.parse::<i64>().is_ok()).then(|| Value::Date(text.to_owned()))
+    // The milliseconds of a year with four digits are not written so: `2024` is a typing slip.
+    let written = -62_167_219_200_000..253_402_300_800_000;
+    let far = text.parse::<i64>().is_ok_and(|ms| !written.contains(&ms));
+    (day || far).then(|| Value::Date(text.to_owned()))
 }
 
 fn decimal(text: &str) -> Option<Value> {
@@ -217,5 +231,45 @@ mod tests {
         }
         let word = Value::from_cell("abc", MIXED);
         assert_eq!(word, Ok(Value::String("abc".into())));
+    }
+
+    #[test]
+    fn text_a_literal_would_change_stays_text() {
+        for column in [MIXED, UNKNOWN] {
+            for text in [
+                "/srv/ana",
+                "/etc/mix",
+                "+34600123456",
+                "01234",
+                "-07",
+                "9".repeat(20).as_str(),
+            ] {
+                assert_eq!(
+                    Value::from_cell(text, column),
+                    Ok(Value::String(text.into()))
+                );
+            }
+            assert_eq!(Value::from_cell("-7", column), Ok(Value::Int(-7)));
+            assert_eq!(Value::from_cell("0", column), Ok(Value::Int(0)));
+            let regex = Value::Regex {
+                pattern: "^a".into(),
+                options: "i".into(),
+            };
+            assert_eq!(Value::from_cell(r#"RegExp("^a", "i")"#, column), Ok(regex));
+        }
+    }
+
+    #[test]
+    fn a_year_is_not_taken_for_milliseconds() {
+        assert!(Value::from_cell("2024", "date").is_err());
+        assert!(
+            Value::from_cell("ISODate(\"2024\")", MIXED)
+                .is_ok_and(|v| matches!(v, Value::String(_)))
+        );
+        assert!(Value::from_cell("253402300800000", "date").is_ok());
+        assert_eq!(
+            Value::from_cell("new Date(5)", MIXED),
+            Ok(Value::Date("5".into()))
+        );
     }
 }

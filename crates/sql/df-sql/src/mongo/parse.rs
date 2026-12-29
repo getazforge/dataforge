@@ -180,6 +180,11 @@ impl<'a> Parser<'a> {
 /// an exponent is a double.
 fn number(text: &str, at: usize) -> Result<Value, SyntaxError> {
     let whole = !text.contains(['.', 'e', 'E']);
+    let digits = text.trim_start_matches('-');
+    if whole && digits.len() > 1 && digits.starts_with('0') {
+        // JavaScript reads some of these in base 8.
+        return Err(SyntaxError::new(format!("`{text}` starts with a zero"), at));
+    }
     if whole && let Ok(number) = text.parse() {
         return Ok(Value::Int(number));
     }
@@ -195,7 +200,10 @@ fn number(text: &str, at: usize) -> Result<Value, SyntaxError> {
 fn constructed(name: &str, args: &[Value]) -> Option<Value> {
     Some(match (name, args) {
         ("ObjectId", [Value::String(hex)]) => object_id(hex)?,
-        ("ISODate" | "Date", [Value::String(date)]) => Value::Date(date.clone()),
+        // Digits alone are milliseconds only as a number: in a string they are a year.
+        ("ISODate" | "Date", [Value::String(date)]) if date.parse::<i64>().is_err() => {
+            Value::Date(date.clone())
+        }
         ("Date", [Value::Int(millis)]) => Value::Date(millis.to_string()),
         ("Date", [Value::Long(millis)]) => Value::Date(millis.to_string()),
         ("UUID", [Value::String(text)]) => uuid(text)?,
