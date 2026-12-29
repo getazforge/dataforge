@@ -132,7 +132,9 @@ async fn a_property_it_cannot_hold_to_is_refused_before_connecting() {
         ("options", "-c ssl=off"),
     ] {
         config.properties = properties(&[(name, value)]);
-        let refused = open(&config, None).await.err().expect("refuses");
+        let Err(refused) = open(&config, None).await else {
+            panic!("{name} was taken");
+        };
         assert_eq!(refused.kind, ErrorKind::Unsupported, "{name}");
         assert!(refused.message.contains(name), "{}", refused.message);
     }
