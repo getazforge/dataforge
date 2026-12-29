@@ -8,7 +8,7 @@ use forge_secrets::{Secret, SecretRef};
 
 use super::{DataSourceEditor, SourceId};
 use crate::connection::{
-    BundledDriver, ConnectionProfile, PasswordStorage, SavedProfile, SourceLabel,
+    AiAccess, BundledDriver, ConnectionProfile, PasswordStorage, SavedProfile, SourceLabel,
 };
 use crate::connection_form::UrlEngine;
 use crate::connection_form::draft::free_name;
@@ -50,6 +50,7 @@ impl DataSourceEditor {
                 ddl: None,
             },
             storage: PasswordStorage::Keychain,
+            ai_access: AiAccess::Off,
         };
         self.push(None, Some(saved), SourceLabel::default())
     }
@@ -75,6 +76,7 @@ impl DataSourceEditor {
                 ddl: Some(DdlSource::default()),
             },
             storage: PasswordStorage::Never,
+            ai_access: AiAccess::Off,
         };
         self.push(None, Some(saved), SourceLabel::default())
     }
@@ -182,7 +184,8 @@ impl DataSourceEditor {
         let source = &self.sources[self.index(id)?];
         let original = source.draft.as_ref().ok_or(EditError::UnknownSource)?;
         let name = self.free_name(original.profile.config.name.clone());
-        let copy = original.copy_as(&name, new_secret_ref());
+        let mut copy = original.copy_as(&name, new_secret_ref());
+        copy.ai_access = AiAccess::Off;
         let password = source.password.clone();
         let copy_of = source.stored.as_ref().map(|_| id).or(source.copy_of);
         let label = source.label;

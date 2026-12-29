@@ -2,15 +2,20 @@ mod csv;
 mod passwords;
 
 use std::fs;
+use std::sync::Arc;
 
+use df_core::connection::{AiAccess, PasswordStorage};
 use df_core::settings::{ThemeChoice, settings};
 use df_core::{Settings, SettingsStore};
+use df_driver_api::Engine;
+use forge_secrets::MemoryStore;
 use gpui_kit::component::{ActiveTheme, ThemeMode};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{ElementId, Entity, TestAppContext, VisualTestContext};
 
 use super::{found_on, pages};
-use crate::backend::Backend;
+use crate::backend::tests::profile;
+use crate::backend::{Backend, profile_store};
 use crate::output::ConsoleOutput;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{Folder, open_in};
@@ -218,4 +223,25 @@ fn every_setting_is_found_by_its_label_and_by_its_page() {
     }
     assert_eq!(pages("font"), ["Appearance", "Editor", "Data grid"]);
     assert_eq!(pages("nothing"), [""; 0]);
+}
+
+#[gpui_kit::test]
+fn the_ai_access_page_lists_each_data_source_and_its_access(cx: &mut TestAppContext) {
+    let folder = Folder::new("settings-ai-access");
+    let store = profile_store(&folder.0, Arc::new(MemoryStore::default()));
+    let mut source = profile("shop", Engine::Postgres, 1, PasswordStorage::Never);
+    source.ai_access = AiAccess::ReadOnly;
+    store.save(&source, None).expect("the source is saved");
+    let (_workspace, mut cx) = open(&folder, cx);
+    let cx = &mut cx;
+
+    click("open-settings", cx);
+    show_page("AI access", cx);
+
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let access = window.find(("ai-source-access", 0_usize));
+        assert_eq!(access.label(), Some("Read only"));
+    });
+    assert!(shows("ai-copy-configuration", cx));
 }
