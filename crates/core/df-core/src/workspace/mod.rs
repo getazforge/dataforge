@@ -15,6 +15,7 @@ mod tests;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -196,6 +197,26 @@ impl WorkspaceStore {
         self.update(project, |file| file.history = history.clone())
     }
 
+    /// Replaces the open tabs, the docks when there are any, and the history when it is
+    /// given, in one write and with the same care as [`Self::save_tabs`].
+    pub fn save_open(
+        &self,
+        project: &str,
+        tabs: &[OpenTab],
+        docks: Option<SavedLayout>,
+        history: Option<&QueryHistory>,
+    ) -> Result<(), WorkspaceError> {
+        self.update(project, |file| {
+            file.set_tabs(tabs);
+            if docks.is_some() {
+                file.docks = docks;
+            }
+            if let Some(history) = history {
+                file.history = history.clone();
+            }
+        })
+    }
+
     /// The project's query history. A project never saved has an empty one.
     pub fn load_history(&self, project: &str) -> Result<QueryHistory, WorkspaceError> {
         let file: file::WorkspaceFile = file::read(&file::path(&self.directory, project))?;
@@ -256,6 +277,11 @@ impl WorkspaceStore {
         project: &str,
         change: impl FnOnce(&mut file::WorkspaceFile),
     ) -> Result<(), WorkspaceError> {
+        // Each part of the file may be saved from its own thread, and a save writes back
+        // the parts it read.
+        static UPDATES: Mutex<()> = Mutex::new(());
+        let _alone = UPDATES.lock().unwrap_or_else(PoisonError::into_inner);
+
         let path = file::path(&self.directory, project);
         let mut file = file::read(&path)?;
         change(&mut file);

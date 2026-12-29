@@ -9,6 +9,7 @@ pub mod explain;
 pub mod format;
 pub mod keywords;
 pub mod lexer;
+pub mod loss;
 pub mod mongo;
 pub mod params;
 pub mod quote;
@@ -18,6 +19,7 @@ pub mod requalify;
 pub mod splitter;
 
 pub use dialect::Dialect;
+pub use loss::{Loss, losses};
 pub use params::{Placeholders, placeholders};
 pub use requalify::requalify;
 pub use splitter::{Statement, split, statement_at};

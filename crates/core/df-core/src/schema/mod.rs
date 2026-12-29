@@ -4,7 +4,7 @@
 mod actions;
 mod alter;
 mod create;
-mod dialect;
+pub(crate) mod dialect;
 mod index;
 mod retype;
 mod routine;

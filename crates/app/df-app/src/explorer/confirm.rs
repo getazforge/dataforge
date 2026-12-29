@@ -10,6 +10,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, WindowExt, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::dialog::message;
+use crate::production::TypedName;
 
 pub enum ConfirmEvent {
     /// Run [`ConfirmView::statement`].
@@ -59,23 +60,38 @@ fn fit(engine: Engine, action: &mut ObjectAction) -> EngineFit {
     fit
 }
 
+/// Whether the action drops a table or a schema, or empties a table.
+fn loses_whole(action: &ObjectAction) -> bool {
+    match action {
+        ObjectAction::Drop { object, .. } => {
+            matches!(object, DbObject::Table { .. } | DbObject::Schema { .. })
+        }
+        ObjectAction::Truncate { .. } => true,
+        ObjectAction::Rename { .. } => false,
+    }
+}
+
 pub struct ConfirmView {
     action: ObjectAction,
     engine: Engine,
     fit: EngineFit,
     /// Only for a rename.
     name: Option<Entity<InputState>>,
+    /// Asked for before production loses a table or a schema.
+    typed_name: Option<TypedName>,
     running: bool,
     error: Option<SharedString>,
     _name_events: Option<Subscription>,
 }
 
 impl ConfirmView {
-    /// For a rename, `current_name` is what the name field starts with.
+    /// For a rename, `current_name` is what the name field starts with; for a loss on a
+    /// `production` source, what has to be typed.
     pub fn new(
         mut action: ObjectAction,
         current_name: &str,
         engine: Engine,
+        production: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -100,20 +116,24 @@ impl ConfirmView {
                 }
             })
         });
+        let typed_name = (production && loses_whole(&action))
+            .then(|| TypedName::new(current_name.to_owned().into(), window, cx));
         let fit = fit(engine, &mut action);
         Self {
             action,
             engine,
             fit,
             name,
+            typed_name,
             running: false,
             error: None,
             _name_events: name_events,
         }
     }
 
-    pub fn name_input(&self) -> Option<&Entity<InputState>> {
-        self.name.as_ref()
+    pub fn first_input(&self) -> Option<&Entity<InputState>> {
+        let typed = self.typed_name.as_ref().map(TypedName::input);
+        self.name.as_ref().or(typed)
     }
 
     pub fn action(&self) -> &ObjectAction {
@@ -137,10 +157,14 @@ impl ConfirmView {
             .map_err(|refusal| refusal.to_string())
     }
 
-    fn can_run(&self) -> bool {
+    fn can_run(&self, cx: &App) -> bool {
         let unnamed = matches!(&self.action, ObjectAction::Rename { new_name, .. }
             if new_name.is_empty());
-        !self.running && !unnamed
+        let typed = self
+            .typed_name
+            .as_ref()
+            .is_none_or(|name| name.is_typed(cx));
+        !self.running && !unnamed && typed
     }
 
     fn run(&mut self, cx: &mut Context<Self>) {
@@ -212,7 +236,7 @@ impl EventEmitter<ConfirmEvent> for ConfirmView {}
 impl Render for ConfirmView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let statement = self.statement();
-        let runnable = statement.is_ok() && self.can_run();
+        let runnable = statement.is_ok() && self.can_run(cx);
         let (statement, refusal) = match statement {
             Ok(confirmation) => (Some(confirmation.statement().to_owned()), None),
             Err(refusal) => (None, Some(SharedString::from(refusal))),
@@ -243,6 +267,7 @@ impl Render for ConfirmView {
                     .warning
                     .map(|warning| message("confirm-warning", warning.into())),
             )
+            .children(self.typed_name.as_ref().map(TypedName::render))
             .children(refusal.map(|refusal| message("confirm-refusal", refusal)))
             .children(
                 self.error
