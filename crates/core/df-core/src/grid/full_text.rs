@@ -232,11 +232,12 @@ mod tests {
         let names = ["id".to_owned(), "name".to_owned(), "note".to_owned()];
         let names: Vec<_> = names.iter().collect();
         let row: Row = vec![Some("7".into()), None, Some("Garden".into())];
-        let found = query("gard", false).hit(&names, &row).unwrap();
-        assert_eq!(
-            (found.column.as_str(), found.value.as_str()),
-            ("note", "Garden")
-        );
-        assert_eq!(query("gard", true).hit(&names, &row), None);
+        let hit = |text, match_case| {
+            let hit = query(text, match_case).hit(&names, &row).unwrap();
+            (hit.column, hit.value)
+        };
+        assert_eq!(hit("gard", false), ("note".into(), "Garden".into()));
+        // The server found it in a value that is shown in another way.
+        assert_eq!(hit("gard", true), ("id".into(), "7".into()));
     }
 }
