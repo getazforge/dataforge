@@ -143,13 +143,13 @@ fn object_menu(
             Entry::Separator => menu.separator(),
             Entry::Item(command) => match export_source(command, node, panel, cx) {
                 Some(source) => {
-                    let (node, panel) = (node.clone(), panel.clone());
+                    let node = node.clone();
                     let icon = Some(menu_icon(popup::command_icon(command)));
                     let title = command.title();
                     menu.submenu_with_icon(icon, title, window, cx, move |submenu, _, cx| {
                         let formats = transfer::formats(source.engine(), cx).into_iter();
                         formats.fold(submenu, |submenu, (name, format)| {
-                            submenu.item(export_item(name, format, &node, &source, &panel))
+                            submenu.item(export_item(name, format, &node, &source))
                         })
                     })
                 }
@@ -182,19 +182,10 @@ fn export_source(
     explorer.backend_of(node).filter(|_| exports).cloned()
 }
 
-fn export_item(
-    name: SharedString,
-    format: Format,
-    node: &Node,
-    source: &Backend,
-    panel: &WeakEntity<ExplorerPanel>,
-) -> PopupMenuItem {
-    let (node, source, panel) = (node.clone(), source.clone(), panel.clone());
+fn export_item(name: SharedString, format: Format, node: &Node, source: &Backend) -> PopupMenuItem {
+    let (node, source) = (node.clone(), source.clone());
     PopupMenuItem::new(name).on_click(move |_, _, cx| {
-        // The explorer is gone only while the window closes.
-        let _ = panel.update(cx, |panel, cx| {
-            panel.export(&node, source.clone(), format.clone(), cx);
-        });
+        super::transfer::export(&node, source.clone(), format.clone(), cx);
     })
 }
 

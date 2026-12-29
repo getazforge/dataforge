@@ -89,13 +89,6 @@ impl DialogBody for PendingView {
     fn first_input(&self) -> Option<&Entity<InputState>> {
         None
     }
-
-    fn is_running(&self) -> bool {
-        false
-    }
-
-    // Neither answer runs anything that could fail.
-    fn failed(&mut self, _: String, _: &mut Context<Self>) {}
 }
 
 impl Render for PendingView {

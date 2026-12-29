@@ -8,7 +8,6 @@ use df_core::Format;
 use df_driver_api::Engine;
 use gpui_kit::*;
 
-use super::ExplorerPanel;
 use super::model::Node;
 use crate::backend::{Backend, Export, Import, TableRows};
 use crate::notifications::{Level, Notice, notify};
@@ -23,44 +22,31 @@ pub(super) fn can_import(engine: Engine) -> bool {
     )
 }
 
-impl ExplorerPanel {
-    /// Asks for a file, then writes the rows of `node` to it.
-    pub(super) fn export(
-        &mut self,
-        node: &Node,
-        source: Backend,
-        format: Format,
-        cx: &mut Context<Self>,
-    ) {
-        let name = format!("{}.{}", node.name, format.extension());
-        let chosen = transfer::new_file(&name, cx);
-        let node = node.clone();
-        cx.spawn(async move |_, cx| {
-            if let Some(path) = chosen.await {
-                cx.update(|cx| export_to(path, &node, &source, format, cx));
-            }
-        })
-        .detach();
-    }
+/// Asks for a file, then writes the rows of `node` to it.
+pub(super) fn export(node: &Node, source: Backend, format: Format, cx: &mut App) {
+    let name = format!("{}.{}", node.name, format.extension());
+    let chosen = transfer::new_file(&name, cx);
+    let node = node.clone();
+    cx.spawn(async move |cx| {
+        if let Some(path) = chosen.await {
+            cx.update(|cx| export_to(path, &node, &source, format, cx));
+        }
+    })
+    .detach();
+}
 
-    /// Asks for a file, then adds its rows to the table of `node`.
-    pub(super) fn import(
-        &mut self,
-        node: &Node,
-        source: Backend,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let chosen = transfer::existing_file(cx);
-        let node = node.clone();
-        cx.spawn_in(window, async move |_, cx| {
+/// Asks for a file, then adds its rows to the table of `node`.
+pub(super) fn import(node: &Node, source: Backend, window: &mut Window, cx: &mut App) {
+    let chosen = transfer::existing_file(cx);
+    let node = node.clone();
+    window
+        .spawn(cx, async move |cx| {
             if let Some(path) = chosen.await {
                 // The window may be gone.
                 let _ = cx.update(|window, cx| import_from(path, &node, source, window, cx));
             }
         })
         .detach();
-    }
 }
 
 fn export_to(path: PathBuf, node: &Node, source: &Backend, format: Format, cx: &mut App) {

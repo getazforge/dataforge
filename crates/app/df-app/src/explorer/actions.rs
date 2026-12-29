@@ -12,7 +12,7 @@ use gpui_kit::*;
 
 use super::confirm::{ConfirmEvent, ConfirmView};
 use super::model::Node;
-use super::transfer::can_import;
+use super::transfer::{self, can_import};
 use super::{ExplorerPanel, NewQueryRequested, ddl};
 use crate::backend::{Backend, SourceKey};
 use crate::dialog::{DialogBody, open_dialog};
@@ -141,8 +141,8 @@ impl ExplorerPanel {
             Run::NewTable => self.new_table(command, node, backend, window, cx),
             Run::EditTable => self.edit_table(node, backend, window, cx),
             // The menu offers the other formats.
-            Run::Export => self.export(node, backend, Format::Csv, cx),
-            Run::Import => self.import(node, backend, window, cx),
+            Run::Export => transfer::export(node, backend, Format::Csv, cx),
+            Run::Import => transfer::import(node, backend, window, cx),
         }
     }
 
