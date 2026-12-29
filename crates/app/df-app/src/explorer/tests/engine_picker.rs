@@ -15,7 +15,10 @@ fn the_plus_searches_the_engines_and_enter_opens_the_form_of_the_first(cx: &mut 
     let (workspace, cx) = open_in(Backend::disconnected(), Some(folder.0.clone()), cx);
 
     click("explorer-add", cx);
-    assert_eq!(offered(cx), ["PostgreSQL", "MySQL", "SQLite", "SQL Server"]);
+    assert_eq!(
+        offered(cx),
+        ["PostgreSQL", "MySQL", "MariaDB", "SQLite", "SQL Server"]
+    );
     type_text("lite", cx);
     assert_eq!(offered(cx), ["SQLite"]);
     cx.simulate_keystrokes("enter");
@@ -41,7 +44,7 @@ fn arrows_move_and_escape_closes_the_picker_of_the_plus(cx: &mut TestAppContext)
 
     // It starts over, without the last query.
     click("explorer-add", cx);
-    assert_eq!(offered(cx).len(), 4);
+    assert_eq!(offered(cx).len(), 5);
     cx.simulate_keystrokes("down enter");
     assert_eq!(label("source-engine", cx), Some(Engine::MySql.to_string()));
 }
