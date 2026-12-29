@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use super::columns::TableColumns;
 use super::{Caret, LocalHistory, QueryHistory, SavedDocks, SavedTab, WorkspaceError};
 use crate::json_file;
 
@@ -25,6 +26,10 @@ pub(super) struct WorkspaceFile {
     /// By console name. Absent in files written before there was a local history.
     #[serde(default)]
     pub(super) local_history: BTreeMap<String, LocalHistory>,
+    /// The tables whose columns the user laid out. Absent in files written before
+    /// that was kept.
+    #[serde(default)]
+    pub(super) columns: Vec<TableColumns>,
 }
 
 impl WorkspaceFile {

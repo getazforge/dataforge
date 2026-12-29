@@ -7,6 +7,7 @@ use df_driver_api::{ExecOutcome, RowSet};
 use super::*;
 use crate::{CoreError, StatementResult};
 
+mod columns;
 mod local_history;
 mod recent;
 

@@ -3,6 +3,7 @@
 //! beside them for the named layouts all projects share. It is plain data, so loading it
 //! opens no session.
 
+mod columns;
 mod file;
 mod history;
 mod layouts;
@@ -15,6 +16,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+pub use columns::{ColumnLayout, LaidColumn, SavedColumn, TableKey};
 pub use history::{HistoryEntry, HistoryOutcome, QueryHistory};
 pub use layouts::{LayoutError, LayoutStore, ListedLayout};
 pub use local_history::{DiffLine, LocalHistory, REVISIONS_PER_CONSOLE, Revision};
