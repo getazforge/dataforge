@@ -16,6 +16,7 @@ use gpui_kit::*;
 
 use super::EditorArea;
 use crate::data_sources::{Applied, CloseRequested, DataSourcesPanel, PANEL_NAME};
+use crate::settings_page::StorageChanged;
 
 /// What follows Discard, or an Apply that wrote everything.
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -143,6 +144,14 @@ impl EditorArea {
         }
         self.ask_about_unsaved_sources(Rc::new(close), window, cx);
         false
+    }
+
+    /// Keeps the tab from writing the storage mode it was loaded with over the new one.
+    pub(super) fn storage_changed(&mut self, changed: &StorageChanged, cx: &mut Context<Self>) {
+        if let Some(tab) = &self.data_sources {
+            tab.panel
+                .update(cx, |panel, _| panel.storage_changed(changed));
+        }
     }
 
     fn has_unsaved_sources(&self, cx: &App) -> bool {

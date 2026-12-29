@@ -9,6 +9,7 @@ use super::DataSourcesPanel;
 use super::choices::ssl_mode;
 use super::connection_test::{self, Request, Test};
 use super::form::{Field, set_field, set_root_cert};
+use crate::settings_page::StorageChanged;
 
 impl DataSourcesPanel {
     pub(super) fn typed(&mut self, field: Field, text: &str, cx: &mut Context<Self>) {
@@ -81,6 +82,14 @@ impl DataSourcesPanel {
         set_root_cert(&mut mode, &self.inputs.text(Field::RootCert, cx));
         self.edit(|saved| saved.profile.config.ssl_mode = mode);
         cx.notify();
+    }
+
+    /// Takes a storage mode the settings tab has written.
+    pub fn storage_changed(&mut self, changed: &StorageChanged) {
+        if let Ok(session) = &mut self.session {
+            let storage = changed.storage;
+            session.editor.storage_written(&changed.source, storage);
+        }
     }
 
     pub(super) fn set_read_only(&mut self, on: bool, cx: &mut Context<Self>) {

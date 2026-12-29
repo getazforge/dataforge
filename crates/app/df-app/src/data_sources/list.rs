@@ -134,7 +134,7 @@ impl DataSourcesPanel {
                 this.move_source(dragged.id, id, cx);
             }))
             .child(
-                list_row(("data-source-item", row), self.selected == Some(id))
+                list_row(("data-source-item", row), self.selected == Some(id), cx)
                     .child(content)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.select(Some(id), window, cx);
