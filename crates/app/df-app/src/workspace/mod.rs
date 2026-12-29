@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use df_core::Settings;
-use df_core::workspace::{QueryHistory, WorkspaceStore};
+use df_core::workspace::{QueryFileStore, QueryHistory, WorkspaceStore};
 use forge_secrets::SecretStore;
 use gpui_kit::component::dock::{
     DockArea, DockAreaState, DockLayout, DockPlacement, DockSkin, Panel, panel_handle,
@@ -22,6 +22,7 @@ use crate::backend::{Backend, NO_SOURCE};
 use crate::console::Script;
 use crate::editor_area::EditorArea;
 use crate::explorer::{AddDataSourceRequested, DdlAnswered, ExplorerPanel, NewQueryRequested};
+use crate::files::{self, FilesPanel};
 use crate::layouts::Layouts;
 use crate::output::OutputPanel;
 use crate::palette::{
@@ -34,7 +35,7 @@ use crate::saved_tabs::{self, Saving};
 use crate::source_label;
 use crate::start_window;
 use crate::status_bar::StatusLine;
-use crate::stripe::stripe;
+use crate::stripe::{right_stripe, stripe};
 use crate::title_bar::title_bar;
 
 const EXPLORER_WIDTH: Pixels = px(320.);
@@ -45,7 +46,8 @@ const OUTPUT_HEIGHT: Pixels = px(400.);
 pub struct Setup {
     pub backend: Backend,
     /// Without it no tabs or dock layout are restored or saved, there are no named
-    /// layouts, the data sources are read-only, and the project cannot be closed.
+    /// layouts nor query files, the data sources are read-only, and the project cannot be
+    /// closed.
     pub config_dir: Option<PathBuf>,
     /// New consoles start as these say.
     pub settings: Settings,
@@ -54,7 +56,8 @@ pub struct Setup {
 }
 
 /// The window content: a title bar with the main menu and the toolbar, the explorer dock on
-/// the left, the consoles in the editor area, the output dock below it and a status bar.
+/// the left, the consoles in the editor area, the output dock below it, the files dock on
+/// the right and a status bar.
 pub struct Workspace {
     project: SharedString,
     dock_area: Entity<DockArea>,
@@ -62,6 +65,7 @@ pub struct Workspace {
     explorer: Entity<ExplorerPanel>,
     editors: Entity<EditorArea>,
     output: Entity<OutputPanel>,
+    files: Option<Entity<FilesPanel>>,
     status_line: Entity<StatusLine>,
     palette: Entity<PaletteHost>,
     /// Holds the focus when nothing else does, so that the shortcuts still arrive.
@@ -113,6 +117,9 @@ impl Workspace {
         });
 
         let history = cx.new(|_| QueryHistory::default());
+        let store = config_dir
+            .as_deref()
+            .map(|directory| QueryFileStore::new(directory, &project));
         let editors = cx.new(|_| {
             EditorArea::new(
                 dock_area.clone(),
@@ -124,7 +131,10 @@ impl Workspace {
                 history,
             )
             .with_settings(settings)
+            .with_files(store.clone())
         });
+        let files = store
+            .map(|store| files::add_dock(store, backend.clone(), &editors, &dock_area, window, cx));
         let saving = saved_tabs::restore(
             config_dir.clone(),
             project.clone(),
@@ -175,6 +185,7 @@ impl Workspace {
                 explorer.clone(),
                 editors.clone(),
                 layouts,
+                files.clone(),
                 setup.config_dir.is_some(),
             )
         });
@@ -195,6 +206,7 @@ impl Workspace {
             explorer,
             editors,
             output,
+            files,
             status_line,
             _observe_toolbar_state: observe_toolbar_state,
             _new_query: new_query,
@@ -322,6 +334,9 @@ impl Workspace {
         // app, so this window's panels are registered right before the load.
         register(&self.explorer, cx);
         register(&self.output, cx);
+        if let Some(files) = &self.files {
+            register(files, cx);
+        }
         self.editors
             .update(cx, |editors, cx| editors.restore(layout, window, cx))
     }
@@ -385,7 +400,8 @@ impl Render for Workspace {
                             .relative()
                             .child(self.dock_area.clone())
                             .children(self.welcome(cx)),
-                    ),
+                    )
+                    .children(right_stripe(&self.dock_area, cx)),
             )
             .child(self.status_line.clone())
     }

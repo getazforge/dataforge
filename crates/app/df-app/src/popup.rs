@@ -140,6 +140,8 @@ pub fn command_icon(command: &Command) -> Option<IconName> {
         "open_data" => IconName::Table2,
         "new" | "add_row" => IconName::Plus,
         "new_query" => IconName::SquareTerminal,
+        "new_query_file" => IconName::FilePlus,
+        "files" => IconName::Files,
         "new_table" => IconName::Grid2x2Plus,
         "edit_table" => IconName::Pencil,
         "copy_name" => IconName::Copy,

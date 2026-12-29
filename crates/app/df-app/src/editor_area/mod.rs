@@ -6,6 +6,10 @@ mod active;
 mod batch;
 mod closing;
 mod data_sources;
+mod file_dialog;
+mod files;
+#[cfg(test)]
+pub(crate) mod files_tests;
 mod panel_tab;
 mod reopen;
 mod restore;
@@ -24,11 +28,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use df_core::Settings;
-use df_core::workspace::QueryHistory;
+use df_core::workspace::{QueryFileStore, QueryHistory};
 use forge_secrets::SecretStore;
 use gpui_kit::component::dock::{
     DockArea, DockPlacement, InsertTarget, NodeId, PaneRef, Panel, PanelId, panel_handle,
 };
+use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::{Placement, WindowExt};
 use gpui_kit::*;
 
@@ -40,6 +45,7 @@ use crate::explorer::{ExplorerPanel, Node};
 use crate::output::{ConsoleOutput, OutputPanel};
 
 pub use data_sources::SourcesApplied;
+pub use files::FilesChanged;
 pub(crate) use tab_list::tab_list;
 pub(crate) use tab_title::TabTitle;
 
@@ -69,11 +75,15 @@ pub struct EditorArea {
     /// The tabs being closed together.
     batch: batch::Batch,
     closed: Vec<reopen::ClosedTab>,
+    /// The project's query files; `None` without a configuration folder.
+    files: Option<QueryFileStore>,
 }
 
 struct Console {
     panel: Entity<ConsolePanel>,
-    _subscriptions: [Subscription; 8],
+    /// The query file it edits.
+    file: Option<files::OpenFile>,
+    _subscriptions: [Subscription; 9],
 }
 
 /// A tab group as the dock area holds it.
@@ -111,12 +121,19 @@ impl EditorArea {
             settings_tab: None,
             batch: Default::default(),
             closed: Vec::new(),
+            files: None,
         }
     }
 
     /// The settings the consoles opened from now on start with.
     pub fn with_settings(mut self, settings: Settings) -> Self {
         self.settings = settings;
+        self
+    }
+
+    /// Where query files are kept.
+    pub fn with_files(mut self, files: Option<QueryFileStore>) -> Self {
+        self.files = files;
         self
     }
 
@@ -305,6 +322,11 @@ impl EditorArea {
                 this.activate_uncovered(number, cx)
             }),
             cx.observe(&editor, |_, _, cx| cx.notify()),
+            cx.subscribe(&editor, move |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.file_edited(number, cx);
+                }
+            }),
             // The status bar shows the console's transaction.
             cx.observe(&panel, |_, _, cx| cx.notify()),
             cx.subscribe_in(
@@ -326,6 +348,7 @@ impl EditorArea {
         ];
         let console = Console {
             panel: panel.clone(),
+            file: None,
             _subscriptions: subscriptions,
         };
         self.consoles.insert(number, console);

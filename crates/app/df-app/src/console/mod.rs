@@ -173,6 +173,12 @@ impl ConsolePanel {
             .unwrap_or_else(|| format!("Console {}", self.number).into())
     }
 
+    /// Names the tab, or gives it back the name after its number.
+    pub fn set_title(&mut self, title: Option<SharedString>, cx: &mut Context<Self>) {
+        self.title = title;
+        cx.notify();
+    }
+
     pub fn data_source(&self) -> &str {
         &self.data_source
     }

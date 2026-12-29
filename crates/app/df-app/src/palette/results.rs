@@ -26,6 +26,8 @@ pub enum AppCommand {
     Console(ConsoleCommand),
     Settings,
     DataSources,
+    NewQueryFile,
+    Files,
     CloseProject,
     FindObject,
     FindAction,
@@ -44,6 +46,8 @@ impl AppCommand {
         .find_map(|(action, app)| (command.id() == action.id()).then_some(app))
         .or_else(|| match command.id() {
             "close_project" => Some(Self::CloseProject),
+            "new_query_file" => Some(Self::NewQueryFile),
+            "files" => Some(Self::Files),
             "data_sources" => Some(Self::DataSources),
             _ => None,
         })
@@ -71,6 +75,8 @@ pub struct Available {
     pub project: bool,
     /// What the grid that had the focus takes.
     pub grid: Takes,
+    /// Whether there is a place for query files.
+    pub files: bool,
 }
 
 impl Targets<'_> {
@@ -81,6 +87,7 @@ impl Targets<'_> {
                 AppCommand::Layout(command) => self.available.layouts.accepts(command),
                 AppCommand::CloseProject => self.available.project,
                 AppCommand::Grid(command) => self.available.grid.accept(command),
+                AppCommand::NewQueryFile | AppCommand::Files => self.available.files,
                 AppCommand::Settings
                 | AppCommand::DataSources
                 | AppCommand::FindObject

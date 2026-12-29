@@ -6,7 +6,7 @@ use df_core::commands::commands;
 use df_core::connection::PasswordStorage;
 use df_core::keymap::Action;
 use df_core::workspace::{
-    Caret, HistoryEntry, HistoryOutcome, QueryHistory, SavedDock, SavedDocks, SavedTab,
+    Caret, HistoryEntry, HistoryOutcome, QueryHistory, SavedDock, SavedLayout, SavedTab,
     WorkspaceStore,
 };
 use df_driver_api::Engine;
@@ -120,9 +120,10 @@ fn choosing_a_project_brings_it_back_and_saves_to_it(cx: &mut TestAppContext) {
         outcome: HistoryOutcome::Failed,
     });
     let closed = |size| SavedDock { size, open: false };
-    let docks = SavedDocks {
+    let docks = SavedLayout {
         left: closed(250.),
         bottom: closed(220.),
+        right: Some(closed(280.)),
     };
     store.save(OTHER, &tabs).unwrap();
     store.save_history(OTHER, &history).unwrap();

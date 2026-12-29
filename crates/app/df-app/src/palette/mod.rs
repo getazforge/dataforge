@@ -14,6 +14,7 @@ use gpui_kit::*;
 
 use crate::editor_area::EditorArea;
 use crate::explorer::ExplorerPanel;
+use crate::files::FilesPanel;
 use crate::grid::Takes;
 use crate::layouts::Layouts;
 use crate::popup;
@@ -30,6 +31,8 @@ pub struct PaletteHost {
     explorer: Entity<ExplorerPanel>,
     editors: Entity<EditorArea>,
     layouts: Entity<Layouts>,
+    /// `None` without a configuration folder, which query files need.
+    files: Option<Entity<FilesPanel>>,
     can_close_project: bool,
     /// Command ids, the latest used first. Kept only while the window lives: where
     /// the app's local store is, is undecided.
@@ -42,12 +45,14 @@ impl PaletteHost {
         explorer: Entity<ExplorerPanel>,
         editors: Entity<EditorArea>,
         layouts: Entity<Layouts>,
+        files: Option<Entity<FilesPanel>>,
         can_close_project: bool,
     ) -> Self {
         Self {
             explorer,
             editors,
             layouts,
+            files,
             can_close_project,
             recent: Vec::new(),
             open: None,
@@ -79,6 +84,7 @@ impl PaletteHost {
                 .map_or_else(Default::default, |console| console.read(cx).available(cx)),
             layouts: self.layouts.read(cx).available(),
             project: self.can_close_project,
+            files: self.files.is_some(),
         }
     }
 
@@ -134,6 +140,14 @@ impl PaletteHost {
             Some(AppCommand::DataSources) => self
                 .editors
                 .update(cx, |editors, cx| editors.open_data_sources(window, cx)),
+            Some(AppCommand::NewQueryFile) => self
+                .editors
+                .update(cx, |editors, cx| editors.new_query_file(window, cx)),
+            Some(AppCommand::Files) => {
+                if let Some(panel) = &self.files {
+                    panel.update(cx, |panel, cx| panel.show(window, cx));
+                }
+            }
             Some(AppCommand::CloseProject) => cx.emit(CloseProjectRequested),
             Some(AppCommand::FindObject) => self.open("@", window, cx),
             Some(AppCommand::FindAction) => self.open("", window, cx),

@@ -1,6 +1,6 @@
 use std::fs;
 
-use df_core::workspace::LayoutStore;
+use df_core::workspace::{LayoutStore, SavedLayout};
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{Entity, Role, TestAppContext, VisualTestContext};
 
@@ -94,6 +94,37 @@ fn a_saved_layout_brings_a_hidden_explorer_back(cx: &mut TestAppContext) {
     row("apply", "wide", cx);
     assert!(!dialog_open(cx));
     assert_eq!(shown(cx), [true, true, true]);
+}
+
+#[gpui_kit::test]
+fn a_layout_brings_the_files_dock_back_and_one_from_before_it_leaves_it(cx: &mut TestAppContext) {
+    let folder = Folder::new("layouts-files");
+    let (_, cx) = folder.window(cx);
+    let files_shown = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find("files").is_some()
+        })
+    };
+    press("stripe-files", cx);
+    save_as("with files", cx);
+    press("stripe-files", cx);
+    assert!(!files_shown(cx));
+
+    run_command(RESTORE, cx);
+    assert!(files_shown(cx));
+
+    let store = LayoutStore::new(&folder.0);
+    let old = SavedLayout {
+        right: None,
+        ..store.restore("with files").unwrap()
+    };
+    store.save_changes("with files", old).unwrap();
+    press("toggle-explorer", cx);
+    run_command(RESTORE, cx);
+    assert_eq!(shown(cx), [true, true, true]);
+    assert!(files_shown(cx));
 }
 
 #[gpui_kit::test]
