@@ -19,6 +19,8 @@ mod delegate;
 mod edit_tests;
 mod editor;
 mod export;
+#[cfg(test)]
+mod export_tests;
 mod filter;
 mod gutter;
 mod navigate;
@@ -27,10 +29,16 @@ mod navigate_tests;
 mod pages;
 mod paging;
 mod preview;
+mod range;
+#[cfg(test)]
+mod range_tests;
 #[cfg(test)]
 mod row_tests;
 mod rows;
 mod shown;
+mod submit;
+#[cfg(test)]
+mod submit_tests;
 mod switch;
 #[cfg(test)]
 mod switch_tests;
@@ -48,6 +56,8 @@ pub use commands::{RowCommand, takes_row_commands};
 use delegate::GridDelegate;
 use editor::{EditCell, SubmitChanges};
 use filter::FilterFields;
+pub use range::SelectionSummary;
+use range::Summary;
 
 pub struct GridPanel {
     table: Entity<TableState<GridDelegate>>,
@@ -55,6 +65,7 @@ pub struct GridPanel {
     /// What the fields were typed for; see `GridDelegate::opened`.
     fields_for: u64,
     fields_shown: bool,
+    summary: Summary,
     _observe_table: Subscription,
 }
 
@@ -84,9 +95,12 @@ impl GridPanel {
                 this.fields.clear(window, cx);
             }
             let (preview, switch) = table.update(cx, |state, _| {
+                let selection = state.selection();
                 let delegate = state.delegate_mut();
+                delegate.extent.follow(selection);
                 (delegate.preview.take(), delegate.switch.take())
             });
+            this.summary.follow(table.read(cx), cx);
             if let Some(statements) = preview {
                 this.show_preview(&statements, window, cx);
             }
@@ -100,6 +114,7 @@ impl GridPanel {
             fields: FilterFields::new(window, cx),
             fields_for: 0,
             fields_shown: true,
+            summary: Summary::default(),
             _observe_table: observe_table,
         }
     }
@@ -147,6 +162,7 @@ impl Render for GridPanel {
             .flex_1()
             .min_h_0()
             .child(DataTable::new(&self.table).xsmall().bordered(false));
+        let grid = self.on_ranges(grid, cx);
         // A query's result has no rows to add or delete.
         let grid = if is_table {
             self.on_row_commands(grid, cx)

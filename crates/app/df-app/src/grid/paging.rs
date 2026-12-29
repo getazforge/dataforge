@@ -14,6 +14,7 @@ impl GridDelegate {
             pages.set_changes(&page);
             pages.insert(page.window, self.visible.clone());
             self.pending = page.pending;
+            self.pages_held += 1;
         }
     }
 

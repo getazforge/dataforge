@@ -1,0 +1,313 @@
+//! The cells selected together. The table selects one cell, row or column; here is the
+//! rectangle from the cell a selection began at to the table's selected cell.
+
+use std::ops::Range;
+
+use df_core::grid::{Value, aggregate};
+use df_driver_api::{Column, Row};
+use gpui_kit::base::actions::{SelectDown, SelectNextColumn, SelectPrevColumn, SelectUp};
+use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::table::{TableDelegate, TableSelection, TableState};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+use super::GridPanel;
+use super::delegate::{GridDelegate, Source};
+use super::rows::Place;
+
+actions!(grid, [ExtendUp, ExtendDown, ExtendLeft, ExtendRight]);
+
+/// A cell by row and column.
+type At = (usize, usize);
+
+/// What the mouse and the arrows have selected beyond the table's own selection.
+#[derive(Debug, Default)]
+pub(super) struct Extent {
+    /// Where the selection began and the cell it reaches. It holds only while the
+    /// table's selected cell is the one it reaches, so any other move collapses it.
+    ends: Option<(At, At)>,
+    /// Where a drag would start from, while the left button is held.
+    pressed: Option<At>,
+}
+
+/// Selected cells, by the grid's rows and columns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Area {
+    pub rows: Range<usize>,
+    pub columns: Range<usize>,
+}
+
+impl Area {
+    fn between(a: At, b: At) -> Self {
+        Self {
+            rows: a.0.min(b.0)..a.0.max(b.0) + 1,
+            columns: a.1.min(b.1)..a.1.max(b.1) + 1,
+        }
+    }
+
+    fn cells(&self) -> usize {
+        self.rows.len() * self.columns.len()
+    }
+
+    fn holds(&self, (row, column): At) -> bool {
+        self.rows.contains(&row) && self.columns.contains(&column)
+    }
+}
+
+/// The selected cells in numbers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectionSummary {
+    pub cells: usize,
+    /// Cells that are not NULL.
+    pub count: usize,
+    /// `None` when a cell is not a number.
+    pub sum: Option<String>,
+}
+
+/// The last summary, and the cells and the state of their values it is of.
+#[derive(Default)]
+pub(super) struct Summary {
+    of: Option<(Area, [u64; 3])>,
+    value: Option<SelectionSummary>,
+}
+
+impl Summary {
+    /// Adds the cells up again if they are others, or their values may have changed.
+    pub fn follow(&mut self, table: &TableState<GridDelegate>, cx: &App) {
+        let delegate = table.delegate();
+        let versions = [delegate.generation, delegate.reads, delegate.pages_held];
+        let area = delegate.area(table.selection(), cx);
+        let of = area.map(|area| (area, versions));
+        if self.of != of {
+            self.value = of.as_ref().and_then(|(area, _)| delegate.summarize(area));
+            self.of = of;
+        }
+    }
+}
+
+impl GridDelegate {
+    /// The ends of the range that reaches the selected cell.
+    fn ends(&self, selection: TableSelection) -> Option<(At, At)> {
+        let TableSelection::Cell(row, column) = selection else {
+            return None;
+        };
+        self.extent.ends.filter(|(_, head)| *head == (row, column))
+    }
+
+    /// The range of several cells, when that is what is selected.
+    pub(super) fn range(&self, selection: TableSelection) -> Option<Area> {
+        self.ends(selection)
+            .map(|(anchor, head)| Area::between(anchor, head))
+    }
+
+    /// All that is selected.
+    pub(super) fn area(&self, selection: TableSelection, cx: &App) -> Option<Area> {
+        let (rows, columns) = (self.rows_count(cx), self.columns.len());
+        let area = match selection {
+            TableSelection::Cell(row, column) => self
+                .range(selection)
+                .unwrap_or_else(|| Area::between((row, column), (row, column))),
+            TableSelection::Row(row) => Area {
+                rows: row..row + 1,
+                columns: 0..columns,
+            },
+            TableSelection::Column(column) => Area {
+                rows: 0..rows,
+                columns: column..column + 1,
+            },
+            TableSelection::None => return None,
+        };
+        // The table keeps its selection when fewer rows replace the ones it was made in.
+        (area.rows.end <= rows && area.columns.end <= columns).then_some(area)
+    }
+
+    /// The cell's value as shown, NULL for one of a new row left to its default; `None`
+    /// while its page is not held.
+    fn value(&self, row: usize, column: usize) -> Option<&Value> {
+        if let Place::New(new) = self.place(row) {
+            return Some(self.new_value(new, column).unwrap_or(&None));
+        }
+        match &self.source {
+            Source::Empty => None,
+            Source::Table(pages) => pages.value(row as u64, column),
+            Source::Result(rows) => rows.get(row)?.get(column),
+        }
+    }
+
+    /// `None` for a single cell, and unless every row is held: numbers of a part would
+    /// pass for those of all.
+    pub(super) fn summarize(&self, area: &Area) -> Option<SelectionSummary> {
+        if area.cells() < 2 {
+            return None;
+        }
+        let mut values = Vec::with_capacity(area.cells());
+        for row in area.rows.clone() {
+            for column in area.columns.clone() {
+                values.push(self.value(row, column)?.as_deref());
+            }
+        }
+        let total = aggregate(values);
+        Some(SelectionSummary {
+            cells: area.cells(),
+            count: total.count as usize,
+            sum: total.sum,
+        })
+    }
+
+    /// The columns and rows of the area; `None` unless every row is held.
+    pub(super) fn part(&self, area: &Area) -> Option<(Vec<Column>, Vec<Row>)> {
+        let columns = self.schema.get(area.columns.clone())?.to_vec();
+        let rows = area.rows.clone().map(|row| {
+            let mut columns = area.columns.clone();
+            columns.try_fold(Row::new(), |mut values, column| {
+                values.push(self.value(row, column)?.clone());
+                Some(values)
+            })
+        });
+        Some((columns, rows.collect::<Option<_>>()?))
+    }
+}
+
+impl Extent {
+    /// Forgets a range that the table's own selection has left.
+    pub fn follow(&mut self, selection: TableSelection) {
+        self.ends = self
+            .ends
+            .filter(|(_, (row, column))| selection == TableSelection::Cell(*row, *column));
+    }
+}
+
+/// Selects from `anchor` to `head`.
+fn extend(
+    state: &mut TableState<GridDelegate>,
+    anchor: At,
+    head: At,
+    cx: &mut Context<TableState<GridDelegate>>,
+) {
+    state.delegate_mut().extent.ends = (anchor != head).then_some((anchor, head));
+    state.set_selected_cell(head.0, head.1, cx);
+}
+
+/// Has the cell take part in a range: a click with Shift ends one there, and a drag
+/// with the left button goes on with it.
+pub(super) fn selectable(
+    cell: Stateful<Div>,
+    at: At,
+    delegate: &GridDelegate,
+    cx: &mut Context<TableState<GridDelegate>>,
+) -> Stateful<Div> {
+    // Its editor takes the mouse.
+    if delegate.editor_at(at.0, at.1).is_some() {
+        return cell;
+    }
+    // The table itself colours the cell a range reaches: it is the selected one.
+    let ends = delegate.extent.ends.filter(|(_, head)| *head != at);
+    let ranged = ends.is_some_and(|(anchor, head)| Area::between(anchor, head).holds(at));
+    cell.when(ranged, |cell| cell.bg(cx.theme().table_active))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |state, event: &MouseDownEvent, _, cx| press(state, at, event, cx)),
+        )
+        .on_mouse_move(cx.listener(move |state, event: &MouseMoveEvent, _, cx| {
+            let extent = &state.delegate().extent;
+            let Some(anchor) = extent.pressed.filter(|_| event.dragging()) else {
+                return;
+            };
+            if extent.ends.map_or(anchor, |(_, head)| head) != at {
+                extend(state, anchor, at, cx);
+            }
+        }))
+}
+
+fn press(
+    state: &mut TableState<GridDelegate>,
+    at: At,
+    event: &MouseDownEvent,
+    cx: &mut Context<TableState<GridDelegate>>,
+) {
+    let selected = state.selected_cell();
+    let extent = &mut state.delegate_mut().extent;
+    if event.modifiers.shift {
+        let anchor = extent.ends.map(|(anchor, _)| anchor);
+        let anchor = anchor.or(selected).unwrap_or(at);
+        extent.pressed = Some(anchor);
+        extend(state, anchor, at, cx);
+    } else {
+        extent.pressed = Some(at);
+        extent.ends = None;
+        cx.notify();
+    }
+}
+
+impl GridPanel {
+    /// Ends a drag, and moves the range's end with Shift and the arrows.
+    pub(super) fn on_ranges(&self, grid: Div, cx: &mut Context<Self>) -> Div {
+        grid.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
+            // The table would take the end of a drag for a click on the row or cell there.
+            if this.release(cx) {
+                cx.stop_propagation();
+            }
+        }))
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                this.release(cx);
+            }),
+        )
+        .on_action(cx.listener(|this, _: &ExtendUp, window, cx| {
+            this.extend_by((-1, 0), SelectUp, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ExtendDown, window, cx| {
+            this.extend_by((1, 0), SelectDown, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ExtendLeft, window, cx| {
+            this.extend_by((0, -1), SelectPrevColumn, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ExtendRight, window, cx| {
+            this.extend_by((0, 1), SelectNextColumn, window, cx);
+        }))
+    }
+
+    /// Whether the button that was held had dragged out a range.
+    fn release(&self, cx: &mut Context<Self>) -> bool {
+        self.table.update(cx, |state, _| {
+            let extent = &mut state.delegate_mut().extent;
+            extent.pressed.take().is_some() && extent.ends.is_some()
+        })
+    }
+
+    /// Moves the range's end one cell with `step`, the table's own move there, which
+    /// also scrolls to it.
+    fn extend_by(
+        &self,
+        (down, right): (isize, isize),
+        step: impl Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let stepped = self.table.update(cx, |state, cx| {
+            let (row, column) = state.selected_cell()?;
+            let head = (
+                row.checked_add_signed(down)?,
+                column.checked_add_signed(right)?,
+            );
+            let delegate = state.delegate_mut();
+            let inside = head.0 < delegate.rows_count(cx) && head.1 < delegate.columns.len();
+            if !inside || delegate.editor.is_some() {
+                return None;
+            }
+            let ends = &mut delegate.extent.ends;
+            let anchor = ends.map_or((row, column), |(anchor, _)| anchor);
+            *ends = (anchor != head).then_some((anchor, head));
+            Some(())
+        });
+        if stepped.is_some() {
+            window.dispatch_action(Box::new(step), cx);
+        }
+    }
+
+    /// The selected cells in numbers; `None` unless they are several.
+    pub fn selection_summary(&self) -> Option<&SelectionSummary> {
+        self.summary.value.as_ref()
+    }
+}

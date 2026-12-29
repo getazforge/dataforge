@@ -18,6 +18,7 @@ use super::copy;
 use super::editor::Editor;
 use super::navigate::Going;
 use super::pages::Pages;
+use super::range::Extent;
 use super::switch::Switch;
 use crate::backend::{Backend, Page};
 use df_core::grid::Dml;
@@ -72,6 +73,8 @@ pub struct GridDelegate {
     /// Bumped when pending changes are dropped or sent, so that pages read before
     /// are read again.
     pub(super) reads: u64,
+    /// How many pages were added to the rows held.
+    pub(super) pages_held: u64,
     /// The last page read failed. The table asks for more rows at every frame, so it
     /// is told there are none until the user scrolls.
     pub(super) read_failed: bool,
@@ -86,6 +89,7 @@ pub struct GridDelegate {
     /// Per column of the open table, the only values it accepts.
     pub(super) allowed: Vec<Option<Vec<String>>>,
     pub(super) editor: Option<Editor>,
+    pub(super) extent: Extent,
     /// An edit, a submit or a revert waits for its answer; one at a time, so that
     /// they reach the core in order.
     pub(super) writing: bool,
@@ -115,6 +119,7 @@ impl GridDelegate {
             generation: 0,
             fetching: false,
             reads: 0,
+            pages_held: 0,
             read_failed: false,
             applying: false,
             opened: 0,
@@ -123,6 +128,7 @@ impl GridDelegate {
             pending: 0,
             allowed: Vec::new(),
             editor: None,
+            extent: Extent::default(),
             writing: false,
             next: None,
             preview: None,
@@ -242,6 +248,7 @@ impl GridDelegate {
         self.count = Count::Unknown;
         self.pending = 0;
         self.editor = None;
+        self.extent = Extent::default();
         self.writing = false;
         self.next = None;
         self.preview = None;
@@ -278,6 +285,7 @@ impl GridDelegate {
         self.allowed = page.allowed;
         self.key = page.key;
         self.editor = None;
+        self.extent = Extent::default();
         self.status = Status::Idle(String::new());
     }
 }
@@ -333,7 +341,7 @@ impl TableDelegate for GridDelegate {
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
         let cell = self.render_cell(row_ix, col_ix, self.cell(row_ix, col_ix), window, cx);
-        copy::with_row_menu(row_ix, col_ix, cell, cx)
+        copy::with_row_menu(row_ix, col_ix, cell, self, cx)
     }
 
     fn context_menu(
