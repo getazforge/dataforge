@@ -1,13 +1,14 @@
 #[cfg(test)]
 pub(crate) mod event_tests;
 mod events;
+mod leaving;
 mod welcome;
 
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use df_core::workspace::{QueryFileStore, QueryHistory, WorkspaceStore};
+use df_core::workspace::{QueryFileStore, QueryHistory};
 use forge_secrets::SecretStore;
 use gpui_kit::component::dock::{
     DockArea, DockAreaState, DockLayout, DockPlacement, DockSkin, Panel, panel_handle,
@@ -27,15 +28,13 @@ use crate::files::{self, FilesPanel};
 use crate::layouts::Layouts;
 use crate::output::OutputPanel;
 use crate::palette::{
-    self, CloseProjectRequested, OpenCommands, OpenObjects, OpenSettings, PaletteHost, Quit,
-    QuitRequested,
+    self, OpenCommands, OpenObjects, OpenSettings, PaletteHost, Quit, QuitRequested,
 };
 use crate::production;
 use crate::project_store;
 use crate::query_history;
 use crate::saved_tabs::{self, Saving};
 use crate::source_label;
-use crate::start_window;
 use crate::status_bar::StatusLine;
 use crate::stripe::{right_stripe, stripe};
 use crate::theme;
@@ -261,63 +260,6 @@ impl Workspace {
                 editors.log_failure(what, error.clone(), window, cx);
             }
         });
-    }
-
-    /// Leaves the project for the start window, asking first about what would be
-    /// lost, as closing the window does.
-    fn close_project(
-        &mut self,
-        _: &Entity<PaletteHost>,
-        _: &CloseProjectRequested,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let workspace = cx.entity();
-        let leave = move |window: &mut Window, cx: &mut App| {
-            workspace.update(cx, |workspace, cx| workspace.leave(window, cx));
-        };
-        let may_leave = self.editors.update(cx, |editors, cx| {
-            editors.may_close_window(leave, window, cx)
-        });
-        if may_leave {
-            self.leave(window, cx);
-        }
-    }
-
-    /// Closes the window as its own button does, and the app with it: macOS would keep it
-    /// running without one.
-    fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let workspace = cx.entity();
-        let leave = move |window: &mut Window, cx: &mut App| {
-            workspace.update(cx, |workspace, cx| workspace.save_and_quit(window, cx));
-        };
-        let may_quit = self.editors.update(cx, |editors, cx| {
-            editors.may_close_window(leave, window, cx)
-        });
-        if may_quit {
-            self.save_and_quit(window, cx);
-        }
-    }
-
-    fn save_and_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(saving) = &self.saving {
-            saving.now(cx);
-        }
-        window.remove_window();
-        cx.quit();
-    }
-
-    /// Saves the project, ends its sessions and replaces the window's content.
-    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(config_dir) = &self.setup.config_dir else {
-            return;
-        };
-        let store = WorkspaceStore::new(config_dir);
-        if let Some(saving) = &self.saving {
-            saving.now(cx);
-        }
-        self.editors.read(cx).end_sessions();
-        start_window::follow_close(self.setup.clone(), &store, window, cx);
     }
 
     /// Takes the focus when the element that had it leaves the window, as a panel of
