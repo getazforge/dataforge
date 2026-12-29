@@ -335,3 +335,16 @@ fn a_closed_project_lets_go_of_its_editors(cx: &mut TestAppContext) {
 
     assert!(editors.upgrade().is_none());
 }
+
+#[gpui_kit::test]
+fn a_dock_left_open_lists_the_files_when_the_project_opens_again(cx: &mut TestAppContext) {
+    let folder = Folder::new("files-reopened");
+    folder.query(SOURCE, "a.sql", "select 1;");
+    let (_, window) = open_with_files(&folder, cx);
+    let listed = Some(vec![SOURCE.to_owned(), "a.sql".to_owned()]);
+    assert_eq!(rows(window), listed);
+    assert!(window.simulate_close(), "the window closes");
+
+    let (_, window) = open_in(Backend::disconnected(), Some(folder.0.clone()), cx);
+    assert_eq!(rows(window), listed);
+}

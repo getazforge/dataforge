@@ -62,6 +62,9 @@ pub fn add_dock(
         area.set_dock_size(right, WIDTH, window, cx);
         area.toggle_dock(right, window, cx);
     });
+    // The project may open the dock again right now, before the panel hears of changes.
+    let (opened, area) = (panel.clone(), area.clone());
+    cx.defer(move |cx| opened.update(cx, |panel, cx| panel.follow_dock(&area, cx)));
     panel
 }
 
@@ -82,12 +85,7 @@ impl FilesPanel {
                     TreeEvent::Collapsed(id) => this.collapsed.insert(id.clone()),
                 };
             }),
-            cx.observe(area, |this, area, cx| {
-                let shown = area.read(cx).is_dock_open(DockPlacement::Right);
-                if shown != std::mem::replace(&mut this.shown, shown) && shown {
-                    this.refresh(cx);
-                }
-            }),
+            cx.observe(area, |this, area, cx| this.follow_dock(&area, cx)),
             cx.subscribe(editors, |this, _, _: &FilesChanged, cx| {
                 // A closed dock lists them when it opens.
                 if this.shown {
@@ -123,6 +121,14 @@ impl FilesPanel {
             }
         });
         self.focus_handle(cx).focus(window, cx);
+    }
+
+    /// Lists the files when the dock has been opened.
+    fn follow_dock(&mut self, area: &Entity<DockArea>, cx: &mut Context<Self>) {
+        let shown = area.read(cx).is_dock_open(DockPlacement::Right);
+        if shown != std::mem::replace(&mut self.shown, shown) && shown {
+            self.refresh(cx);
+        }
     }
 
     /// Lists the files as they are on disk now.
