@@ -1,6 +1,7 @@
 //! Several data sources in one window: what is run or changed goes to the source its tab
 //! shows, and to no other. Each source here has a table of the same name.
 
+mod actions;
 mod saved;
 
 use std::sync::Arc;
