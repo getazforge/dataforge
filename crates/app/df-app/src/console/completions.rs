@@ -4,6 +4,8 @@
 use anyhow::Result;
 use df_core::completion::{Suggestion, SuggestionKind};
 use df_driver_api::Engine;
+use df_sql::Dialect;
+use df_sql::keywords::{is_plain_keyword, plain_keywords};
 use gpui_kit::component::input::{CompletionProvider, Rope, RopeExt};
 use gpui_kit::*;
 use lsp_types::{
@@ -14,7 +16,8 @@ use lsp_types::{
 use crate::backend::Backend;
 use crate::explorer::{Connection, ExplorerPanel};
 
-const KEYWORDS: [&str; 16] = [
+/// The keywords offered before the others: the ones typed most.
+const FIRST: [&str; 16] = [
     "select", "from", "where", "group", "by", "order", "limit", "insert", "into", "values",
     "update", "set", "delete", "join", "left", "commit",
 ];
@@ -26,16 +29,23 @@ pub(super) struct SqlCompletions {
     core: Option<Backend>,
     /// Knows whether the source is connected.
     explorer: WeakEntity<ExplorerPanel>,
+    /// The dialect whose keywords are offered.
+    dialect: Dialect,
 }
 
 impl SqlCompletions {
-    pub(super) fn new(backend: &Backend, explorer: WeakEntity<ExplorerPanel>) -> Self {
+    pub(super) fn new(
+        backend: &Backend,
+        dialect: Dialect,
+        explorer: WeakEntity<ExplorerPanel>,
+    ) -> Self {
         let postgres = backend
             .source()
             .is_ok_and(|source| source.engine == Engine::Postgres);
         Self {
             core: postgres.then(|| backend.clone()),
             explorer,
+            dialect,
         }
     }
 
@@ -62,8 +72,13 @@ impl CompletionProvider for SqlCompletions {
             text.offset_to_position(start),
             text.offset_to_position(offset),
         );
-        let keywords = keyword_items(&word, range);
         let before = text.slice(0..start).to_string();
+        // What follows a dot is a name.
+        let keywords = if before.ends_with('.') {
+            Vec::new()
+        } else {
+            keyword_items(self.dialect, &word, range)
+        };
         // A name is only ever offered after a dot or a space.
         let core = self
             .core
@@ -126,11 +141,20 @@ fn item(suggestion: Suggestion, word: &str, range: Range) -> CompletionItem {
     }
 }
 
-/// None until a word is started.
-fn keyword_items(word: &str, range: Range) -> Vec<CompletionItem> {
-    KEYWORDS
-        .iter()
-        .filter(|keyword| !word.is_empty() && keyword.starts_with(word))
+/// None until a word is started, nor once it is a keyword: Enter then ends the line instead
+/// of making it another.
+fn keyword_items(dialect: Dialect, word: &str, range: Range) -> Vec<CompletionItem> {
+    if word.is_empty() || is_plain_keyword(dialect, word) {
+        return Vec::new();
+    }
+    let mut others: Vec<_> = plain_keywords(dialect)
+        .filter(|keyword| !FIRST.contains(keyword))
+        .collect();
+    others.sort_unstable();
+    FIRST
+        .into_iter()
+        .chain(others)
+        .filter(|keyword| keyword.starts_with(word))
         .map(|keyword| CompletionItem {
             label: keyword.to_string(),
             kind: Some(CompletionItemKind::KEYWORD),

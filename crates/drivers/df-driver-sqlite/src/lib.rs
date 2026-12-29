@@ -19,7 +19,7 @@ use df_driver_api::{
 
 use link::Link;
 
-pub use connect::connect;
+pub use connect::{PROPERTIES, connect};
 
 /// The driver's name and version, as this build has them.
 pub const NAME: &str = env!("CARGO_PKG_NAME");

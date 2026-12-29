@@ -42,7 +42,7 @@ pub mod workspace;
 pub use compare::{Comparison, Difference, NotCompared, compare_ddl, compare_schemas};
 pub use connection::{
     BundledDriver, ConnectionProfile, OpenSessions, SessionId, SessionInfo, bundled_drivers,
-    open_session, test_connection,
+    driver_properties, open_session, test_connection,
 };
 pub use csv_format::{CsvFormat, CsvFormatError};
 pub use ddl_source::{DdlCatalog, DdlMapping, DdlSource};

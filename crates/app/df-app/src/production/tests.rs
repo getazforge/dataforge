@@ -1,3 +1,5 @@
+use df_driver_api::Engine;
+
 use super::may_write;
 
 #[test]
@@ -12,7 +14,7 @@ fn only_what_surely_reads_is_not_a_write() {
         "",
     ];
     for sql in reads {
-        assert!(!may_write(sql), "{sql}");
+        assert!(!may_write(Engine::Postgres, sql), "{sql}");
     }
     let writes = [
         "update orders set total = 0",
@@ -25,6 +27,10 @@ fn only_what_surely_reads_is_not_a_write() {
         "replace into orders values (1)",
     ];
     for sql in writes {
-        assert!(may_write(sql), "{sql}");
+        assert!(may_write(Engine::Postgres, sql), "{sql}");
     }
+    // What hides the write is a comment to MySQL only.
+    let hidden = "select 1 # ; delete from orders";
+    assert!(!may_write(Engine::MySql, hidden));
+    assert!(may_write(Engine::Postgres, hidden));
 }

@@ -1,6 +1,7 @@
 //! `reformat`: format a statement and check that only its layout changed.
 
-use df_sql::format::reformat;
+use df_sql::Dialect;
+use df_sql::format::{self, Style};
 use df_sql::keywords::is_keyword;
 use df_sql::lexer::{TokenKind, tokenize};
 
@@ -11,6 +12,7 @@ use crate::env::Env;
 pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     params.only(&["text"])?;
     let text = params.str("text")?;
+    let reformat = |sql: &str| format::reformat(Dialect::Postgres, sql, &Style::default());
     let formatted = reformat(text);
     let original_rows = env.native.rows(text).await?;
     let formatted_rows = env.native.rows(&formatted).await;

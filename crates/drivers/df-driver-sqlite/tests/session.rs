@@ -318,3 +318,23 @@ async fn closing_frees_a_session_with_an_open_stream() {
     let err = stream.next_batch(1).await.unwrap_err();
     assert_eq!(err.kind, ErrorKind::Connection);
 }
+
+#[tokio::test]
+async fn a_session_starts_with_its_properties() {
+    let db = TestDb::new("properties");
+    let mut config = db.config();
+    for (given, held) in [("on", "1"), ("off", "0")] {
+        config.properties = vec![
+            ("busy_timeout".to_owned(), "1234".to_owned()),
+            ("foreign_keys".to_owned(), given.to_owned()),
+        ];
+        let mut session = connect(&config).await.unwrap();
+        for (pragma, held) in [("busy_timeout", "1234"), ("foreign_keys", held)] {
+            let set = rows(&mut session, &format!("pragma {pragma}")).await;
+            assert_eq!(set.rows[0][0].as_deref(), Some(held), "{pragma}");
+        }
+    }
+    config.properties = vec![("key".to_owned(), "1".to_owned())];
+    let refused = connect(&config).await.err().unwrap();
+    assert_eq!(refused.kind, ErrorKind::Unsupported);
+}
