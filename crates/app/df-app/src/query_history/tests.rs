@@ -9,6 +9,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use super::popup::HistoryPopup;
 use crate::backend::Backend;
 use crate::explorer::tests::dialog_open;
+use crate::output::log::clock;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{Folder, click, open, open_in};
 
@@ -90,9 +91,12 @@ fn popup(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<Hi
     })
 }
 
+/// The statements and outcomes listed, each with the local time it ran at.
 fn listed(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
     let popup = popup(workspace, cx);
-    popup.read_with(cx, |popup, _| popup.listed())
+    let time = format!(" | {} | ", clock(UNIX_EPOCH + Duration::from_secs(3723)));
+    let rows = popup.read_with(cx, |popup, _| popup.listed());
+    rows.iter().map(|row| row.replace(&time, " | ")).collect()
 }
 
 fn previewed(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
@@ -137,9 +141,9 @@ fn lists_the_data_sources_statements_newest_first(cx: &mut TestAppContext) {
     assert_eq!(
         listed(&workspace, cx),
         [
-            "select 'Third' | 01:02:03 UTC | 500+ rows",
-            "select * | 01:02:03 UTC | failed",
-            "select 'first' | 01:02:03 UTC | 1 row",
+            "select 'Third' | 500+ rows",
+            "select * | failed",
+            "select 'first' | 1 row",
         ]
     );
     assert_eq!(previewed(&workspace, cx).as_deref(), Some("select 'Third'"));
@@ -161,7 +165,7 @@ fn typing_narrows_the_list(cx: &mut TestAppContext) {
     cx.simulate_input("FROM sec");
     cx.run_until_parked();
 
-    assert_eq!(listed(&workspace, cx), ["select * | 01:02:03 UTC | failed"]);
+    assert_eq!(listed(&workspace, cx), ["select * | failed"]);
     assert_eq!(
         previewed(&workspace, cx).as_deref(),
         Some("select *\nfrom second")
@@ -178,7 +182,7 @@ fn a_run_that_ends_while_the_popup_is_open_is_listed(cx: &mut TestAppContext) {
     record(vec![entry(&here, "select 1", ONE_ROW)], &workspace, cx);
     cx.run_until_parked();
 
-    assert_eq!(listed(&workspace, cx), ["select 1 | 01:02:03 UTC | 1 row"]);
+    assert_eq!(listed(&workspace, cx), ["select 1 | 1 row"]);
 }
 
 #[gpui_kit::test]
