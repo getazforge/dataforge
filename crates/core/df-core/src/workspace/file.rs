@@ -1,7 +1,7 @@
 //! The workspace file, its JSON shape and its name, and how the files of this module
 //! are read and written.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::{Caret, LocalHistory, QueryHistory, SavedDocks, SavedTab, WorkspaceError};
+use super::columns::TableColumns;
+use super::{
+    Caret, LocalHistory, OpenTab, QueryFile, QueryHistory, SavedLayout, SavedTab, WorkspaceError,
+};
 use crate::json_file;
 
 /// Everything saved for a project. Each save replaces one part and keeps the rest.
@@ -21,35 +24,46 @@ pub(super) struct WorkspaceFile {
     pub(super) history: QueryHistory,
     /// Absent until the docks are first saved.
     #[serde(default)]
-    pub(super) docks: Option<SavedDocks>,
+    pub(super) docks: Option<SavedLayout>,
     /// By console name. Absent in files written before there was a local history.
     #[serde(default)]
     pub(super) local_history: BTreeMap<String, LocalHistory>,
+    /// The tables whose columns the user laid out. Absent in files written before
+    /// that was kept.
+    #[serde(default)]
+    pub(super) columns: Vec<TableColumns>,
+    /// By data source name. Absent in files written before schemas could be hidden.
+    #[serde(default)]
+    pub(super) hidden_schemas: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl WorkspaceFile {
-    pub(super) fn tabs(self) -> Vec<SavedTab> {
+    pub(super) fn tabs(self) -> Vec<OpenTab> {
         self.tabs
             .into_iter()
-            .map(|tab| SavedTab {
-                data_source: tab.data_source,
-                text: tab.text,
-                caret: Caret {
-                    line: tab.line,
-                    column: tab.column,
+            .map(|shape| OpenTab {
+                tab: SavedTab {
+                    data_source: shape.data_source,
+                    text: shape.text,
+                    caret: Caret {
+                        line: shape.line,
+                        column: shape.column,
+                    },
                 },
+                file: shape.file,
             })
             .collect()
     }
 
-    pub(super) fn set_tabs(&mut self, tabs: &[SavedTab]) {
+    pub(super) fn set_tabs(&mut self, tabs: &[OpenTab]) {
         self.tabs = tabs
             .iter()
-            .map(|tab| TabShape {
+            .map(|OpenTab { tab, file }| TabShape {
                 data_source: tab.data_source.clone(),
                 text: tab.text.clone(),
                 line: tab.caret.line,
                 column: tab.caret.column,
+                file: file.clone(),
             })
             .collect();
     }
@@ -61,6 +75,9 @@ struct TabShape {
     text: String,
     line: usize,
     column: usize,
+    /// Absent in files written before there were query files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<QueryFile>,
 }
 
 /// The folder that holds one file per project.

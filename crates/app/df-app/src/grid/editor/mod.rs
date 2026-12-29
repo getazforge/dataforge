@@ -12,10 +12,11 @@ use gpui_kit::component::table::TableState;
 use gpui_kit::*;
 
 use super::GridPanel;
-use super::changes::{Cell, Next};
+use super::changes::Cell;
 use super::commands;
 use super::copy::CopySelection;
 use super::delegate::{GridDelegate, Status};
+use super::range::{ExtendDown, ExtendLeft, ExtendRight, ExtendUp};
 use super::rows::Place;
 
 mod view;
@@ -39,6 +40,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", EditCell, Some(CONTEXT)),
         KeyBinding::new("f2", EditCell, Some(CONTEXT)),
         KeyBinding::new("ctrl-alt-n", SetNull, Some(CONTEXT)),
+        KeyBinding::new("shift-up", ExtendUp, Some(CONTEXT)),
+        KeyBinding::new("shift-down", ExtendDown, Some(CONTEXT)),
+        KeyBinding::new("shift-left", ExtendLeft, Some(CONTEXT)),
+        KeyBinding::new("shift-right", ExtendRight, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-c", CopySelection, Some(CONTEXT)),
         #[cfg(not(target_os = "macos"))]
@@ -291,13 +296,6 @@ impl GridPanel {
         }
     }
 
-    pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.commit_editor(Then::Grid, window, cx);
-        self.table.update(cx, |state, cx| {
-            state.delegate_mut().run(Next::Submit(None), cx);
-        });
-    }
-
     pub fn revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_editor(Then::Grid, window, cx);
         self.table.update(cx, |state, cx| {
@@ -338,17 +336,20 @@ fn select_after(
     use gpui_kit::component::table::TableDelegate;
 
     let columns = state.delegate().columns_count(cx);
+    let Some(position) = state.delegate().layout.position(cell.column) else {
+        return;
+    };
     let rows = state.delegate().rows_count(cx);
     let current = match cell.row {
         Place::Held(row) => row,
         Place::New(row) => state.delegate().known_rows() + row,
     };
-    let (row, column) = if cell.column + 1 < columns {
-        (current, cell.column + 1)
+    let (row, column) = if position + 1 < columns {
+        (current, position + 1)
     } else if current + 1 < rows {
         (current + 1, 0)
     } else {
-        (current, cell.column)
+        (current, position)
     };
     state.set_selected_cell(row, column, cx);
     state.scroll_to_col(column, cx);

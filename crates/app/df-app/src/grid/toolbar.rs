@@ -38,6 +38,7 @@ impl GridPanel {
         };
         bar.child(self.status(cx))
             .children(is_table.then(|| self.filter_toggle(cx)))
+            .children(self.has_columns(cx).then(|| self.columns_control(cx)))
             .child(self.export_control(cx))
     }
 
@@ -265,6 +266,20 @@ impl GridPanel {
                 this.fields_shown = !this.fields_shown;
                 cx.notify();
             }))
+    }
+
+    fn columns_control(&self, cx: &mut Context<Self>) -> Button {
+        let delegate = self.table.read(cx).delegate();
+        let icon = Icon::new(IconName::Columns3);
+        // As the filter's does for rows, it says that columns are held back.
+        let icon = if delegate.layout.shown().len() == delegate.columns.len() {
+            icon
+        } else {
+            icon.text_color(cx.theme().primary)
+        };
+        icon_button("columns", IconName::Columns3, "Manage columns")
+            .icon(icon)
+            .on_click(cx.listener(|this, _, window, cx| this.manage_columns(window, cx)))
     }
 
     fn export_control(&self, cx: &mut Context<Self>) -> AnyElement {

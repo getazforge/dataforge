@@ -16,6 +16,9 @@ const THEMES: &str = include_str!("../../assets/theme.json");
 const DARK: &str = "DataForge Dark";
 const LIGHT: &str = "DataForge Light";
 
+/// Clears the status bar.
+const TOAST_MARGIN: Pixels = px(40.);
+
 /// The file of the configuration folder that holds the chosen mode.
 const FILE: &str = "theme";
 
@@ -39,6 +42,9 @@ pub fn init(config_dir: Option<&Path>, cx: &mut App) {
     theme.dark_theme = dark;
     theme.light_theme = light;
     theme.cursor_blink = CARET_BLINK;
+    // Toasts sit over the status bar, away from the toolbar and the tabs.
+    theme.notification.placement = Anchor::BottomRight;
+    theme.notification.margins.bottom = TOAST_MARGIN;
     Theme::change(saved(config_dir), None, cx);
 }
 

@@ -36,14 +36,19 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
             "Rename",
             "Drop",
             "Execute",
+            "Run script",
+            "Explain",
             "Find",
             "Replace",
+            "Reformat code",
+            "New",
             "Find object",
             "Find action",
             "Comment with line comment",
             "Duplicate line or selection",
             "Join lines",
             "Toggle case",
+            "Data sources",
             "Settings"
         ]
     );
@@ -63,14 +68,19 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
             "Truncate",
             "Drop",
             "Execute",
+            "Run script",
+            "Explain",
             "Find",
             "Replace",
+            "Reformat code",
+            "New",
             "Find object",
             "Find action",
             "Comment with line comment",
             "Duplicate line or selection",
             "Join lines",
             "Toggle case",
+            "Data sources",
             "Settings"
         ]
     );
@@ -81,14 +91,19 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
         enabled_commands(cx),
         [
             "Execute",
+            "Run script",
+            "Explain",
             "Find",
             "Replace",
+            "Reformat code",
+            "New",
             "Find object",
             "Find action",
             "Comment with line comment",
             "Duplicate line or selection",
             "Join lines",
             "Toggle case",
+            "Data sources",
             "Settings"
         ]
     );

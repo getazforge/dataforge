@@ -1,5 +1,5 @@
-//! The dialog that asks for a layout's name, or to confirm a deletion, and shows why
-//! the store refused. It changes nothing itself.
+//! The dialog that asks for the name of a layout or a query file, or to confirm a
+//! deletion, and shows why the store refused. It changes nothing itself.
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};

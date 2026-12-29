@@ -221,3 +221,63 @@ fn a_rename_that_fails_halfway_can_be_applied_again() {
     assert!(!editor.has_unsaved_changes());
     assert_eq!(on_disk(&fixture), [entry("b", "pw-a")]);
 }
+
+#[test]
+fn a_new_order_is_unsaved_until_applied() {
+    let fixture = Fixture::new("apply-order");
+    let store = stored(&fixture, &["a", "b", "c"]);
+    let mut editor = DataSourceEditor::load(&store).unwrap();
+    let (a, b, c) = (id(&editor, "a"), id(&editor, "b"), id(&editor, "c"));
+    editor.move_to(c, a).unwrap();
+    assert_eq!(names(&editor), ["c", "a", "b"]);
+    assert!(editor.has_unsaved_changes());
+    assert!(changes(&editor).is_empty());
+    editor.discard();
+    assert_eq!(names(&editor), ["a", "b", "c"]);
+    assert!(!editor.has_unsaved_changes());
+
+    editor.move_to(a, c).unwrap();
+    editor.rename(b, "z").unwrap();
+    editor.duplicate(c).unwrap();
+    editor.apply(&store).unwrap();
+    assert!(!editor.has_unsaved_changes());
+    let mut editor = DataSourceEditor::load(&fixture.open()).unwrap();
+    assert_eq!(names(&editor), ["z", "c", "a", "c [2]"]);
+
+    // Removing one leaves the others in place, and an added one can be moved among them.
+    editor.delete(id(&editor, "c")).unwrap();
+    let added = editor.create(driver("sqlite"));
+    editor.rename(added, "new").unwrap();
+    editor.move_to(added, id(&editor, "z")).unwrap();
+    editor.apply(&store).unwrap();
+    let editor = DataSourceEditor::load(&fixture.open()).unwrap();
+    assert_eq!(names(&editor), ["new", "z", "a", "c [2]"]);
+}
+
+#[test]
+fn a_label_is_a_change_like_any_other() {
+    let fixture = Fixture::new("apply-label");
+    let store = stored(&fixture, &["a", "b"]);
+    let mut editor = DataSourceEditor::load(&store).unwrap();
+    let a = id(&editor, "a");
+    let label = SourceLabel {
+        color: Some(SourceColor::Red),
+        environment: Some(Environment::Production),
+    };
+    editor.set_label(a, label).unwrap();
+    assert_eq!(changes(&editor), [(ChangeKind::Changed, "a".into())]);
+    editor.discard();
+    assert_eq!(editor.label(a), Some(SourceLabel::default()));
+
+    editor.set_label(a, label).unwrap();
+    editor.rename(a, "renamed").unwrap();
+    let copy = editor.duplicate(a).unwrap();
+    editor.apply(&store).unwrap();
+    assert!(!editor.has_unsaved_changes());
+    assert_eq!(editor.label(copy), Some(label));
+    let editor = DataSourceEditor::load(&fixture.open()).unwrap();
+    assert_eq!(names(&editor), ["b", "renamed", "renamed [2]"]);
+    for name in ["renamed", "renamed [2]"] {
+        assert_eq!(editor.label(id(&editor, name)), Some(label), "{name}");
+    }
+}

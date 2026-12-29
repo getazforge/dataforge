@@ -9,8 +9,9 @@ use gpui_kit::component::command::CommandItem;
 use gpui_kit::component::{ActiveTheme, Disableable};
 use gpui_kit::*;
 
+use crate::console::{self, ConsoleCommand};
 use crate::explorer::{self, Node, object_icon};
-use crate::grid::RowCommand;
+use crate::grid::{GridCommand, Takes};
 use crate::layouts::{self, LayoutCommand};
 use crate::popup;
 
@@ -22,40 +23,39 @@ const MAX_OBJECTS: usize = 50;
 /// A command of the application itself that it can run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppCommand {
-    Execute,
-    ToggleLineComment,
-    DuplicateLine,
-    JoinLines,
-    ToggleCase,
-    Find,
-    Replace,
+    Console(ConsoleCommand),
+    New,
     Settings,
+    DataSources,
+    NewQueryFile,
+    Files,
     CloseProject,
     FindObject,
     FindAction,
     Layout(LayoutCommand),
-    Rows(RowCommand),
+    Grid(GridCommand),
 }
 
 impl AppCommand {
     pub fn of(command: &Command) -> Option<Self> {
         [
-            (Action::Execute, Self::Execute),
-            (Action::ToggleLineComment, Self::ToggleLineComment),
-            (Action::DuplicateLine, Self::DuplicateLine),
-            (Action::JoinLines, Self::JoinLines),
-            (Action::ToggleCase, Self::ToggleCase),
-            (Action::Find, Self::Find),
-            (Action::Replace, Self::Replace),
+            (Action::New, Self::New),
             (Action::Settings, Self::Settings),
             (Action::FindObject, Self::FindObject),
             (Action::FindAction, Self::FindAction),
         ]
         .into_iter()
         .find_map(|(action, app)| (command.id() == action.id()).then_some(app))
-        .or_else(|| (command.id() == "close_project").then_some(Self::CloseProject))
+        .or_else(|| match command.id() {
+            "close_project" => Some(Self::CloseProject),
+            "new_query_file" => Some(Self::NewQueryFile),
+            "files" => Some(Self::Files),
+            "data_sources" => Some(Self::DataSources),
+            _ => None,
+        })
+        .or_else(|| ConsoleCommand::of(command).map(Self::Console))
         .or_else(|| LayoutCommand::of(command).map(Self::Layout))
-        .or_else(|| RowCommand::of(command).map(Self::Rows))
+        .or_else(|| GridCommand::of(command).map(Self::Grid))
     }
 }
 
@@ -71,29 +71,32 @@ pub struct Targets<'a> {
 /// What the application's own commands can run on, as it was when the palette opened.
 #[derive(Clone, Copy)]
 pub struct Available {
-    pub console: bool,
+    pub console: console::Available,
+    /// The explorer has a "+" to open.
+    pub new: bool,
     pub layouts: layouts::Available,
     /// Whether the project can be saved and listed again, which closing it needs.
     pub project: bool,
-    /// The focus was in the grid of an open table.
-    pub rows: bool,
+    /// What the grid that had the focus takes.
+    pub grid: Takes,
+    /// Whether there is a place for query files.
+    pub files: bool,
 }
 
 impl Targets<'_> {
     pub fn accept(&self, command: &Command) -> bool {
         if command.group() == Group::App {
             AppCommand::of(command).is_some_and(|app| match app {
-                AppCommand::Execute
-                | AppCommand::ToggleLineComment
-                | AppCommand::DuplicateLine
-                | AppCommand::JoinLines
-                | AppCommand::ToggleCase
-                | AppCommand::Find
-                | AppCommand::Replace => self.available.console,
+                AppCommand::Console(command) => self.available.console.accepts(command),
+                AppCommand::New => self.available.new,
                 AppCommand::Layout(command) => self.available.layouts.accepts(command),
                 AppCommand::CloseProject => self.available.project,
-                AppCommand::Rows(_) => self.available.rows,
-                AppCommand::Settings | AppCommand::FindObject | AppCommand::FindAction => true,
+                AppCommand::Grid(command) => self.available.grid.accept(command),
+                AppCommand::NewQueryFile | AppCommand::Files => self.available.files,
+                AppCommand::Settings
+                | AppCommand::DataSources
+                | AppCommand::FindObject
+                | AppCommand::FindAction => true,
             })
         } else {
             self.node

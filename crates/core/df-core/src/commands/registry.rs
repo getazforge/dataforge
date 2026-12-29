@@ -32,7 +32,7 @@ const fn destructive(
 
 /// In menu order, with the commands of a group next to each other.
 #[rustfmt::skip]
-static COMMANDS: [Command; 37] = [
+static COMMANDS: [Command; 44] = [
     action(Action::OpenData, "Open data", Group::Open, RELATIONS),
     own("new_query", "New query", Group::Open, EVERY_KIND),
     own("new_table", "New table", Group::Open, Kinds::SCHEMA),
@@ -49,11 +49,16 @@ static COMMANDS: [Command; 37] = [
     destructive(Destructive::Truncate, "truncate", "Truncate", Group::Change, TABLES),
     destructive(Destructive::Drop, "drop", "Drop", Group::Drop, EVERY_KIND),
     action(Action::Execute, "Execute", Group::App, Kinds::NONE),
+    own("run_script", "Run script", Group::App, Kinds::NONE),
+    own("explain", "Explain", Group::App, Kinds::NONE),
     action(Action::Find, "Find", Group::App, Kinds::NONE),
     action(Action::Replace, "Replace", Group::App, Kinds::NONE),
     action(Action::ReformatCode, "Reformat code", Group::App, Kinds::NONE),
     action(Action::New, "New", Group::App, Kinds::NONE),
+    own("new_query_file", "New query file", Group::App, Kinds::NONE),
+    own("files", "Files", Group::App, Kinds::NONE),
     action(Action::FindObject, "Find object", Group::App, Kinds::NONE),
+    action(Action::GoToDefinition, "Go to definition", Group::App, Kinds::NONE),
     action(Action::FindUsages, "Find usages", Group::App, Kinds::NONE),
     action(Action::FindAction, "Find action", Group::App, Kinds::NONE),
     action(Action::ToggleLineComment, "Comment with line comment", Group::App, Kinds::NONE),
@@ -64,6 +69,7 @@ static COMMANDS: [Command; 37] = [
     own("save_layout_changes", "Save layout changes", Group::App, Kinds::NONE),
     own("restore_layout", "Restore current layout", Group::App, Kinds::NONE),
     own("layouts", "Layouts…", Group::App, Kinds::NONE),
+    own("data_sources", "Data sources", Group::App, Kinds::NONE),
     action(Action::Settings, "Settings", Group::App, Kinds::NONE),
     own("close_project", "Close project", Group::App, Kinds::NONE),
     action(Action::AddRow, "Add row", Group::App, Kinds::NONE),
@@ -72,6 +78,7 @@ static COMMANDS: [Command; 37] = [
     action(Action::RevertSelected, "Revert selected", Group::App, Kinds::NONE),
     own("preview_changes", "Preview pending changes", Group::App, Kinds::NONE),
     action(Action::Submit, "Submit", Group::App, Kinds::NONE),
+    action(Action::ManageColumns, "Manage columns", Group::App, Kinds::NONE),
 ];
 
 /// Every registered command.

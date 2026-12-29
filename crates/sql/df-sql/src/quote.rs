@@ -26,7 +26,7 @@ pub fn mssql_ident(name: &str) -> String {
 
 /// `name` in quotes whether or not PostgreSQL needs them, for a server whose keywords
 /// are not PostgreSQL's.
-pub(crate) fn quoted_ident(name: &str) -> String {
+pub fn quoted_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 

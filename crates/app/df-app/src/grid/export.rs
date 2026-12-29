@@ -1,7 +1,8 @@
 //! Exporting to a file: every row of the open table, on the server's side of the
 //! filter, or the rows a console's result holds.
 
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -12,6 +13,8 @@ use gpui_kit::*;
 use super::GridPanel;
 use super::delegate::{GridDelegate, Source, Status};
 use crate::backend::Export;
+use crate::notifications::{Level, Notice, notify};
+use crate::tasks;
 
 /// The formats offered, by name.
 pub(super) fn formats(engine: Engine) -> Vec<(&'static str, Format)> {
@@ -70,7 +73,7 @@ impl GridPanel {
                 }
                 match chosen {
                     Ok(path) => panel.export_to(path, format, cx),
-                    Err(error) => panel.show_status(Status::Error(error), cx),
+                    Err(error) => notify(failed(error), cx),
                 }
             });
         })
@@ -82,6 +85,8 @@ impl GridPanel {
         if !delegate.can_export() {
             return;
         }
+        let file = path.file_name().unwrap_or_default();
+        let file = file.to_string_lossy().into_owned();
         let cancel = Arc::new(AtomicBool::new(false));
         let written = match delegate.table_shown() {
             Some(rows) => {
@@ -98,28 +103,44 @@ impl GridPanel {
                 let Some((text, rows)) = delegate.result_text(format) else {
                     return;
                 };
+                let cancel = cancel.clone();
                 cx.background_spawn(async move {
-                    std::fs::write(path, text).map_err(|error| error.to_string())?;
+                    write(&path, &text, &cancel).map_err(|error| error.to_string())?;
                     Ok(rows)
                 })
             }
         };
+        let stop = cancel.clone();
+        let written = tasks::track(
+            format!("Export {file}"),
+            move |_| stop.store(true, Ordering::Relaxed),
+            written,
+            cx,
+        );
         self.table.update(cx, |state, cx| {
-            state.delegate_mut().exporting = Some(cancel);
+            state.delegate_mut().exporting = Some(cancel.clone());
             cx.notify();
         });
         cx.spawn(async move |panel, cx| {
-            let status = match written.await {
-                Ok(rows) => Status::Idle(format!("{rows} rows exported")),
-                Err(error) => Status::Error(error),
+            let notice = match written.await {
+                Ok(rows) => {
+                    let notice = Notice::new(Level::Success, format!("Exported {file}"));
+                    Some(notice.detail(row_count(rows)))
+                }
+                // The user asked for it to end.
+                Err(_) if cancel.load(Ordering::Relaxed) => None,
+                Err(error) => Some(failed(error)),
             };
             // The panel is gone only with its window.
             let _ = panel.update(cx, |panel, cx| {
-                panel.table.update(cx, |state, _| {
+                panel.table.update(cx, |state, cx| {
                     state.delegate_mut().exporting = None;
+                    cx.notify();
                 });
-                panel.show_status(status, cx);
             });
+            if let Some(notice) = notice {
+                cx.update(|cx| notify(notice, cx));
+            }
         })
         .detach();
     }
@@ -130,4 +151,36 @@ impl GridPanel {
             cx.notify();
         });
     }
+}
+
+fn failed(error: String) -> Notice {
+    Notice::new(Level::Error, "Export failed").detail(error)
+}
+
+/// `1 row`, `1,234 rows`.
+fn row_count(rows: u64) -> String {
+    let digits = rows.to_string();
+    let mut count = String::new();
+    for (position, digit) in digits.chars().enumerate() {
+        if position > 0 && (digits.len() - position).is_multiple_of(3) {
+            count.push(',');
+        }
+        count.push(digit);
+    }
+    format!("{count} {}", if rows == 1 { "row" } else { "rows" })
+}
+
+/// Writes the file whole, or leaves none it has begun.
+fn write(path: &Path, text: &str, cancel: &AtomicBool) -> std::io::Result<()> {
+    let stopped = || Err(std::io::Error::other("the export was stopped"));
+    if cancel.load(Ordering::Relaxed) {
+        return stopped();
+    }
+    let written = std::fs::File::create(path)?.write_all(text.as_bytes());
+    if written.is_ok() && !cancel.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    // Best effort: the error being returned matters more than a failed removal.
+    let _ = std::fs::remove_file(path);
+    written.and_then(|()| stopped())
 }

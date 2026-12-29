@@ -29,9 +29,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use df_core::grid::Dml;
 use df_core::{Confirmation, CoreError, ScriptConfirmation};
 use df_driver_api::{
-    Engine, HashFieldEdit, KeyPage, KeyValue, SchemaObjects, TableDefinition, TableDetails,
+    Engine, ErrorKind, HashFieldEdit, KeyPage, KeyValue, SchemaObjects, TableDefinition,
+    TableDetails,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 
 pub use ddl::DdlRequest;
 pub use export::Export;
@@ -91,6 +92,8 @@ pub enum BrowseCommand {
     GenerateDdl(Engine, DdlRequest, Reply<String>),
     /// Reads what the server has of one table.
     TableDefinition(String, String, Reply<TableDefinition>),
+    /// Drops the sessions a lost connection left behind; the next request opens others.
+    Reconnect,
     Keys(KeySearch, Reply<KeyPage>),
     OpenKey(KeyAt, Reply<KeyValue>),
     /// Saves a hash field and reads the hash again.
@@ -105,6 +108,8 @@ pub struct Backend {
     source: Result<DataSource, Arc<str>>,
     /// Rows the table grid reads per page, as the core has it.
     page_size: Arc<AtomicUsize>,
+    /// Told when a request finds the server gone.
+    lost: Arc<Notify>,
 }
 
 impl Backend {
@@ -136,6 +141,7 @@ impl Backend {
             commands,
             source,
             page_size,
+            lost: Arc::default(),
         })
     }
 
@@ -185,8 +191,21 @@ impl Backend {
             commands,
             source,
             page_size: default_page_size(),
+            lost: Arc::default(),
         };
         (backend, receiver)
+    }
+
+    /// Waits until a request finds that the server cannot be reached.
+    pub fn connection_lost(&self) -> impl Future<Output = ()> + use<> {
+        let lost = self.lost.clone();
+        async move { lost.notified().await }
+    }
+
+    /// Has the next requests open new sessions. A console whose connection was lost does
+    /// it by itself.
+    pub fn reconnect(&self) {
+        self.send(Command::Browse(BrowseCommand::Reconnect));
     }
 
     pub fn schemas(&self) -> impl Future<Output = Result<Vec<String>, String>> + use<> {
@@ -259,13 +278,25 @@ impl Backend {
         sql: &str,
     ) -> impl Future<Output = Result<RunReport, String>> + use<> {
         let sql = sql.to_owned();
-        self.ask(move |reply| {
+        let answer = self.ask(move |reply| {
             Command::Query(QueryCommand::Run {
                 console,
                 sql,
                 reply,
             })
-        })
+        });
+        let lost = self.lost.clone();
+        async move {
+            let answer = answer.await;
+            if let Some(error) = answer
+                .as_ref()
+                .ok()
+                .and_then(|report| report.run.first_error())
+            {
+                tell(&lost, error);
+            }
+            answer
+        }
     }
 
     /// The plan of `sql` from the console's own session, after the runs sent before.
@@ -332,12 +363,33 @@ impl Backend {
             Ok(_) => self.commands.send(command(reply)).map_err(|_| stopped()),
             Err(why) => Err(why.to_owned()),
         };
+        let lost = self.lost.clone();
         async move {
             sent?;
-            answer
-                .await
-                .map_err(|_| stopped())?
-                .map_err(|err| err.to_string())
+            let answer = answer.await.map_err(|_| stopped())?;
+            answer.map_err(|error| {
+                tell(&lost, &error);
+                error.to_string()
+            })
         }
     }
+}
+
+/// Tells who waits on `lost` when `error` is a connection's.
+fn tell(lost: &Notify, error: &CoreError) {
+    if is_connection(error) {
+        lost.notify_one();
+    }
+}
+
+/// PostgreSQL's codes for a session the server itself ended, which come as an answer to
+/// the statement that was running.
+const SESSION_ENDED: [&str; 2] = ["57P01", "57P02"];
+
+fn is_connection(error: &CoreError) -> bool {
+    error.driver_error().is_some_and(|error| {
+        let code = error.code.as_deref();
+        error.kind == ErrorKind::Connection
+            || code.is_some_and(|code| SESSION_ENDED.contains(&code))
+    })
 }

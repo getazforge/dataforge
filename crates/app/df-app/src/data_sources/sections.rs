@@ -1,4 +1,4 @@
-//! The form of a data source: its name, and one section of its fields at a time.
+//! The form of a data source: its name and label, and one section of its fields at a time.
 
 use df_core::connection::SavedProfile;
 use df_driver_api::Engine;
@@ -33,6 +33,7 @@ impl DataSourcesPanel {
             Section::Ssl => self.ssl(saved, cx),
             Section::Options => self.options(saved, cx),
         };
+        let label = self.shown_label();
         v_flex()
             .child(
                 v_flex()
@@ -41,7 +42,9 @@ impl DataSourcesPanel {
                     .py_2()
                     .max_w(PAGE_WIDTH)
                     .child(self.labelled(Field::Name, engine, false, cx))
-                    .children(error),
+                    .children(error)
+                    .child(self.color_row(label, cx))
+                    .child(self.environment_row(label, cx)),
             )
             .child(self.tabs(engine, cx))
             .child(v_flex().gap_2().p_3().max_w(PAGE_WIDTH).children(fields))

@@ -3,12 +3,16 @@
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use df_core::export::ExportOptions;
 use df_core::{CoreError, Format, TableGrid};
 
 use super::{Backend, BrowseCommand, Core, TableRows};
+
+/// How often a running export looks whether it was stopped.
+const STOP_CHECK: Duration = Duration::from_millis(50);
 
 #[derive(Debug)]
 pub struct Export {
@@ -41,13 +45,36 @@ impl Core {
         let engine = self.config().engine;
         let session = self.session().await?;
         let mut grid = TableGrid::open(session, engine, &rows.schema, &rows.table, 1).await?;
-        if !(rows.filter.is_empty() && rows.order.is_empty()) {
-            grid.apply(&rows.filter, &rows.order).await?;
-        }
         let options = ExportOptions {
             format,
             header: true,
         };
-        grid.export(&path, options, &cancel, &mut |_| {}).await
+        let canceller = grid.canceller();
+        let export = async {
+            if !(rows.filter.is_empty() && rows.order.is_empty()) {
+                grid.apply(&rows.filter, &rows.order).await?;
+            }
+            grid.export(&path, options, &cancel, &mut |_| {}).await
+        };
+        tokio::pin!(export);
+        tokio::select! {
+            written = &mut export => return written,
+            () = stopped(&cancel) => {}
+        }
+        // The export sees the flag between batches; this ends the statement it waits for.
+        // It ends by itself at the next batch if the server cannot be told.
+        if let Err(err) = canceller.cancel().await {
+            eprintln!("df-app: cancel failed: {err}");
+        }
+        export.await
     }
 }
+
+async fn stopped(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::Relaxed) {
+        tokio::time::sleep(STOP_CHECK).await;
+    }
+}
+
+#[cfg(test)]
+mod tests;

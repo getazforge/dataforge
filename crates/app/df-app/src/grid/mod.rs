@@ -7,6 +7,7 @@ mod column;
 mod column_copy;
 #[cfg(test)]
 mod column_copy_tests;
+mod column_menu;
 #[cfg(test)]
 mod command_tests;
 mod commands;
@@ -21,18 +22,32 @@ mod documents_tests;
 mod edit_tests;
 mod editor;
 mod export;
+#[cfg(test)]
+mod export_tests;
 mod filter;
 mod gutter;
+mod layout;
+#[cfg(test)]
+mod layout_saved_tests;
+#[cfg(test)]
+mod layout_tests;
+mod manage_columns;
 mod navigate;
 #[cfg(test)]
 mod navigate_tests;
 mod pages;
 mod paging;
 mod preview;
+mod range;
+#[cfg(test)]
+mod range_tests;
 #[cfg(test)]
 mod row_tests;
 mod rows;
 mod shown;
+mod submit;
+#[cfg(test)]
+mod submit_tests;
 mod switch;
 #[cfg(test)]
 mod switch_tests;
@@ -46,10 +61,13 @@ use gpui_kit::component::{Sizable, v_flex};
 use gpui_kit::*;
 
 use crate::backend::Backend;
-pub use commands::{RowCommand, takes_row_commands};
+use commands::ManageColumns;
+pub use commands::{GridCommand, Takes};
 use delegate::GridDelegate;
 use editor::{EditCell, SubmitChanges};
 use filter::FilterFields;
+pub use range::SelectionSummary;
+use range::Summary;
 
 pub struct GridPanel {
     table: Entity<TableState<GridDelegate>>,
@@ -57,7 +75,8 @@ pub struct GridPanel {
     /// What the fields were typed for; see `GridDelegate::opened`.
     fields_for: u64,
     fields_shown: bool,
-    _observe_table: Subscription,
+    summary: Summary,
+    _follow_table: [Subscription; 2],
 }
 
 impl GridPanel {
@@ -79,16 +98,19 @@ impl GridPanel {
         });
         // The toolbar above the table follows the delegate, and another table
         // starts with empty fields.
-        let observe_table = cx.observe_in(&table, window, |this, table, window, cx| {
+        let shown = cx.observe_in(&table, window, |this, table, window, cx| {
             let opened = table.read(cx).delegate().opened;
             if this.fields_for != opened {
                 this.fields_for = opened;
                 this.fields.clear(window, cx);
             }
             let (preview, switch) = table.update(cx, |state, _| {
+                let selection = state.selection();
                 let delegate = state.delegate_mut();
+                delegate.extent.follow(selection);
                 (delegate.preview.take(), delegate.switch.take())
             });
+            this.summary.follow(table.read(cx), cx);
             if let Some(statements) = preview {
                 this.show_preview(&statements, window, cx);
             }
@@ -97,12 +119,16 @@ impl GridPanel {
             }
             cx.notify();
         });
+        let moved = cx.subscribe(&table, |this, table, event, cx| {
+            this.moved(&table, event, cx);
+        });
         Self {
             table,
             fields: FilterFields::new(window, cx),
             fields_for: 0,
             fields_shown: true,
-            _observe_table: observe_table,
+            summary: Summary::default(),
+            _follow_table: [shown, moved],
         }
     }
 
@@ -118,6 +144,10 @@ impl GridPanel {
             state.refresh(cx);
             state.scroll_to_row(0, cx);
         });
+    }
+
+    fn has_columns(&self, cx: &App) -> bool {
+        !self.table.read(cx).delegate().columns.is_empty()
     }
 
     fn apply_filter(&mut self, cx: &mut Context<Self>) {
@@ -150,6 +180,14 @@ impl Render for GridPanel {
             .flex_1()
             .min_h_0()
             .child(DataTable::new(&self.table).xsmall().bordered(false));
+        let grid = self.on_ranges(self.on_layout(grid, cx), cx);
+        let grid = if self.has_columns(cx) {
+            grid.on_action(cx.listener(|this, _: &ManageColumns, window, cx| {
+                this.manage_columns(window, cx);
+            }))
+        } else {
+            grid
+        };
         // A query's result has no rows to add or delete.
         let grid = if is_table {
             self.on_row_commands(grid, cx)

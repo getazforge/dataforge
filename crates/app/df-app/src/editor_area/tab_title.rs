@@ -13,6 +13,8 @@ use super::tab_menu::tab_row;
 
 const GROUP: &str = "editor-tab";
 const HEIGHT: Pixels = px(30.);
+/// How much of the data source's colour is behind the title.
+const TINT: f32 = 0.14;
 /// The dock's padding on each side of a tab's title, which the line covers too.
 const PADDING: Pixels = px(12.);
 
@@ -23,6 +25,8 @@ pub(crate) struct TabTitle {
     pub source: Option<SharedString>,
     /// The tab is the one its group shows.
     pub shown: bool,
+    /// The data source's colour.
+    pub tint: Option<Hsla>,
 }
 
 impl TabTitle {
@@ -34,7 +38,7 @@ impl TabTitle {
         cx: &mut Context<P>,
     ) -> impl IntoElement + use<P> {
         let theme = cx.theme();
-        let (accent, muted) = (theme.primary, theme.muted_foreground);
+        let (accent, muted) = (self.tint.unwrap_or(theme.primary), theme.muted_foreground);
         let close = Button::new(close_id)
             .icon(IconName::Close)
             .accessibility_label("Close")
@@ -52,6 +56,15 @@ impl TabTitle {
             .h(HEIGHT)
             .gap_1p5()
             .text_sm()
+            .children(self.tint.map(|tint| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(-PADDING)
+                    .right(-PADDING)
+                    .bg(tint.opacity(TINT))
+            }))
             .child(self.icon)
             .child(self.name)
             .children(

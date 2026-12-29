@@ -6,6 +6,10 @@ mod active;
 mod batch;
 mod closing;
 mod data_sources;
+mod file_dialog;
+mod files;
+#[cfg(test)]
+pub(crate) mod files_tests;
 mod panel_tab;
 mod reopen;
 mod restore;
@@ -24,19 +28,24 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use df_core::Settings;
-use df_core::workspace::QueryHistory;
+use df_core::workspace::{QueryFileStore, QueryHistory};
 use forge_secrets::SecretStore;
 use gpui_kit::component::dock::{
     DockArea, DockPlacement, InsertTarget, NodeId, PaneRef, Panel, PanelId, panel_handle,
 };
+use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::{Placement, WindowExt};
 use gpui_kit::*;
 
 use crate::backend::Backend;
-use crate::console::{CloseRequested, ConsolePanel, Displayed, Script, ShowOutput};
-use crate::explorer::ExplorerPanel;
+use crate::console::{
+    CloseRequested, ConsolePanel, Displayed, Reveal, Script, ShowObject, ShowOutput,
+};
+use crate::explorer::{ExplorerPanel, Node};
 use crate::output::{ConsoleOutput, OutputPanel};
 
+pub use data_sources::SourcesApplied;
+pub use files::FilesChanged;
 pub(crate) use tab_list::tab_list;
 pub(crate) use tab_title::TabTitle;
 
@@ -66,11 +75,15 @@ pub struct EditorArea {
     /// The tabs being closed together.
     batch: batch::Batch,
     closed: Vec<reopen::ClosedTab>,
+    /// The project's query files; `None` without a configuration folder.
+    files: Option<QueryFileStore>,
 }
 
 struct Console {
     panel: Entity<ConsolePanel>,
-    _subscriptions: [Subscription; 6],
+    /// The query file it edits.
+    file: Option<files::OpenFile>,
+    _subscriptions: [Subscription; 9],
 }
 
 /// A tab group as the dock area holds it.
@@ -108,6 +121,7 @@ impl EditorArea {
             settings_tab: None,
             batch: Default::default(),
             closed: Vec::new(),
+            files: None,
         }
     }
 
@@ -115,6 +129,17 @@ impl EditorArea {
     pub fn with_settings(mut self, settings: Settings) -> Self {
         self.settings = settings;
         self
+    }
+
+    /// Where query files are kept.
+    pub fn with_files(mut self, files: Option<QueryFileStore>) -> Self {
+        self.files = files;
+        self
+    }
+
+    /// Whether no tab of any kind is open.
+    pub fn is_empty(&self, cx: &App) -> bool {
+        self.groups(cx).iter().all(|group| group.tabs.is_empty())
     }
 
     pub fn history(&self) -> &Entity<QueryHistory> {
@@ -297,6 +322,11 @@ impl EditorArea {
                 this.activate_uncovered(number, cx)
             }),
             cx.observe(&editor, |_, _, cx| cx.notify()),
+            cx.subscribe(&editor, move |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.file_edited(number, cx);
+                }
+            }),
             // The status bar shows the console's transaction.
             cx.observe(&panel, |_, _, cx| cx.notify()),
             cx.subscribe_in(
@@ -309,9 +339,16 @@ impl EditorArea {
                 window,
                 move |this, _, _: &ShowOutput, window, cx| this.show_output(number, window, cx),
             ),
+            cx.subscribe_in(&panel, window, |this, _, show: &ShowObject, window, cx| {
+                this.reveal_object(&show.0, window, cx)
+            }),
+            cx.subscribe_in(&panel, window, move |this, _, _: &Reveal, window, cx| {
+                this.reveal(number, window, cx)
+            }),
         ];
         let console = Console {
             panel: panel.clone(),
+            file: None,
             _subscriptions: subscriptions,
         };
         self.consoles.insert(number, console);
@@ -324,6 +361,35 @@ impl EditorArea {
         if let Some(console) = self.consoles.get(&number) {
             console.panel.focus_handle(cx).focus(window, cx);
         }
+    }
+
+    /// Brings a console's tab to the front of its group, and its output on screen.
+    fn reveal(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.panel_id(number) else {
+            return;
+        };
+        self.reveal_output(window, cx);
+        self.dock_area
+            .update(cx, |area, cx| area.select_panel(id, window, cx));
+        self.focus(number, window, cx);
+    }
+
+    /// Selects an object in the explorer, opening its dock when it is closed.
+    pub fn reveal_object(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_explorer(window, cx);
+        self.explorer
+            .update(cx, |explorer, cx| explorer.reveal(node, window, cx));
+    }
+
+    /// Opens the explorer's dock when it is closed.
+    pub fn show_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dock_area.update(cx, |area, cx| {
+            // A zoomed panel covers the docks.
+            area.set_zoomed_out(window, cx);
+            if !area.is_dock_open(DockPlacement::Left) {
+                area.toggle_dock(DockPlacement::Left, window, cx);
+            }
+        });
     }
 
     /// Puts a console's output on screen, opening the output dock when it is closed.

@@ -11,7 +11,7 @@ use gpui_kit::*;
 use super::log::{self, LogEntry, MessagesLog, Outcome};
 use super::plan::PlanView;
 use crate::backend::{Backend, Plan, PlanReport, RunReport};
-use crate::grid::GridPanel;
+use crate::grid::{GridPanel, SelectionSummary};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
@@ -38,6 +38,9 @@ pub struct ConsoleOutput {
 impl ConsoleOutput {
     pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let engine = backend.engine();
+        let grid = cx.new(|cx| GridPanel::new(backend, engine, window, cx));
+        // Its selection is summed up outside the dock.
+        cx.observe(&grid, |_, _, cx| cx.notify()).detach();
         Self {
             log: MessagesLog::default(),
             results: ResultTabs::default(),
@@ -46,7 +49,7 @@ impl ConsoleOutput {
             plan: None,
             running: 0,
             list: ListState::new(0, ListAlignment::Top, px(200.)),
-            grid: cx.new(|cx| GridPanel::new(backend, engine, window, cx)),
+            grid,
         }
     }
 
@@ -79,6 +82,13 @@ impl ConsoleOutput {
 
     pub fn view(&self) -> View {
         self.view
+    }
+
+    /// Of the result on screen.
+    pub fn selection_summary(&self, cx: &App) -> Option<SelectionSummary> {
+        matches!(self.view, View::Result(_))
+            .then(|| self.grid.read(cx).selection_summary().cloned())
+            .flatten()
     }
 
     pub fn select(&mut self, view: View, cx: &mut Context<Self>) {

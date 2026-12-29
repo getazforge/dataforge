@@ -16,6 +16,7 @@ use crate::backend::{CellEdit, Edited, Staging, Submitted};
 #[derive(Clone, Debug)]
 pub struct Cell {
     pub row: Place,
+    /// Among the server's columns, wherever it is shown.
     pub column: usize,
     pub shown: Row,
 }
@@ -43,14 +44,16 @@ impl GridDelegate {
         editor.is_some_and(|editor| matches!(editor.field(), Field::Nested(_)))
     }
 
-    /// The cell, if the open table can take an edit of it now.
-    pub fn editable(&self, row: usize, column: usize) -> Option<Cell> {
+    /// The cell of the column shown at `position`, if the open table can take an edit of
+    /// it now.
+    pub fn editable(&self, row: usize, position: usize) -> Option<Cell> {
         let Source::Table(pages) = &self.source else {
             return None;
         };
-        if self.writing || self.is_applying() || column >= self.columns.len() {
+        if self.writing || self.is_applying() {
             return None;
         }
+        let column = self.layout.source(position)?;
         let row = self.place(row);
         let shown = match row {
             Place::Held(held) if pages.is_deleted(held as u64) => return None,

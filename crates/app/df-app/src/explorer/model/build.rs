@@ -45,11 +45,19 @@ impl TreeModel {
             Some(Err(err)) => return vec![TreeItem::new("error", format!("error: {err}"))],
             Some(Ok(schemas)) => schemas,
         };
-        let items = schemas
+        let shown = schemas
             .iter()
+            .filter(|schema| !self.hidden.contains(&schema.name));
+        let items = shown
             .filter_map(|schema| builder.schema(schema, &self.filter))
             .map(|item| self.restore(item))
             .collect();
+        let items = match self.schema_counts() {
+            Some((0, listed)) if listed > 0 => {
+                vec![TreeItem::new("hidden", "all schemas hidden")]
+            }
+            _ => items,
+        };
         match &self.database {
             Some(name) => vec![self.container(DATABASE, name, items)],
             None => items,

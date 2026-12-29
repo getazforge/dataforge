@@ -28,6 +28,13 @@ impl GridDelegate {
         matches!(&self.source, Source::Table(pages) if pages.edit(row as u64, column).is_some())
     }
 
+    /// The open editor, when it is this cell's.
+    pub(in crate::grid) fn editor_at(&self, row: usize, column: usize) -> Option<&Editor> {
+        self.editor
+            .as_ref()
+            .filter(|editor| (editor.cell.row, editor.cell.column) == (self.place(row), column))
+    }
+
     /// A cell: its text, marked while a change of it is pending, or its editor.
     pub(in crate::grid) fn render_cell(
         &self,
@@ -37,11 +44,7 @@ impl GridDelegate {
         window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> AnyElement {
-        let editor = self
-            .editor
-            .as_ref()
-            .filter(|editor| (editor.cell.row, editor.cell.column) == (self.place(row), column));
-        if let Some(editor) = editor {
+        if let Some(editor) = self.editor_at(row, column) {
             return editor.render(shown.text(), window, cx);
         }
         let cell = self.text_cell(column, shown, cx);
@@ -78,15 +81,7 @@ impl GridDelegate {
             .text_size(theme.mono_font_size)
             .when(number, |cell| cell.justify_end());
         match shown {
-            // One line of a value that has several is all a row has room for.
-            Shown::Value(value) => {
-                let line = value.lines().next().map(str::len).unwrap_or_default();
-                let shown = match line < value.len() {
-                    true => format!("{} …", &value[..line]).into(),
-                    false => value,
-                };
-                cell.child(div().min_w_0().truncate().child(shown))
-            }
+            Shown::Value(_) => cell.child(div().min_w_0().truncate().child(shown.line())),
             Shown::Word(word) => cell
                 .italic()
                 .text_color(theme.muted_foreground.opacity(0.7))

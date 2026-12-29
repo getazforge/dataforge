@@ -2,7 +2,7 @@
 //! dialogs those open. The core's store keeps them.
 
 mod list;
-mod prompt;
+pub(crate) mod prompt;
 #[cfg(test)]
 mod tests;
 

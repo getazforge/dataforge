@@ -151,6 +151,7 @@ impl GridDelegate {
                 match page {
                     Ok(page) => {
                         delegate.read_again(page);
+                        state.refresh(cx);
                         super::rows::clear_lost_selection(state, cx);
                         state.scroll_to_row(first as usize, cx);
                     }

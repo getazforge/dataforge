@@ -33,9 +33,20 @@ impl Shown {
             Self::Word(word) => (*word).into(),
         }
     }
+
+    /// What of it a cell has room for: a value's first line, marked when it has more.
+    pub fn line(&self) -> SharedString {
+        let text = self.text();
+        let line = text.lines().next().map(str::len).unwrap_or_default();
+        match line < text.len() {
+            true => format!("{} …", &text[..line]).into(),
+            false => text,
+        }
+    }
 }
 
 impl GridDelegate {
+    /// What the cell of the server's `col`th column shows.
     pub(super) fn cell(&self, row: usize, col: usize) -> Shown {
         if let Place::New(new) = self.place(row) {
             let typed = self.new_value(new, col);

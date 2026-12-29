@@ -1,6 +1,13 @@
+mod background;
+#[cfg(test)]
+mod background_tests;
+mod commands;
 mod completions;
 #[cfg(test)]
 mod completions_tests;
+mod context_menu;
+#[cfg(test)]
+mod context_menu_tests;
 mod error_mark;
 #[cfg(test)]
 mod error_mark_tests;
@@ -30,6 +37,8 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::component::input::{Editor, EditorState};
+use gpui_kit::component::menu::ContextMenuExt;
+use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::component::{Icon, Sizable, v_flex};
 use gpui_kit::*;
 
@@ -42,7 +51,10 @@ use crate::editor_area::{TabTitle, tab_list};
 use crate::engine_icon::engine_icon;
 use crate::explorer::ExplorerPanel;
 use crate::output::ConsoleOutput;
+use crate::production;
 use crate::query_history::{self, HistoryDialog, ShowQueryHistory};
+use crate::source_label;
+pub use commands::{Available, ConsoleCommand, ShowObject};
 use completions::SqlCompletions;
 pub use find::{Find, Replace};
 pub use line_edits::{DuplicateLine, JoinLines, ToggleCase, ToggleLineComment};
@@ -58,6 +70,9 @@ pub struct CloseRequested;
 
 /// The console has something new in its output to put on screen.
 pub struct ShowOutput;
+
+/// The console's tab is wanted on screen, with its output.
+pub struct Reveal;
 
 /// The console's tab came on screen.
 pub struct Displayed;
@@ -97,6 +112,8 @@ pub struct ConsolePanel {
     runs: u64,
     /// The Find and Replace bar, while it is open.
     find: Option<find::FindBar>,
+    /// What the names in the text can stand for.
+    explorer: Entity<ExplorerPanel>,
     /// Keeps the unknown tables marked; `None` where none are judged.
     _unknown_tables: Option<[Subscription; 2]>,
 }
@@ -141,6 +158,7 @@ impl ConsolePanel {
         reformat::bind_keys(cx);
         line_edits::bind_keys(cx);
         find::bind_keys(cx);
+        commands::bind_keys(cx);
         let data_source = backend.source_name();
         let unknown_tables = unknown_tables::watch(&editor, &explorer, &backend, cx);
         Self {
@@ -157,6 +175,7 @@ impl ConsolePanel {
             history_dialog: None,
             runs: 0,
             find: None,
+            explorer,
             _unknown_tables: unknown_tables,
         }
     }
@@ -165,6 +184,12 @@ impl ConsolePanel {
         self.title
             .clone()
             .unwrap_or_else(|| format!("Console {}", self.number).into())
+    }
+
+    /// Names the tab, or gives it back the name after its number.
+    pub fn set_title(&mut self, title: Option<SharedString>, cx: &mut Context<Self>) {
+        self.title = title;
+        cx.notify();
     }
 
     pub fn data_source(&self) -> &str {
@@ -195,12 +220,12 @@ impl ConsolePanel {
         // Buttons take no focus, and the console that runs is the one the status bar
         // and a new tab should follow.
         self.editor.focus_handle(cx).focus(window, cx);
-        self.run_at_caret(cx);
+        self.run_at_caret(window, cx);
     }
 
-    fn run_at_caret(&mut self, cx: &mut Context<Self>) {
+    fn run_at_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((offset, sql)) = self.statement_at_caret(cx) {
-            self.run(sql, offset, cx);
+            self.run(sql, offset, window, cx);
         }
     }
 
@@ -218,19 +243,39 @@ impl ConsolePanel {
         }
     }
 
-    fn run_script(&mut self, cx: &mut Context<Self>) {
+    fn run_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let script = self.editor.read(cx).value();
         if !script.trim().is_empty() {
-            self.run(script.to_string(), 0, cx);
+            self.run(script.to_string(), 0, window, cx);
         }
     }
 
-    /// `offset` is the byte of the editor's text where `sql` starts.
-    fn run(&mut self, sql: String, offset: usize, cx: &mut Context<Self>) {
+    /// Runs `sql`, which starts at byte `offset` of the editor's text; a write to a
+    /// production source once the user agreed.
+    fn run(&mut self, sql: String, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // Where the run goes, whatever the tab is bound to.
+        let source = self.backend.source_name();
+        if !production::is_production(&source, cx) || !production::may_write(&sql) {
+            return self.send(sql, offset, window, cx);
+        }
+        let console = cx.weak_entity();
+        let what = sql.clone();
+        let run = move |window: &mut Window, cx: &mut App| {
+            // A console closed meanwhile runs nothing.
+            let _ = console.update(cx, |console, cx| {
+                console.send(sql.clone(), offset, window, cx)
+            });
+        };
+        production::confirm(&source, what, run, window, cx);
+    }
+
+    fn send(&mut self, sql: String, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
         let answer = self.backend.run(self.number, &sql);
+        let answer = self.listing(&sql, answer, cx);
         let answer = self.learning_tx_state(answer, |report| report.tx_state, cx);
         let answer = self.recording(answer, cx);
         let answer = self.marking(&sql, offset, answer, cx);
+        let answer = self.announcing(answer, window, cx);
         self.output
             .update(cx, |output, cx| output.await_run(sql, answer, cx));
         cx.emit(ShowOutput);
@@ -287,6 +332,7 @@ impl ConsolePanel {
             return;
         };
         let answer = self.backend.explain(self.number, &sql);
+        let answer = self.listing(&sql, answer, cx);
         let answer = self.learning_tx_state(answer, |report| report.tx_state, cx);
         self.output
             .update(cx, |output, cx| output.await_plan(sql, answer, window, cx));
@@ -300,7 +346,11 @@ impl EventEmitter<CloseRequested> for ConsolePanel {}
 
 impl EventEmitter<ShowOutput> for ConsolePanel {}
 
+impl EventEmitter<Reveal> for ConsolePanel {}
+
 impl EventEmitter<Displayed> for ConsolePanel {}
+
+impl EventEmitter<ShowObject> for ConsolePanel {}
 
 /// Focusing a console, as clicking its tab does, puts the caret in its editor.
 impl Focusable for ConsolePanel {
@@ -345,6 +395,7 @@ impl Panel for ConsolePanel {
             name: self.name(),
             source: (!source.is_empty()).then(|| source.into()),
             shown: self.shown,
+            tint: source_label::color_of(&self.data_source, cx),
         };
         let close_id = ("close-console", self.number).into();
         title.render(close_id, |cx| cx.emit(CloseRequested), cx)
@@ -357,7 +408,21 @@ impl Panel for ConsolePanel {
 
 impl Render for ConsolePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
+        let this = cx.weak_entity();
+        let editor = div()
+            .id("editor")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .child(
+                Editor::new(&self.editor)
+                    // Its own menu moves the caret and then shows nothing: ours follows.
+                    .context_menu(|_, _, _| NativeMenu::new())
+                    .bordered(false)
+                    .size_full(),
+            )
+            .context_menu(move |menu, _, cx| context_menu::build(menu, &this, cx));
+        self.on_commands(v_flex(), cx)
             .size_full()
             .key_context(query_history::CONTEXT)
             .on_action(cx.listener(Self::show_history))
@@ -371,11 +436,6 @@ impl Render for ConsolePanel {
             .on_action(cx.listener(Self::close_find))
             .child(self.toolbar(cx))
             .children(self.find.as_ref().map(|bar| bar.render(cx)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(Editor::new(&self.editor).bordered(false).size_full()),
-            )
+            .child(editor)
     }
 }

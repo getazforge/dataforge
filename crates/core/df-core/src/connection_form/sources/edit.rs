@@ -7,7 +7,9 @@ use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::{Secret, SecretRef};
 
 use super::{DataSourceEditor, SourceId};
-use crate::connection::{BundledDriver, ConnectionProfile, PasswordStorage, SavedProfile};
+use crate::connection::{
+    BundledDriver, ConnectionProfile, PasswordStorage, SavedProfile, SourceLabel,
+};
 use crate::connection_form::UrlEngine;
 use crate::connection_form::draft::free_name;
 
@@ -47,7 +49,7 @@ impl DataSourceEditor {
             },
             storage: PasswordStorage::Keychain,
         };
-        self.push(None, Some(saved))
+        self.push(None, Some(saved), SourceLabel::default())
     }
 
     /// Replaces the data source. The editor owns the secret references: a `password`
@@ -69,6 +71,21 @@ impl DataSourceEditor {
             self.sources[index].password = None;
         }
         self.sources[index].draft = Some(saved);
+        Ok(())
+    }
+
+    pub fn set_label(&mut self, id: SourceId, label: SourceLabel) -> Result<(), EditError> {
+        let index = self.index(id)?;
+        self.sources[index].label = label;
+        Ok(())
+    }
+
+    /// Lists the data source where `other` is, and moves `other` and what is between
+    /// them one place.
+    pub fn move_to(&mut self, id: SourceId, other: SourceId) -> Result<(), EditError> {
+        let (from, to) = (self.index(id)?, self.index(other)?);
+        let moved = self.sources.remove(from);
+        self.sources.insert(to, moved);
         Ok(())
     }
 
@@ -117,8 +134,9 @@ impl DataSourceEditor {
         let copy = original.copy_as(&name, new_secret_ref());
         let password = source.password.clone();
         let copy_of = source.stored.as_ref().map(|_| id).or(source.copy_of);
+        let label = source.label;
 
-        let copy = self.push(None, Some(copy));
+        let copy = self.push(None, Some(copy), label);
         if let Some(added) = self.sources.last_mut() {
             added.password = password;
             added.copy_of = copy_of;
