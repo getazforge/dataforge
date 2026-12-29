@@ -85,7 +85,7 @@ impl Core {
                 answer(reply, self.apply_filter(&filter, &order).await)
             }
             BrowseCommand::EditCell(edit, reply) => answer(reply, self.edit_cell(edit).await),
-            BrowseCommand::Submit(row, reply) => answer(reply, self.submit(row).await),
+            BrowseCommand::Submit(from, reply) => answer(reply, self.submit(from).await),
             BrowseCommand::Revert(reply) => answer(reply, self.revert().await),
             BrowseCommand::Stage(staging, reply) => answer(reply, self.stage(staging).await),
             BrowseCommand::Preview(reply) => answer(reply, self.preview().await),

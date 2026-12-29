@@ -4,7 +4,8 @@ use gpui_kit::*;
 
 use super::column::Holds;
 use super::delegate::{GridDelegate, Source};
-use super::rows::{DEFAULT, Place};
+use super::rows::DEFAULT;
+use crate::backend::Place;
 
 /// Shown for a cell whose page is still being read.
 const UNREAD: &str = "…";

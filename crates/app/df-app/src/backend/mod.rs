@@ -39,13 +39,13 @@ use tokio::sync::{Mutex, Notify, mpsc, oneshot};
 
 pub use ddl::DdlRequest;
 pub use export::Export;
-pub use grid::{CellEdit, Edited, Page, Submitted, TableRows};
+pub use grid::{CellEdit, Edited, Failure, Page, SubmitFrom, Submitted, TableRows};
 pub use keys::{KeyAt, KeySearch};
 pub use password::PasswordRequest;
 use password::Passwords;
 pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
 pub use source::{ActiveSource, DataSource, NO_SOURCE, profile_store};
-pub use staging::{Changed, NewRow, Original, RowAt, Staging};
+pub use staging::{Changed, NewRow, Original, Place, RowAt, Staging};
 use worker::{Core, answer, get_or_open};
 
 /// Rows the table grid reads per page, until another size is chosen.
@@ -77,8 +77,7 @@ pub enum BrowseCommand {
     /// Applies a WHERE and ORDER BY to the open table.
     ApplyFilter(String, String, Reply<Page>),
     EditCell(CellEdit, Reply<Edited>),
-    /// Sends the pending changes; the number is the first row on screen.
-    Submit(u64, Reply<Submitted>),
+    Submit(SubmitFrom, Reply<Submitted>),
     Revert(Reply<()>),
     /// Changes what is pending: a new or deleted row, or one change reverted.
     Stage(Staging, Reply<Changed>),

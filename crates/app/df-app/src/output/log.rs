@@ -112,7 +112,9 @@ pub fn clock(time: SystemTime) -> String {
 fn clock_in(time: SystemTime, zone: TimeZone) -> String {
     // Out of range only past the year 9999.
     let time = Timestamp::try_from(time).unwrap_or_default();
-    time.to_zoned_datetime(zone).strftime("%H:%M:%S").to_string()
+    time.to_zoned_datetime(zone)
+        .strftime("%H:%M:%S")
+        .to_string()
 }
 
 pub fn duration(elapsed: Duration) -> String {

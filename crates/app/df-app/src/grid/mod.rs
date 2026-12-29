@@ -24,6 +24,9 @@ mod editor;
 mod export;
 #[cfg(test)]
 mod export_tests;
+mod failed;
+#[cfg(test)]
+mod failed_tests;
 mod filter;
 mod gutter;
 mod layout;

@@ -36,6 +36,7 @@ impl TableGrid {
     /// is kept and the changes stay pending. SQL Server can also roll back what was
     /// submitted earlier in the open transaction: the error then says so.
     pub async fn submit(&mut self) -> Result<(), CoreError> {
+        self.failed = None;
         if self.pending.is_empty() {
             return Ok(());
         }
@@ -102,29 +103,32 @@ impl TableGrid {
     }
 
     async fn send_all(&mut self, statements: &[Dml]) -> Result<(), CoreError> {
-        for dml in statements {
-            let outcome = self
-                .session
-                .execute_with_params(&dml.sql, &dml.params, 0)
-                .await?;
-            // Each change is about one row: anything else means it is not the row read.
-            match outcome {
-                ExecOutcome::Command { rows_affected: 1 } => {}
-                ExecOutcome::Command { rows_affected } => {
-                    return Err(CoreError::RowChanged {
-                        sql: dml.sql.clone(),
-                        rows: rows_affected,
-                    });
-                }
-                ExecOutcome::Rows(_) => {
-                    return Err(CoreError::UnexpectedResult(format!(
-                        "`{}` returned rows",
-                        dml.sql
-                    )));
-                }
+        for (index, dml) in statements.iter().enumerate() {
+            if let Err(err) = self.send(dml).await {
+                self.failed = Some(index);
+                return Err(err);
             }
         }
         Ok(())
+    }
+
+    async fn send(&mut self, dml: &Dml) -> Result<(), CoreError> {
+        let outcome = self
+            .session
+            .execute_with_params(&dml.sql, &dml.params, 0)
+            .await?;
+        // Each change is about one row: anything else means it is not the row read.
+        match outcome {
+            ExecOutcome::Command { rows_affected: 1 } => Ok(()),
+            ExecOutcome::Command { rows_affected } => Err(CoreError::RowChanged {
+                sql: dml.sql.clone(),
+                rows: rows_affected,
+            }),
+            ExecOutcome::Rows(_) => Err(CoreError::UnexpectedResult(format!(
+                "`{}` returned rows",
+                dml.sql
+            ))),
+        }
     }
 
     async fn open_scope(&mut self) -> Result<Scope, CoreError> {

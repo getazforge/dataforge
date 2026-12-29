@@ -3,12 +3,13 @@
 //! row makes room for one before it.
 
 use gpui_kit::component::table::{TableDelegate, TableState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::delegate::{GridDelegate, Source};
-use super::rows::Place;
+use crate::backend::Place;
 
 /// Of a digit at the usual font size of the window.
 const DIGIT: f32 = 7.5;
@@ -57,6 +58,11 @@ impl GridDelegate {
         let number = change
             .or_else(|| self.has_edits(row).then_some(theme.warning))
             .unwrap_or(theme.muted_foreground);
+        let failure = self.failure_of(row).cloned();
+        let (number, margin) = match failure {
+            Some(_) => (theme.danger_foreground, theme.danger),
+            None => (number, theme.table_head),
+        };
         tr.when_some(change, |tr, color| tr.bg(color.opacity(TINT)))
             .child(
                 h_flex()
@@ -66,10 +72,24 @@ impl GridDelegate {
                     .h_full()
                     .w(width)
                     .justify_end()
-                    .bg(theme.table_head)
+                    .bg(margin)
                     .text_xs()
                     .text_color(number)
-                    .child((row + 1).to_string()),
+                    .child((row + 1).to_string())
+                    .when_some(failure.clone(), |number, message| {
+                        number.child(
+                            div()
+                                .id("failed-row")
+                                .test_support()
+                                .role(Role::Alert)
+                                .aria_label(message)
+                                .absolute()
+                                .size_full(),
+                        )
+                    }),
             )
+            .when_some(failure, |tr, message| {
+                tr.tooltip(move |window, cx| Tooltip::new(message.clone()).build(window, cx))
+            })
     }
 }

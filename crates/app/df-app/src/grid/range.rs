@@ -13,7 +13,7 @@ use gpui_kit::*;
 
 use super::GridPanel;
 use super::delegate::{GridDelegate, Source};
-use super::rows::Place;
+use crate::backend::Place;
 
 actions!(grid, [ExtendUp, ExtendDown, ExtendLeft, ExtendRight]);
 

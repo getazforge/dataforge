@@ -17,7 +17,7 @@ use super::commands;
 use super::copy::CopySelection;
 use super::delegate::{GridDelegate, Status};
 use super::range::{ExtendDown, ExtendLeft, ExtendRight, ExtendUp};
-use super::rows::Place;
+use crate::backend::Place;
 
 mod view;
 

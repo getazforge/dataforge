@@ -13,6 +13,15 @@ use super::{Backend, BrowseCommand, Core};
 /// The values typed into a new row, by column; the others take their defaults.
 pub type NewRow = Vec<(String, Value)>;
 
+/// Which row a row of the grid is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// One the server holds, by its position in the table's current order.
+    Held(usize),
+    /// One waiting to be inserted, numbered in the order they were added.
+    New(usize),
+}
+
 /// A row of the open table as the grid shows it.
 #[derive(Clone, Debug)]
 pub struct RowAt {
