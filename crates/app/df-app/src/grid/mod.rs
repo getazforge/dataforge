@@ -19,6 +19,8 @@ mod delegate;
 #[cfg(test)]
 mod documents_tests;
 #[cfg(test)]
+mod edit_pending_tests;
+#[cfg(test)]
 mod edit_tests;
 mod editor;
 mod export;
@@ -30,6 +32,8 @@ mod failed_tests;
 mod filter;
 mod gutter;
 mod layout;
+#[cfg(test)]
+mod layout_moved_tests;
 #[cfg(test)]
 mod layout_saved_tests;
 #[cfg(test)]
@@ -60,6 +64,7 @@ mod submit_tests;
 mod switch;
 #[cfg(test)]
 mod switch_tests;
+mod table_delegate;
 #[cfg(test)]
 pub(crate) mod tests;
 mod toolbar;
