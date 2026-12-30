@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use super::alter::{add_column_with, drop_column_with, rename_column_with};
 use super::create::{Column, ForeignKey, Index, Partitioning, TableDesign, names, table_statement};
 use super::object::{drop_statement, rename_statement};
+use super::without_terminator;
 use crate::quote::{qualified_with, quoted_ident};
 
 /// A foreign key stays within its table's schema, so the referenced table is bare. One
@@ -46,6 +47,17 @@ pub fn drop_column(schema: &str, table: &str, name: &str) -> String {
 pub fn drop_table(schema: &str, name: &str, if_exists: bool) -> String {
     let name = qualified_with(quote, schema, name);
     drop_statement("table", &name, if_exists, false)
+}
+
+/// `column_list` is the view's column names, quoted and in parentheses. It and `source`
+/// pass through unchanged.
+pub fn create_view(schema: &str, name: &str, column_list: Option<&str>, source: &str) -> String {
+    let columns = column_list.map_or_else(String::new, |columns| format!(" {columns}"));
+    format!(
+        "create view {}{columns} as\n{}",
+        qualified_with(quote, schema, name),
+        without_terminator(source)
+    )
 }
 
 pub fn drop_view(schema: &str, name: &str, if_exists: bool) -> String {
@@ -164,6 +176,18 @@ mod tests {
             };
             assert_eq!(create_design_index("main", table, &index), expected);
         }
+    }
+
+    #[test]
+    fn creates_a_view() {
+        assert_eq!(
+            create_view("main", "a\"b", None, "select 1;"),
+            "create view \"main\".\"a\"\"b\" as\nselect 1"
+        );
+        assert_eq!(
+            create_view("main", "v", Some("(x, [y])"), "select 1, 2"),
+            "create view \"main\".\"v\" (x, [y]) as\nselect 1, 2"
+        );
     }
 
     #[test]
