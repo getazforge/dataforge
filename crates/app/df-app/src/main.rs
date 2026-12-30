@@ -42,6 +42,7 @@ mod title_bar;
 mod toolbar;
 mod transfer;
 mod usages;
+mod visible;
 mod workspace;
 
 use std::sync::Arc;
@@ -60,6 +61,11 @@ fn main() -> anyhow::Result<()> {
             )
         })
         .ok();
+    if let Some(directory) = &config_dir
+        && let Err(error) = forge_files::make_private_dir(directory)
+    {
+        eprintln!("the settings folder may be readable by others: {error}");
+    }
     let store = config_dir
         .as_deref()
         .map(|directory| backend::profile_store(directory, secrets));

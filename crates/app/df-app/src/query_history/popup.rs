@@ -9,6 +9,8 @@ use gpui_kit::component::input::{EditorState, Escape};
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::*;
 
+use crate::dialog::open_dialog;
+use crate::layouts::prompt::{PromptView, Submitted};
 use crate::output::log::{self, Outcome};
 use crate::palette::restart_highlight;
 use crate::popup;
@@ -18,6 +20,7 @@ const PREVIEW_HEIGHT: Pixels = px(160.);
 
 enum PopupEvent {
     Paste(String),
+    Clear,
     Dismiss,
 }
 
@@ -171,13 +174,18 @@ impl Render for HistoryPopup {
                     cx.emit(PopupEvent::Paste(sql));
                 }
             }));
+        let clear = Button::new("history-clear")
+            .small()
+            .label("Clear")
+            .disabled(self.found.is_empty())
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(PopupEvent::Clear)));
         v_flex()
             .rounded(cx.theme().radius_lg)
             .bg(cx.theme().popover)
             .capture_action(cx.listener(Self::dismiss))
             .child(self.list(cx))
             .children(self.preview(cx))
-            .child(h_flex().justify_end().p_2().child(paste))
+            .child(h_flex().justify_between().p_2().child(clear).child(paste))
     }
 }
 
@@ -236,6 +244,28 @@ pub struct HistoryDialog {
     _events: Subscription,
 }
 
+/// Clears the history of `data_source` once the user agrees to lose it.
+fn confirm_clear<T: 'static>(
+    history: &Entity<QueryHistory>,
+    data_source: String,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) {
+    let question = format!("The query history of {data_source} will be removed.");
+    let view = cx.new(|_| PromptView::confirm(question, "Clear"));
+    let dialog = open_dialog("Clear query history".into(), &view, window, cx);
+    let history = history.clone();
+    cx.subscribe_in(&view, window, move |_, _, _: &Submitted, window, cx| {
+        window.close_dialog_by_id(dialog, cx);
+        history.update(cx, |history, cx| {
+            history.clear(&data_source);
+            cx.notify();
+        });
+    })
+    // It ends with the dialog's view.
+    .detach();
+}
+
 /// Opens the popup over the window; Paste inserts at the caret of `editor`.
 pub fn open<T: 'static>(
     history: Entity<QueryHistory>,
@@ -244,13 +274,17 @@ pub fn open<T: 'static>(
     window: &mut Window,
     cx: &mut Context<T>,
 ) -> HistoryDialog {
-    let popup = cx.new(|cx| HistoryPopup::new(history, data_source, window, cx));
+    let popup = cx.new(|cx| HistoryPopup::new(history.clone(), data_source.clone(), window, cx));
     let dialog = popup::open_search(&popup, window, cx);
     let events = cx.subscribe_in(&popup, window, move |_, _, event, window, cx| {
         // Closing first gives the focus back to the console.
         window.close_dialog_by_id(dialog, cx);
-        if let PopupEvent::Paste(sql) = event {
-            editor.update(cx, |editor, cx| editor.insert(sql.clone(), window, cx));
+        match event {
+            PopupEvent::Paste(sql) => {
+                editor.update(cx, |editor, cx| editor.insert(sql.clone(), window, cx));
+            }
+            PopupEvent::Clear => confirm_clear(&history, data_source.clone(), window, cx),
+            PopupEvent::Dismiss => {}
         }
     });
     HistoryDialog {

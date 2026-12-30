@@ -1,12 +1,14 @@
 //! Runs a tool as a child process, with no shell in between, through the profile's SSH
 //! tunnel if it has one.
 
+use std::ffi::OsStr;
 use std::process::Stdio;
 
 use df_driver_api::{ConnectionConfig, DriverError, ErrorKind, SslMode};
 use forge_secrets::SecretStore;
 use tokio::process::Command;
 
+use super::NO_FILE;
 use super::command::ToolCommand;
 use crate::connection::{password, through};
 use crate::{ConnectionProfile, CoreError};
@@ -97,20 +99,33 @@ pub(super) async fn finish(
     })
 }
 
+/// Whether libpq may read the environment variable. Inherited, one could replace what the
+/// connection says: its address, its TLS mode, or a password when the profile has none.
+fn is_libpq_variable(name: &OsStr) -> bool {
+    name.to_string_lossy()
+        .to_ascii_uppercase()
+        .starts_with("PG")
+}
+
 fn child(command: &ToolCommand, config: &ConnectionConfig, password: Option<&str>) -> Command {
     let mut child = Command::new(&command.program);
+    for (name, _) in std::env::vars_os() {
+        if is_libpq_variable(&name) {
+            child.env_remove(name);
+        }
+    }
     child
         .args(&command.args)
         .stdin(Stdio::null())
         .kill_on_drop(true)
         // Always set: libpq's own default is `prefer`, which the driver never uses.
-        .env("PGSSLMODE", config.ssl_mode.to_string());
-    match config.host_addr {
+        .env("PGSSLMODE", config.ssl_mode.to_string())
+        // The user's own `.pgpass` would answer for a profile without a password.
+        .env("PGPASSFILE", NO_FILE);
+    if let Some(address) = config.host_addr {
         // libpq dials this and checks the certificate against `--host`.
-        Some(address) => child.env("PGHOSTADDR", address.to_string()),
-        // One inherited from our own environment would send the tool elsewhere.
-        None => child.env_remove("PGHOSTADDR"),
-    };
+        child.env("PGHOSTADDR", address.to_string());
+    }
     if let SslMode::VerifyCa {
         root_cert: Some(path),
     }
@@ -128,7 +143,6 @@ fn child(command: &ToolCommand, config: &ConnectionConfig, password: Option<&str
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsStr;
     use std::net::Ipv4Addr;
 
     use df_driver_api::{ConnectionConfig, Engine};
@@ -237,10 +251,32 @@ mod tests {
             let child = child(&command, &profile.config, None);
             let child = child.as_std();
             let mut envs = child.get_envs();
-            let value = envs.find_map(|(key, value)| (key == "PGHOSTADDR").then_some(value));
-            assert_eq!(value, Some(expected.map(OsStr::new)));
+            let value = envs.find_map(|(key, value)| (key == "PGHOSTADDR").then_some(value)?);
+            assert_eq!(value, expected.map(OsStr::new));
             assert!(child.get_args().any(|arg| arg == "--host=db.internal"));
         }
+    }
+
+    #[test]
+    fn no_inherited_setting_reaches_the_tool() {
+        for name in [
+            "PGPASSWORD",
+            "PGSERVICE",
+            "PGSSLROOTCERT",
+            "PGOPTIONS",
+            "pghostaddr",
+        ] {
+            assert!(is_libpq_variable(OsStr::new(name)), "{name}");
+        }
+        for name in ["PATH", "HOME", "XPG", "LANG"] {
+            assert!(!is_libpq_variable(OsStr::new(name)), "{name}");
+        }
+        let (profile, _) = profile();
+        let options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
+        let command = crate::dump::command::dump(&profile.config, &options);
+        let child = child(&command, &profile.config, None);
+        let mut envs = child.as_std().get_envs();
+        assert!(envs.any(|env| env == (OsStr::new("PGPASSFILE"), Some(OsStr::new(NO_FILE)))));
     }
 
     #[tokio::test]
