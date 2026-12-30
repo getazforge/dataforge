@@ -145,8 +145,8 @@ pub fn qualifier_at(dialect: Dialect, sql: &str, caret: usize) -> Option<NamePar
 
 /// The name that `offset`, a byte offset, is in or beside. A keyword is not one, unless
 /// it follows a dot.
-pub fn name_at(sql: &str, offset: usize) -> Option<QualifiedName> {
-    let words = Words::new(Dialect::Postgres, sql);
+pub fn name_at(dialect: Dialect, sql: &str, offset: usize) -> Option<QualifiedName> {
+    let words = Words::new(dialect, sql);
     let touches = |token: &Token| token.span.start <= offset && offset <= token.span.end;
     let (at, name) = (0..words.tokens.len())
         .filter(|at| touches(&words.tokens[*at]))

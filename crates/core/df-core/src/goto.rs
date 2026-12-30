@@ -122,18 +122,24 @@ impl ObjectIndex {
     }
 
     /// The object of `connection` called `name`, in `schema` if one is given. Without one
-    /// an engine's default schema wins, and the same case wins over another.
+    /// an engine's default schema wins, and the same case wins over another: the schema's
+    /// first, then the name's.
     pub fn named(&self, connection: &str, schema: Option<&str>, name: &str) -> Option<&ObjectPath> {
         let key = name.to_lowercase();
+        let schema_key = schema.map(str::to_lowercase);
         self.entries
             .iter()
             .filter(|entry| entry.key == key)
             .map(|entry| &entry.path)
             .filter(|path| *path.connection == *connection)
-            .filter(|path| schema.is_none_or(|schema| path.schema.eq_ignore_ascii_case(schema)))
+            .filter(|path| {
+                let key = schema_key.as_ref();
+                key.is_none_or(|key| path.schema.to_lowercase() == *key)
+            })
             .min_by_key(|path| {
                 let default = DEFAULT_SCHEMAS.contains(&path.schema.as_str());
-                (path.name != name, !default)
+                let other_schema = schema.is_some_and(|schema| path.schema != schema);
+                (other_schema, path.name != name, !default)
             })
     }
 }
