@@ -79,7 +79,7 @@ pub async fn estimated_rows(
 
 #[cfg(test)]
 mod tests {
-    use df_driver_api::{ColumnInfo, TableDefinition, TableDetails};
+    use df_driver_api::{ColumnInfo, TableDefinition, TableDetails, ViewDefinition};
 
     use super::*;
     use crate::test_session::Scripted;
@@ -100,6 +100,16 @@ mod tests {
         };
         Scripted {
             tables: vec![("t".into(), table), ("odd".into(), Default::default())],
+            views: vec![ViewDefinition {
+                schema: "s".into(),
+                name: "v".into(),
+                materialized: false,
+                source: "select id from t".into(),
+                comment: None,
+                options: Vec::new(),
+                reads: Vec::new(),
+            }],
+            refused: vec!["unread".into()],
             details: Some(TableDetails {
                 columns: vec![column("id", false), column("note", true)],
                 ..TableDetails::default()
@@ -119,13 +129,21 @@ mod tests {
         for (engine, kind, name, expected) in [
             (Engine::SqlServer, ObjectKind::Table, "t", columns),
             (Engine::Postgres, ObjectKind::Table, "odd", columns),
-            (Engine::Sqlite, ObjectKind::View, "v", columns),
+            (Engine::Sqlite, ObjectKind::View, "unread", columns),
             (Engine::Postgres, ObjectKind::Routine, "f", "s.f(a integer)"),
         ] {
             let mut session = session();
             let found = definition(engine, &mut session, "s", &kind, name, Some(&entry)).await;
             assert_eq!(found.unwrap(), expected, "{engine} {name}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_sqlite_view_shows_its_script() {
+        let (engine, kind) = (Engine::Sqlite, ObjectKind::View);
+        let found = definition(engine, &mut session(), "s", &kind, "v", None).await;
+        let script = "create view \"s\".\"v\" as\nselect id from t;\n";
+        assert_eq!(found.unwrap(), script);
     }
 
     #[tokio::test]

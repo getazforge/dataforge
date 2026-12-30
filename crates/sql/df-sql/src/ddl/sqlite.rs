@@ -10,6 +10,9 @@ use std::borrow::Cow;
 use super::alter::{add_column_with, drop_column_with, rename_column_with};
 use super::create::{Column, ForeignKey, Index, Partitioning, TableDesign, names, table_statement};
 use super::object::{drop_statement, rename_statement};
+use super::without_terminator;
+use crate::Dialect;
+use crate::lexer::{TokenKind, tokenize_as};
 use crate::quote::{qualified_with, quoted_ident};
 
 /// A foreign key stays within its table's schema, so the referenced table is bare. One
@@ -46,6 +49,31 @@ pub fn drop_column(schema: &str, table: &str, name: &str) -> String {
 pub fn drop_table(schema: &str, name: &str, if_exists: bool) -> String {
     let name = qualified_with(quote, schema, name);
     drop_statement("table", &name, if_exists, false)
+}
+
+/// `column_list` is the view's column names, quoted and in parentheses. It and `source`
+/// pass through unchanged.
+pub fn create_view(schema: &str, name: &str, column_list: Option<&str>, source: &str) -> String {
+    let columns = column_list.map_or_else(String::new, |columns| format!(" {columns}"));
+    format!(
+        "create view {}{columns} as\n{}",
+        qualified_with(quote, schema, name),
+        view_query(Dialect::Sqlite, source)
+    )
+}
+
+/// A view's query, ready for what its statement adds after it: without its terminator, or
+/// with a line break when it ends in a line comment, which would swallow the addition.
+pub(super) fn view_query(dialect: Dialect, source: &str) -> String {
+    let source = source.trim();
+    let commented = tokenize_as(dialect, source)
+        .last()
+        .is_some_and(|last| last.kind == TokenKind::Comment && last.text(source).starts_with("--"));
+    if commented {
+        format!("{source}\n")
+    } else {
+        without_terminator(source).to_owned()
+    }
 }
 
 pub fn drop_view(schema: &str, name: &str, if_exists: bool) -> String {
@@ -163,6 +191,34 @@ mod tests {
                 unique: false,
             };
             assert_eq!(create_design_index("main", table, &index), expected);
+        }
+    }
+
+    #[test]
+    fn creates_a_view() {
+        assert_eq!(
+            create_view("main", "a\"b", None, "select 1;"),
+            "create view \"main\".\"a\"\"b\" as\nselect 1"
+        );
+        assert_eq!(
+            create_view("main", "v", Some("(x, [y])"), "select 1, 2"),
+            "create view \"main\".\"v\" (x, [y]) as\nselect 1, 2"
+        );
+    }
+
+    #[test]
+    fn a_line_comment_that_ends_a_view_ends_its_line() {
+        let cases = [
+            ("select 1 -- a;\n", "select 1 -- a;\n"),
+            ("select 1 /* -- a */;", "select 1 /* -- a */"),
+            ("select '-- a'", "select '-- a'"),
+            ("select 1 -- a\n, 2", "select 1 -- a\n, 2"),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(
+                create_view("main", "v", None, source),
+                format!("create view \"main\".\"v\" as\n{expected}")
+            );
         }
     }
 

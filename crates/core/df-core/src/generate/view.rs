@@ -1,31 +1,50 @@
 //! The statements of views and materialized views.
 
 use df_driver_api::{Engine, IndexDefinition, Session, ViewDefinition};
-use df_sql::ddl;
+use df_sql::{Dialect, ddl};
 
 use super::order::dependency_order;
-use super::{mysql_view, script};
+use super::{mssql_view, mysql_view, script, sqlite_view};
 use crate::CoreError;
-use crate::schema::{create_statement, postgres_only};
+use crate::schema::{create_statement, dialect_of};
 
 /// The script of a view or a materialized view, in its own schema: the statement that
 /// creates it, its comment and its indexes. A materialized view is created empty.
 ///
-/// On MySQL the schema is the database, and it is the one statement that creates the view.
+/// On the other engines it is the one statement that creates the view; MySQL's schema is
+/// the database.
 pub async fn view_ddl(
     engine: Engine,
     session: &mut dyn Session,
     schema: &str,
     name: &str,
 ) -> Result<String, CoreError> {
-    if !engine.speaks_mysql() {
-        postgres_only(engine)?;
-    }
+    let dialect = dialect_of(engine)?;
     let (view, indexes) = read(session, schema, name).await?;
-    if engine.speaks_mysql() {
-        return Ok(script(&[mysql_view::statement(&view)?]));
+    let statements = match dialect {
+        Dialect::Postgres => statements(&view, &indexes),
+        Dialect::MySql => vec![mysql_view::statement(&view)?],
+        Dialect::Sqlite => vec![sqlite_view::statement(&view)?],
+        Dialect::SqlServer => vec![mssql_view::statement(&view)?],
+    };
+    Ok(script(&statements))
+}
+
+/// Refuses what only a PostgreSQL view can have.
+pub(super) fn refuse_extras(engine: Engine, view: &ViewDefinition) -> Result<(), CoreError> {
+    if view.materialized {
+        return Err(refused(engine, view, "`materialized`"));
     }
-    Ok(script(&statements(&view, &indexes)))
+    if view.comment.is_some() {
+        return Err(refused(engine, view, "a comment"));
+    }
+    Ok(())
+}
+
+/// The error for a view with `what`, which its statement would not carry over.
+pub(super) fn refused(engine: Engine, view: &ViewDefinition, what: &str) -> CoreError {
+    let name = format!("{}.{}", view.schema, view.name);
+    CoreError::UnexpectedResult(format!("{what} on the {engine} view {name}"))
 }
 
 /// The views of a schema script.
