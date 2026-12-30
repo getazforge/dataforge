@@ -60,6 +60,7 @@ mod submit_tests;
 mod switch;
 #[cfg(test)]
 mod switch_tests;
+mod table_delegate;
 #[cfg(test)]
 pub(crate) mod tests;
 mod toolbar;
