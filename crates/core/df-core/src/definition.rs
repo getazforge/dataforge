@@ -8,7 +8,8 @@ use crate::completion::named;
 use crate::{ObjectIndex, ObjectPath};
 
 /// The object of `connection` named at `offset`, a byte offset of `sql`. An alias, or a
-/// column behind one, gives its table. `None` for a name that no listed schema has.
+/// column behind one, gives its table. `None` for a name that no listed schema has, and for
+/// one of three parts or more: it can name another database, which the index does not hold.
 pub fn definition_at<'a>(
     dialect: Dialect,
     sql: &str,
@@ -16,7 +17,7 @@ pub fn definition_at<'a>(
     index: &'a ObjectIndex,
     connection: &str,
 ) -> Option<&'a ObjectPath> {
-    let found = name_at(dialect, sql, offset)?;
+    let found = name_at(dialect, sql, offset).filter(|found| found.parts <= 2)?;
     let tables = statement_at_as(dialect, sql, offset)
         .map(|statement| table_references_as(dialect, statement.text))
         .unwrap_or_default();
@@ -140,6 +141,17 @@ mod tests {
             ),
             (mssql, "select 1 from sales.ord|ers", Some("Sales.orders")),
             (mssql, "select 1 from [Sales].[mis|sing]", None),
+            // Another database's table, though this one has the same schema and name.
+            (mssql, "select 1 from other.sales.ord|ers", None),
+            (mssql, "select 1 from [other].[sales].[ord|ers]", None),
+            (mssql, "select 1 from srv.other.sales.ord|ers", None),
+            (mssql, "select 1 from other.sa|les.orders", None),
+            (mssql, "select 1 from other..ord|ers", None),
+            (
+                Dialect::Postgres,
+                "select 1 from \"Sales\".ord|ers",
+                Some("Sales.orders"),
+            ),
         ] {
             assert_eq!(
                 found(dialect, marked, &index).as_deref(),
