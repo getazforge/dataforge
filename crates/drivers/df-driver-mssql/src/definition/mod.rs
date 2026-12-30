@@ -1,5 +1,5 @@
-//! What it takes to create a table again, read from the `sys.*` catalog views. Names are
-//! unquoted; types, expressions and definitions are SQL that can be written back.
+//! What it takes to create a table or a view again, read from the `sys.*` catalog views.
+//! Names are unquoted; types, expressions and definitions are SQL that can be written back.
 //!
 //! Comments stay `None`: SQL Server keeps them in extended properties, which are not read.
 //! Neither are an identity's seed and increment, or whether a constraint or an index is
@@ -9,6 +9,7 @@ mod column;
 mod constraint;
 mod details;
 mod index;
+mod view;
 
 use df_driver_api::{DriverError, Param, TableDefinition};
 
@@ -16,6 +17,7 @@ use crate::MssqlSession;
 use crate::catalog::{flag, query, text};
 
 pub(crate) use details::describe;
+pub(crate) use view::view;
 
 /// The object's id and whether it is an ordinary table: not a view, and not partitioned,
 /// temporal, memory-optimized or external.
