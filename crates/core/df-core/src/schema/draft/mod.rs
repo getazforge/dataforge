@@ -220,6 +220,22 @@ impl TableDraft {
         Some(other)
     }
 
+    /// Whether nothing was typed in the column and nothing names it. It is not part of
+    /// the table yet: typing a table leaves one behind the last column.
+    pub fn is_unused(&self, column: &DraftColumn) -> bool {
+        let typed = [
+            &column.name,
+            &column.data_type,
+            &column.default,
+            &column.comment,
+        ];
+        let keyed = self.keys.iter().map(|key| &key.columns);
+        let keyed = keyed.chain(self.foreign_keys.iter().map(|key| &key.columns));
+        let mut keyed = keyed.chain(self.indexes.iter().map(|index| &index.columns));
+        typed.iter().all(|text| text.trim().is_empty())
+            && !keyed.any(|columns| columns.contains(&column.id))
+    }
+
     pub fn column(&self, id: ColumnId) -> Option<&DraftColumn> {
         self.columns.iter().find(|column| column.id == id)
     }

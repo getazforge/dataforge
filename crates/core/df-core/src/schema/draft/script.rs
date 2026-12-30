@@ -43,8 +43,12 @@ impl TableDraft {
             }
         };
         check(blank(&self.name), None, 0, Field::Name);
-        check(self.columns.is_empty(), None, 0, Field::Columns);
+        let unused = self.columns.iter().all(|column| self.is_unused(column));
+        check(unused, None, 0, Field::Columns);
         for (at, column) in self.columns.iter().enumerate() {
+            if self.is_unused(column) {
+                continue;
+            }
             let part = Some(Part::Column);
             let taken = self.columns[..at]
                 .iter()
@@ -95,7 +99,12 @@ impl TableDraft {
         TableDesign {
             schema: self.schema.clone(),
             table: self.name.clone(),
-            columns: self.columns.iter().map(|c| declared(c, dialect)).collect(),
+            columns: self
+                .columns
+                .iter()
+                .filter(|column| !self.is_unused(column))
+                .map(|column| declared(column, dialect))
+                .collect(),
             primary_key: primary_key
                 .map(|key| self.column_names(&key.columns))
                 .unwrap_or_default(),

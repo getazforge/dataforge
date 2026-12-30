@@ -103,6 +103,8 @@ fn names_each_field_that_is_blank_or_taken() {
     let found = |draft: &TableDraft| -> Vec<(Option<Part>, Field)> {
         draft.problems().iter().map(|p| (p.part, p.field)).collect()
     };
+    assert_eq!(found(&draft), [(None, Field::Name), (None, Field::Columns)]);
+    draft.columns[0].default = "0".to_owned();
     assert_eq!(
         found(&draft),
         [
@@ -125,5 +127,17 @@ fn names_each_field_that_is_blank_or_taken() {
             (Some(Part::ForeignKey), Field::TargetColumns),
             (Some(Part::Check), Field::Expression)
         ]
+    );
+}
+
+#[test]
+fn a_column_nothing_was_typed_in_is_not_part_of_the_table() {
+    let mut draft = draft();
+    draft.add(Part::Column);
+
+    assert!(draft.problems().is_empty());
+    assert_eq!(
+        script(&draft, Engine::Postgres),
+        "create table s.t (\n    id int,\n    label text\n);"
     );
 }

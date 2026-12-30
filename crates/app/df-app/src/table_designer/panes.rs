@@ -98,7 +98,10 @@ impl TableDesigner {
 
     fn own_columns(&self) -> Vec<(ColumnId, String)> {
         let columns = self.draft.columns.iter();
-        columns.map(|c| (c.id, c.name.clone())).collect()
+        columns
+            .filter(|column| !column.name.is_empty())
+            .map(|column| (column.id, column.name.clone()))
+            .collect()
     }
 
     pub(super) fn form(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

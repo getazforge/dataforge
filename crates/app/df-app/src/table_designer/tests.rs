@@ -104,9 +104,7 @@ fn the_tools_change_the_tree_and_create_waits_for_a_complete_design(cx: &mut Tes
     assert!(sent_nothing_to_run(&mut commands));
 
     fill(cx);
-    // The column just added is blank, until it is removed.
-    press("designer-create", cx);
-    assert!(sent_nothing_to_run(&mut commands));
+    // The column just added is blank: gone, it leaves the one typed.
     press("designer-remove", cx);
     press("designer-primary-key", cx);
     press("designer-not-null", cx);
@@ -242,9 +240,18 @@ fn closing_a_changed_design_asks_first(cx: &mut TestAppContext) {
     press("pending-cancel", cx);
     assert_eq!(designers(&workspace, cx).len(), 1);
 
-    press("designer-cancel", cx);
+    // Closing the window asks too, and discarding goes on to close it.
+    let closed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let close = closed.clone();
+    let may_close = workspace.update_in(cx, |workspace, window, cx| {
+        workspace.editors().clone().update(cx, |editors, cx| {
+            editors.may_close_window(move |_, _| close.set(true), window, cx)
+        })
+    });
+    assert!(!may_close);
     press("pending-discard", cx);
     assert!(designers(&workspace, cx).is_empty());
+    assert!(closed.get());
 }
 
 #[gpui_kit::test]
