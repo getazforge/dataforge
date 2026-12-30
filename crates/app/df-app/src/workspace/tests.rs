@@ -3,6 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use forge_secrets::MemoryStore;
@@ -18,12 +19,16 @@ use crate::explorer::tests::{browse, label};
 use crate::saved_tabs::DEFAULT_PROJECT;
 use crate::theme;
 
-/// A configuration folder that removes itself.
+/// A configuration folder of the test's own, that removes itself.
 pub(crate) struct Folder(pub(crate) PathBuf);
 
 impl Folder {
     pub(crate) fn new(test: &str) -> Self {
-        let directory = std::env::temp_dir().join(format!("df-app-{}-{test}", std::process::id()));
+        // Tests run at once in one process, and two may give the same name.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("df-app-{}-{number}-{test}", std::process::id());
+        let directory = std::env::temp_dir().join(name);
         let _ = fs::remove_dir_all(&directory);
         Self(directory)
     }
