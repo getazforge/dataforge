@@ -1,0 +1,24 @@
+{
+  "config": {
+    "name": "shop-mssql",
+    "engine": "sqlserver",
+    "host": "mssql.example.test",
+    "port": 1433,
+    "database": "shop",
+    "user": "demo",
+    "read_only": false,
+    "ssl_mode": {
+      "verify-ca": {
+        "root_cert": null
+      }
+    }
+  },
+  "password_storage": "keychain",
+  "password_ref": "demo-ref-1433",
+  "application_name": null,
+  "ssh": null,
+  "ai_access": "read_only",
+  "color": "blue",
+  "environment": "staging",
+  "position": 4
+}

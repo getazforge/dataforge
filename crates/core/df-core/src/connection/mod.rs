@@ -2,6 +2,7 @@
 
 mod catalog;
 mod drivers;
+mod exposure;
 mod open_sessions;
 mod profiles;
 mod test_connection;
@@ -17,6 +18,8 @@ use drivers::Driver;
 
 pub use catalog::search_engines;
 pub use drivers::{BundledDriver, bundled_drivers, driver_properties};
+pub use exposure::Exposure;
+pub(crate) use exposure::is_remote;
 pub use open_sessions::{OpenSessions, SessionId, SessionInfo};
 #[cfg(test)]
 pub(crate) use profiles::Fixture;

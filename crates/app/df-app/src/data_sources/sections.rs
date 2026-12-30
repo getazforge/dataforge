@@ -1,6 +1,6 @@
 //! The form of a data source: its name and colour, and one section of its fields at a time.
 
-use df_core::connection::SavedProfile;
+use df_core::connection::{Exposure, SavedProfile};
 use df_driver_api::Engine;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::checkbox::Checkbox;
@@ -15,6 +15,7 @@ use super::choices::{Section, has_read_only, takes_root_cert};
 use super::form::{Field, has_url};
 use super::{Choice, DataSourcesPanel};
 use crate::engine_icon::engine_icon;
+use crate::exposure_mark;
 use crate::form_layout::{PAGE_WIDTH, check_row, group, line, row};
 use crate::icons::icon_button;
 
@@ -129,8 +130,10 @@ impl DataSourcesPanel {
 
     fn ssl(&self, saved: &SavedProfile, cx: &mut Context<Self>) -> Vec<Div> {
         let config = &saved.profile.config;
-        let mode =
-            row("Mode").child(choice("source-ssl-mode", &self.ssl_mode, "Mode").w(CHOICE_WIDTH));
+        let exposure = Exposure::of(&saved.profile);
+        let mode = row("Mode")
+            .child(choice("source-ssl-mode", &self.ssl_mode, "Mode").w(CHOICE_WIDTH))
+            .children(exposure.map(|exposure| exposure_mark::named_mark(exposure, cx)));
         let mut rows = vec![mode];
         // The other engines' modes check no certificate.
         if config.engine == Engine::Postgres {

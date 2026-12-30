@@ -14,6 +14,7 @@ mod dialog;
 mod editor_area;
 mod engine_icon;
 mod explorer;
+mod exposure_mark;
 mod files;
 mod form_layout;
 mod grid;
