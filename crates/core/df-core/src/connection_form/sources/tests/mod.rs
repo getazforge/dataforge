@@ -1,5 +1,6 @@
 mod apply;
 
+use df_driver_api::{Engine, SslMode};
 use forge_secrets::{Secret, SecretRef, SecretStore};
 
 use super::*;
@@ -104,6 +105,75 @@ fn a_created_data_source_is_named_after_its_engine() {
     assert!(editor.has_unsaved_changes());
     assert_eq!(changes(&editor)[1], (ChangeKind::Added, "SQLite".into()));
     assert!(!fixture.directory.exists());
+}
+
+/// Edits the data source to connect to `engine` on `host`, and returns its mode.
+fn moved(editor: &mut DataSourceEditor, id: SourceId, engine: Engine, host: &str) -> SslMode {
+    let mut saved = editor.get(id).unwrap().clone();
+    saved.profile.config.engine = engine;
+    saved.profile.config.host = host.into();
+    editor.edit(id, saved).unwrap();
+    mode(editor, id)
+}
+
+fn mode(editor: &DataSourceEditor, id: SourceId) -> SslMode {
+    editor.get(id).unwrap().profile.config.ssl_mode.clone()
+}
+
+const VERIFIED: SslMode = SslMode::VerifyFull { root_cert: None };
+
+#[test]
+fn the_ssl_mode_follows_the_host_until_one_is_picked() {
+    let fixture = Fixture::new("editor-ssl-follows");
+    let mut editor = DataSourceEditor::load(&fixture.open()).unwrap();
+    let id = editor.create(driver("postgres"));
+    let pg = Engine::Postgres;
+    assert_eq!(mode(&editor, id), SslMode::Disable);
+    assert_eq!(moved(&mut editor, id, pg, "db"), VERIFIED);
+    assert_eq!(moved(&mut editor, id, pg, "127.0.0.1"), SslMode::Disable);
+    let copy = editor.duplicate(id).unwrap();
+    assert_eq!(moved(&mut editor, copy, pg, "db"), VERIFIED);
+
+    // The one it already has is picked all the same.
+    editor.set_ssl_mode(id, Some(SslMode::Disable)).unwrap();
+    assert_eq!(moved(&mut editor, id, pg, "db"), SslMode::Disable);
+    editor.set_ssl_mode(id, None).unwrap();
+    assert_eq!(mode(&editor, id), VERIFIED);
+
+    // A CA file typed in the form is a choice too.
+    let mut saved = editor.get(id).unwrap().clone();
+    let with_ca = SslMode::VerifyFull {
+        root_cert: Some("/ca.pem".into()),
+    };
+    saved.profile.config.ssl_mode = with_ca.clone();
+    editor.edit(id, saved).unwrap();
+    assert_eq!(moved(&mut editor, id, pg, "localhost"), with_ca);
+}
+
+#[test]
+fn another_engine_starts_from_its_own_default_ssl_mode() {
+    let fixture = Fixture::new("editor-ssl-engine");
+    let mut editor = DataSourceEditor::load(&fixture.open()).unwrap();
+    let id = editor.create(driver("postgres"));
+    editor.set_ssl_mode(id, Some(SslMode::Require)).unwrap();
+    let mysql = moved(&mut editor, id, Engine::MySql, "db");
+    assert_eq!(mysql, SslMode::Disable);
+    assert_eq!(moved(&mut editor, id, Engine::Postgres, "db"), VERIFIED);
+}
+
+#[test]
+fn a_saved_data_source_keeps_its_ssl_mode() {
+    let fixture = Fixture::new("editor-ssl-saved");
+    let store = stored(&fixture, &["a"]);
+    let mut editor = DataSourceEditor::load(&store).unwrap();
+    let a = id(&editor, "a");
+    let pg = Engine::Postgres;
+    assert_eq!(moved(&mut editor, a, pg, "db"), SslMode::Disable);
+
+    let b = editor.create(driver("postgres"));
+    assert_eq!(moved(&mut editor, b, pg, "db"), VERIFIED);
+    editor.apply(&store).unwrap();
+    assert_eq!(moved(&mut editor, b, pg, "localhost"), VERIFIED);
 }
 
 #[test]

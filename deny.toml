@@ -23,9 +23,12 @@ allow = [
 confidence-threshold = 0.9
 # The list covers licences expected as the dependency tree grows.
 unused-allowed-license = "allow"
-# Mozilla's root certificates, which `mongodb` brings with rustls: data, under a permissive
-# licence of its own.
-exceptions = [{ allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" }]
+# Mozilla's root certificates: data, under a permissive licence of its own. `mongodb` brings
+# the first with rustls; `rustls-platform-verifier` the second, for WebAssembly only.
+exceptions = [
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+]
 
 [licenses.private]
 ignore = true

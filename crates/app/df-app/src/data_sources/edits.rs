@@ -59,6 +59,10 @@ impl DataSourcesPanel {
         if !is_uri {
             self.edit(|saved| set_field(&mut saved.profile, Field::Host, text));
             self.show_url(window, cx);
+            // The SSL mode may follow the host.
+            if let Some(saved) = self.shown_source().cloned() {
+                self.show_choices(&saved, window, cx);
+            }
         }
     }
 
@@ -67,21 +71,13 @@ impl DataSourcesPanel {
         let Some(saved) = self.shown_source() else {
             return;
         };
-        let engine = saved.profile.config.engine;
         let mut form = address(&saved.profile.config);
         if let Err(error) = form.set_url(text) {
             self.url_error = Some(error.to_string().into());
             return self.forget_outcome();
         }
         self.url_error = None;
-        self.edit(|saved| {
-            let config = &mut saved.profile.config;
-            take_address(config, form.fields());
-            if config.engine != engine {
-                // Each engine has modes of its own.
-                config.ssl_mode = SslMode::default();
-            }
-        });
+        self.edit(|saved| take_address(&mut saved.profile.config, form.fields()));
         self.show_address(window, cx);
     }
 
@@ -142,8 +138,18 @@ impl DataSourcesPanel {
     pub(super) fn choose_ssl_mode(&mut self, name: &str, cx: &mut Context<Self>) {
         let mut mode = ssl_mode(name);
         set_root_cert(&mut mode, &self.inputs.text(Field::RootCert, cx));
-        self.edit(|saved| saved.profile.config.ssl_mode = mode);
+        self.set_ssl_mode(Some(mode));
         cx.notify();
+    }
+
+    /// `None` is the default for the host.
+    pub(super) fn set_ssl_mode(&mut self, mode: Option<SslMode>) {
+        let (Ok(session), Some(id)) = (&mut self.session, self.selected) else {
+            return;
+        };
+        // The data source is in the list, so it is not refused.
+        let _ = session.editor.set_ssl_mode(id, mode);
+        self.forget_outcome();
     }
 
     pub(super) fn choose_storage(

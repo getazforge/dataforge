@@ -150,6 +150,8 @@ impl DataSourceEditor {
             }
             result?;
             source.password = None;
+            // Saved, it keeps the mode it has.
+            source.default_ssl_mode = false;
             source.copy_of = None;
         }
         Ok(())

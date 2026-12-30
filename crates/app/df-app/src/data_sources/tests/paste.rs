@@ -61,6 +61,33 @@ fn a_uri_pasted_in_host_fills_the_form_and_hides_its_password(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn a_pasted_uri_without_a_mode_gets_the_default_of_its_host(cx: &mut TestAppContext) {
+    let folder = Folder::new("sources-paste-mode");
+    let (_, cx) = open_on(&folder, Arc::new(MemoryStore::default()), cx);
+    let verified = SslMode::VerifyFull { root_cert: None };
+    for (url, then, mode) in [
+        ("postgres://db/shop", "other", verified),
+        ("postgres://db/shop", "localhost", SslMode::Disable),
+        // Off, as asked: the host typed later does not turn it on.
+        (
+            "postgres://db/shop?sslmode=disable",
+            "other",
+            SslMode::Disable,
+        ),
+    ] {
+        add("postg", cx);
+        paste_in_host(url, cx);
+        fill(Field::Host, then, cx);
+        fill(Field::Name, "Pasted", cx);
+        click("source-apply", cx);
+        let saved = store(&folder).load("Pasted").expect("it loads");
+        assert_eq!(saved.profile.config.ssl_mode, mode, "{url}, then {then}");
+        fill(Field::Name, &format!("{then} {mode}"), cx);
+        click("source-apply", cx);
+    }
+}
+
+#[gpui_kit::test]
 fn a_uri_that_cannot_be_read_changes_nothing_and_shows_no_password(cx: &mut TestAppContext) {
     let folder = Folder::new("sources-paste-bad");
     let (workspace, cx) = open_on(&folder, Arc::new(MemoryStore::default()), cx);

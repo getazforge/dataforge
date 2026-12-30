@@ -17,8 +17,7 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 
 pub(crate) use error::from_handshake;
 
-use error::TlsError;
-use verify::{CaFileVerifier, NameCheck};
+use verify::{NameCheck, RootsVerifier};
 
 /// The connector for every connection to the server. Whether it is used at all is up to
 /// the session's SSL mode, which also decides how the server's certificate is checked.
@@ -27,14 +26,14 @@ pub(crate) fn connector(mode: &SslMode) -> Result<MakeRustlsConnect, DriverError
     let verifier: Arc<dyn ServerCertVerifier> = match mode {
         SslMode::Disable | SslMode::Require => Arc::new(AcceptAnyCertificate(provider.clone())),
         SslMode::VerifyCa { root_cert } | SslMode::VerifyFull { root_cert } => {
-            let path = root_cert
-                .as_deref()
-                .ok_or_else(|| TlsError::NoRootCert(mode.clone()))?;
             let names = match mode {
                 SslMode::VerifyCa { .. } => NameCheck::Skip,
                 _ => NameCheck::Host,
             };
-            Arc::new(CaFileVerifier::from_file(path, names, provider.clone())?)
+            Arc::new(match root_cert {
+                Some(path) => RootsVerifier::from_file(path, names, provider.clone())?,
+                None => RootsVerifier::from_system(names, provider.clone())?,
+            })
         }
     };
     let config = ClientConfig::builder_with_provider(provider)

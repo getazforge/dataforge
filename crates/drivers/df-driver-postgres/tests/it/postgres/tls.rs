@@ -102,6 +102,16 @@ async fn verify_full(host: &str, root_cert: PathBuf) -> Option<Result<PgSession,
     connect_as(host, SslMode::VerifyFull { root_cert }).await
 }
 
+/// Fails unless the server's certificate was refused as untrusted, with its fingerprint.
+fn assert_untrusted(result: Result<PgSession, DriverError>) {
+    let err = result.unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Connection);
+    assert!(err.message.contains("certificate is not trusted"), "{err}");
+    let (_, fingerprint) = err.message.split_once("SHA-256 fingerprint ").unwrap();
+    // 32 bytes in hexadecimal, 31 colons and the parenthesis.
+    assert_eq!(fingerprint.len(), 96, "{err}");
+}
+
 async fn verify_ca(host: &str, root_cert: PathBuf) -> Option<Result<PgSession, DriverError>> {
     let root_cert = Some(root_cert);
     connect_as(host, SslMode::VerifyCa { root_cert }).await
@@ -131,12 +141,20 @@ async fn verify_full_refuses_a_certificate_of_another_authority() {
     let Some(result) = verify_full(&tls_host(), other_certificate()).await else {
         return;
     };
-    let err = result.unwrap_err();
-    assert_eq!(err.kind, ErrorKind::Connection);
-    assert!(err.message.contains("certificate is not trusted"), "{err}");
-    let (_, fingerprint) = err.message.split_once("SHA-256 fingerprint ").unwrap();
-    // 32 bytes in hexadecimal, 31 colons and the parenthesis.
-    assert_eq!(fingerprint.len(), 96, "{err}");
+    assert_untrusted(result);
+}
+
+#[tokio::test]
+async fn verifying_without_a_ca_file_refuses_what_the_system_does_not_trust() {
+    for mode in [
+        SslMode::VerifyFull { root_cert: None },
+        SslMode::VerifyCa { root_cert: None },
+    ] {
+        let Some(result) = connect_as(&tls_host(), mode).await else {
+            return;
+        };
+        assert_untrusted(result);
+    }
 }
 
 #[tokio::test]
@@ -167,9 +185,7 @@ async fn verify_ca_refuses_a_certificate_of_another_authority() {
     let Some(result) = verify_ca("db.invalid", other_certificate()).await else {
         return;
     };
-    let err = result.unwrap_err();
-    assert_eq!(err.kind, ErrorKind::Connection);
-    assert!(err.message.contains("certificate is not trusted"), "{err}");
+    assert_untrusted(result);
 }
 
 #[tokio::test]
