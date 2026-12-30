@@ -1,9 +1,11 @@
-//! A dump through a real SSH bastion. It runs when `DF_TEST_SSH_PORT` is set (locally the
-//! `dfaudit-sshd` container works) and is skipped otherwise. It needs `pg_dump` on `PATH`.
+//! Real dumps, which need `pg_dump` on `PATH`. The one through an SSH bastion runs when
+//! `DF_TEST_SSH_PORT` is set (locally the `dfaudit-sshd` container works) and the direct
+//! one when `DF_TEST_PG_PORT` is; each is skipped otherwise.
 //!
 //! Variables: `DF_TEST_SSH_PORT` and `DF_TEST_SSH_KEY` (the bastion on 127.0.0.1, user
 //! `tunnel`, and the private key it accepts); `DF_TEST_PG_HOST` (`pg-a`, as the bastion
-//! sees it), `DF_TEST_PG_USER`, `DF_TEST_PG_PASSWORD`, `DF_TEST_PG_DB`.
+//! sees it), `DF_TEST_PG_USER`, `DF_TEST_PG_PASSWORD`, `DF_TEST_PG_DB`, `DF_TEST_PG_PORT`
+//! (the server on 127.0.0.1).
 
 use std::path::Path;
 
@@ -16,7 +18,7 @@ fn var(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.to_owned())
 }
 
-fn profile(ssh_port: &str, dir: &Path) -> (ConnectionProfile, MemoryStore) {
+fn profile(ssh_port: Option<&str>, dir: &Path) -> (ConnectionProfile, MemoryStore) {
     let secrets = MemoryStore::default();
     let reference = SecretRef::new("test");
     let password = var("DF_TEST_PG_PASSWORD", "Audit_pass1!");
@@ -36,9 +38,9 @@ fn profile(ssh_port: &str, dir: &Path) -> (ConnectionProfile, MemoryStore) {
         },
         password: Some(reference),
         application_name: None,
-        ssh: Some(SshConfig {
+        ssh: ssh_port.map(|port| SshConfig {
             host: "127.0.0.1".to_owned(),
-            port: ssh_port.parse().expect("DF_TEST_SSH_PORT is a port number"),
+            port: port.parse().expect("DF_TEST_SSH_PORT is a port number"),
             user: "tunnel".to_owned(),
             key_file: std::env::var_os("DF_TEST_SSH_KEY")
                 .expect("DF_TEST_SSH_KEY names the private key")
@@ -59,7 +61,7 @@ async fn pg_dump_reaches_the_database_through_the_bastion() {
     let dir =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("dump_tunnel-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let (mut profile, secrets) = profile(&ssh_port, &dir);
+    let (mut profile, secrets) = profile(Some(&ssh_port), &dir);
     let file = dir.join("schema.sql");
     let options = DumpOptions::new(DumpFormat::Plain, "catalog", &file);
 
@@ -86,5 +88,46 @@ async fn pg_dump_reaches_the_database_through_the_bastion() {
         matches!(unreachable, Err(CoreError::Ssh(SshError::Forward { .. }))),
         "{unreachable:?}"
     );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn pg_dump_takes_the_connections_properties() {
+    let Ok(pg_port) = std::env::var("DF_TEST_PG_PORT") else {
+        eprintln!("DF_TEST_PG_PORT is not set; skipping");
+        return;
+    };
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("dump_properties-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // Only the address and the bastion differ from the tunnelled dump's profile.
+    let (mut profile, secrets) = profile(None, &dir);
+    profile.config.host = "127.0.0.1".to_owned();
+    profile.config.port = pg_port.parse().expect("DF_TEST_PG_PORT is a port number");
+    let property = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+    profile.config.properties = vec![
+        property("connect_timeout", "5"),
+        property("search_path", "catalog, public"),
+    ];
+    let file = dir.join("schema.sql");
+    let options = DumpOptions::new(DumpFormat::Plain, "catalog", &file);
+
+    let run = dump::dump(&profile, &secrets, &options).await.unwrap();
+    assert!(
+        run.command_line.contains("connect_timeout=5"),
+        "{}",
+        run.command_line
+    );
+    let script = std::fs::read_to_string(&file).unwrap();
+    assert!(script.contains("CREATE TABLE catalog.products"));
+
+    // The server refuses the session, so the setting reached it.
+    profile.config.properties = vec![property("timezone", "No/Such_Zone")];
+    let refused = dump::dump(&profile, &secrets, &options).await;
+    let Err(CoreError::ToolFailed(run)) = refused else {
+        panic!("expected a failed tool, got {refused:?}");
+    };
+    assert!(run.stderr.contains("No/Such_Zone"), "{}", run.stderr);
+
     std::fs::remove_dir_all(&dir).unwrap();
 }

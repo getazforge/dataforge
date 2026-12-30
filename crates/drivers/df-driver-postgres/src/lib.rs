@@ -23,7 +23,7 @@ use df_driver_api::{
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_postgres::Client;
 
-pub use connect::{PROPERTIES, connect, connect_as};
+pub use connect::{CLIENT_PROPERTIES, PROPERTIES, connect, connect_as, startup_options};
 
 /// The driver's name and version, as this build has them.
 pub const NAME: &str = env!("CARGO_PKG_NAME");

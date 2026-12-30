@@ -21,6 +21,10 @@ const APPLICATION_NAME: &str = "DataForge";
 
 const KEEPALIVES_IDLE: &str = "keepalives_idle";
 
+/// The properties the client acts on, under the names libpq gives them too. The others are
+/// settings of the server.
+pub const CLIENT_PROPERTIES: [&str; 2] = [Property::CONNECT_TIMEOUT.name, KEEPALIVES_IDLE];
+
 /// The properties [`connect`] takes.
 pub const PROPERTIES: &[Property] = &[
     Property::CONNECT_TIMEOUT,
@@ -110,7 +114,11 @@ pub async fn connect_as(
     if let Some(password) = password {
         pg.password(password);
     }
-    pg.options(startup_options(config));
+    let mut options = startup_options(&config.properties);
+    if config.read_only {
+        options.push_str(" -c default_transaction_read_only=on");
+    }
+    pg.options(options);
 
     let tls = tls::connector(&config.ssl_mode)?;
     let (client, mut connection) = pg.connect(tls.clone()).await.map_err(|err| {
@@ -143,27 +151,22 @@ pub async fn connect_as(
 
 /// The settings the server starts the session with, as its command line takes them: no
 /// statement is sent, and `reset all` keeps them.
-fn startup_options(config: &ConnectionConfig) -> String {
-    let mut options = String::new();
-    for (name, value) in &config.properties {
-        // These two are the client's.
-        if [Property::CONNECT_TIMEOUT.name, KEEPALIVES_IDLE].contains(&name.as_str()) {
-            continue;
-        }
-        options.push_str("-c ");
-        options.push_str(name);
-        options.push('=');
-        for c in value.chars() {
-            // A bare space would start another option.
-            if c.is_whitespace() || c == '\\' {
-                options.push('\\');
+pub fn startup_options(properties: &[(String, String)]) -> String {
+    let settings = properties
+        .iter()
+        .filter(|(name, _)| !CLIENT_PROPERTIES.contains(&name.as_str()));
+    let options: Vec<String> = settings
+        .map(|(name, value)| {
+            let mut option = format!("-c {name}=");
+            for c in value.chars() {
+                // A bare space would start another option.
+                if c.is_whitespace() || c == '\\' {
+                    option.push('\\');
+                }
+                option.push(c);
             }
-            options.push(c);
-        }
-        options.push(' ');
-    }
-    if config.read_only {
-        options.push_str("-c default_transaction_read_only=on");
-    }
-    options
+            option
+        })
+        .collect();
+    options.join(" ")
 }
