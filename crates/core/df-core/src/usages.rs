@@ -18,19 +18,29 @@ pub struct Usage {
     pub foreign_key: Option<String>,
 }
 
+/// What [`usages`] found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Usages {
+    pub found: Vec<Usage>,
+    /// The kinds the driver could not read, which may use it too.
+    pub unread: Vec<ObjectKind>,
+}
+
 /// The objects of `listed` that use `target`: its schemas with what they hold, all of the
-/// connection the target is on. Every one is read from the server, except what the driver
-/// cannot read.
+/// connection the target is on. Every one is read from the server.
 pub async fn usages(
     session: &mut dyn Session,
     target: &ObjectPath,
     listed: &[(String, Arc<SchemaObjects>)],
-) -> Result<Vec<Usage>, CoreError> {
+) -> Result<Usages, CoreError> {
     let schemas = listed
         .iter()
         .map(|(name, objects)| (name.as_str(), objects.as_ref()));
     let index = ObjectIndex::new([(target.connection.as_ref(), schemas)]);
-    let mut found = Vec::new();
+    let Usages {
+        mut found,
+        mut unread,
+    } = Usages::default();
     for (schema, objects) in listed {
         let mut add = |kind, name: &str, foreign_key| {
             let by = ObjectPath {
@@ -60,9 +70,14 @@ pub async fn usages(
         let materialized = objects.materialized_views.iter();
         let materialized = materialized.map(|name| (ObjectKind::MaterializedView, name));
         for (kind, name) in views.chain(materialized) {
-            let Some(view) = readable(session.describe_view(schema, name).await)?.flatten() else {
+            let Some(view) = readable(session.describe_view(schema, name).await)? else {
+                if !unread.contains(&kind) {
+                    unread.push(kind);
+                }
                 continue;
             };
+            // Dropped since it was listed.
+            let Some(view) = view else { continue };
             let uses = match target.kind {
                 ObjectKind::Routine => !usages_in(&view.source, target, &index).is_empty(),
                 _ => view
@@ -77,6 +92,9 @@ pub async fn usages(
         for routine in &objects.routines {
             let signature = ddl::routine_signature(schema, &routine.name, &routine.arguments);
             let Some(source) = readable(session.routine_source(&signature).await)? else {
+                if !unread.contains(&ObjectKind::Routine) {
+                    unread.push(ObjectKind::Routine);
+                }
                 break;
             };
             if !usages_in(routine_body(&source), target, &index).is_empty() {
@@ -84,7 +102,7 @@ pub async fn usages(
             }
         }
     }
-    Ok(found)
+    Ok(Usages { found, unread })
 }
 
 /// Where `sql` names `target`, as byte ranges. Whether a name stands for it is what
@@ -202,7 +220,10 @@ mod tests {
             (path("old", ObjectKind::Table, "customers"), vec![]),
         ] {
             let found = usages(&mut session, &target, &listed).await.unwrap();
+            // The routine's source is not scripted.
+            assert_eq!(found.unread, [ObjectKind::Routine]);
             let found: Vec<_> = found
+                .found
                 .iter()
                 .map(|usage| match &usage.foreign_key {
                     Some(key) => format!("{} {key}", usage.by.name),

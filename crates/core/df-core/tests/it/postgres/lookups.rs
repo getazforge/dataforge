@@ -50,8 +50,10 @@ async fn what_uses_an_object_and_what_it_is() {
     let source = definition(ENGINE, &mut s, &schema, &kind, "count_a", Some(&routine)).await;
     run(&mut s, &format!("drop schema {schema} cascade")).await;
 
-    let names = |found: Result<Vec<df_core::usages::Usage>, _>| -> Vec<_> {
-        let found = found.expect("reads the catalog").into_iter();
+    let names = |found: Result<df_core::usages::Usages, _>| -> Vec<_> {
+        let found = found.expect("reads the catalog");
+        assert_eq!(found.unread, []);
+        let found = found.found.into_iter();
         found
             .map(|usage| (usage.by.name, usage.foreign_key))
             .collect()

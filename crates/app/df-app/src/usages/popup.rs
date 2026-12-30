@@ -1,6 +1,6 @@
 //! The popup: every place found, to search and go to, over the window.
 
-use df_core::usages::Usage;
+use df_core::usages::Usages;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui_kit::component::input::Escape;
@@ -10,7 +10,7 @@ use gpui_kit::*;
 use super::{Found, Place, Text, in_texts};
 use crate::backend::Backend;
 use crate::explorer::{ExplorerPanel, Node, object_icon};
-use crate::palette::restart_highlight;
+use crate::palette::{kind_name, restart_highlight};
 use crate::popup;
 
 const LIST_HEIGHT: Pixels = px(420.);
@@ -30,7 +30,7 @@ struct UsagesPopup {
     /// Asked for its catalog, which has not answered yet.
     asking: Option<Backend>,
     reading: bool,
-    /// Why the catalog could not be read.
+    /// Why the catalog, or what of it, could not be read.
     error: Option<SharedString>,
     _closed: Subscription,
 }
@@ -55,13 +55,20 @@ impl UsagesPopup {
         }
     }
 
-    fn take_catalog(&mut self, answer: Result<Vec<Usage>, String>, cx: &mut Context<Self>) {
+    fn take_catalog(&mut self, answer: Result<Usages, String>, cx: &mut Context<Self>) {
         self.asking = None;
         match answer {
-            Ok(usages) => {
+            Ok(Usages { found, unread }) => {
                 // Above the texts, whichever comes first.
-                let objects = usages.iter().map(Found::object);
+                let objects = found.iter().map(Found::object);
                 self.found.splice(0..0, objects);
+                let unread: Vec<_> = unread
+                    .iter()
+                    .map(|kind| format!("{}s", kind_name(kind)))
+                    .collect();
+                if !unread.is_empty() {
+                    self.error = Some(format!("Not read: {}", unread.join(", ")).into());
+                }
             }
             Err(error) => self.error = Some(error.into()),
         }

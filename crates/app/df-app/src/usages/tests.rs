@@ -1,4 +1,4 @@
-use df_core::usages::Usage;
+use df_core::usages::{Usage, Usages};
 use df_core::{ObjectKind, ObjectPath};
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{Role, TestAppContext, VisualTestContext};
@@ -47,7 +47,11 @@ fn an_object_is_looked_for_in_the_catalog_and_the_consoles(cx: &mut TestAppConte
         by: view,
         foreign_key: None,
     };
-    reply.send(Ok(vec![usage])).expect("the popup waits");
+    let usages = Usages {
+        found: vec![usage],
+        unread: Vec::new(),
+    };
+    reply.send(Ok(usages)).expect("the popup waits");
     assert_eq!(
         listed(cx),
         [
@@ -71,7 +75,7 @@ fn an_object_is_looked_for_in_the_catalog_and_the_consoles(cx: &mut TestAppConte
         panic!("expected the usages");
     };
     assert_eq!(target.name, "orders");
-    reply.send(Ok(Vec::new())).expect("the popup waits");
+    reply.send(Ok(Usages::default())).expect("the popup waits");
     keys("x x x", cx);
     assert_eq!(label("usages-empty", cx).as_deref(), Some("No usages"));
 }

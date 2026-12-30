@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use df_core::documentation::{definition, estimated_rows};
 use df_core::grid::full_text::{TextFound, TextQuery};
-use df_core::usages::{Usage, usages};
+use df_core::usages::{Usages, usages};
 use df_core::{CoreError, ObjectKind, ObjectPath};
 use df_driver_api::{RoutineEntry, SchemaObjects, Session};
 
@@ -44,7 +44,7 @@ impl Backend {
         &self,
         target: ObjectPath,
         listed: ListedSchemas,
-    ) -> impl Future<Output = Result<Vec<Usage>, String>> + use<> {
+    ) -> impl Future<Output = Result<Usages, String>> + use<> {
         self.browse(move |reply| BrowseCommand::Usages(target, listed, reply))
     }
 
@@ -113,7 +113,7 @@ impl Core {
         &self,
         target: &ObjectPath,
         listed: &ListedSchemas,
-    ) -> Result<Vec<Usage>, CoreError> {
+    ) -> Result<Usages, CoreError> {
         let mut slot = self.search_session.lock().await;
         let session = self.start_search(&mut slot).await?;
         let found = usages(session, target, listed).await;
