@@ -24,6 +24,7 @@ fn commands_are_enabled_as_the_selection_allows(cx: &mut TestAppContext) {
             "Full-text search",
             "Bookmark",
             "Generate DDL",
+            "Import",
             "Refresh",
             "Rename",
             "Drop",
