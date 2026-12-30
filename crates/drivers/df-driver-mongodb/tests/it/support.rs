@@ -74,6 +74,7 @@ impl Fixture {
         };
         // What a run that was killed left behind.
         drop_collections(&fixture.database, &fixture.name).await;
+        kill_cursors(&fixture).await;
         Some(fixture)
     }
 
@@ -117,6 +118,20 @@ async fn drop_collections(database: &Database, name: &str) {
             let dropped = database.collection::<Document>(&found).drop().await;
             dropped.expect("the collection is dropped");
         }
+    }
+}
+
+/// Kills the open cursors on the test's collection, which outlive it and their client.
+async fn kill_cursors(fixture: &Fixture) {
+    let listed = listed(fixture).await;
+    let cursors = listed.iter().filter_map(|left| {
+        let cursor = left.as_document()?.get_document("cursor").ok()?;
+        cursor.get_i64("cursorId").ok()
+    });
+    for cursor in cursors {
+        let kill = doc! {"killCursors": &fixture.name, "cursors": [cursor]};
+        let killed = fixture.database.run_command(kill).await;
+        killed.expect("the cursor is killed");
     }
 }
 
