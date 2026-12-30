@@ -39,10 +39,15 @@ pub struct TableAt {
 }
 
 impl TableAt {
+    /// `schema.table`.
+    pub fn name(&self) -> String {
+        let TableId { schema, table } = &self.table;
+        format!("{schema}.{table}")
+    }
+
     /// `schema.table [source]`, as the tabs name things.
     fn label(&self) -> String {
-        let TableId { schema, table } = &self.table;
-        format!("{schema}.{table} [{}]", self.source.source_name())
+        format!("{} [{}]", self.name(), self.source.source_name())
     }
 }
 
@@ -228,7 +233,7 @@ pub fn compare_loaded(
 }
 
 /// Cancel and the button that goes ahead, which closes the dialog before it does.
-fn dialog_buttons<V: 'static>(
+pub fn dialog_buttons<V: 'static>(
     action: Button,
     ready: bool,
     run: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,

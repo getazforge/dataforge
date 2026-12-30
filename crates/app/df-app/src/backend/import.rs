@@ -1,23 +1,29 @@
-//! Adding the rows of a file to a table.
+//! Adding the rows of a file to a table, and reading its first ones to choose how.
 
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use df_core::import::{self, ImportOptions, OnError};
+use df_core::import::{self, ImportOptions, OnError, Sample};
+use df_core::transfer::TableId;
 use df_core::{CoreError, Format};
 
 use super::stop::stoppable;
 use super::{Backend, BrowseCommand, Core};
 
+/// Rows shown of a file before it is imported.
+const SAMPLE_ROWS: usize = 8;
+
 #[derive(Debug)]
 pub struct Import {
-    pub schema: String,
-    pub table: String,
-    /// Its first line names the columns, unless it is JSON.
+    pub table: TableId,
     pub path: PathBuf,
     pub format: Format,
+    /// Of CSV and TSV: the first line names the columns.
+    pub header: bool,
+    /// The table's column for each of the file's; `None` leaves one out.
+    pub columns: Vec<Option<String>>,
     /// Set to stop it; the table is then as it was.
     pub cancel: Arc<AtomicBool>,
 }
@@ -30,6 +36,24 @@ impl Backend {
     ) -> impl Future<Output = Result<u64, String>> + use<> {
         self.browse(move |reply| BrowseCommand::Import(import, reply))
     }
+
+    /// The first rows of a file, as an import reads them.
+    pub fn sample_file(
+        &self,
+        path: PathBuf,
+        format: Format,
+        header: bool,
+    ) -> impl Future<Output = Result<Sample, String>> + use<> {
+        self.browse(move |reply| BrowseCommand::SampleFile(path, format, header, reply))
+    }
+}
+
+pub(super) async fn sample_file(
+    path: PathBuf,
+    format: Format,
+    header: bool,
+) -> Result<Sample, CoreError> {
+    import::sample(&path, &format, header, SAMPLE_ROWS).await
 }
 
 impl Core {
@@ -40,8 +64,9 @@ impl Core {
         let canceller = session.canceller();
         let options = ImportOptions {
             format: import.format,
-            header: true,
+            header: import.header,
             create_table: false,
+            columns: import.columns,
             on_error: OnError::Abort,
         };
         let mut progress = |_| {};
@@ -49,9 +74,9 @@ impl Core {
             &mut *session,
             engine,
             &import.path,
-            &import.schema,
             &import.table,
             options,
+            &import.cancel,
             &mut progress,
         );
         let report = stoppable(imported, &import.cancel, &[canceller]).await;

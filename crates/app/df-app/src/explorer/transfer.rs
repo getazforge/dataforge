@@ -1,5 +1,7 @@
 //! "Export" and "Import" on a table: every row to a new file, or a file's rows added to it.
 
+mod import_dialog;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -10,9 +12,11 @@ use gpui_kit::*;
 
 use super::model::Node;
 use crate::backend::{Backend, Export, Import, TableRows};
-use crate::notifications::{Level, Notice, notify};
+use crate::data_transfer::TableAt;
+use crate::dialog::open_dialog;
 use crate::production::{self, Question};
 use crate::transfer::{self, Transfer};
+use import_dialog::{ImportView, Reading};
 
 /// Whether the core imports into the engine's tables.
 pub(super) fn can_import(engine: Engine) -> bool {
@@ -35,18 +39,33 @@ pub(super) fn export(node: &Node, source: Backend, format: Format, cx: &mut App)
     .detach();
 }
 
-/// Asks for a file, then adds its rows to the table of `node`.
-pub(super) fn import(node: &Node, source: Backend, window: &mut Window, cx: &mut App) {
+/// Asks for a file, then how to add its rows to `into`.
+pub(super) fn import(into: TableAt, window: &mut Window, cx: &mut App) {
     let chosen = transfer::existing_file(cx);
-    let node = node.clone();
     window
         .spawn(cx, async move |cx| {
             if let Some(path) = chosen.await {
                 // The window may be gone.
-                let _ = cx.update(|window, cx| import_from(path, &node, source, window, cx));
+                let _ = cx.update(|window, cx| open_import(path, into, window, cx));
             }
         })
         .detach();
+}
+
+fn open_import(
+    path: PathBuf,
+    into: TableAt,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<ImportView> {
+    let title = import_title(&path, &into);
+    let view = cx.new(|cx| ImportView::new(path, into, Box::new(confirm_import), cx));
+    open_dialog(title.into(), &view, window, cx);
+    view
+}
+
+fn import_title(path: &Path, into: &TableAt) -> String {
+    format!("Import {} into {}", transfer::file_name(path), into.name())
 }
 
 fn export_to(path: PathBuf, node: &Node, source: &Backend, format: Format, cx: &mut App) {
@@ -66,45 +85,37 @@ fn export_to(path: PathBuf, node: &Node, source: &Backend, format: Format, cx: &
 }
 
 /// A production data source is asked about first.
-fn import_from(path: PathBuf, node: &Node, source: Backend, window: &mut Window, cx: &mut App) {
-    let file = transfer::file_name(&path);
-    let Some(format) = format_of(&path) else {
-        let notice = Notice::new(Level::Error, "Import failed");
-        return notify(notice.detail(format!("{file} is not CSV, TSV or JSON")), cx);
-    };
-    let name = source.source_name();
-    let what = format!("Import {file} into {}.{}", node.schema, node.name);
-    let node = node.clone();
-    let run = move |_: &mut Window, cx: &mut App| {
-        start_import(path.clone(), format.clone(), &node, &source, cx);
-    };
-    if production::is_production(&name, cx) {
-        production::ask(Question::production(&name, what), run, window, cx);
-    } else {
-        run(window, cx);
+fn confirm_import(
+    path: PathBuf,
+    into: &TableAt,
+    reading: Reading,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let name = into.source.source_name();
+    if !production::is_production(&name, cx) {
+        return start_import(path, into, reading, cx);
     }
+    let question = Question::production(&name, import_title(&path, into));
+    let into = into.clone();
+    let run = move |_: &mut Window, cx: &mut App| {
+        start_import(path.clone(), &into, reading.clone(), cx);
+    };
+    production::ask(question, run, window, cx);
 }
 
-fn start_import(path: PathBuf, format: Format, node: &Node, source: &Backend, cx: &mut App) {
+fn start_import(path: PathBuf, into: &TableAt, reading: Reading, cx: &mut App) {
     let cancel = Arc::new(AtomicBool::new(false));
     let file = transfer::file_name(&path);
-    let imported = source.import_table(Import {
-        schema: node.schema.clone(),
-        table: node.name.clone(),
+    let imported = into.source.import_table(Import {
+        table: into.table.clone(),
         path,
-        format,
+        format: reading.format,
+        header: reading.header,
+        columns: reading.columns,
         cancel: cancel.clone(),
     });
     transfer::follow(Transfer::Import, file, cancel, imported, cx).detach();
-}
-
-/// By the file's extension.
-fn format_of(path: &Path) -> Option<Format> {
-    let extension = path.extension()?.to_str()?;
-    let formats = [Format::Csv, Format::Tsv, Format::Json];
-    formats
-        .into_iter()
-        .find(|format| format.extension().eq_ignore_ascii_case(extension))
 }
 
 #[cfg(test)]
