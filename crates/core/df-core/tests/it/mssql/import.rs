@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use super::support::{DropOnExit, catalog_turn, one, rows, run, session};
-use df_core::import::{self, ImportOptions, ImportReport, OnError};
+use df_core::import::{self, ImportOptions, ImportReport, NewTable, OnError};
 use df_core::transfer::TableId;
-use df_core::{CoreError, Format};
+use df_core::{CoreError, Field, Format, Part, TableDraft};
 use df_driver_api::{Engine, Row};
 use df_driver_mssql::MssqlSession;
 use tokio::sync::MutexGuard;
@@ -50,14 +50,22 @@ impl Table {
         create_table: bool,
         on_error: OnError,
     ) -> Result<ImportReport, CoreError> {
-        std::fs::write(&self.file, csv).unwrap();
         let options = ImportOptions {
             format: Format::Csv,
             header,
-            create_table,
+            create: create_table.then_some(NewTable::Proposed),
             columns: Vec::new(),
             on_error,
         };
+        self.import_with(csv, options).await
+    }
+
+    async fn import_with(
+        &mut self,
+        csv: &str,
+        options: ImportOptions,
+    ) -> Result<ImportReport, CoreError> {
+        std::fs::write(&self.file, csv).unwrap();
         let result = import::to_table(
             &mut self.session,
             Engine::SqlServer,
@@ -170,6 +178,56 @@ async fn fills_an_existing_table() {
             row(&[Some("3"), Some("1"), Some("third")]),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_new_table_has_the_types_chosen_and_is_gone_when_the_import_fails() {
+    let Some(mut table) = Table::new("designed", None).await else {
+        return;
+    };
+    let name = table.name.clone();
+    let draft = |types: [&str; 2]| {
+        let mut draft = TableDraft::new("dbo");
+        draft.name.clone_from(&name);
+        draft.add(Part::Column);
+        let named = ["code", "on"].into_iter().zip(types);
+        for (column, (name, data_type)) in draft.columns.iter_mut().zip(named) {
+            column.name = name.to_owned();
+            column.data_type = data_type.to_owned();
+        }
+        draft
+    };
+    let into = |types| ImportOptions {
+        format: Format::Csv,
+        header: true,
+        create: Some(NewTable::Designed(draft(types))),
+        columns: vec![Some("code".to_owned()), None, Some("on".to_owned())],
+        on_error: OnError::Abort,
+    };
+    let refused = |error: CoreError, types| {
+        let error = error.driver_error().expect("the server's");
+        let problem = draft(types).refused(Engine::SqlServer, error);
+        problem.map(|problem| (problem.part, problem.position, problem.field))
+    };
+
+    let (good, bad) = (["nvarchar(9)", "bit"], ["nvarchar(9)", "nope"]);
+    let failed = table
+        .import_with("n,x,on\n007,x,t\n8,x,2\n", into(good))
+        .await;
+    assert!(
+        matches!(failed, Err(CoreError::NothingImported(_))),
+        "{failed:?}"
+    );
+    let csv = "n,x,on\n007,x,t\n";
+    let unknown = table.import_with(csv, into(bad)).await.unwrap_err();
+    let of_type = Some((Some(Part::Column), 1, Field::Type));
+    assert_eq!(refused(unknown, bad), of_type);
+    // That it can be created says that the failures left none.
+    let report = table.import_with(csv, into(good)).await.unwrap();
+    assert_eq!(report.imported, 1);
+    assert_eq!(table.stored("*").await, [row(&[Some("007"), Some("1")])]);
+    let taken = table.import_with(csv, into(good)).await.unwrap_err();
+    assert_eq!(refused(taken, good), Some((None, 0, Field::Name)));
 }
 
 #[tokio::test]

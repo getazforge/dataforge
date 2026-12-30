@@ -1,62 +1,121 @@
 //! The content of the "Import" dialog: how the file is read, its first rows, and which
-//! column of the table takes each of the file's. It runs nothing.
+//! column of the table takes each of the file's, or the new table made of them. It runs
+//! nothing.
+
+mod new_table;
+mod view;
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use df_core::Format;
 use df_core::import::Sample;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::checkbox::Checkbox;
+use df_core::{Format, Problem, TableDraft};
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme, Sizable, v_flex};
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::data_transfer::{TableAt, dialog_buttons};
-use crate::dialog::{DialogBody, message};
-use crate::form_layout::{check_row, row};
-use crate::transfer::one_line;
-use crate::{preferences, transfer};
+use crate::backend::Backend;
+use crate::dialog::DialogBody;
+use crate::transfer;
+use new_table::NewTable;
 
-const COLUMN_WIDTH: Pixels = px(160.);
-/// What a preview's cell has room for, and more.
-const CELL_CHARACTERS: usize = 60;
-const SKIP: &str = "Skip";
+/// Import was pressed.
+pub(super) struct ImportRequested;
 
-type Run = Box<dyn Fn(PathBuf, &TableAt, Reading, &mut Window, &mut App)>;
+/// Where a file's rows go.
+#[derive(Clone)]
+pub(in crate::explorer) struct ImportInto {
+    pub source: Backend,
+    pub schema: String,
+    /// `None` for a new one.
+    pub table: Option<String>,
+}
 
-/// How the file is read, once it is decided.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What is imported and how, once it is decided.
+#[derive(Debug)]
 pub(super) struct Reading {
+    pub path: PathBuf,
     pub format: Format,
     pub header: bool,
+    pub table: String,
+    /// The table to create first.
+    pub create: Option<TableDraft>,
     /// The table's column for each of the file's.
     pub columns: Vec<Option<String>>,
 }
 
+/// What the lower half shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tab {
+    Data,
+    Sql,
+}
+
 pub(super) struct ImportView {
     path: PathBuf,
-    into: TableAt,
+    into: ImportInto,
     format: Format,
     /// Of CSV and TSV: a described format has its own.
     header: bool,
-    /// The table's columns, once read.
+    new: Option<NewTable>,
+    /// The columns of a table that exists, once read.
     targets: Vec<String>,
-    sample: Option<Sample>,
-    /// The table's column for each of the sample's.
+    /// The one of them for each of the sample's.
     columns: Vec<Option<String>>,
+    sample: Option<Sample>,
+    tab: Tab,
     error: Option<SharedString>,
-    run: Run,
+    changed: bool,
+    /// Asking whether to lose what was changed.
+    discarding: bool,
+    /// Set to stop the import, while the table is not there yet to take its rows.
+    running: Option<Arc<AtomicBool>>,
     _reading_table: Task<()>,
     reading_file: Task<()>,
 }
 
+impl EventEmitter<ImportRequested> for ImportView {}
+
 impl ImportView {
-    pub fn new(path: PathBuf, into: TableAt, run: Run, cx: &mut Context<Self>) -> Self {
-        let TableAt { source, table } = &into;
-        let details = source.table_details(&table.schema, &table.table);
-        let reading_table = cx.spawn(async move |this, cx| {
+    pub fn new(
+        path: PathBuf,
+        into: ImportInto,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self {
+            format: Format::of_path(&path).unwrap_or(Format::Csv),
+            path,
+            into,
+            header: true,
+            new: None,
+            targets: Vec::new(),
+            columns: Vec::new(),
+            sample: None,
+            tab: Tab::Data,
+            error: None,
+            changed: false,
+            discarding: false,
+            running: None,
+            _reading_table: Task::ready(()),
+            reading_file: Task::ready(()),
+        };
+        view._reading_table = match view.into.table.clone() {
+            Some(table) => view.read_columns(&table, cx),
+            None => {
+                let name = view.path.file_stem().unwrap_or_default();
+                let name = name.to_string_lossy().into_owned();
+                view.new = Some(NewTable::new(&view.into, name, window, cx));
+                view.read_names(cx)
+            }
+        };
+        view.read_file(window, cx);
+        view
+    }
+
+    fn read_columns(&self, table: &str, cx: &mut Context<Self>) -> Task<()> {
+        let details = self.into.source.table_details(&self.into.schema, table);
+        cx.spawn(async move |this, cx| {
             let details = details.await;
             // The view goes with its dialog.
             let _ = this.update(cx, |this, cx| {
@@ -70,38 +129,42 @@ impl ImportView {
                 }
                 cx.notify();
             });
-        });
-        let mut view = Self {
-            format: Format::of_path(&path).unwrap_or(Format::Csv),
-            path,
-            into,
-            header: true,
-            targets: Vec::new(),
-            sample: None,
-            columns: Vec::new(),
-            error: None,
-            run,
-            _reading_table: reading_table,
-            reading_file: Task::ready(()),
-        };
-        view.read_file(cx);
-        view
+        })
     }
 
-    fn read_file(&mut self, cx: &mut Context<Self>) {
+    /// Reads which names a new table cannot have.
+    fn read_names(&self, cx: &mut Context<Self>) -> Task<()> {
+        let objects = self.into.source.schema(&self.into.schema);
+        cx.spawn(async move |this, cx| {
+            let objects = objects.await;
+            // The view goes with its dialog.
+            let _ = this.update(cx, |this, cx| {
+                match (objects, &mut this.new) {
+                    (Ok(objects), Some(new)) => new.set_taken(&objects),
+                    (Err(error), _) => this.error = Some(error.into()),
+                    _ => {}
+                }
+                cx.notify();
+            });
+        })
+    }
+
+    fn read_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.error = None;
         self.sample = None;
         self.columns.clear();
         let path = self.path.clone();
-        let sample = self
-            .into
-            .source
-            .sample_file(path, self.format.clone(), self.header);
-        self.reading_file = cx.spawn(async move |this, cx| {
+        let format = self.format.clone();
+        let sample = self.into.source.sample_file(path, format, self.header);
+        self.reading_file = cx.spawn_in(window, async move |this, cx| {
             let sample = sample.await;
             // The view goes with its dialog.
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 match sample {
                     Ok(sample) => {
+                        if let Some(new) = &mut this.new {
+                            new.set_columns(&sample.columns, window, cx);
+                        }
                         this.sample = Some(sample);
                         this.match_columns();
                     }
@@ -113,16 +176,30 @@ impl ImportView {
         cx.notify();
     }
 
-    pub fn choose_format(&mut self, format: Format, cx: &mut Context<Self>) {
-        self.format = format;
-        self.error = None;
-        self.read_file(cx);
+    pub fn choose_format(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
+        if self.running.is_none() {
+            self.changed = true;
+            self.format = format;
+            self.read_file(window, cx);
+        }
     }
 
-    pub fn set_header(&mut self, header: bool, cx: &mut Context<Self>) {
-        self.header = header;
+    pub fn set_header(&mut self, header: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.running.is_none() {
+            self.changed = true;
+            self.header = header;
+            self.read_file(window, cx);
+        }
+    }
+
+    /// The form of the new table is another.
+    fn edited(&mut self, cx: &mut Context<Self>) {
+        self.changed = true;
         self.error = None;
-        self.read_file(cx);
+        if let Some(new) = &mut self.new {
+            new.refused = None;
+        }
+        cx.notify();
     }
 
     /// Whether the file names its columns.
@@ -141,8 +218,10 @@ impl ImportView {
             return;
         };
         let found: Vec<Option<String>> = if self.is_named() {
-            let names = sample.columns.iter();
-            names.map(|name| same_name(name, &self.targets)).collect()
+            let columns = sample.columns.iter();
+            columns
+                .map(|column| same_name(&column.name, &self.targets))
+                .collect()
         } else {
             let positions = 0..sample.columns.len();
             positions.map(|ix| self.targets.get(ix).cloned()).collect()
@@ -158,6 +237,10 @@ impl ImportView {
 
     /// Sends the file's column `ix` to `target`, which no other column fills then.
     pub fn choose_target(&mut self, ix: usize, target: Option<String>, cx: &mut Context<Self>) {
+        if self.running.is_some() {
+            return;
+        }
+        self.changed = true;
         for column in &mut self.columns {
             if *column == target {
                 *column = None;
@@ -169,78 +252,71 @@ impl ImportView {
         cx.notify();
     }
 
-    /// `None` until some column has a target.
-    pub fn reading(&self) -> Option<Reading> {
-        self.columns.iter().any(Option::is_some).then(|| Reading {
+    pub fn into(&self) -> &ImportInto {
+        &self.into
+    }
+
+    pub fn title(&self) -> String {
+        let ImportInto { schema, table, .. } = &self.into;
+        let file = transfer::file_name(&self.path);
+        match table {
+            Some(table) => format!("Import {file} into {schema}.{table}"),
+            None => format!("Import {file} into {schema}"),
+        }
+    }
+
+    /// What is asked about before it runs.
+    pub fn question(&self, cx: &App) -> String {
+        match &self.new {
+            Some(new) => format!("{}.{}", self.title(), new.draft(cx).name),
+            None => self.title(),
+        }
+    }
+
+    /// `None` until some column has a target, and while something of a new table is wrong.
+    pub fn reading(&self, cx: &App) -> Option<Reading> {
+        self.sample.as_ref()?;
+        let (table, create, columns) = match &self.new {
+            Some(new) => {
+                let draft = new.draft(cx);
+                let wrong = new.problems(&draft).any();
+                let name = draft.name.clone();
+                (name, (!wrong).then_some(Some(draft))?, new.columns(cx))
+            }
+            None => (self.into.table.clone()?, None, self.columns.clone()),
+        };
+        columns.iter().any(Option::is_some).then(|| Reading {
+            path: self.path.clone(),
             format: self.format.clone(),
             header: self.header,
-            columns: self.columns.clone(),
+            table,
+            create,
+            columns,
         })
     }
 
-    fn target_menu(&self, ix: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let chosen = self.columns.get(ix).cloned().flatten();
-        let targets = self.targets.clone();
-        let view = cx.entity();
-        let label = chosen.clone().unwrap_or_else(|| SKIP.to_owned());
-        Button::new(("import-target", ix))
-            .label(label)
-            .small()
-            .w_full()
-            .when(chosen.is_none(), ButtonVariants::ghost)
-            .dropdown_caret(true)
-            .dropdown_menu(move |menu, _, _| {
-                let choices = std::iter::once(None).chain(targets.iter().cloned().map(Some));
-                choices.fold(menu.scrollable(true), |menu, target| {
-                    let view = view.clone();
-                    let name = target.clone().unwrap_or_else(|| SKIP.to_owned());
-                    let item = PopupMenuItem::new(name);
-                    menu.item(item.on_click(move |_, _, cx| {
-                        view.update(cx, |view, cx| view.choose_target(ix, target.clone(), cx));
-                    }))
-                })
-            })
+    /// Nothing can be edited while the server is asked for the table.
+    pub fn set_running(&mut self, running: Option<Arc<AtomicBool>>, cx: &mut Context<Self>) {
+        self.error = None;
+        if let Some(new) = &mut self.new {
+            new.lock(running.is_some(), cx);
+        }
+        self.running = running;
+        cx.notify();
     }
 
-    /// One of the file's columns: its name, its target and its first values.
-    fn column(
-        &self,
-        (ix, name): (usize, &str),
-        rows: &[Vec<Option<String>>],
+    /// The import ended before the table was there, `refused` for a field of a new one.
+    pub fn fail(
+        &mut self,
+        refused: Option<(Problem, String)>,
+        error: String,
         cx: &mut Context<Self>,
-    ) -> Div {
-        let null = SharedString::from(preferences::get(cx).null_text.clone());
-        let muted = cx.theme().muted_foreground;
-        let cells = rows.iter().map(|row| {
-            let cell = div().truncate();
-            match row.get(ix).cloned().flatten() {
-                Some(value) => cell.child(one_line(&value, CELL_CHARACTERS)),
-                None => cell.text_color(muted).child(null.clone()),
-            }
-        });
-        v_flex()
-            .w(COLUMN_WIDTH)
-            .flex_none()
-            .gap_1()
-            .child(
-                div()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(one_line(name, CELL_CHARACTERS)),
-            )
-            .child(self.target_menu(ix, cx))
-            .children(cells)
-    }
-
-    fn preview(&self, cx: &mut Context<Self>) -> Div {
-        let columns = self.sample.iter().flat_map(|sample| {
-            let names = sample.columns.iter().map(String::as_str).enumerate();
-            names.map(|name| (name, &sample.rows))
-        });
-        let columns: Vec<_> = columns
-            .map(|(name, rows)| self.column(name, rows, cx))
-            .collect();
-        transfer::preview("import-preview", columns, cx)
+    ) {
+        self.set_running(None, cx);
+        match (&mut self.new, refused) {
+            (Some(new), Some((at, why))) => new.refused = Some((at, why.into())),
+            _ => self.error = Some(error.into()),
+        }
     }
 }
 
@@ -254,48 +330,25 @@ fn same_name(name: &str, targets: &[String]) -> Option<String> {
 
 impl DialogBody for ImportView {
     fn first_input(&self) -> Option<&Entity<InputState>> {
-        None
+        self.new.as_ref().map(|new| &new.name)
+    }
+
+    /// Stops what is running; with something changed the first Escape asks, and another
+    /// goes back to it.
+    fn allows_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some(cancel) = &self.running {
+            cancel.store(true, Ordering::Relaxed);
+            return false;
+        }
+        if !self.changed {
+            return true;
+        }
+        self.discarding = !self.discarding;
+        cx.notify();
+        false
     }
 
     fn width() -> Option<Pixels> {
         Some(px(720.))
-    }
-}
-
-impl Render for ImportView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let ready = self.reading().is_some();
-        let built_in = matches!(self.format, Format::Csv | Format::Tsv);
-        let header = built_in.then(|| {
-            Checkbox::new("import-header")
-                .label("Header row")
-                .checked(self.header)
-                .on_click(cx.listener(|this, &on, _, cx| this.set_header(on, cx)))
-        });
-        let view = cx.entity();
-        let format = transfer::format_menu(
-            "import-format",
-            transfer::readable_formats(cx),
-            &self.format,
-            move |format, _, cx| view.update(cx, |view, cx| view.choose_format(format, cx)),
-        );
-        let danger = cx.theme().danger;
-        let error = self.error.clone();
-        v_flex()
-            .gap_3()
-            .child(row("Format").child(format))
-            .children(header.map(check_row))
-            .child(self.preview(cx))
-            .children(error.map(|error| message("import-error", error, danger)))
-            .child(dialog_buttons(
-                Button::new("import-run").label("Import").primary(),
-                ready,
-                |this: &mut Self, window, cx| {
-                    if let Some(reading) = this.reading() {
-                        (this.run)(this.path.clone(), &this.into, reading, window, cx);
-                    }
-                },
-                cx,
-            ))
     }
 }

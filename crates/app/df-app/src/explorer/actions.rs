@@ -1,5 +1,7 @@
 //! What the commands on an object do, chosen from its menu or from the palette.
 
+use std::rc::Rc;
+
 use df_core::commands::Command;
 use df_core::grid::full_text::can_search;
 use df_core::keymap::Action;
@@ -15,7 +17,7 @@ use gpui_kit::*;
 use super::bookmarks::Target;
 use super::confirm::{ConfirmEvent, ConfirmView};
 use super::model::Node;
-use super::transfer::{self, can_import};
+use super::transfer::{self, ImportInto, can_import};
 use super::{ExplorerPanel, NewQueryRequested, UsagesRequested, ddl};
 use crate::backend::{Backend, SourceKey};
 use crate::data_transfer::{self, TableAt};
@@ -174,7 +176,14 @@ impl ExplorerPanel {
             Run::NewTable => self.new_table(node, backend, cx),
             Run::EditTable => self.edit_table(node, backend, None, cx),
             Run::Export => transfer::export(node, backend, window, cx),
-            Run::Import => transfer::import(table_at(node, backend), window, cx),
+            Run::Import => {
+                let into = ImportInto {
+                    source: backend,
+                    schema: node.schema.clone(),
+                    table: (node.kind != ObjectKind::Schema).then(|| node.name.clone()),
+                };
+                transfer::import(into, Rc::new(Self::relist(cx)), window, cx);
+            }
             Run::CopyTable => self.copy_table(node, backend, window, cx),
             Run::CompareData => {
                 let left = table_at(node, backend);
@@ -191,15 +200,19 @@ impl ExplorerPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let from = table_at(node, backend);
+        data_transfer::copy_to(from, &self.sources, Self::relist(cx), window, cx);
+    }
+
+    /// Lists again a schema that something was added to.
+    fn relist(cx: &mut Context<Self>) -> impl Fn(SourceKey, String, &mut App) + 'static + use<> {
         let explorer = cx.weak_entity();
-        let copied = move |source: SourceKey, schema: String, cx: &mut App| {
+        move |source, schema, cx| {
             // The explorer is gone only while the window closes.
             let _ = explorer.update(cx, |explorer, cx| {
                 explorer.list_schema(source, schema, cx);
             });
-        };
-        let from = table_at(node, backend);
-        data_transfer::copy_to(from, &self.sources, copied, window, cx);
+        }
     }
 
     /// Opens the dialog that shows the command's statement.

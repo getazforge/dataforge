@@ -14,7 +14,7 @@ use gpui_kit::*;
 
 use crate::notifications::{Level, Notice, notify};
 use crate::{preferences, tasks};
-pub use form::{format_menu, one_line, preview, preview_lines};
+pub use form::{PREVIEW_HEIGHT, format_menu, one_line, preview, preview_lines};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transfer {
