@@ -147,7 +147,7 @@ fn the_preview_follows_every_option(cx: &mut TestAppContext) {
     set_null(&view, "a,b", cx);
     let error = "The NULL text can't hold the separator, the quote or a line break";
     assert_eq!(label("export-null-error", cx).as_deref(), Some(error));
-    assert!(preview(&view, cx).ends_with("10,nil") || preview(&view, cx).ends_with("10,a"));
+    assert!(preview(&view, cx).ends_with("10,a"));
     cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
     press("export-copy", cx);
     press("export-run", cx);
