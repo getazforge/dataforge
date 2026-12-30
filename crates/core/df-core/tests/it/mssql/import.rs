@@ -200,7 +200,7 @@ async fn a_new_table_has_the_types_chosen_and_is_gone_when_the_import_fails() {
     let into = |types| ImportOptions {
         format: Format::Csv,
         header: true,
-        create: Some(NewTable::Designed(draft(types))),
+        create: Some(NewTable::Designed(Box::new(draft(types)))),
         columns: vec![Some("code".to_owned()), None, Some("on".to_owned())],
         on_error: OnError::Abort,
     };

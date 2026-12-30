@@ -53,7 +53,7 @@ pub enum NewTable {
     /// Every column of the file, with the proposed types.
     Proposed,
     /// As the user left it. The draft's names are those of the table imported into.
-    Designed(TableDraft),
+    Designed(Box<TableDraft>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

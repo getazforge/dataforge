@@ -302,7 +302,7 @@ async fn a_new_table_has_the_types_chosen_and_is_gone_when_the_import_fails() {
     for mut place in places("designed").await {
         let schema = place.schema.clone();
         let into = |types| ImportOptions {
-            create: Some(NewTable::Designed(draft(&schema, "made", types))),
+            create: Some(NewTable::Designed(Box::new(draft(&schema, "made", types)))),
             columns: vec![Some("code".to_owned()), None, Some("day".to_owned())],
             ..options(Format::Csv)
         };

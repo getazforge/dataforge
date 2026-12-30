@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use df_core::import::{ProposedColumn, Sample, SqlType};
 use df_core::{CoreError, Field, Format, Part, Problem};
+use gpui_kit::test::TestWindowExt;
 use gpui_kit::{SharedString, TestAppContext, VisualTestContext};
 
 use super::tests::{begin, sample, show, told};
@@ -71,7 +72,12 @@ fn a_file_becomes_a_table_with_the_types_chosen(cx: &mut TestAppContext) {
     let proposed = "create table s.codes (\n    code integer,\n    skipped text,\n    day date\n);";
     assert_eq!(script(cx).as_deref(), Some(proposed));
 
-    fill("import-type-0", "text", cx);
+    // The first of the types offered.
+    fill("import-type-0", "tex", cx);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(("import-type-0", 2_usize), cx);
+    });
     fill("import-name-2", "on_day", cx);
     press("import-column-1", cx);
     fill("import-table", "made", cx);

@@ -3,6 +3,7 @@
 //! highlighted and Escape closes it.
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::POPUP_PRIORITY;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable, v_flex};
@@ -223,8 +224,11 @@ impl Render for SuggestInput {
         };
         let list = self.open.map(|(highlighted, all)| {
             let list = self.list(highlighted, all, cx);
-            // The list hangs from a line of its own, which is below the input.
-            div().child(deferred(anchored().snap_to_window().child(list)).with_priority(1))
+            // The list hangs from a line of its own, which is below the input, and is drawn
+            // over a dialog that has it.
+            div().child(
+                deferred(anchored().snap_to_window().child(list)).with_priority(POPUP_PRIORITY),
+            )
         });
         v_flex()
             .capture_action(cx.listener(Self::accept))

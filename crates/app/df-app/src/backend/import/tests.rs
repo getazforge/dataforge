@@ -109,7 +109,7 @@ async fn a_refused_table_says_which_field_and_a_failed_import_leaves_none() {
             path: path.clone(),
             format: Format::Csv,
             header: true,
-            create: Some(draft),
+            create: Some(Box::new(draft)),
             columns: vec![Some("code".into())],
             cancel: Arc::default(),
             started,

@@ -39,7 +39,7 @@ pub(super) struct Reading {
     pub header: bool,
     pub table: String,
     /// The table to create first.
-    pub create: Option<TableDraft>,
+    pub create: Option<Box<TableDraft>>,
     /// The table's column for each of the file's.
     pub columns: Vec<Option<String>>,
 }
@@ -195,7 +195,10 @@ impl ImportView {
     /// The form of the new table is another.
     fn edited(&mut self, cx: &mut Context<Self>) {
         self.changed = true;
-        self.error = None;
+        // A file that cannot be read stays so whatever the form says.
+        if self.sample.is_some() {
+            self.error = None;
+        }
         if let Some(new) = &mut self.new {
             new.refused = None;
         }
@@ -281,7 +284,11 @@ impl ImportView {
                 let draft = new.draft(cx);
                 let wrong = new.problems(&draft).any();
                 let name = draft.name.clone();
-                (name, (!wrong).then_some(Some(draft))?, new.columns(cx))
+                (
+                    name,
+                    (!wrong).then(|| Some(Box::new(draft)))?,
+                    new.columns(cx),
+                )
             }
             None => (self.into.table.clone()?, None, self.columns.clone()),
         };

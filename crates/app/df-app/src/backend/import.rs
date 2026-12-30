@@ -22,7 +22,7 @@ pub struct Import {
     /// Of CSV and TSV: the first line names the columns.
     pub header: bool,
     /// The table to create first; `None` for one that exists.
-    pub create: Option<TableDraft>,
+    pub create: Option<Box<TableDraft>>,
     /// The table's column for each of the file's; `None` leaves one out.
     pub columns: Vec<Option<String>>,
     /// Set to stop it; the table is then as it was.
