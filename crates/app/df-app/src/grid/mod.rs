@@ -100,8 +100,8 @@ pub struct GridPanel {
     /// What the fields were typed for; see `GridDelegate::opened`.
     fields_for: u64,
     fields_shown: bool,
-    /// What to filter this table by once it is open.
-    first_filter: Option<(TableName, String)>,
+    /// The WHERE and ORDER BY this table is to have once it is open.
+    first_filter: Option<(TableName, (String, String))>,
     summary: Summary,
     mode: Mode,
     transposed: bool,
@@ -133,10 +133,10 @@ impl GridPanel {
             let opened = table.read(cx).delegate().opened;
             if this.fields_for != opened {
                 this.fields_for = opened;
-                this.fields.set("", window, cx);
+                this.fields.set("", "", window, cx);
             }
-            if let Some(filter) = this.take_first_filter(cx) {
-                this.fields.set(&filter, window, cx);
+            if let Some((filter, order)) = this.take_first_filter(cx) {
+                this.fields.set(&filter, &order, window, cx);
                 this.apply_filter(cx);
             }
             let (preview, switch) = table.update(cx, |state, _| {
@@ -208,6 +208,24 @@ impl GridPanel {
             state.delegate_mut().disconnected();
             state.refresh(cx);
         });
+    }
+
+    /// The source of the open table is another now: the table is read there, filtered and
+    /// sorted as it was. One the user disconnected stays so.
+    pub fn source_changed(&mut self, cx: &mut Context<Self>) {
+        let delegate = self.table.read(cx).delegate();
+        let Some(to) = delegate
+            .table_name
+            .clone()
+            .filter(|_| !delegate.disconnected)
+        else {
+            return;
+        };
+        // After a failure there are none, and those from before still wait.
+        if delegate.clauses != Default::default() {
+            self.first_filter = Some((to.clone(), delegate.clauses.clone()));
+        }
+        self.show_table(&to, cx);
     }
 
     pub fn show_result(&mut self, rows: &RowSet, cx: &mut Context<Self>) {
