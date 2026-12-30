@@ -6,6 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use df_sql::Dialect;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +52,10 @@ impl WorkspaceFile {
                     },
                 },
                 file: shape.file,
+                dialect: shape.dialect.and_then(|name| {
+                    let mut all = Dialect::ALL.into_iter();
+                    all.find(|dialect| dialect.to_string() == name)
+                }),
             })
             .collect()
     }
@@ -58,12 +63,13 @@ impl WorkspaceFile {
     pub(super) fn set_tabs(&mut self, tabs: &[OpenTab]) {
         self.tabs = tabs
             .iter()
-            .map(|OpenTab { tab, file }| TabShape {
+            .map(|OpenTab { tab, file, dialect }| TabShape {
                 data_source: tab.data_source.clone(),
                 text: tab.text.clone(),
                 line: tab.caret.line,
                 column: tab.caret.column,
                 file: file.clone(),
+                dialect: dialect.map(|dialect| dialect.to_string()),
             })
             .collect();
     }
@@ -78,6 +84,9 @@ struct TabShape {
     /// Absent in files written before there were query files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     file: Option<QueryFile>,
+    /// By name. Absent unless one was chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dialect: Option<String>,
 }
 
 /// The folder that holds one file per project.

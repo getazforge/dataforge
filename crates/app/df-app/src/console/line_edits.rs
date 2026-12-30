@@ -5,8 +5,6 @@ use std::ops::Range;
 
 use df_core::editor::Buffer;
 use df_core::keymap::Action;
-use df_driver_api::Engine;
-use df_sql::Dialect;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 
@@ -42,10 +40,9 @@ impl ConsolePanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.takes_sql() {
+        let Some(dialect) = self.dialect() else {
             return;
-        }
-        let dialect = dialect(self.backend.engine());
+        };
         self.edit_buffer(|buffer| buffer.toggle_line_comment(dialect), window, cx);
     }
 
@@ -149,15 +146,4 @@ fn for_editor(
         selections.swap(0, active);
     }
     selections
-}
-
-/// The dialect whose comments `engine` reads.
-fn dialect(engine: Engine) -> Dialect {
-    match engine {
-        Engine::MySql | Engine::MariaDb => Dialect::MySql,
-        Engine::Sqlite => Dialect::Sqlite,
-        Engine::SqlServer => Dialect::SqlServer,
-        // The other two have no SQL console to speak of.
-        Engine::Postgres | Engine::MongoDb | Engine::Redis => Dialect::Postgres,
-    }
 }

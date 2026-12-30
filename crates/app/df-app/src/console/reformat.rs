@@ -1,11 +1,14 @@
-//! Reformat code: the selection, or else the whole text, in the fixed style of
-//! `df_sql::format`, as one step of the editor's undo history.
+//! Reformat code: the selection, or else the whole text, in the code style of
+//! the settings, as one step of the editor's undo history.
 
 use df_core::keymap::Action;
+use df_sql::Dialect;
+use df_sql::format::{self, Style};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 
 use super::ConsolePanel;
+use crate::preferences;
 use crate::query_history::CONTEXT;
 use crate::shortcuts;
 
@@ -26,20 +29,27 @@ pub(super) fn bind_keys(cx: &mut App) {
 
 impl ConsolePanel {
     pub(super) fn reformat(&mut self, _: &Reformat, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.takes_sql() {
+        let Some(dialect) = self.dialect() else {
             return;
-        }
+        };
+        let style = preferences::get(cx).code_style();
+        let reformatted = |text: &str| reformatted(dialect, text, &style);
         self.editor.update(cx, |editor, cx| {
             if editor.selected_range().is_empty() {
-                reformat_all(editor, window, cx);
+                reformat_all(editor, reformatted, window, cx);
             } else {
-                reformat_selection(editor, window, cx);
+                reformat_selection(editor, reformatted, window, cx);
             }
         });
     }
 }
 
-fn reformat_all(editor: &mut EditorState, window: &mut Window, cx: &mut Context<EditorState>) {
+fn reformat_all(
+    editor: &mut EditorState,
+    reformatted: impl Fn(&str) -> String,
+    window: &mut Window,
+    cx: &mut Context<EditorState>,
+) {
     let before = editor.value();
     let after = reformatted(&before);
     if after == before.as_ref() {
@@ -53,6 +63,7 @@ fn reformat_all(editor: &mut EditorState, window: &mut Window, cx: &mut Context<
 /// Leaves the selection over the reformatted text.
 fn reformat_selection(
     editor: &mut EditorState,
+    reformatted: impl Fn(&str) -> String,
     window: &mut Window,
     cx: &mut Context<EditorState>,
 ) {
@@ -72,13 +83,13 @@ fn reformat_selection(
 
 /// `text` reformatted between the blanks around it. The formatter drops those, and
 /// a selected line would join its neighbour.
-fn reformatted(text: &str) -> String {
+fn reformatted(dialect: Dialect, text: &str, style: &Style) -> String {
     let start = text.len() - text.trim_start().len();
     let end = text.trim_end().len();
     if start >= end {
         return text.to_owned();
     }
-    let body = df_sql::format::reformat(&text[start..end]);
+    let body = format::reformat(dialect, &text[start..end], style);
     [&text[..start], &body, &text[end..]].concat()
 }
 

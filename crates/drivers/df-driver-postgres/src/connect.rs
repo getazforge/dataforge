@@ -1,7 +1,10 @@
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::time::Duration;
 
-use df_driver_api::{ConnectionConfig, DriverError, Engine, ErrorKind, SslMode};
+use df_driver_api::{
+    ConnectionConfig, DriverError, Engine, ErrorKind, Properties, Property, PropertyValues, SslMode,
+};
 use futures_util::{StreamExt, stream};
 use tokio::sync::mpsc;
 use tokio_postgres::AsyncMessage;
@@ -15,6 +18,46 @@ pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How a session names itself to the server when the connection does not say.
 const APPLICATION_NAME: &str = "DataForge";
+
+const KEEPALIVES_IDLE: &str = "keepalives_idle";
+
+/// The properties [`connect`] takes.
+pub const PROPERTIES: &[Property] = &[
+    Property::CONNECT_TIMEOUT,
+    Property {
+        name: KEEPALIVES_IDLE,
+        description: "Idle seconds before a TCP keepalive is sent",
+        values: PropertyValues::Number(1..=86_400),
+    },
+    Property {
+        name: "statement_timeout",
+        description: "Milliseconds a statement may run; 0 for no limit",
+        values: PropertyValues::Number(MILLISECONDS),
+    },
+    Property {
+        name: "lock_timeout",
+        description: "Milliseconds a statement waits for a lock; 0 for no limit",
+        values: PropertyValues::Number(MILLISECONDS),
+    },
+    Property {
+        name: "idle_in_transaction_session_timeout",
+        description: "Idle milliseconds before an open transaction ends the session; 0 for no limit",
+        values: PropertyValues::Number(MILLISECONDS),
+    },
+    Property {
+        name: "search_path",
+        description: "Schemas looked in for a name without one",
+        values: PropertyValues::Text,
+    },
+    Property {
+        name: "timezone",
+        description: "Time zone of the session",
+        values: PropertyValues::Text,
+    },
+];
+
+/// The server keeps its timeouts in a signed integer.
+const MILLISECONDS: RangeInclusive<u32> = 0..=i32::MAX as u32;
 
 /// Opens a session.
 pub async fn connect(
@@ -39,6 +82,7 @@ pub async fn connect_as(
             ),
         ));
     }
+    let properties = Properties::check(PROPERTIES, &config.properties)?;
     let mut pg = tokio_postgres::Config::new();
     pg.host(&config.host)
         .port(config.port)
@@ -52,7 +96,10 @@ pub async fn connect_as(
                 PgSslMode::Require
             }
         })
-        .connect_timeout(CONNECT_TIMEOUT);
+        .connect_timeout(properties.connect_timeout(CONNECT_TIMEOUT));
+    if let Some(seconds) = properties.number(KEEPALIVES_IDLE) {
+        pg.keepalives_idle(Duration::from_secs(seconds.into()));
+    }
     if let Some(address) = config.host_addr {
         // `host` is then only the name TLS checks.
         pg.hostaddr(address);
@@ -63,10 +110,7 @@ pub async fn connect_as(
     if let Some(password) = password {
         pg.password(password);
     }
-    if config.read_only {
-        // A startup option, so no statement is sent and `reset all` keeps it.
-        pg.options("-c default_transaction_read_only=on");
-    }
+    pg.options(startup_options(config));
 
     let tls = tls::connector(&config.ssl_mode)?;
     let (client, mut connection) = pg.connect(tls.clone()).await.map_err(|err| {
@@ -95,4 +139,31 @@ pub async fn connect_as(
         sent: Vec::new(),
         notices,
     })
+}
+
+/// The settings the server starts the session with, as its command line takes them: no
+/// statement is sent, and `reset all` keeps them.
+fn startup_options(config: &ConnectionConfig) -> String {
+    let mut options = String::new();
+    for (name, value) in &config.properties {
+        // These two are the client's.
+        if [Property::CONNECT_TIMEOUT.name, KEEPALIVES_IDLE].contains(&name.as_str()) {
+            continue;
+        }
+        options.push_str("-c ");
+        options.push_str(name);
+        options.push('=');
+        for c in value.chars() {
+            // A bare space would start another option.
+            if c.is_whitespace() || c == '\\' {
+                options.push('\\');
+            }
+            options.push(c);
+        }
+        options.push(' ');
+    }
+    if config.read_only {
+        options.push_str("-c default_transaction_read_only=on");
+    }
+    options
 }

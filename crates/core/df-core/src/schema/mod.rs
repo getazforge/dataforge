@@ -15,6 +15,7 @@ pub use actions::{Confirmation, DbObject, ObjectAction};
 pub use alter::TableChange;
 pub use df_sql::ddl::{Column, Constraint, ForeignKey, Index, TableDesign};
 pub(crate) use dialect::postgres_only;
+pub use dialect::{engine_of, of as dialect_of};
 pub(crate) use index::create_statement;
 pub use script::ScriptConfirmation;
 pub use view::ViewChange;

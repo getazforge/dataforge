@@ -10,6 +10,7 @@ mod label;
 mod list;
 mod paste;
 mod picker;
+mod properties;
 mod sections;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -122,6 +123,7 @@ pub struct DataSourcesPanel {
     section: Section,
     inputs: Inputs,
     ssl_mode: Choice,
+    properties: Vec<properties::Row>,
     /// The data source a DDL one is mapped to.
     mapping: ddl::MappingChoice,
     /// The selected data source's name when the inputs were filled, which it keeps
@@ -179,6 +181,7 @@ impl DataSourcesPanel {
             section: Section::General,
             inputs,
             ssl_mode,
+            properties: Vec::new(),
             mapping,
             name_before: String::new(),
             name_error: None,
@@ -208,7 +211,7 @@ impl DataSourcesPanel {
 
     /// Whether a field holds something that is not kept.
     fn has_refused_text(&self) -> bool {
-        self.name_error.is_some() || self.host_error.is_some()
+        self.name_error.is_some() || self.host_error.is_some() || self.refused_property().is_some()
     }
 
     /// Whether the changes are being written.
@@ -301,6 +304,7 @@ impl DataSourcesPanel {
         let saved = self.shown_source().cloned();
         let profile = saved.as_ref().map(|saved| &saved.profile);
         self.inputs.show(profile, window, cx);
+        self.show_properties(profile.map(|profile| &profile.config), window, cx);
         if let Some(saved) = &saved {
             self.show_choices(saved, window, cx);
             self.show_mapping(saved, window, cx);

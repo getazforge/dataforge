@@ -1,10 +1,15 @@
-//! Every PostgreSQL keyword, reserved or not, as `pg_get_keywords()` lists them in
-//! version 17. The formatter uses it to tell keywords from identifiers.
+//! The keywords of PostgreSQL, reserved or not, as `pg_get_keywords()` lists them in
+//! version 17, and in [`plain`] the ones of each dialect that only ever read as keywords.
+//! The formatter uses them to tell keywords from identifiers.
 //!
 //! `quote.rs` keeps its own list of the keywords that need quoting; it can later be
 //! derived from this one by adding each word's category.
 
-/// Whether `word` is a keyword, in any case.
+mod plain;
+
+pub use plain::{is_plain_keyword, plain_keywords};
+
+/// Whether `word` is a keyword of PostgreSQL, in any case.
 pub fn is_keyword(word: &str) -> bool {
     KEYWORDS
         .binary_search(&word.to_ascii_lowercase().as_str())

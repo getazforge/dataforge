@@ -22,6 +22,7 @@ fn config() -> Option<(ConnectionConfig, String)> {
         user: Some(var("DF_TEST_PG_USER", "postgres")),
         read_only: false,
         ssl_mode: SslMode::Disable,
+        properties: Vec::new(),
     };
     Some((config, var("DF_TEST_PG_PASSWORD", "postgres")))
 }

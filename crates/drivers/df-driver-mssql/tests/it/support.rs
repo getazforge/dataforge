@@ -23,6 +23,7 @@ pub fn test_server() -> Option<(ConnectionConfig, String)> {
         user: Some(var("DF_TEST_MSSQL_USER", "sa")),
         read_only: false,
         ssl_mode: SslMode::Disable,
+        properties: Vec::new(),
     };
     Some((config, var("DF_TEST_MSSQL_PASSWORD", "")))
 }

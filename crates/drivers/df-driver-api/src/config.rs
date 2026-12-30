@@ -58,6 +58,9 @@ pub struct ConnectionConfig {
     /// when the engine has one.
     pub read_only: bool,
     pub ssl_mode: SslMode,
+    /// Names and values of the driver's own settings, in the order given. The driver
+    /// refuses to connect with one it does not know, see [`crate::property`].
+    pub properties: Vec<(String, String)>,
 }
 
 /// Whether the connection is encrypted, with the names and meaning of libpq's `sslmode`.
