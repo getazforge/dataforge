@@ -54,9 +54,13 @@ impl EditorArea {
             cx.on_focus_in(&focus_handle, window, move |this, _, cx| {
                 this.leave_hidden_console(id, cx)
             }),
-            cx.subscribe(&panel, |this, _, changed: &StorageChanged, cx| {
-                this.storage_changed(changed, cx);
-            }),
+            cx.subscribe_in(
+                &panel,
+                window,
+                |this, _, changed: &StorageChanged, window, cx| {
+                    this.storage_changed(changed, window, cx);
+                },
+            ),
             cx.subscribe_in(&panel, window, |this, _, _: &CloseRequested, window, cx| {
                 if let Some(tab) = this.settings_tab.take() {
                     this.undock_tab(tab.panel, window, cx);

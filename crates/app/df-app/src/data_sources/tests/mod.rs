@@ -4,12 +4,14 @@ mod connecting;
 mod ddl;
 mod editing;
 mod labels;
+mod leaving;
 mod order;
 mod password;
 mod paste;
 mod properties;
 mod sections;
 mod tab;
+mod url;
 
 use std::sync::Arc;
 

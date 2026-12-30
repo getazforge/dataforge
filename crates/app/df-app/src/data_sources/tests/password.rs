@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
+use df_core::connection::PasswordStorage;
 use forge_secrets::{MemoryStore, Secret, SecretError, SecretRef, SecretStore};
-use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt;
+use gpui_kit::{TestAppContext, VisualTestContext};
 
-use super::{add, click, fill, form, label, listed, names_on_disk, open_on, shows, store};
+use super::{add, click, fill, form, label, listed, names_on_disk, open_on, panel, shows, store};
 use crate::data_sources::form::Field;
 use crate::workspace::tests::Folder;
 
@@ -49,6 +50,7 @@ fn a_saved_password_is_never_shown_and_an_empty_field_keeps_it(cx: &mut TestAppC
     let (workspace, cx) = open_on(&folder, secrets.clone(), cx);
     add("postg", cx);
     fill(Field::Password, "hunter2", cx);
+    click("source-apply", cx);
     add("mysql", cx);
     assert_eq!(form(&workspace, cx)[Field::Password as usize], "");
     click("source-apply", cx);
@@ -80,6 +82,7 @@ fn a_sqlite_data_source_takes_no_password(cx: &mut TestAppContext) {
 
     add("sqlite", cx);
     assert!(!shows(Field::Password.id(), cx));
+    click("source-apply", cx);
     add("postg", cx);
     assert!(shows(Field::Password.id(), cx));
 }
@@ -179,4 +182,39 @@ fn a_window_closed_after_ok_waits_for_the_changes(cx: &mut TestAppContext) {
 
     assert_eq!(names_on_disk(&folder), ["PostgreSQL"]);
     assert!(cx.windows().is_empty());
+}
+
+#[gpui_kit::test]
+fn how_the_password_is_kept_is_chosen_beside_it(cx: &mut TestAppContext) {
+    let folder = Folder::new("sources-password-storage");
+    let secrets = Arc::new(MemoryStore::default());
+    let (workspace, cx) = open_on(&folder, secrets.clone(), cx);
+    let panel = panel(&workspace, cx);
+    let choose = |name: &str, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            panel.update(cx, |panel, cx| panel.choose_storage(name, window, cx));
+        });
+    };
+    add("postg", cx);
+    fill(Field::Password, "hunter2", cx);
+    choose("Never", cx);
+    click("source-apply", cx);
+    let saved = store(&folder).load("PostgreSQL").expect("it loads");
+    assert_eq!(saved.storage, PasswordStorage::Never);
+    assert!(saved.profile.password.is_some(), "each connection asks");
+    assert_eq!(kept(&folder, &secrets, "PostgreSQL"), None);
+
+    // To keep it, it has to be given again.
+    choose("Forever", cx);
+    assert!(shows("source-password-error", cx));
+    click("source-apply", cx);
+    let saved = store(&folder).load("PostgreSQL").expect("it loads");
+    assert_eq!(saved.storage, PasswordStorage::Never);
+    fill(Field::Password, "again", cx);
+    assert!(!shows("source-password-error", cx));
+    click("source-apply", cx);
+    assert_eq!(
+        kept(&folder, &secrets, "PostgreSQL").as_deref(),
+        Some("again")
+    );
 }

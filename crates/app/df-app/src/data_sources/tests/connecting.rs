@@ -59,6 +59,7 @@ fn an_edit_or_another_source_drops_a_running_test(cx: &mut TestAppContext) {
     let (workspace, cx) = open(&folder, cx);
     let panel = panel(&workspace, cx);
     add("lite", cx);
+    click("source-apply", cx);
     add("lite", cx);
     let test = |cx: &mut VisualTestContext| {
         panel.update(cx, |panel, cx| {
@@ -70,6 +71,7 @@ fn an_edit_or_another_source_drops_a_running_test(cx: &mut TestAppContext) {
     test(cx);
     fill(Field::Database, "x", cx);
     assert!(panel.read_with(cx, |panel, _| panel.test.is_none()));
+    click("source-apply", cx);
     test(cx);
     click(("data-source", 0_usize), cx);
     assert!(panel.read_with(cx, |panel, _| panel.test.is_none()));
@@ -89,11 +91,6 @@ fn a_test_has_the_typed_password_or_the_one_a_copy_takes(cx: &mut TestAppContext
     let typed = |cx: &mut VisualTestContext| request(cx).typed.map(|secret| secret.to_string());
     add("postg", cx);
     fill(Field::Password, "hunter2", cx);
-    add("mysql", cx);
-    assert_eq!(typed(cx), None);
-
-    // The field is empty again, and the password still waits to be applied.
-    click(("data-source", 0_usize), cx);
     assert_eq!(typed(cx).as_deref(), Some("hunter2"));
     click("source-apply", cx);
     assert_eq!(typed(cx), None);

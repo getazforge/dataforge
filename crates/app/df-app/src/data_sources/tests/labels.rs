@@ -30,6 +30,7 @@ fn a_color_and_an_environment_are_applied_and_still_there_when_reopened(cx: &mut
 
     click(YELLOW, cx);
     assert_eq!(dot(cx).as_deref(), Some("Yellow"), "before it is applied");
+    click(Section::Options.id(), cx);
     click(STAGING, cx);
     let saved = store(&folder).label("a").expect("it loads");
     assert_eq!(saved, SourceLabel::default());
@@ -47,6 +48,7 @@ fn a_color_and_an_environment_are_applied_and_still_there_when_reopened(cx: &mut
     assert_eq!(shown, LABEL);
 
     click(("source-color", 0_usize), cx);
+    click(Section::Options.id(), cx);
     click(("source-environment", 0_usize), cx);
     click("source-ok", cx);
     let saved = store(&folder).label("a").expect("it loads");
@@ -72,6 +74,7 @@ fn revert_restores_the_saved_label(cx: &mut TestAppContext) {
     save(&folder, &["a"]);
     let (workspace, cx) = open(&folder, cx);
     click(YELLOW, cx);
+    click(Section::Options.id(), cx);
     click(STAGING, cx);
     click("source-apply", cx);
 

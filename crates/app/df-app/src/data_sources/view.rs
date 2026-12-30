@@ -4,19 +4,21 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::connection_test::Test;
 use super::picker::PICKER_WIDTH;
-use super::{Applied, ApplyRequested, CloseRequested, DataSourcesPanel};
+use super::{Applied, ApplyRequested, CloseRequested, DataSourcesPanel, LeaveRequested};
 use crate::editor_area::{TabTitle, tab_list};
 use crate::form_layout::line;
+use crate::icons::icon_button;
 
 /// The name the tab goes by in a captured layout.
 pub const PANEL_NAME: &str = "DataSourcesPanel";
+/// A longer error scrolls.
+const OUTCOME_HEIGHT: Pixels = px(120.);
 
 impl DataSourcesPanel {
     /// The picker while adding, or else the form of the data source shown.
@@ -59,12 +61,20 @@ impl DataSourcesPanel {
             }
             (None, Some(Test::Running(_)) | None) => return None,
         };
-        let whole = text.clone();
+        let copy = (color == theme.danger).then(|| {
+            let text = text.to_string();
+            icon_button("source-copy-error", IconName::Copy, "Copy error").on_click(
+                move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())),
+            )
+        });
         let text = line(id, text)
-            .truncate()
-            .text_color(color)
-            .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
-        Some(text.into_any_element())
+            .flex_initial()
+            .min_w_0()
+            .max_h(OUTCOME_HEIGHT)
+            .overflow_y_scroll()
+            .text_color(color);
+        let outcome = h_flex().min_w_0().gap_1().child(text).children(copy);
+        Some(outcome.into_any_element())
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -84,8 +94,6 @@ impl DataSourcesPanel {
             .py_2()
             .border_t_1()
             .border_color(cx.theme().border)
-            .child(div().flex_1().min_w_0().children(self.outcome(cx)))
-            .children(trust)
             .child(
                 Button::new("source-test")
                     .outline()
@@ -95,12 +103,14 @@ impl DataSourcesPanel {
                     .disabled(testing || self.shown_source().is_none() || self.picker.is_some())
                     .on_click(cx.listener(|this, _, _, cx| this.start_test(cx))),
             )
+            .children(trust)
+            .child(div().flex_1().min_w_0().children(self.outcome(cx)))
             .child(
                 Button::new("source-revert")
                     .outline()
                     .small()
                     .label("Revert")
-                    .disabled(!self.has_unsaved_changes() && !self.has_refused_text())
+                    .disabled(!self.has_unsaved_changes())
                     .on_click(cx.listener(|this, _, window, cx| this.discard(window, cx))),
             )
             .child(
@@ -130,6 +140,8 @@ impl EventEmitter<CloseRequested> for DataSourcesPanel {}
 impl EventEmitter<ApplyRequested> for DataSourcesPanel {}
 
 impl EventEmitter<Applied> for DataSourcesPanel {}
+
+impl EventEmitter<LeaveRequested> for DataSourcesPanel {}
 
 impl Focusable for DataSourcesPanel {
     fn focus_handle(&self, _: &App) -> FocusHandle {

@@ -193,10 +193,12 @@ fn revert_goes_back_to_what_is_saved(cx: &mut TestAppContext) {
     let folder = Folder::new("sources-revert");
     save(&folder, &["a"]);
     let (workspace, cx) = open(&folder, cx);
-    fill(Field::Host, "other", cx);
     add("mysql", cx);
     assert_eq!(listed(cx), ["a", "MySQL"]);
+    click("source-revert", cx);
+    assert_eq!(listed(cx), ["a"]);
 
+    fill(Field::Host, "other", cx);
     click("source-revert", cx);
 
     assert_eq!(listed(cx), ["a"]);

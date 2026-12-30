@@ -1,6 +1,7 @@
 //! What a data source can be given, by its engine: the sections of its form and the
 //! values of its dropdowns.
 
+use df_core::connection::PasswordStorage;
 use df_driver_api::{Engine, SslMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,16 +14,13 @@ pub enum Section {
 }
 
 impl Section {
-    /// The ones with something to set. The MySQL and Redis drivers encrypt nothing yet, and
-    /// SQL Server and Redis have no read-only session.
+    /// The ones with something to set. The MySQL and Redis drivers encrypt nothing yet.
     pub fn of(engine: Engine) -> &'static [Self] {
         match engine {
             Engine::Sqlite => &[Self::General, Self::Options, Self::Properties],
-            Engine::MySql | Engine::MariaDb => {
+            Engine::MySql | Engine::MariaDb | Engine::Redis => {
                 &[Self::General, Self::Ssh, Self::Options, Self::Properties]
             }
-            Engine::Redis => &[Self::General, Self::Ssh, Self::Properties],
-            Engine::SqlServer => &[Self::General, Self::Ssh, Self::Ssl, Self::Properties],
             _ => &[
                 Self::General,
                 Self::Ssh,
@@ -51,6 +49,25 @@ impl Section {
             Self::Options => "Options",
             Self::Properties => "Properties",
         }
+    }
+}
+
+/// Whether the engine's driver opens read-only sessions.
+pub fn has_read_only(engine: Engine) -> bool {
+    !matches!(engine, Engine::SqlServer | Engine::Redis)
+}
+
+pub const STORAGES: [PasswordStorage; 3] = [
+    PasswordStorage::Keychain,
+    PasswordStorage::Session,
+    PasswordStorage::Never,
+];
+
+pub fn storage_name(storage: PasswordStorage) -> &'static str {
+    match storage {
+        PasswordStorage::Keychain => "Forever",
+        PasswordStorage::Session => "This session",
+        PasswordStorage::Never => "Never",
     }
 }
 
