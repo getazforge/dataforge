@@ -18,6 +18,7 @@ mod export;
 mod grid;
 mod import;
 mod keys;
+mod lookups;
 mod password;
 #[cfg(test)]
 mod password_tests;
@@ -50,6 +51,7 @@ pub use export::Export;
 pub use grid::{CellEdit, Edited, Failure, Page, SubmitFrom, Submitted, TableRows};
 pub use import::Import;
 pub use keys::{KeyAt, KeySearch};
+pub use lookups::{DocumentRequest, Documentation, ListedSchemas};
 pub use password::PasswordRequest;
 pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
 pub use source::{ActiveSource, DataSource, SourceKey, profile_store};
@@ -133,7 +135,8 @@ impl Backend {
     /// A handle on no source, which says `why` to every request. `name` is that of the
     /// source it stands for, if any.
     pub fn refusing(name: String, why: &str) -> Self {
-        // Without a core nothing is ever read, so this engine is never used.
+        // Without a core nothing is ever read: the engine only says how a text is taken
+        // until a dialect is chosen for it.
         let source = DataSource {
             name,
             engine: Engine::Postgres,

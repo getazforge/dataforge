@@ -16,6 +16,7 @@ pub mod ddl_source;
 pub mod definition;
 pub mod diagnostics;
 pub mod diagram;
+pub mod documentation;
 pub mod dump;
 pub mod editor;
 pub mod error;
@@ -36,13 +37,14 @@ pub mod schema;
 pub mod settings;
 #[cfg(test)]
 mod test_session;
+pub mod usages;
 pub mod value_panel;
 pub mod workspace;
 
 pub use compare::{Comparison, Difference, NotCompared, compare_ddl, compare_schemas};
 pub use connection::{
     BundledDriver, ConnectionProfile, OpenSessions, SessionId, SessionInfo, bundled_drivers,
-    open_session, test_connection,
+    driver_properties, open_session, test_connection,
 };
 pub use csv_format::{CsvFormat, CsvFormatError};
 pub use ddl_source::{DdlCatalog, DdlMapping, DdlSource};

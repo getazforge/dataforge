@@ -30,6 +30,7 @@ pub fn profile(name: &str, engine: Engine, port: u16, database: &str) -> Connect
             user: None,
             read_only: false,
             ssl_mode: SslMode::Disable,
+            properties: Default::default(),
         },
         password: None,
         application_name: None,

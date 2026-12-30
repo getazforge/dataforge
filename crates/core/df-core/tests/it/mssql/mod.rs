@@ -13,3 +13,4 @@ mod schema;
 mod tx;
 mod tx_script;
 mod tx_support;
+mod view;

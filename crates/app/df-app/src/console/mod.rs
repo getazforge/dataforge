@@ -48,7 +48,7 @@ use gpui_kit::*;
 
 use df_core::workspace::{HistoryEntry, QueryHistory};
 use df_core::{TxMode, TxState, query};
-use df_driver_api::Engine;
+use df_sql::Dialect;
 use df_sql::affected::Affected;
 
 use crate::backend::{Backend, RunReport};
@@ -102,6 +102,8 @@ pub struct ConsolePanel {
     editor: Entity<EditorState>,
     /// The data source it runs on, which its tab shows.
     backend: Backend,
+    /// The dialect chosen for the text while there is no data source to say it.
+    chosen: Option<Dialect>,
     /// Bumped when its session ends, so that what is still to be heard of it is dropped.
     session: u64,
     output: Entity<ConsoleOutput>,
@@ -128,10 +130,6 @@ pub struct ConsolePanel {
     _unknown_tables: Option<[Subscription; 2]>,
 }
 
-fn is_sql(engine: Engine) -> bool {
-    !matches!(engine, Engine::Redis | Engine::MongoDb)
-}
-
 impl ConsolePanel {
     /// Without a `script`, the console starts empty.
     pub fn new(
@@ -155,7 +153,7 @@ impl ConsolePanel {
                 .line_number(true)
                 .default_value(text)
         });
-        source::set_language(&editor, &backend, &explorer, cx);
+        source::set_language(&editor, &backend, backend.engine(), &explorer, cx);
         let output = cx.new(|cx| ConsoleOutput::new(backend.clone(), window, cx));
         cx.observe(&output, |this, output, cx| {
             let running = output.read(cx).is_running();
@@ -175,6 +173,7 @@ impl ConsolePanel {
             title,
             editor,
             backend,
+            chosen: None,
             session: 0,
             output,
             running: false,
@@ -210,7 +209,7 @@ impl ConsolePanel {
     /// Whether it takes SQL. Redis commands and MongoDB expressions have no plan, SQL
     /// comments or layout, and no transaction the console could end.
     fn takes_sql(&self) -> bool {
-        is_sql(self.backend.engine())
+        self.dialect().is_some()
     }
 
     pub fn output(&self) -> &Entity<ConsoleOutput> {
@@ -239,7 +238,7 @@ impl ConsolePanel {
         let selection = editor.selected_range();
         if selection.is_empty() {
             let script = editor.value();
-            query::statement_at(self.backend.engine(), &script, editor.cursor())
+            query::statement_at(self.engine(), &script, editor.cursor())
                 .map(|statement| (statement.span.start, statement.text.to_owned()))
         } else {
             Some((selection.start, editor.selected_value().to_string()))
@@ -257,7 +256,7 @@ impl ConsolePanel {
     /// [`production::question`] asks about, once the user agreed.
     fn run(&mut self, sql: String, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
         let source = self.backend.source_name();
-        let Some(question) = production::question(&source, self.backend.engine(), &sql, cx) else {
+        let Some(question) = production::question(&source, self.engine(), &sql, cx) else {
             return self.send(sql, offset, window, cx);
         };
         let console = cx.weak_entity();
@@ -337,9 +336,7 @@ impl ConsolePanel {
         self.editor.focus_handle(cx).focus(window, cx);
         // A selection may hold nothing but blanks and comments.
         let statement = self.statement_at_caret(cx).map(|(_, sql)| sql);
-        let Some(sql) =
-            statement.filter(|sql| !query::split(self.backend.engine(), sql).is_empty())
-        else {
+        let Some(sql) = statement.filter(|sql| !query::split(self.engine(), sql).is_empty()) else {
             return;
         };
         self.touch(cx);

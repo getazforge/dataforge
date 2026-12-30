@@ -1,7 +1,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use df_driver_api::{ConnectionConfig, DriverError, Engine, SslMode};
+use df_driver_api::{
+    ConnectionConfig, DriverError, Engine, Properties, Property, PropertyValues, SslMode,
+};
 use mongodb::Client;
 use mongodb::bson::doc;
 use mongodb::error::Error;
@@ -18,7 +20,21 @@ pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The statement, what cancels it, and the crate's own requests that end cursors.
 const MAX_CONNECTIONS: u32 = 4;
 
-/// Opens a session, with a login on the `admin` database when the configuration names a user.
+const AUTH_SOURCE: &str = "auth_source";
+
+/// The properties [`connect`] takes.
+pub const PROPERTIES: &[Property] = &[
+    Property::CONNECT_TIMEOUT,
+    Property::APPLICATION_NAME,
+    Property {
+        name: AUTH_SOURCE,
+        description: "Database that holds the user",
+        values: PropertyValues::Text,
+    },
+];
+
+/// Opens a session, with a login when the configuration names a user: on the
+/// `admin` database, unless a property names another.
 ///
 /// A certificate is verified only in full, against a CA file: the `mongodb` crate cannot
 /// leave out just the check of the name, nor check it against another name than the
@@ -27,7 +43,9 @@ pub async fn connect(
     config: &ConnectionConfig,
     password: Option<&str>,
 ) -> Result<MongoSession, DriverError> {
-    let mut options = options(config, password)?;
+    let properties = Properties::check(PROPERTIES, &config.properties)?;
+    let timeout = properties.connect_timeout(CONNECT_TIMEOUT);
+    let mut options = options(config, &properties, password)?;
     // The crate retries a failed connection until it gives up on finding a server. The first
     // failure says why, and says it at once.
     let (failed, mut failure) = mpsc::channel(1);
@@ -38,7 +56,7 @@ pub async fn connect(
         }
     }));
     let client = Client::with_options(options).map_err(|err| error::from_mongo(&err))?;
-    if let Err(err) = log_in(&client, &mut failure).await {
+    if let Err(err) = log_in(&client, &mut failure, timeout).await {
         link::shut_down(client);
         return Err(err);
     }
@@ -52,7 +70,11 @@ pub async fn connect(
 
 /// Waits until the server has answered as to someone it knows, or until `failure` says why
 /// it cannot.
-async fn log_in(client: &Client, failure: &mut mpsc::Receiver<Error>) -> Result<(), DriverError> {
+async fn log_in(
+    client: &Client,
+    failure: &mut mpsc::Receiver<Error>,
+    timeout: Duration,
+) -> Result<(), DriverError> {
     let admin = client.database("admin");
     // The cheapest command that a server with access control refuses to an unknown client.
     let login = admin.run_command(doc! {"listDatabases": 1, "nameOnly": true});
@@ -63,7 +85,7 @@ async fn log_in(client: &Client, failure: &mut mpsc::Receiver<Error>) -> Result<
             Some(err) = failure.recv() => Err(err),
         }
     };
-    tokio::time::timeout(CONNECT_TIMEOUT, open)
+    tokio::time::timeout(timeout, open)
         .await
         .map_err(|_| error::timed_out())?
         .map_err(|err| error::from_mongo(&err))
@@ -79,6 +101,7 @@ fn database(config: &ConnectionConfig) -> &str {
 
 fn options(
     config: &ConnectionConfig,
+    properties: &Properties<'_>,
     password: Option<&str>,
 ) -> Result<ClientOptions, DriverError> {
     if config.engine != Engine::MongoDb {
@@ -98,21 +121,28 @@ fn options(
     // A data source names one server. Looking for the rest of its replica set would also
     // leave an SSH tunnel.
     options.direct_connection = Some(true);
-    options.app_name = Some("DataForge".to_owned());
+    let name = properties.text(Property::APPLICATION_NAME.name);
+    options.app_name = Some(name.unwrap_or("DataForge").to_owned());
     options.max_pool_size = Some(MAX_CONNECTIONS);
-    options.connect_timeout = Some(CONNECT_TIMEOUT);
-    options.server_selection_timeout = Some(CONNECT_TIMEOUT);
+    let timeout = properties.connect_timeout(CONNECT_TIMEOUT);
+    options.connect_timeout = Some(timeout);
+    options.server_selection_timeout = Some(timeout);
     options.tls = Some(tls(config)?);
-    options.credential = credential(config, password);
+    let source = properties.text(AUTH_SOURCE).unwrap_or("admin");
+    options.credential = credential(config, source, password);
     Ok(options)
 }
 
-fn credential(config: &ConnectionConfig, password: Option<&str>) -> Option<Credential> {
+fn credential(
+    config: &ConnectionConfig,
+    source: &str,
+    password: Option<&str>,
+) -> Option<Credential> {
     let user = config.user.as_deref().filter(|user| !user.is_empty())?;
     let mut credential = Credential::default();
     credential.username = Some(user.to_owned());
     credential.password = Some(password.unwrap_or_default().to_owned());
-    credential.source = Some("admin".to_owned());
+    credential.source = Some(source.to_owned());
     Some(credential)
 }
 
@@ -151,6 +181,14 @@ mod tests {
 
     use super::*;
 
+    fn options(
+        config: &ConnectionConfig,
+        password: Option<&str>,
+    ) -> Result<ClientOptions, DriverError> {
+        let properties = Properties::check(PROPERTIES, &config.properties)?;
+        super::options(config, &properties, password)
+    }
+
     fn config() -> ConnectionConfig {
         ConnectionConfig {
             name: "test".to_owned(),
@@ -162,6 +200,7 @@ mod tests {
             user: None,
             read_only: false,
             ssl_mode: SslMode::Disable,
+            properties: Vec::new(),
         }
     }
 
@@ -199,6 +238,19 @@ mod tests {
         assert_eq!(login(Some(""), Some("p")), None);
         assert_eq!(login(Some("ann"), Some("p@:/")), some("ann", "p@:/"));
         assert_eq!(login(Some("ann"), None), some("ann", ""));
+    }
+
+    #[test]
+    fn logs_in_on_the_database_a_property_names() {
+        let mut config = config();
+        config.user = Some("ann".to_owned());
+        let source = |config: &ConnectionConfig| {
+            let credential = options(config, None).unwrap().credential.unwrap();
+            credential.source.unwrap()
+        };
+        assert_eq!(source(&config), "admin");
+        config.properties = vec![(AUTH_SOURCE.to_owned(), "shop".to_owned())];
+        assert_eq!(source(&config), "shop");
     }
 
     #[test]
@@ -241,6 +293,10 @@ mod tests {
             c.ssl_mode = SslMode::VerifyFull { root_cert: None };
         };
         assert_eq!(refused(system), unsupported);
+        let property = |c: &mut ConnectionConfig| {
+            c.properties = vec![("tlsInsecure".to_owned(), "true".to_owned())];
+        };
+        assert_eq!(refused(property), unsupported);
         let tunnel = |c: &mut ConnectionConfig| {
             c.ssl_mode = verify_full();
             c.host_addr = Some(Ipv6Addr::LOCALHOST.into());

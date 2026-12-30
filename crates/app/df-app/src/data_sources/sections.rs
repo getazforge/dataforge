@@ -33,6 +33,7 @@ impl DataSourcesPanel {
             Section::Ssh => self.ssh(saved, cx),
             Section::Ssl => self.ssl(saved, cx),
             Section::Options => self.options(saved, cx),
+            Section::Properties => self.properties(saved, cx),
         };
         let label = self.shown_label();
         let access =

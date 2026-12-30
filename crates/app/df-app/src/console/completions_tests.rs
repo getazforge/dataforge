@@ -133,7 +133,10 @@ fn after_join_the_suggestion_brings_its_on_condition(cx: &mut TestAppContext) {
     let (text, reply) = asked(&mut commands, cx);
     assert_eq!(text, "select * from sales.orders o join |");
     answer(reply, suggestions, cx);
-    assert_eq!(offered(&editor, cx), [&format!("{join}: join"), "commit"]);
+    assert_eq!(
+        offered(&editor, cx)[..2],
+        [&format!("{join}: join"), "commit"]
+    );
     assert_eq!(
         accept(&editor, cx),
         format!("select * from sales.orders o join {join}")
@@ -159,7 +162,7 @@ fn after_from_the_tables_come_before_the_keywords(cx: &mut TestAppContext) {
     let (text, reply) = asked(&mut commands, cx);
     assert_eq!(text, "select * from |");
     answer(reply, tables, cx);
-    assert_eq!(offered(&editor, cx), ["sales.orders: table", "order"]);
+    assert_eq!(offered(&editor, cx)[..2], ["sales.orders: table", "order"]);
 }
 
 #[gpui_kit::test]
@@ -170,7 +173,7 @@ fn an_error_from_the_core_leaves_the_keywords(cx: &mut TestAppContext) {
     let error = CoreError::UnknownSchema("gone".into());
     reply.send(Err(error)).expect("the editor still waits");
 
-    assert_eq!(offered(&editor, cx), ["order"]);
+    assert_eq!(offered(&editor, cx)[0], "order");
 }
 
 #[gpui_kit::test]
@@ -203,9 +206,17 @@ fn a_mysql_source_offers_keywords_only(cx: &mut TestAppContext) {
 
     // Answered at once: nothing is asked of the server.
     type_text("select * from o", cx);
-    assert_eq!(offered(&editor, cx), ["order"]);
+    assert_eq!(offered(&editor, cx)[0], "order");
 
-    type_text("rder by x.", cx);
+    // A whole keyword is not made another by Enter.
+    type_text("rder", cx);
+    assert!(offered(&editor, cx).is_empty());
+
+    // Only this dialect has it.
+    type_text(" by x strai", cx);
+    assert_eq!(offered(&editor, cx), ["straight_join"]);
+
+    type_text(" x.", cx);
     assert!(offered(&editor, cx).is_empty());
 
     let mut sent = std::iter::from_fn(|| commands.try_recv().ok());

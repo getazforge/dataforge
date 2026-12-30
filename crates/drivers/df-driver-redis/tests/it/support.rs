@@ -19,6 +19,7 @@ pub fn test_server() -> Option<ConnectionConfig> {
         user: None,
         read_only: false,
         ssl_mode: SslMode::Disable,
+        properties: Vec::new(),
     })
 }
 

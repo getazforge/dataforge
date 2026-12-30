@@ -74,7 +74,7 @@ impl ProfileStore {
     }
 
     /// Lists the profiles in the order of `names` from now on, then any other.
-    pub(crate) fn set_order(&self, names: &[&str]) -> Result<(), ProfileError> {
+    pub fn set_order(&self, names: &[&str]) -> Result<(), ProfileError> {
         for (position, name) in names.iter().enumerate() {
             let path = file::path(&self.directory, name);
             let (saved, listing) = file::read(&path)?;

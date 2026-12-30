@@ -14,6 +14,7 @@
 //!
 //! On MySQL and MariaDB a schema is a database, and its script is another one: see `mysql_schema`.
 
+mod mssql_view;
 mod mysql;
 mod mysql_schema;
 #[cfg(test)]
@@ -26,6 +27,7 @@ pub(crate) mod order;
 mod partition_tests;
 mod read;
 mod sequences;
+mod sqlite_view;
 pub(crate) mod table;
 #[cfg(test)]
 mod tests;

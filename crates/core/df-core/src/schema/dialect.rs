@@ -1,4 +1,4 @@
-//! Which engines DataForge can change the structure of.
+//! The SQL each engine speaks, and which ones DataForge can change the structure of.
 
 use df_driver_api::Engine;
 use df_sql::Dialect;
@@ -7,7 +7,7 @@ use crate::CoreError;
 
 /// The syntax a change on `engine` is written in. An engine without its own DDL is
 /// refused: PostgreSQL's is never sent to it.
-pub(crate) fn of(engine: Engine) -> Result<Dialect, CoreError> {
+pub fn of(engine: Engine) -> Result<Dialect, CoreError> {
     match engine {
         Engine::Postgres => Ok(Dialect::Postgres),
         Engine::Sqlite => Ok(Dialect::Sqlite),
@@ -17,8 +17,18 @@ pub(crate) fn of(engine: Engine) -> Result<Dialect, CoreError> {
     }
 }
 
-/// For what only PostgreSQL can do: reading its catalog, and the view, index and
-/// routine scripts, which no other engine takes as they are written.
+/// The engine a text in `dialect` is for when no data source says which.
+pub fn engine_of(dialect: Dialect) -> Engine {
+    match dialect {
+        Dialect::Postgres => Engine::Postgres,
+        Dialect::Sqlite => Engine::Sqlite,
+        Dialect::MySql => Engine::MySql,
+        Dialect::SqlServer => Engine::SqlServer,
+    }
+}
+
+/// For what only PostgreSQL can do: reading its catalog, and the index and routine
+/// scripts and view changes, which no other engine takes as they are written.
 pub(crate) fn postgres_only(engine: Engine) -> Result<(), CoreError> {
     match of(engine)? {
         Dialect::Postgres => Ok(()),
@@ -231,15 +241,16 @@ mod tests {
                     .err(),
             ];
             let message = format!("DataForge cannot change the structure of {name} databases yet");
-            // MySQL's and MariaDB's tables, views and databases have scripts of their own.
-            let scripts = match engine {
-                Engine::MySql | Engine::MariaDb => Vec::new(),
-                _ => vec![
-                    schema_ddl(engine, &mut session, "a").await.err(),
-                    table_ddl(engine, &mut session, "a", "t", "b").await.err(),
-                    view_ddl(engine, &mut session, "a", "v").await.err(),
-                ],
-            };
+            // MySQL's and MariaDB's tables and databases have scripts of their own, and so
+            // do the views of every engine with DDL.
+            let mut scripts = Vec::new();
+            if !engine.speaks_mysql() {
+                scripts.push(schema_ddl(engine, &mut session, "a").await.err());
+                scripts.push(table_ddl(engine, &mut session, "a", "t", "b").await.err());
+            }
+            if of(engine).is_err() {
+                scripts.push(view_ddl(engine, &mut session, "a", "v").await.err());
+            }
             for refusal in refusals.into_iter().chain(scripts) {
                 assert_eq!(refusal.expect("refused").to_string(), message);
             }

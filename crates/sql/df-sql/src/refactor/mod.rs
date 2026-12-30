@@ -1,11 +1,12 @@
 //! Refactorings of the common table expressions of one statement. They work on the token
 //! stream, so names inside strings and comments are never touched, and they refuse with
-//! a typed error rather than guess when a name could mean two things. [`cte_names`] only
-//! lists the expressions, for completion.
+//! a typed error rather than guess when a name could mean two things. [`cte_names`]
+//! and [`sqlite_reads`] only list what a statement names.
 
 pub(crate) mod code;
 mod extract;
 mod inline;
+mod reads;
 mod refs;
 mod rename;
 mod with;
@@ -13,6 +14,7 @@ mod with;
 pub use code::Code;
 pub use extract::extract_cte;
 pub use inline::inline_cte;
+pub use reads::sqlite_reads;
 pub use rename::rename_cte;
 pub use with::cte_names;
 

@@ -42,7 +42,7 @@ fn window(values: &[&str], has_more: bool) -> RowWindow {
     }
 }
 
-pub(super) fn page(values: &[&str], has_more: bool) -> Page {
+pub(crate) fn page(values: &[&str], has_more: bool) -> Page {
     window(values, has_more).into()
 }
 

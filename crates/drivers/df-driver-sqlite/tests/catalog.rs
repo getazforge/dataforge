@@ -6,7 +6,7 @@
 mod common;
 
 use common::{TestDb, run};
-use df_driver_api::{ForeignKey, IndexInfo, KeyInfo, Param, Session};
+use df_driver_api::{ForeignKey, IndexInfo, KeyInfo, Param, Session, ViewDefinition};
 use df_driver_sqlite::SqliteSession;
 
 fn names(values: &[&str]) -> Vec<String> {
@@ -211,4 +211,113 @@ async fn only_an_ordinary_table_has_a_row_locator() {
     assert_eq!(locator(&mut session, view, "v").await, None);
     let virtual_table = "create virtual table f using fts5(body)";
     assert_eq!(locator(&mut session, virtual_table, "f").await, None);
+}
+
+/// The definition of the view `name` of `main`, which the statement `ddl` creates.
+async fn created(session: &mut SqliteSession, ddl: &str, name: &str) -> ViewDefinition {
+    run(session, ddl).await;
+    let view = session.describe_view("main", name).await.unwrap();
+    view.unwrap()
+}
+
+fn reads(view: &ViewDefinition) -> Vec<&str> {
+    assert!(view.reads.iter().all(|(schema, _)| *schema == view.schema));
+    let mut names: Vec<&str> = view.reads.iter().map(|(_, name)| name.as_str()).collect();
+    names.sort_unstable();
+    names
+}
+
+#[tokio::test]
+async fn describes_a_view_by_its_query_and_columns() {
+    let db = TestDb::new("view");
+    let mut session = db.connect().await;
+    run(&mut session, "create table t (a, b)").await;
+    let ddl = "create view if not exists main.[v (as)] /* as */ (x, \"as\") AS\n  \
+               select a, 'as;' from T  ;  ";
+    let view = created(&mut session, ddl, "V (AS)").await;
+    let expected = ViewDefinition {
+        schema: "main".to_owned(),
+        name: "v (as)".to_owned(),
+        materialized: false,
+        source: "select a, 'as;' from T".to_owned(),
+        comment: None,
+        options: names(&["column_list=(x, \"as\")"]),
+        reads: vec![("main".to_owned(), "t".to_owned())],
+    };
+    assert_eq!(view, expected);
+    let plain = created(&mut session, "create view p as select (1) as a", "p").await;
+    assert_eq!(plain.source, "select (1) as a");
+    assert!(plain.options.is_empty() && plain.reads.is_empty());
+}
+
+#[tokio::test]
+async fn a_view_reads_what_its_query_names_itself() {
+    let db = TestDb::new("view-reads");
+    let mut session = db.connect().await;
+    for table in ["Orders", "customers", "items", "notes"] {
+        run(&mut session, &format!("create table {table} (id, name)")).await;
+    }
+    let cases = [
+        (
+            "create view joined as select 1 from orders o, `items` join [customers] c on c.id = o.id",
+            "joined",
+            &["Orders", "customers", "items"][..],
+        ),
+        // Not the tables the view it reads does.
+        (
+            "create view nested as select count(*) from joined",
+            "nested",
+            &["joined"],
+        ),
+        (
+            "create view filtered as select (select max(id) from items) from (select * from notes) \
+             where id in (select id from main.customers) and id in orders",
+            "filtered",
+            &["Orders", "customers", "items", "notes"],
+        ),
+        // The expression hides the table of its name.
+        (
+            "create view expressed as with NOTES as (select id from items) \
+             select * from notes, json_each('[1]'), sqlite_master",
+            "expressed",
+            &["items"],
+        ),
+    ];
+    for (ddl, name, expected) in cases {
+        let view = created(&mut session, ddl, name).await;
+        assert_eq!(reads(&view), expected, "{ddl}");
+    }
+    run(&mut session, "alter table items rename to \"the items\"").await;
+    let view = session.describe_view("main", "joined").await.unwrap();
+    assert_eq!(reads(&view.unwrap()), ["Orders", "customers", "the items"]);
+}
+
+#[tokio::test]
+async fn only_a_lasting_view_has_a_definition() {
+    let db = TestDb::new("not-a-view");
+    let mut session = db.connect().await;
+    run(&mut session, "create table t (a)").await;
+    run(&mut session, "create temp view passing as select a from t").await;
+    run(&mut session, "attach database ':memory:' as \"the other\"").await;
+    run(&mut session, "create table \"the other\".n (a)").await;
+    run(
+        &mut session,
+        "create view \"the other\".v as select a from n",
+    )
+    .await;
+    for (schema, name) in [
+        ("main", "t"),
+        ("main", "gone"),
+        ("main", "v"),
+        ("main", "passing"),
+        ("temp", "passing"),
+    ] {
+        let found = session.describe_view(schema, name).await.unwrap();
+        assert_eq!(found, None, "{schema}.{name}");
+    }
+    let view = session.describe_view("the other", "v").await.unwrap();
+    assert_eq!(
+        view.unwrap().reads,
+        [("the other".to_owned(), "n".to_owned())]
+    );
 }

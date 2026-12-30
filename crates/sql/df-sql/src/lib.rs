@@ -26,5 +26,5 @@ pub use params::{Placeholders, placeholders};
 pub use refactor::Code;
 pub use requalify::requalify;
 pub use secrets::mask_secrets;
-pub use splitter::{Statement, split, statement_at};
+pub use splitter::{Statement, split, split_as, statement_at, statement_at_as};
 pub use writes::may_write;
