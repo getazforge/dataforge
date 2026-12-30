@@ -2,6 +2,7 @@
 
 mod actions;
 mod completion;
+pub(crate) mod copy;
 mod ddl_tunnel;
 mod dump_tunnel;
 mod export_formats;

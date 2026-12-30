@@ -13,7 +13,7 @@ use gpui_kit::component::input::EditorState;
 use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::*;
 
-use super::completions::SqlCompletions;
+use super::completions::ConsoleCompletions;
 use super::{ConsolePanel, unknown_tables};
 use crate::backend::{Backend, TxRequest};
 use crate::engine_icon::engine_icon;
@@ -36,11 +36,16 @@ pub(super) fn set_language(
     cx: &mut App,
 ) {
     let dialect = dialect_of(engine).ok();
+    let completes = dialect.is_some() || engine == Engine::MongoDb;
     editor.update(cx, |state, cx| {
         highlight(state, dialect, cx);
         let lsp = state.lsp_mut();
-        lsp.completion_provider = dialect.map(|dialect| {
-            Rc::new(SqlCompletions::new(backend, dialect, explorer.downgrade())) as Rc<_>
+        lsp.completion_provider = completes.then(|| {
+            Rc::new(ConsoleCompletions::new(
+                backend,
+                dialect,
+                explorer.downgrade(),
+            )) as Rc<_>
         });
         // A join with its `on` condition is longer than a name.
         lsp.completion_menu.max_width = px(640.);

@@ -23,9 +23,17 @@ homepage = "https://github.com/getazforge/dataforge"
 copyright = "The DataForge authors, MIT OR Apache-2.0"
 long-description = "Connects to PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis to browse, query and edit data and schemas."
 category = "DeveloperTool"
-before-packaging-command = "cargo run --release --locked -p df-icon -- ../../../target/package-icons"
+# Needs `cargo-about` for the licences of the crates and of the icons they bundle.
+before-packaging-command = "cargo run --release --locked -p df-icon -- ../../../target/package-icons && cargo about generate --workspace --locked --fail --config ../../../about.toml --output-file ../../../target/THIRD-PARTY-LICENSES.txt ../../../about.hbs"
 icons = ["../../../target/package-icons/*"]
-resources = ["../../../LICENSE-APACHE", "../../../LICENSE-MIT"]
+resources = [
+    "../../../LICENSE-APACHE",
+    "../../../LICENSE-MIT",
+    "../../../target/THIRD-PARTY-LICENSES.txt",
+    { src = "assets/engines/NOTICE.md", target = "ENGINE-ICONS.md" },
+]
+# The app, and the server AI assistants start (`crates/app/df-mcp`).
+binaries = [{ path = "dataforge", main = true }, { path = "dataforge-mcp" }]
 
 [package.metadata.packager.deb]
 package-name = "dataforge"

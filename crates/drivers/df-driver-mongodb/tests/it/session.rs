@@ -82,12 +82,12 @@ async fn what_is_not_supported_is_refused_before_it_is_sent() {
         return;
     };
     let param = [Some(Param::Text("x".to_owned()))];
-    let drop = fixture.sql("drop()");
+    let other = fixture.sql("mapReduce()");
     let find = fixture.sql("find()");
     let session = &mut fixture.session;
-    let dropped = session.execute(&drop, 1).await.expect_err("refused");
-    assert_eq!(dropped.kind, ErrorKind::Unsupported);
-    assert_eq!(dropped.position, Some("db.df_it_refused.d".len() as u32));
+    let refused = session.execute(&other, 1).await.expect_err("refused");
+    assert_eq!(refused.kind, ErrorKind::Unsupported);
+    assert_eq!(refused.position, Some("db.df_it_refused.m".len() as u32));
     let bound = session.execute_with_params(&find, &param, 1).await;
     assert_eq!(bound.map_err(|e| e.kind), Err(ErrorKind::Unsupported));
     let scanned = session.scan(&find).await.err().map(|e| e.kind);
@@ -107,6 +107,9 @@ async fn a_read_only_session_reads_and_does_not_write() {
         "insertOne({_id: 2})",
         "updateOne({_id: 1}, {$set: {a: 1}})",
         "deleteOne({_id: 1})",
+        "deleteMany({})",
+        "createIndex({a: 1})",
+        "drop()",
         "aggregate([{$out: 'df_it_read_only__out'}])",
     ] {
         let err = fixture.run(calls, 1).await.expect_err("refused");

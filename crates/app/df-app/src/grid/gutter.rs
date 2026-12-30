@@ -19,7 +19,7 @@ const PADDING: f32 = 10.;
 /// do not move the columns.
 const MIN_DIGITS: usize = 4;
 /// How strongly a pending change colours what it changes.
-pub(super) const TINT: f32 = 0.18;
+pub(crate) const TINT: f32 = 0.18;
 
 impl GridDelegate {
     pub(super) fn gutter(&self, cx: &App) -> Pixels {

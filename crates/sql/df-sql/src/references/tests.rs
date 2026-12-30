@@ -51,7 +51,7 @@ fn finds_the_tables_a_join_can_refer_to() {
     for (marked, expected) in cases {
         let caret = marked.find('|').expect("every case marks its caret");
         let text = marked.replacen('|', "", 1);
-        let tables = join_site(&text, caret).map(|site| {
+        let tables = join_site(Dialect::Postgres, &text, caret).map(|site| {
             site.tables
                 .iter()
                 .filter_map(|r| Some(format!("{}.{}", r.schema.as_ref()?.name, r.table.name)))
@@ -82,20 +82,24 @@ fn tells_when_the_first_table_of_a_from_is_being_typed() {
     for (marked, expected) in cases {
         let caret = marked.find('|').expect("every case marks its caret");
         let sql = marked.replacen('|', "", 1);
-        assert_eq!(from_site(&sql, caret), expected, "{marked}");
+        assert_eq!(
+            from_site(Dialect::Postgres, &sql, caret),
+            expected,
+            "{marked}"
+        );
     }
 }
 
 #[test]
 fn a_join_site_lists_the_names_in_use_and_whether_on_is_allowed() {
     let sql = "select c.id from s.a o, (select 1) as \"Q\" cross join ";
-    let site = join_site(sql, sql.len()).expect("a join is being written");
+    let site = join_site(Dialect::Postgres, sql, sql.len()).expect("a join is being written");
     assert!(!site.takes_on);
     assert!(site.names_in_use.contains(&"o".to_string()));
     assert!(site.names_in_use.contains(&"Q".to_string()));
     assert!(!site.names_in_use.contains(&"c".to_string()));
     let sql = "select * from s.a natural left outer join ";
-    assert!(join_site(sql, sql.len()).is_some_and(|site| !site.takes_on));
+    assert!(join_site(Dialect::Postgres, sql, sql.len()).is_some_and(|site| !site.takes_on));
 }
 
 #[test]
@@ -235,7 +239,7 @@ fn tells_the_word_before_the_dot_at_the_caret() {
     for (marked, expected) in cases {
         let caret = marked.find('|').expect("every case marks its caret");
         let sql = marked.replacen('|', "", 1);
-        let name = qualifier_at(&sql, caret).map(|part| part.name);
+        let name = qualifier_at(Dialect::Postgres, &sql, caret).map(|part| part.name);
         assert_eq!(name.as_deref(), expected, "{marked}");
     }
 }
@@ -256,6 +260,45 @@ fn half_typed_text_names_nothing() {
         ")) select * from 'x",
     ] {
         assert_eq!(names(sql), Vec::<String>::new(), "{sql}");
+    }
+}
+
+#[test]
+fn reads_names_and_aliases_in_each_dialect() {
+    let cases = [
+        (
+            Dialect::MySql,
+            "select 1 from `my shop`.`Order Lines` L # it's\n join shop.Orders",
+            "my shop.Order Lines L, shop.Orders -",
+        ),
+        // Words that end a table, and one that only PostgreSQL reserves.
+        (
+            Dialect::MySql,
+            "select 1 from s.a force index (x) join s.b for update",
+            "s.a -, s.b -",
+        ),
+        (Dialect::MySql, "select 1 from user u", "user u"),
+        (
+            Dialect::SqlServer,
+            "select 1 from [dbo].[a]]b] as [x y] join \"dbo\".Orders o",
+            "dbo.a]b x y, dbo.Orders o",
+        ),
+        (
+            Dialect::SqlServer,
+            "select 1 from dbo.a with (nolock) cross join dbo.b option (recompile)",
+            "dbo.a -, dbo.b -",
+        ),
+    ];
+    for (dialect, sql, expected) in cases {
+        let found: Vec<String> = table_references_as(dialect, sql)
+            .into_iter()
+            .map(|r| {
+                let schema = r.schema.map(|s| s.name + ".").unwrap_or_default();
+                let alias = r.alias.map_or("-".to_owned(), |a| a.name);
+                format!("{schema}{} {alias}", r.table.name)
+            })
+            .collect();
+        assert_eq!(found.join(", "), expected, "{sql}");
     }
 }
 

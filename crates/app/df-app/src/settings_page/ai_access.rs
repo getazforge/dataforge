@@ -12,6 +12,7 @@ use gpui_kit::*;
 use serde_json::json;
 
 use super::{AI_ACCESS, SettingsPanel};
+use crate::appimage;
 use crate::data_sources::ai_access_name;
 use crate::engine_icon::engine_icon;
 use crate::form_layout::{group, line, row};
@@ -50,8 +51,9 @@ impl AiSources {
     }
 }
 
-/// What an MCP client reads to start the server that is installed beside `app`.
-pub(super) fn client_configuration(app: &Path) -> Result<String, String> {
+/// What an MCP client reads to start the server that is installed beside `app`, or inside
+/// the AppImage `image` with it.
+pub(super) fn client_configuration(app: &Path, image: Option<&Path>) -> Result<String, String> {
     let name = format!("dataforge-mcp{}", std::env::consts::EXE_SUFFIX);
     let server: PathBuf = app
         .with_file_name(&name)
@@ -60,8 +62,13 @@ pub(super) fn client_configuration(app: &Path) -> Result<String, String> {
             io::ErrorKind::NotFound => format!("{name} not found"),
             _ => error.to_string(),
         })?;
-    let command = server.to_str().ok_or("The path is not valid Unicode")?;
-    let configuration = json!({ "mcpServers": { "dataforge": { "command": command } } });
+    let command = image.unwrap_or(&server);
+    let command = command.to_str().ok_or("The path is not valid Unicode")?;
+    let mut start = json!({ "command": command });
+    if image.is_some() {
+        start["args"] = json!([appimage::SERVER_ARGUMENT]);
+    }
+    let configuration = json!({ "mcpServers": { "dataforge": start } });
     serde_json::to_string_pretty(&configuration).map_err(|error| error.to_string())
 }
 
@@ -69,7 +76,7 @@ impl SettingsPanel {
     fn copy_client_configuration(&mut self, cx: &mut Context<Self>) {
         let written = std::env::current_exe()
             .map_err(|error| error.to_string())
-            .and_then(|app| client_configuration(&app));
+            .and_then(|app| client_configuration(&app, appimage::image_of(&app).as_deref()));
         self.ai_sources.copied = Some(match written {
             Ok(configuration) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(configuration));
@@ -142,7 +149,7 @@ mod tests {
         std::fs::create_dir_all(&folder).expect("the folder is made");
         let app = folder.join("df-app");
         assert_eq!(
-            client_configuration(&app),
+            client_configuration(&app, None),
             Err(format!(
                 "dataforge-mcp{} not found",
                 std::env::consts::EXE_SUFFIX
@@ -151,11 +158,19 @@ mod tests {
 
         let server = folder.join(format!("dataforge-mcp{}", std::env::consts::EXE_SUFFIX));
         std::fs::write(&server, []).expect("the file is written");
-        let written = client_configuration(&app).expect("the server is there");
+        let written = client_configuration(&app, None).expect("the server is there");
         let written: serde_json::Value = serde_json::from_str(&written).expect("it is JSON");
         let command = written["mcpServers"]["dataforge"]["command"].as_str();
         let server = server.canonicalize().expect("it exists");
         assert_eq!(command, server.to_str());
+
+        let image = std::path::Path::new("DataForge.AppImage");
+        let written = client_configuration(&app, Some(image)).expect("the server is there");
+        let written: serde_json::Value = serde_json::from_str(&written).expect("it is JSON");
+        assert_eq!(
+            written["mcpServers"]["dataforge"],
+            serde_json::json!({ "command": "DataForge.AppImage", "args": ["--mcp"] })
+        );
         std::fs::remove_dir_all(folder).expect("the folder is removed");
     }
 }

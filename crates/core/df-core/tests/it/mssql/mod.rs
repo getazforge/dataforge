@@ -3,9 +3,10 @@
 //! SQL Server ends one of the two as a deadlock victim.
 
 #[path = "../../../../../drivers/df-driver-mssql/tests/it/support.rs"]
-mod support;
+pub(crate) mod support;
 
 mod actions;
+mod completion;
 mod grid;
 mod import;
 mod plan;

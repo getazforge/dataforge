@@ -96,6 +96,70 @@ fn writes_are_for_one_document() {
 }
 
 #[test]
+fn writes_of_many_documents_and_replacements() {
+    assert_eq!(
+        command("db.c.insertMany([{a: 1}, {a: 2}])"),
+        doc! {"insert": "c", "documents": [{"a": 1}, {"a": 2}]}
+    );
+    let update = command("db.c.updateMany({}, {$inc: {a: 1}}, {upsert: true})");
+    let expected = doc! {"q": {}, "u": {"$inc": {"a": 1}}, "multi": true, "upsert": true};
+    assert_eq!(update, doc! {"update": "c", "updates": [expected]});
+    assert_eq!(
+        command("db.c.replaceOne({_id: 1}, {a: 2})"),
+        doc! {"update": "c", "updates": [{"q": {"_id": 1}, "u": {"a": 2}}]}
+    );
+    assert_eq!(
+        command("db.c.deleteMany({a: 1})"),
+        doc! {"delete": "c", "deletes": [{"q": {"a": 1}, "limit": 0}]}
+    );
+    for sql in [
+        "db.c.insertMany([])",
+        "db.c.insertMany({a: 1})",
+        "db.c.replaceOne({}, {$set: {a: 1}})",
+        "db.c.updateOne({}, {$set: {a: 1}}, {upser: true})",
+        "db.c.deleteMany()",
+    ] {
+        refused(sql);
+    }
+}
+
+#[test]
+fn collections_and_indexes_have_their_commands() {
+    let done = |sql: &str, expected: Document| {
+        let statement = parse(sql);
+        assert_eq!(
+            (statement.command, statement.reply),
+            (expected, Reply::Done)
+        );
+    };
+    done(
+        "db.c.createIndex({a: 1, 'b.c': -1}, {unique: true})",
+        doc! {"createIndexes": "c",
+        "indexes": [{"name": "a_1_b.c_-1", "key": {"a": 1, "b.c": -1}, "unique": true}]},
+    );
+    done(
+        "db.c.createIndex({a: 'text'}, {name: 'n'})",
+        doc! {"createIndexes": "c", "indexes": [{"name": "n", "key": {"a": "text"}}]},
+    );
+    done(
+        "db.c.dropIndex('a_1')",
+        doc! {"dropIndexes": "c", "index": "a_1"},
+    );
+    done(
+        "db.c.dropIndexes()",
+        doc! {"dropIndexes": "c", "index": "*"},
+    );
+    done("db.c.drop()", doc! {"drop": "c"});
+    done(
+        "db.createCollection('d', {capped: true, size: 10})",
+        doc! {"create": "d", "capped": true, "size": 10},
+    );
+    assert_eq!(command("db.c.getIndexes()"), doc! {"listIndexes": "c"});
+    refused("db.c.dropIndex('*')");
+    refused("db.c.createIndex({})");
+}
+
+#[test]
 fn an_update_that_would_replace_the_document_is_refused() {
     for update in ["{a: 1}", "{}", "{$set: {a: 1}, b: 2}", "5", "[1]"] {
         let (message, _) = refused(&format!("db.c.updateOne({{}}, {update})"));
@@ -110,8 +174,8 @@ fn what_is_not_supported_is_named_and_pointed_at() {
         assert!(message.contains(&format!("`{name}`")), "{message}");
         assert_eq!(at, Some(position), "{sql}");
     };
-    at("db.c.drop()", "drop", 6);
-    at("db['ñ'].drop()", "drop", 9);
+    at("db.c.mapReduce()", "mapReduce", 6);
+    at("db['ñ'].mapReduce()", "mapReduce", 9);
     at("db.dropDatabase()", "dropDatabase", 4);
     at("db.c.find().explain()", "explain", 13);
     at("db.c.find().count().limit(1)", "limit", 21);
@@ -137,6 +201,10 @@ fn a_read_only_session_refuses_what_writes() {
         ("db.c.insertOne({})", "insertOne"),
         ("db.c.updateOne({}, {$set: {a: 1}})", "updateOne"),
         ("db.c.deleteOne({})", "deleteOne"),
+        ("db.c.deleteMany({})", "deleteMany"),
+        ("db.c.createIndex({a: 1})", "createIndex"),
+        ("db.c.drop()", "drop"),
+        ("db.createCollection('d')", "createCollection"),
         ("db.c.aggregate([{$match: {}}, {$out: 'd'}])", "$out"),
         ("db.c.aggregate({$merge: {into: 'd'}})", "$merge"),
     ] {

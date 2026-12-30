@@ -5,6 +5,7 @@ use df_core::ObjectPath;
 use df_core::commands::Command;
 use df_core::definition::definition_at;
 use df_core::keymap::Action;
+use df_sql::Dialect;
 use df_sql::references::name_at;
 use gpui_kit::*;
 
@@ -100,7 +101,7 @@ impl ConsolePanel {
         let editor = self.editor.read(cx);
         Available {
             open: true,
-            name: name_at(&editor.value(), editor.cursor()).is_some(),
+            name: name_at(self.names_dialect(), &editor.value(), editor.cursor()).is_some(),
             object: self.definition(cx).is_some(),
         }
     }
@@ -148,11 +149,22 @@ impl ConsolePanel {
             }))
     }
 
+    /// The dialect names are read in: PostgreSQL's for a text that is not SQL.
+    fn names_dialect(&self) -> Dialect {
+        self.dialect().unwrap_or(Dialect::Postgres)
+    }
+
     fn definition<'a>(&self, cx: &'a App) -> Option<&'a ObjectPath> {
         let editor = self.editor.read(cx);
         let index = self.explorer.read(cx).index();
         let source = self.backend.key().to_string();
-        definition_at(&editor.value(), editor.cursor(), index, &source)
+        definition_at(
+            self.names_dialect(),
+            &editor.value(),
+            editor.cursor(),
+            index,
+            &source,
+        )
     }
 
     fn go_to_definition(&mut self, cx: &mut Context<Self>) {
@@ -184,7 +196,7 @@ impl ConsolePanel {
             return;
         }
         let editor = self.editor.read(cx);
-        let Some(found) = name_at(&editor.value(), editor.cursor()) else {
+        let Some(found) = name_at(self.names_dialect(), &editor.value(), editor.cursor()) else {
             return;
         };
         // The bar takes what is selected as its query.

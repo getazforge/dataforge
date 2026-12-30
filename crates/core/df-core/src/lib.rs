@@ -37,6 +37,7 @@ pub mod schema;
 pub mod settings;
 #[cfg(test)]
 mod test_session;
+pub mod transfer;
 pub mod usages;
 pub mod value_panel;
 pub mod workspace;

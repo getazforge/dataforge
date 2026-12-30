@@ -194,6 +194,16 @@ impl ExplorerPanel {
         &self.index
     }
 
+    /// Every schema of the source, with what it holds if that is loaded.
+    pub fn schemas(
+        &self,
+        source: SourceKey,
+    ) -> impl Iterator<Item = (&str, Option<&SchemaObjects>)> {
+        let schemas = self.root(source).map(|root| root.model.schemas());
+        let schemas = schemas.into_iter().flatten();
+        schemas.map(|(schema, objects)| (schema, objects.map(|objects| &**objects)))
+    }
+
     /// The schemas of the source whose objects are loaded, each with what it holds.
     pub fn listed(&self, source: SourceKey) -> impl Iterator<Item = (&str, &SchemaObjects)> {
         let listed = self.root(source).map(|root| root.model.listed());

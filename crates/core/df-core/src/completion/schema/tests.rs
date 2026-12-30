@@ -1,4 +1,4 @@
-use df_driver_api::{ColumnInfo, SchemaObjects, TableDetails, TableEntry};
+use df_driver_api::{ColumnInfo, Engine, SchemaObjects, TableDetails, TableEntry};
 
 use crate::Explorer;
 use crate::completion::{Suggestion, SuggestionKind, complete};
@@ -32,15 +32,24 @@ fn explorer() -> Explorer {
     }))
 }
 
-/// Completes at the `|` of `marked`.
+/// Completes at the `|` of `marked`, on PostgreSQL.
 async fn at(
+    marked: &str,
+    current_schema: Option<&str>,
+    explorer: &mut Explorer,
+) -> Vec<Suggestion> {
+    at_on(Engine::Postgres, marked, current_schema, explorer).await
+}
+
+async fn at_on(
+    engine: Engine,
     marked: &str,
     current_schema: Option<&str>,
     explorer: &mut Explorer,
 ) -> Vec<Suggestion> {
     let caret = marked.find('|').expect("every case marks its caret");
     let text = marked.replacen('|', "", 1);
-    complete(&text, caret, current_schema, explorer)
+    complete(engine, &text, caret, current_schema, explorer)
         .await
         .expect("completes")
 }
@@ -121,4 +130,50 @@ async fn a_word_that_names_nothing_asks_for_no_schemas_objects() {
         assert_eq!(at(marked, None, &mut explorer).await, [], "{marked}");
     }
     assert_eq!(explorer.take_sent(), ["list schemas"]);
+}
+
+#[tokio::test]
+async fn each_engine_reads_and_writes_names_by_its_own_rules() {
+    let mysql = ["`orders`", "`Order Lines`", "`totals`", "`daily`"];
+    let mssql = ["[orders]", "[Order Lines]", "[totals]", "[daily]"];
+    let engines = [
+        (Engine::MySql, "`Mixed Case`", mysql, "`id`"),
+        (Engine::MariaDb, "`mixed case`", mysql, "`id`"),
+        (Engine::SqlServer, "[MIXED CASE]", mssql, "[id]"),
+    ];
+    for (engine, schema, objects, column) in engines {
+        let mut explorer = explorer();
+        let marked = format!("select * from {schema}.|");
+        let offered = at_on(engine, &marked, None, &mut explorer).await;
+        assert_eq!(inserts(&offered), objects, "{engine} {marked}");
+
+        let marked = format!("select O.| from {schema}.Orders o");
+        let offered = at_on(engine, &marked, None, &mut explorer).await;
+        assert_eq!(inserts(&offered), [column], "{engine} {marked}");
+        assert_eq!(offered[0].name, "id");
+
+        // The schema was found under its own name, not listed again under the one typed.
+        assert_eq!(
+            explorer.take_sent(),
+            ["list schemas", "list Mixed Case"],
+            "{engine}"
+        );
+
+        let offered = at_on(engine, "select * from |", None, &mut explorer).await;
+        assert_eq!(offered.len(), 6, "{engine}");
+        assert_eq!(
+            offered[5].insert,
+            format!("{}.{}", quoted(engine), objects[1])
+        );
+    }
+    for engine in [Engine::MongoDb, Engine::Redis] {
+        assert_eq!(at_on(engine, "select a.|", None, &mut explorer()).await, []);
+    }
+}
+
+fn quoted(engine: Engine) -> &'static str {
+    match engine {
+        Engine::SqlServer => "[Mixed Case]",
+        _ => "`Mixed Case`",
+    }
 }

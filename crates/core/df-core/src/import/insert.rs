@@ -7,9 +7,52 @@ use df_driver_api::Engine;
 
 use super::reader::Record;
 use crate::grid::quoting::{literal, quote_for};
+use crate::transfer::Class;
+
+/// How the text of a column's values is written into a statement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Written {
+    /// An untyped literal, which the server converts to its column's type.
+    #[default]
+    Literal,
+    /// Pairs of hex digits, the bytes themselves.
+    Bytes,
+    /// Digits for a `bit` column, which would take a quoted text for its bytes.
+    Number,
+}
+
+impl Written {
+    /// For values read from a column of `type_name` on `engine`.
+    pub(crate) fn of(engine: Engine, type_name: &str) -> Self {
+        match Class::of(engine, type_name) {
+            Class::Binary => Self::Bytes,
+            Class::Bool | Class::Bits => Self::Number,
+            _ => Self::Literal,
+        }
+    }
+
+    fn write(self, engine: Engine, text: &str) -> String {
+        match self {
+            // PostgreSQL takes no number for a boolean.
+            Self::Number
+                if engine != Engine::Postgres
+                    && !text.is_empty()
+                    && text.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                text.to_owned()
+            }
+            Self::Bytes if text.bytes().all(|b| b.is_ascii_hexdigit()) => match engine {
+                Engine::Postgres => format!("'\\x{text}'"),
+                Engine::SqlServer => format!("0x{text}"),
+                _ => format!("X'{text}'"),
+            },
+            _ => literal(engine, text),
+        }
+    }
+}
 
 #[derive(Debug)]
-pub(super) struct Insert {
+pub(crate) struct Insert {
     pub sql: String,
     /// For each value: its first character's position (from 1), record and column.
     cells: Vec<(u32, usize, usize)>,
@@ -17,12 +60,14 @@ pub(super) struct Insert {
 
 impl Insert {
     /// Values are sent as untyped literals, so the server converts each to its column's
-    /// type and reports a failed conversion at that literal's position.
+    /// type and reports a failed conversion at that literal's position. `written` says
+    /// which columns are written otherwise; those past its end are literals.
     pub fn new(
         engine: Engine,
         target: &str,
         columns: Option<&[String]>,
         records: &[Record],
+        written: &[Written],
     ) -> Self {
         let mut sql = format!("insert into {target}");
         if let Some(columns) = columns {
@@ -40,7 +85,10 @@ impl Insert {
                 }
                 cells.push((u32::try_from(length + 1).unwrap_or(u32::MAX), row, col));
                 match value {
-                    Some(text) => push(&mut sql, &mut length, &literal(engine, text)),
+                    Some(text) => {
+                        let written = written.get(col).copied().unwrap_or_default();
+                        push(&mut sql, &mut length, &written.write(engine, text));
+                    }
                     None => push(&mut sql, &mut length, "null"),
                 }
             }
@@ -76,6 +124,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn writes_bytes_and_bits_as_each_engine_takes_them() {
+        let written = |written: Written, engine, text| written.write(engine, text);
+        assert_eq!(
+            written(Written::Bytes, Engine::Postgres, "0aff"),
+            r"'\x0aff'"
+        );
+        assert_eq!(written(Written::Bytes, Engine::MySql, "0AFF"), "X'0AFF'");
+        assert_eq!(written(Written::Bytes, Engine::SqlServer, "0AFF"), "0x0AFF");
+        assert_eq!(written(Written::Number, Engine::MySql, "1"), "1");
+        assert_eq!(written(Written::Number, Engine::Postgres, "1"), "'1'");
+        // What is not the digits it should be is quoted, never read as SQL.
+        assert_eq!(written(Written::Number, Engine::MySql, "1)"), "'1)'");
+        assert_eq!(written(Written::Bytes, Engine::MySql, "'"), "''''");
+    }
+
+    #[test]
     fn positions_point_at_values() {
         let records = [
             Record {
@@ -88,7 +152,7 @@ mod tests {
             },
         ];
         let columns = ["id".into(), "name".into()];
-        let insert = Insert::new(Engine::Postgres, "t", Some(&columns), &records);
+        let insert = Insert::new(Engine::Postgres, "t", Some(&columns), &records, &[]);
         assert_eq!(
             insert.sql,
             "insert into t (id, name) values ('1', null), ('x', 'ñ')"
@@ -98,7 +162,7 @@ mod tests {
         assert_eq!(insert.cell_at(position("null")), Some((0, 1)));
         assert_eq!(insert.cell_at(1), None);
 
-        let tsql = Insert::new(Engine::SqlServer, "[t]", Some(&columns), &records);
+        let tsql = Insert::new(Engine::SqlServer, "[t]", Some(&columns), &records, &[]);
         assert_eq!(
             tsql.sql,
             "insert into [t] ([id], [name]) values (N'1', null), (N'x', N'ñ')"
