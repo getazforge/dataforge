@@ -87,6 +87,14 @@ pub enum CoreError {
     MalformedFile { line: u64, reason: String },
     #[error("{0}")]
     ImportRejected(Box<crate::import::Rejection>),
+    /// The import stopped, and the table is as it was.
+    #[error("no row was imported: {0}")]
+    NothingImported(Box<CoreError>),
+    /// The commit was sent and its answer never came.
+    #[error("the rows may or may not have been imported, look at the table first: {0}")]
+    ImportUnconfirmed(Box<DriverError>),
+    #[error("the import was cancelled and no row of it was stored")]
+    ImportCancelled,
     /// Blocked before sending; the code is the SQLSTATE the server would return.
     #[error(
         "[25006] `{0}` writes, and the connection is read-only: it was not sent. Turn off the connection's Read-only option to run it."
@@ -184,9 +192,11 @@ impl CoreError {
     pub fn driver_error(&self) -> Option<&DriverError> {
         match self {
             Self::Driver(err) => Some(err),
-            Self::RolledBackByServer(err) => Some(err),
+            Self::RolledBackByServer(err) | Self::ImportUnconfirmed(err) => Some(err),
             Self::ImportRejected(rejection) => Some(&rejection.error),
-            Self::PartlySubmitted { source, .. } => source.driver_error(),
+            Self::PartlySubmitted { source, .. } | Self::NothingImported(source) => {
+                source.driver_error()
+            }
             _ => None,
         }
     }

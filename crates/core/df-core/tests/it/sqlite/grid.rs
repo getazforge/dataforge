@@ -9,7 +9,7 @@ use df_core::{CoreError, TableGrid};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, Session, SslMode};
 use df_driver_sqlite::{SqliteSession, connect};
 
-async fn session(path: &str) -> SqliteSession {
+pub(crate) async fn session(path: &str) -> SqliteSession {
     let config = ConnectionConfig {
         name: "test".to_owned(),
         engine: Engine::Sqlite,
@@ -37,7 +37,7 @@ fn row(cells: &[&str]) -> Row {
 }
 
 /// An empty database file of this process, and the folder to remove afterwards.
-fn database(test: &str) -> (PathBuf, String) {
+pub(crate) fn database(test: &str) -> (PathBuf, String) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("grid-sqlite-{test}-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();

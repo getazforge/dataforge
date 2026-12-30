@@ -1,4 +1,4 @@
 //! SQLite, on files of their own.
 
-mod grid;
+pub(crate) mod grid;
 mod schema;
