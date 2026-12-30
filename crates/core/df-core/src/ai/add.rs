@@ -1,11 +1,11 @@
 //! Saving a data source the assistant proposes: without a password and without AI
 //! access, both of which only the user gives, in the app.
 
-use df_driver_api::{ConnectionConfig, Engine, SslMode};
+use df_driver_api::{ConnectionConfig, Engine};
 
 use super::{AiError, Assistant, reads};
 use crate::connection::{AiAccess, ConnectionProfile, PasswordStorage, SavedProfile};
-use crate::connection_form::{UrlEngine, free_name};
+use crate::connection_form::{UrlEngine, default_ssl_mode, free_name};
 
 const SQL_SERVER_PORT: u16 = 1433;
 
@@ -45,13 +45,13 @@ impl Assistant {
             config: ConnectionConfig {
                 name: name.clone(),
                 engine: new.engine,
+                ssl_mode: default_ssl_mode(new.engine, &new.host),
                 host: if server { new.host } else { String::new() },
                 host_addr: None,
                 port: if server { port } else { 0 },
                 database: new.database,
                 user: new.user.filter(|user| server && !user.is_empty()),
                 read_only: false,
-                ssl_mode: SslMode::default(),
                 properties: Default::default(),
             },
             password: None,

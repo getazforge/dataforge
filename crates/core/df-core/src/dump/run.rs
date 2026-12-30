@@ -50,12 +50,13 @@ pub(super) async fn run(
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
 ) -> Result<ToolRun, CoreError> {
-    // Without the file libpq would look for one of its own, which the driver never does.
+    // libpq takes the system's roots with the name check only. Without a file it would look
+    // for one of its own, which the driver never does.
     let mode = &profile.config.ssl_mode;
-    if let SslMode::VerifyCa { root_cert: None } | SslMode::VerifyFull { root_cert: None } = mode {
+    if let SslMode::VerifyCa { root_cert: None } = mode {
         return Err(CoreError::Driver(DriverError::new(
             ErrorKind::Unsupported,
-            format!("{mode} needs a CA file: system root certificates are not supported yet"),
+            format!("the PostgreSQL tools need a CA file for {mode}"),
         )));
     }
     let password = password(profile, secrets)?;
@@ -126,14 +127,21 @@ fn child(command: &ToolCommand, config: &ConnectionConfig, password: Option<&str
         // libpq dials this and checks the certificate against `--host`.
         child.env("PGHOSTADDR", address.to_string());
     }
-    if let SslMode::VerifyCa {
-        root_cert: Some(path),
-    }
-    | SslMode::VerifyFull {
-        root_cert: Some(path),
-    } = &config.ssl_mode
-    {
-        child.env("PGSSLROOTCERT", path);
+    match &config.ssl_mode {
+        SslMode::VerifyCa {
+            root_cert: Some(path),
+        }
+        | SslMode::VerifyFull {
+            root_cert: Some(path),
+        } => {
+            child.env("PGSSLROOTCERT", path);
+        }
+        // libpq's name for the system's roots since version 16. An older one looks for a
+        // file called so, and refuses to connect without it.
+        SslMode::VerifyFull { root_cert: None } => {
+            child.env("PGSSLROOTCERT", "system");
+        }
+        SslMode::Disable | SslMode::Require | SslMode::VerifyCa { root_cert: None } => {}
     }
     if let Some(password) = password {
         child.env("PGPASSWORD", password);
@@ -211,11 +219,13 @@ mod tests {
         let verify_full = SslMode::VerifyFull {
             root_cert: Some("certs/my ca.crt".into()),
         };
+        let system_roots = SslMode::VerifyFull { root_cert: None };
         for (ssl_mode, expected, root_cert) in [
             (SslMode::Disable, "disable", None),
             (SslMode::Require, "require", None),
             (verify_ca, "verify-ca", Some("certs/my ca.crt")),
             (verify_full, "verify-full", Some("certs/my ca.crt")),
+            (system_roots, "verify-full", Some("system")),
         ] {
             let config = ConnectionConfig {
                 ssl_mode,
@@ -310,20 +320,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn verifying_without_a_ca_file_starts_no_tool() {
+    async fn verify_ca_without_a_ca_file_starts_no_tool() {
         let (mut profile, secrets) = profile();
         let mut options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
         options.tool = "no-such-pg-dump".into();
-        for ssl_mode in [
-            SslMode::VerifyCa { root_cert: None },
-            SslMode::VerifyFull { root_cert: None },
-        ] {
-            profile.config.ssl_mode = ssl_mode;
-            let result = dump(&profile, &secrets, &options).await;
-            assert!(
-                matches!(result, Err(CoreError::Driver(ref err)) if err.kind == ErrorKind::Unsupported)
-            );
-        }
+        profile.config.ssl_mode = SslMode::VerifyCa { root_cert: None };
+        let result = dump(&profile, &secrets, &options).await;
+        assert!(
+            matches!(result, Err(CoreError::Driver(ref err)) if err.kind == ErrorKind::Unsupported)
+        );
     }
 
     #[tokio::test]

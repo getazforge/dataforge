@@ -245,6 +245,40 @@ fn tells_the_word_before_the_dot_at_the_caret() {
 }
 
 #[test]
+fn counts_the_parts_of_the_name_at_the_caret() {
+    // `|` marks the caret.
+    let cases = [
+        (Dialect::SqlServer, "select 1 from ord|ers", 1),
+        (Dialect::SqlServer, "select 1 from dbo.ord|ers o", 2),
+        (Dialect::SqlServer, "select 1 from d|bo.orders o", 2),
+        (Dialect::SqlServer, "select a.x, b|.y, c.z", 2),
+        (Dialect::SqlServer, "select 1 from other.dbo.ord|ers", 3),
+        (
+            Dialect::SqlServer,
+            "select 1 from [other].[dbo].[ord|ers]",
+            3,
+        ),
+        (Dialect::SqlServer, "select 1 from other . dbo . ord|ers", 3),
+        (Dialect::SqlServer, "select 1 from other.d|bo.orders", 3),
+        (Dialect::SqlServer, "select 1 from oth|er.dbo.orders", 3),
+        (Dialect::SqlServer, "select 1 from other..ord|ers", 3),
+        (Dialect::SqlServer, "select 1 from oth|er..orders", 3),
+        (Dialect::SqlServer, "select 1 from srv.other.dbo.ord|ers", 4),
+        (Dialect::Postgres, "select * from public.ord|ers", 2),
+        (
+            Dialect::Postgres,
+            "select * from \"Shop\".public.ord|ers",
+            3,
+        ),
+    ];
+    for (dialect, marked, expected) in cases {
+        let caret = marked.find('|').expect("every case marks its caret");
+        let found = name_at(dialect, &marked.replacen('|', "", 1), caret);
+        assert_eq!(found.map(|name| name.parts), Some(expected), "{marked}");
+    }
+}
+
+#[test]
 fn half_typed_text_names_nothing() {
     for sql in [
         "select * from ",

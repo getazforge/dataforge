@@ -16,8 +16,9 @@ fn described(url: &str) -> String {
         password,
         ssl_mode,
     } = read(url);
+    let mode = ssl_mode.map_or("default".to_owned(), |mode| mode.to_string());
     format!(
-        "{} {}:{}@{}:{}/{}{} {ssl_mode}",
+        "{} {}:{}@{}:{}/{}{} {mode}",
         fields.engine,
         fields.user.as_deref().unwrap_or("-"),
         password.as_deref().map_or("-", String::as_str),
@@ -37,17 +38,17 @@ fn every_engine_s_uri_fills_the_form() {
         ),
         (
             " PostgreSQL://user@host\n",
-            "PostgreSQL user:-@host:5432/ disable",
+            "PostgreSQL user:-@host:5432/ default",
         ),
         (
             "jdbc:postgresql://host/db?user=ann&password=p%26w&ssl=true",
-            "PostgreSQL ann:p&w@host:5432/db require",
+            "PostgreSQL ann:p&w@host:5432/db verify-full",
         ),
         (
             "mysql://root:pw@db/shop?ssl-mode=REQUIRED",
             "MySQL root:pw@db:3306/shop require",
         ),
-        ("mariadb://db:3307", "MariaDB -:-@db:3307/ disable"),
+        ("mariadb://db:3307", "MariaDB -:-@db:3307/ default"),
         (
             "sqlserver://sa:pw@db/shop?encrypt=false",
             "SQL Server sa:pw@db:1433/shop disable",
@@ -58,15 +59,15 @@ fn every_engine_s_uri_fills_the_form() {
         ),
         (
             "mongodb://ann:pw@db/shop?authSource=admin&retryWrites=true",
-            "MongoDB ann:pw@db:27017/shop disable",
+            "MongoDB ann:pw@db:27017/shop default",
         ),
-        ("redis://:pw@cache/2", "Redis -:pw@cache:6379/2 disable"),
+        ("redis://:pw@cache/2", "Redis -:pw@cache:6379/2 default"),
         ("rediss://cache:6380", "Redis -:-@cache:6380/ require"),
         (
             "sqlite:///data/my%20shop.db?mode=ro",
-            "SQLite -:-@:0//data/my shop.db disable",
+            "SQLite -:-@:0//data/my shop.db default",
         ),
-        ("jdbc:sqlite:shop.db", "SQLite -:-@:0/shop.db disable"),
+        ("jdbc:sqlite:shop.db", "SQLite -:-@:0/shop.db default"),
     ] {
         assert_eq!(described(url), expected, "{url}");
     }
@@ -77,13 +78,13 @@ fn escapes_and_ipv6_hosts_are_read() {
     let url = "postgres://ann%40corp:p%3A%2F%40%25w@[2001:db8::7]:6000/my%20db";
     assert_eq!(
         described(url),
-        "PostgreSQL ann@corp:p:/@%w@2001:db8::7:6000/my db disable"
+        "PostgreSQL ann@corp:p:/@%w@2001:db8::7:6000/my db default"
     );
     assert_eq!(read("redis://[::1]").fields.host, "::1");
     // A raw `@` can only belong to the password.
     assert_eq!(
         described("mysql://a:p@w@db"),
-        "MySQL a:p@w@db:3306/ disable"
+        "MySQL a:p@w@db:3306/ default"
     );
 }
 
@@ -105,14 +106,35 @@ fn the_tls_mode_is_never_weaker_than_asked() {
         ("sslmode=require&ssl=false", SslMode::Require),
     ] {
         let url = format!("postgres://db/shop?{parameters}");
-        assert_eq!(read(&url).ssl_mode, mode, "{url}");
+        assert_eq!(read(&url).ssl_mode, Some(mode), "{url}");
     }
     let mongodb = |parameters| read(&format!("mongodb://db/?{parameters}")).ssl_mode;
     assert_eq!(
         mongodb("tls=true&tlsCAFile=/ca.pem"),
-        SslMode::VerifyFull { root_cert: ca() }
+        Some(SslMode::VerifyFull { root_cert: ca() })
     );
-    assert_eq!(mongodb("tls=true&tlsInsecure=true"), SslMode::Require);
+    assert_eq!(mongodb("tls=true&tlsInsecure=true"), Some(SslMode::Require));
+}
+
+#[test]
+fn a_uri_without_a_mode_leaves_it_to_the_default_of_its_host() {
+    let verified = |root_cert| Some(SslMode::VerifyFull { root_cert });
+    for (url, mode) in [
+        ("postgres://db/shop", None),
+        ("postgres://db/shop?sslmode=allow", None),
+        ("postgres://localhost/shop", None),
+        ("mysql://db/shop", None),
+        ("postgres://db/shop?ssl=false", Some(SslMode::Disable)),
+        // Asking for encryption gives no less than asking for nothing.
+        ("postgres://db/shop?ssl=true", verified(None)),
+        ("postgres://localhost/shop?ssl=true", Some(SslMode::Require)),
+        (
+            "postgres://db/shop?sslrootcert=/ca.pem",
+            verified(Some("/ca.pem".into())),
+        ),
+    ] {
+        assert_eq!(read(url).ssl_mode, mode, "{url}");
+    }
 }
 
 #[test]

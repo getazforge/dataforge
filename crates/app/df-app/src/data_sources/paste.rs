@@ -35,11 +35,8 @@ impl DataSourcesPanel {
             password,
             ssl_mode,
         } = pasted;
-        self.edit(|saved| {
-            let config = &mut saved.profile.config;
-            take_address(config, &fields);
-            config.ssl_mode = ssl_mode;
-        });
+        self.edit(|saved| take_address(&mut saved.profile.config, &fields));
+        self.set_ssl_mode(ssl_mode);
         self.show_address(window, cx);
         self.show_url(window, cx);
         // Without one in the URI, the one there is stays.

@@ -1,7 +1,7 @@
 use df_driver_api::SslMode;
 use forge_ssh::SshConfig;
 
-use super::{ConnectionFields, UrlError};
+use super::{ConnectionFields, UrlError, default_ssl_mode};
 
 /// The data source a paste or a URL proposes, for the user to confirm. It is not saved and holds
 /// no password.
@@ -12,7 +12,7 @@ pub struct DataSourceDraft {
     pub name: String,
     pub fields: ConnectionFields,
     pub read_only: bool,
-    /// Only a copied data source carries it: a URL and a file get the default.
+    /// Only a copied data source carries it: a URL and a file get the default of a new one.
     pub ssl_mode: SslMode,
     /// The bastion, likewise only from a copied data source.
     pub ssh: Option<SshConfig>,
@@ -29,9 +29,9 @@ impl DataSourceDraft {
         };
         Ok(Self {
             name,
+            ssl_mode: default_ssl_mode(fields.engine, &fields.host),
             fields,
             read_only: false,
-            ssl_mode: SslMode::default(),
             ssh: None,
             properties: Vec::new(),
         })
@@ -68,6 +68,21 @@ mod tests {
                 DataSourceDraft::from_url(url).map(|draft| draft.name),
                 Ok(name.to_owned())
             );
+        }
+    }
+
+    #[test]
+    fn a_url_gets_the_default_mode_of_its_host() {
+        for (url, mode) in [
+            (
+                "postgres://db/shop",
+                SslMode::VerifyFull { root_cert: None },
+            ),
+            ("postgres://localhost/shop", SslMode::Disable),
+            ("mysql://db/shop", SslMode::Disable),
+        ] {
+            let draft = DataSourceDraft::from_url(url);
+            assert_eq!(draft.map(|draft| draft.ssl_mode), Ok(mode), "{url}");
         }
     }
 }

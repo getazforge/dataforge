@@ -30,6 +30,8 @@ pub struct NamePart {
 pub struct QualifiedName {
     pub qualifier: Option<NamePart>,
     pub name: NamePart,
+    /// How many parts the whole name has, on both sides of `name`. `db..t` has three.
+    pub parts: usize,
 }
 
 /// Where a table can be typed after `join`.
@@ -220,7 +222,23 @@ impl<'a> Words<'a> {
             return None;
         }
         let qualifier = (qualified && at > 1).then(|| self.part(at - 2)).flatten();
-        Some(QualifiedName { qualifier, name })
+        Some(QualifiedName {
+            qualifier,
+            name,
+            parts: self.dots_around(at) + 1,
+        })
+    }
+
+    /// The dots of the whole name that the word at `at` is a part of.
+    fn dots_around(&self, at: usize) -> usize {
+        let dot = |at: usize| self.symbol(at, ".");
+        let fits = |at: usize| dot(at) || self.part(at).is_some();
+        let joined = |left: &usize| (dot(*left) || dot(left + 1)) && fits(*left) && fits(left + 1);
+        let before = (0..at).rev().take_while(joined).filter(|left| dot(*left));
+        let after = (at..self.tokens.len())
+            .take_while(joined)
+            .filter(|left| dot(left + 1));
+        before.count() + after.count()
     }
 
     fn is(&self, at: Option<usize>, words: &[&str]) -> bool {
