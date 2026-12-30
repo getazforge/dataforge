@@ -10,8 +10,7 @@ use super::{DataSourceEditor, Source, SourceId};
 use crate::connection::{
     AiAccess, BundledDriver, ConnectionProfile, PasswordStorage, SavedProfile, SourceLabel,
 };
-use crate::connection_form::UrlEngine;
-use crate::connection_form::draft::free_name;
+use crate::connection_form::{UrlEngine, default_ssl_mode, free_name};
 use crate::ddl_source::DdlSource;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -42,7 +41,7 @@ impl DataSourceEditor {
                     database: String::new(),
                     user: None,
                     read_only: false,
-                    ssl_mode: SslMode::default(),
+                    ssl_mode: default_ssl_mode(driver.engine, host),
                     properties: Vec::new(),
                 },
                 password: None,
@@ -53,7 +52,11 @@ impl DataSourceEditor {
             storage: PasswordStorage::Keychain,
             ai_access: AiAccess::Off,
         };
-        self.push(None, Some(saved), SourceLabel::default())
+        let id = self.push(None, Some(saved), SourceLabel::default());
+        if let Some(added) = self.sources.last_mut() {
+            added.default_ssl_mode = true;
+        }
+        id
     }
 
     /// Adds a DDL data source with no files yet. PostgreSQL's is the only dialect read.
@@ -96,6 +99,7 @@ impl DataSourceEditor {
         }
         // It is never saved, so keeping it would leave a change that applying cannot write.
         saved.profile.config.host_addr = None;
+        self.settle_ssl_mode(index, &mut saved.profile.config);
         if saved.profile.password.is_some() {
             saved.profile.password = Some(self.reference(index));
         } else {
@@ -167,6 +171,19 @@ impl DataSourceEditor {
         Ok(())
     }
 
+    /// Sets the SSL mode picked for the data source. `None` is the default for its host,
+    /// which it follows until one is picked.
+    pub fn set_ssl_mode(&mut self, id: SourceId, mode: Option<SslMode>) -> Result<(), EditError> {
+        let index = self.index(id)?;
+        let source = &mut self.sources[index];
+        source.default_ssl_mode = mode.is_none();
+        if let Some(draft) = &mut source.draft {
+            let config = &mut draft.profile.config;
+            config.ssl_mode = mode.unwrap_or_else(|| default_ssl_mode(config.engine, &config.host));
+        }
+        Ok(())
+    }
+
     /// Whether the data source is to keep for good a password that was never given to keep.
     pub fn lacks_password(&self, id: SourceId) -> bool {
         let Some(source) = self.sources.iter().find(|source| source.id == id) else {
@@ -193,6 +210,7 @@ impl DataSourceEditor {
         source.draft = Some(stored);
         source.label = source.stored_label;
         source.password = None;
+        source.default_ssl_mode = false;
         Ok(())
     }
 
@@ -222,10 +240,12 @@ impl DataSourceEditor {
         let password = source.password.clone();
         let copy_of = source.stored.as_ref().map(|_| id).or(source.copy_of);
         let label = source.label;
+        let default_ssl_mode = source.default_ssl_mode;
 
         let copy = self.push(None, Some(copy), label);
         if let Some(added) = self.sources.last_mut() {
             added.password = password;
+            added.default_ssl_mode = default_ssl_mode;
             added.copy_of = copy_of;
         }
         Ok(copy)
@@ -283,6 +303,23 @@ impl DataSourceEditor {
     /// What the store holds of `source`, or of the data source it is an unwritten copy of.
     fn saved<'a>(&'a self, source: &'a Source) -> Option<&'a SavedProfile> {
         source.stored.as_ref().or_else(|| self.original(source))
+    }
+
+    /// Has the mode of an edited data source follow its host, unless the edit or the user
+    /// picked one. Another engine has modes of its own, so it starts from its default.
+    fn settle_ssl_mode(&mut self, index: usize, edited: &mut ConnectionConfig) {
+        let source = &mut self.sources[index];
+        if let Some(draft) = &source.draft {
+            let before = &draft.profile.config;
+            if edited.ssl_mode != before.ssl_mode {
+                source.default_ssl_mode = false;
+            } else if edited.engine != before.engine {
+                source.default_ssl_mode = true;
+            }
+        }
+        if source.default_ssl_mode {
+            edited.ssl_mode = default_ssl_mode(edited.engine, &edited.host);
+        }
     }
 
     /// Says whether the data source at `index` uses a password: one was given or saved, or

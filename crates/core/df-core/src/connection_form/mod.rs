@@ -8,6 +8,7 @@ mod fields;
 mod file;
 mod form;
 mod sources;
+mod ssl_mode;
 mod url;
 
 pub use clipboard::{copy_data_source, draft_from_clipboard};
@@ -17,4 +18,5 @@ pub use fields::{ConnectionFields, UrlEngine};
 pub use file::{FileError, draft_from_file};
 pub use form::ConnectionForm;
 pub use sources::{Change, ChangeKind, DataSourceEditor, EditError, SourceId};
+pub(crate) use ssl_mode::default_ssl_mode;
 pub use url::{PastedUrl, UrlError};
