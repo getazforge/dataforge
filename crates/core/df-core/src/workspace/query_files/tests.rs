@@ -1,5 +1,7 @@
 use std::fs;
 
+use df_sql::Dialect;
+
 use super::{QueryFile, QueryFileError, QueryFileStore};
 use crate::workspace::tests::Folder;
 
@@ -173,6 +175,66 @@ fn renaming_refuses_a_taken_an_empty_and_an_escaping_name() {
         [group("shop", &["query_1.sql", "query_2.sql"])]
     );
     assert_eq!(store.read(&other).unwrap(), "select 2");
+}
+
+#[test]
+fn the_dialect_chosen_for_a_file_stays_with_it() {
+    let folder = Folder::new("files-dialect");
+    let store = store(&folder);
+    let file = store.create("shop").unwrap();
+    let other = store.create(SOURCE).unwrap();
+    assert_eq!(store.dialect(&file), None);
+
+    store.set_dialect(&file, Dialect::Sqlite).unwrap();
+    store.set_dialect(&file, Dialect::MySql).unwrap();
+    assert_eq!(store.dialect(&file), Some(Dialect::MySql));
+    assert_eq!(store.dialect(&other), None, "of the same name elsewhere");
+    assert_eq!(store.read(&file).unwrap(), "");
+    assert_eq!(
+        listed(&store),
+        [
+            group(SOURCE, &["query_1.sql"]),
+            group("shop", &["query_1.sql"]),
+        ]
+    );
+
+    let renamed = store.rename(&file, "top").unwrap();
+    assert_eq!(store.dialect(&renamed), Some(Dialect::MySql));
+    assert_eq!(store.dialect(&file), None);
+
+    store.delete(&renamed).unwrap();
+    assert_eq!(store.dialect(&renamed), None);
+}
+
+#[test]
+fn a_name_does_not_keep_the_dialect_of_a_file_deleted_by_hand() {
+    let folder = Folder::new("files-dialect-stale");
+    let store = store(&folder);
+    let gone = store.create("shop").unwrap();
+    store.set_dialect(&gone, Dialect::MySql).unwrap();
+    fs::remove_file(store.path(&gone).unwrap()).unwrap();
+
+    let again = store.create("shop").unwrap();
+    assert_eq!(again, gone);
+    assert_eq!(store.dialect(&again), None);
+
+    let other = store.create("shop").unwrap();
+    store.set_dialect(&again, Dialect::MySql).unwrap();
+    fs::remove_file(store.path(&again).unwrap()).unwrap();
+    assert_eq!(store.rename(&other, "query_1").unwrap(), again);
+    assert_eq!(store.dialect(&again), None);
+}
+
+#[test]
+fn damaged_dialects_are_none_until_one_is_chosen() {
+    let folder = Folder::new("files-dialect-damaged");
+    let store = store(&folder);
+    let file = store.create("shop").unwrap();
+    fs::write(store.directory.join("dialects.json"), "{\"shop/").unwrap();
+
+    assert_eq!(store.dialect(&file), None);
+    store.set_dialect(&file, Dialect::MySql).unwrap();
+    assert_eq!(store.dialect(&file), Some(Dialect::MySql));
 }
 
 #[test]

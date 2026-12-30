@@ -4,6 +4,7 @@
 //! opens no session.
 
 mod columns;
+mod explorer_layout;
 mod file;
 mod history;
 mod layouts;
@@ -21,6 +22,10 @@ use df_sql::Dialect;
 use serde::{Deserialize, Serialize};
 
 pub use columns::{ColumnLayout, LaidColumn, SavedColumn, TableKey};
+pub use explorer_layout::{
+    Bookmark, BookmarkedObject, ExplorerLayout, FOLDER_SEPARATOR, FolderError,
+    parent as parent_folder,
+};
 pub use history::{HistoryEntry, HistoryOutcome, QueryHistory};
 pub use layouts::{LayoutError, LayoutStore, ListedLayout};
 pub use local_history::{DiffLine, LocalHistory, REVISIONS_PER_CONSOLE, Revision};

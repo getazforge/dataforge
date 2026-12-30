@@ -1,7 +1,9 @@
 //! What a source's core is asked for.
 
 use df_core::grid::Dml;
-use df_core::{Confirmation, CoreError, ScriptConfirmation};
+use df_core::grid::full_text::{TextFound, TextQuery};
+use df_core::usages::Usages;
+use df_core::{Confirmation, CoreError, ObjectPath, ScriptConfirmation};
 use df_driver_api::{
     Engine, HashFieldEdit, KeyPage, KeyValue, SchemaObjects, TableDefinition, TableDetails,
 };
@@ -9,8 +11,9 @@ use tokio::sync::oneshot;
 
 use super::completion::CompletionRequest;
 use super::{
-    ActiveSource, CellEdit, Changed, DdlRequest, Edited, Export, Import, KeyAt, KeySearch, Page,
-    QueryCommand, Staging, SubmitFrom, Submitted, TableRows,
+    ActiveSource, CellEdit, Changed, DdlRequest, DocumentRequest, Documentation, Edited, Export,
+    Import, KeyAt, KeySearch, ListedSchemas, Page, QueryCommand, Staging, SubmitFrom, Submitted,
+    TableRows,
 };
 
 pub(super) type Reply<T> = oneshot::Sender<Result<T, CoreError>>;
@@ -59,6 +62,13 @@ pub enum BrowseCommand {
     GenerateDdl(Engine, DdlRequest, Reply<String>),
     /// Reads what the server has of one table.
     TableDefinition(String, String, Reply<TableDefinition>),
+    Document(DocumentRequest, Reply<Documentation>),
+    /// Reads what uses an object, among the schemas given.
+    Usages(ObjectPath, ListedSchemas, Reply<Usages>),
+    /// Looks for a text in the rows of a table.
+    SearchText(TextQuery, String, String, Reply<Option<TextFound>>),
+    /// Cancels either on the server.
+    StopSearch,
     /// Drops the sessions a lost connection left behind; the next request opens others.
     Reconnect,
     Keys(KeySearch, Reply<KeyPage>),

@@ -26,10 +26,14 @@ pub enum Action {
     ManageColumns,
     Quit,
     RecordView,
+    QuickDocumentation,
+    FullTextSearch,
+    MoveToFolder,
+    ToggleBookmark,
 }
 
 impl Action {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 29] = [
         Self::Execute,
         Self::Refresh,
         Self::OpenData,
@@ -55,6 +59,10 @@ impl Action {
         Self::ManageColumns,
         Self::Quit,
         Self::RecordView,
+        Self::QuickDocumentation,
+        Self::FullTextSearch,
+        Self::MoveToFolder,
+        Self::ToggleBookmark,
     ];
 
     /// The stable name of the action.
@@ -85,6 +93,10 @@ impl Action {
             Self::ManageColumns => "manage_columns",
             Self::Quit => "quit",
             Self::RecordView => "record_view",
+            Self::QuickDocumentation => "quick_documentation",
+            Self::FullTextSearch => "full_text_search",
+            Self::MoveToFolder => "move_to_folder",
+            Self::ToggleBookmark => "toggle_bookmark",
         }
     }
 

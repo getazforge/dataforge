@@ -35,7 +35,7 @@ impl Core {
         drop_if_failed(&mut slot, outcome)
     }
 
-    async fn open_action_tab(&self) -> Result<QueryTab, CoreError> {
+    pub(super) async fn open_action_tab(&self) -> Result<QueryTab, CoreError> {
         let tab = QueryTab::new(self.session().await?, &self.config(), TxMode::Auto);
         *query::lock(&self.action_canceller) = Some(tab.canceller());
         Ok(tab)

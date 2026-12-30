@@ -8,12 +8,14 @@ use super::{Setup, Workspace};
 use crate::backend::{PasswordRequest, Sources};
 use crate::explorer::{
     DataSourcesRequested, DisconnectRequested, ExplorerPanel, NewQueryFileRequested,
+    UsagesRequested,
 };
 use crate::notifications::{self, Notice};
 use crate::{password_prompt, source_label};
 
 /// Stop with the workspace.
 pub(super) struct Events {
+    _usages: Subscription,
     _notices: Subscription,
     _data_sources: Subscription,
     _disconnect: Subscription,
@@ -60,7 +62,17 @@ pub(super) fn watch(
                 .update(cx, |editors, cx| editors.new_query_file(window, cx));
         },
     );
+    let usages = cx.subscribe_in(
+        explorer,
+        window,
+        |this, _, requested: &UsagesRequested, window, cx| {
+            this.editors.update(cx, |editors, cx| {
+                editors.find_usages(&requested.0, window, cx)
+            });
+        },
+    );
     Events {
+        _usages: usages,
         _notices: notices,
         _data_sources: data_sources,
         _new_file: new_file,

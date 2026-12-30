@@ -2,6 +2,7 @@
 //! configuration folder, which the user may also change with other programs. Symbolic
 //! links in there are not followed, so nothing outside the folder is read or written.
 
+mod dialects;
 #[cfg(test)]
 mod tests;
 
@@ -135,7 +136,11 @@ impl QueryFileStore {
                 .map_or(Ok(()), fs::create_dir_all)
                 .and_then(|()| fs::File::create_new(&path));
             match created {
-                Ok(_) => return Ok(file),
+                Ok(_) => {
+                    // Another program may have deleted a file of this name.
+                    self.move_dialect(&file, None);
+                    return Ok(file);
+                }
                 Err(err) if err.kind() == io::ErrorKind::AlreadyExists => number += 1,
                 Err(source) => return Err(QueryFileError::Io { path, source }),
             }
@@ -188,6 +193,7 @@ impl QueryFileStore {
             return Err(QueryFileError::NameTaken(renamed.name));
         }
         fs::rename(&from, &to).map_err(|source| QueryFileError::Io { path: from, source })?;
+        self.move_dialect(file, Some(&renamed));
         Ok(renamed)
     }
 
@@ -198,7 +204,10 @@ impl QueryFileStore {
             Err(source) if source.kind() != io::ErrorKind::NotFound => {
                 Err(QueryFileError::Io { path, source })
             }
-            _ => Ok(()),
+            _ => {
+                self.move_dialect(file, None);
+                Ok(())
+            }
         }
     }
 
