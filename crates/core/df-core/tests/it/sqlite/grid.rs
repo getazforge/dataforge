@@ -3,9 +3,11 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 
 use crate::full_text;
-use df_core::{CoreError, TableGrid};
+use df_core::export::ExportOptions;
+use df_core::{CoreError, Format, TableGrid};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, Session, SslMode};
 use df_driver_sqlite::{SqliteSession, connect};
 
@@ -154,5 +156,34 @@ async fn a_text_is_found_in_any_column() {
     rows(&mut session, &format!("insert into t {}", full_text::ROWS)).await;
     full_text::check(Engine::Sqlite, &mut session, "main", "t").await;
     drop(session);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn the_rows_a_grid_filters_are_exported_to_a_text() {
+    let (dir, path) = database("text-export");
+    let mut other = session(&path).await;
+    rows(&mut other, "create table t (id int primary key, note text)").await;
+    rows(
+        &mut other,
+        "insert into t values (1, 'a'), (2, null), (3, 'c')",
+    )
+    .await;
+    let mut grid = open(&path, "t").await;
+    grid.apply("id > 1", "id desc").await.unwrap();
+    let options = |format| ExportOptions {
+        format,
+        header: true,
+    };
+    let never = AtomicBool::new(false);
+
+    let csv = grid.export_text(options(Format::Csv), 100, &never).await;
+    assert_eq!(csv.unwrap(), ("id,note\n3,c\n2,\n".to_owned(), 2));
+    let cut = grid.export_text(options(Format::Csv), 10, &never).await;
+    assert!(matches!(cut, Err(CoreError::TooLargeToCopy(_))));
+    // The tab still reads.
+    assert_eq!(grid.count().await.unwrap(), 2);
+
+    drop((grid, other));
     fs::remove_dir_all(dir).unwrap();
 }
