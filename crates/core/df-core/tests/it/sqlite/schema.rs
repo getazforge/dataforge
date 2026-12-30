@@ -1,93 +1,14 @@
-//! The table designer's scripts and the database tree's table actions on a real SQLite
-//! file. The designer's tests set up what the cases `SCH-001-create-table-sqlite` and
-//! `SCH-002-modify-table-sqlite` do. Also the script of a view, run on the same file.
-
-use std::fs;
-use std::path::PathBuf;
+//! The table designer's scripts on a real SQLite file. The tests set up what the cases
+//! `SCH-001-create-table-sqlite` and `SCH-002-modify-table-sqlite` do.
 
 use df_core::{
-    Column, ConfirmAnswer, Constraint, DbObject, ForeignKey, Index, ObjectAction, ObjectKind, Part,
-    QueryTab, ScriptConfirmation, TableChange, TableDesign, TableDraft, TxEnd, TxMode,
-    documentation, view_ddl,
+    Column, Constraint, ForeignKey, Index, Part, ScriptConfirmation, TableChange, TableDesign,
+    TableDraft,
 };
-use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, Session, SslMode};
-use df_driver_sqlite::{SqliteSession, connect};
+use df_driver_api::{Engine, Session};
 
+use super::{Database, row};
 use crate::design::Design;
-
-/// A new database file in the build directory, with a query tab on it and a second
-/// session that plays the oracle.
-struct Database {
-    dir: PathBuf,
-    tab: QueryTab,
-    oracle: SqliteSession,
-}
-
-impl Database {
-    async fn create(name: &str, setup: &[&str]) -> Self {
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("{name}-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("test.db");
-        fs::write(&file, []).unwrap();
-        let config = ConnectionConfig {
-            name: "test".to_owned(),
-            engine: Engine::Sqlite,
-            host: String::new(),
-            host_addr: None,
-            port: 0,
-            database: file.to_str().unwrap().to_owned(),
-            user: None,
-            read_only: false,
-            ssl_mode: SslMode::Disable,
-            properties: Vec::new(),
-        };
-        let mut oracle = connect(&config).await.unwrap();
-        for statement in setup {
-            oracle.execute(statement, 100).await.unwrap();
-        }
-        let session = Box::new(connect(&config).await.unwrap());
-        let tab = QueryTab::new(session, &config, TxMode::Auto);
-        Self { dir, tab, oracle }
-    }
-
-    /// Confirms the script and expects all of it to be committed.
-    async fn run(&mut self, confirmation: ScriptConfirmation) {
-        let run = confirmation
-            .answer(ConfirmAnswer::Run, &mut self.tab)
-            .await
-            .unwrap();
-        assert!(run.first_error().is_none(), "{:?}", run.first_error());
-        assert!(matches!(run.transaction, Some(TxEnd::Committed)));
-    }
-
-    /// Confirms the action and expects the server to accept it.
-    async fn act(&mut self, action: ObjectAction) {
-        let confirmation = action.preview(Engine::Sqlite).unwrap();
-        let result = confirmation
-            .answer(ConfirmAnswer::Run, &mut self.tab)
-            .await
-            .unwrap();
-        assert!(result.outcome.is_ok(), "{:?}", result.outcome);
-    }
-
-    async fn rows(&mut self, sql: &str) -> Vec<Row> {
-        match self.oracle.execute(sql, 100).await.unwrap() {
-            ExecOutcome::Rows(set) => set.rows,
-            ExecOutcome::Command { .. } => Vec::new(),
-        }
-    }
-
-    fn remove(self) {
-        drop((self.tab, self.oracle));
-        // Leftovers are in the build directory.
-        let _ = fs::remove_dir_all(&self.dir);
-    }
-}
-
-fn row(cells: &[&str]) -> Row {
-    cells.iter().map(|&c| Some(c.to_owned())).collect()
-}
 
 fn column(name: &str, data_type: &str, not_null: bool) -> Column {
     Column {
@@ -197,52 +118,6 @@ async fn renames_adds_and_drops_a_column_keeping_the_data() {
 }
 
 #[tokio::test]
-async fn truncates_renames_and_drops_a_table() {
-    // `index` is a word SQLite reserves and PostgreSQL does not.
-    let mut db = Database::create(
-        "table-actions-sqlite",
-        &[
-            r#"create table "index" (id integer primary key)"#,
-            r#"insert into "index" values (1), (2)"#,
-        ],
-    )
-    .await;
-    let schema = || "main".to_owned();
-    let tables = "select name from sqlite_master where type = 'table'";
-
-    db.act(ObjectAction::Truncate {
-        schema: schema(),
-        table: "index".to_owned(),
-        restart_identity: false,
-    })
-    .await;
-    assert_eq!(
-        db.rows(r#"select count(*) from "index""#).await,
-        [row(&["0"])]
-    );
-
-    let table = |name: &str| DbObject::Table {
-        schema: schema(),
-        name: name.to_owned(),
-    };
-    db.act(ObjectAction::Rename {
-        object: table("index"),
-        new_name: "set".to_owned(),
-    })
-    .await;
-    assert_eq!(db.rows(tables).await, [row(&["set"])]);
-
-    db.act(ObjectAction::Drop {
-        object: table("set"),
-        if_exists: false,
-        cascade: false,
-    })
-    .await;
-    assert!(db.rows(tables).await.is_empty());
-    db.remove();
-}
-
-#[tokio::test]
 async fn creates_and_alters_a_table_named_with_sqlite_keywords() {
     let mut db = Database::create(
         "keyword-names-sqlite",
@@ -327,38 +202,6 @@ async fn creates_and_alters_a_table_named_with_sqlite_keywords() {
         .await,
         [row(&["unique\"d"])]
     );
-    db.remove();
-}
-
-#[tokio::test]
-async fn the_script_creates_a_dropped_view_again() {
-    let mut db = Database::create("view-ddl-sqlite", &["create table t (a, b)"]).await;
-    let views = [
-        "create view v as select a, b from t",
-        "create view v ( x,[y = z], \"p\"\"q\" /* ) */ ) as select a, b, 1 from t;",
-        "create view v as select a, b from t -- a note;",
-        "create view v (x) as -- first\nselect a /* ; */ from t -- last\n",
-    ];
-    for create in views {
-        db.rows(create).await;
-        let described = db.oracle.describe_view("main", "v").await.unwrap();
-        assert!(described.is_some(), "{create}");
-        let columns = db.rows("select name from pragma_table_info('v')").await;
-        let (engine, kind) = (Engine::Sqlite, ObjectKind::View);
-        let script = view_ddl(engine, &mut db.oracle, "main", "v").await.unwrap();
-        let shown =
-            documentation::definition(engine, &mut db.oracle, "main", &kind, "v", None).await;
-        assert_eq!(shown.unwrap(), script);
-
-        db.rows("drop view v").await;
-        db.rows(&script).await;
-
-        let created = db.oracle.describe_view("main", "v").await.unwrap();
-        assert_eq!(created, described, "{script}");
-        let created = db.rows("select name from pragma_table_info('v')").await;
-        assert_eq!(created, columns, "{script}");
-        db.rows("drop view v").await;
-    }
     db.remove();
 }
 
