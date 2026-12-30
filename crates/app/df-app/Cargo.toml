@@ -30,7 +30,8 @@ resources = [
     "../../../LICENSE-APACHE",
     "../../../LICENSE-MIT",
     "../../../target/THIRD-PARTY-LICENSES.txt",
-    { src = "assets/engines/NOTICE.md", target = "ENGINE-ICONS.md" },
+    # The .msi keeps the name of the source, whatever the target.
+    { src = "assets/engines/ENGINE-ICONS.md", target = "ENGINE-ICONS.md" },
 ]
 # The app, and the server AI assistants start (`crates/app/df-mcp`).
 binaries = [{ path = "dataforge", main = true }, { path = "dataforge-mcp" }]
