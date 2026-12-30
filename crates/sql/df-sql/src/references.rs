@@ -151,12 +151,32 @@ pub fn name_at(sql: &str, offset: usize) -> Option<QualifiedName> {
     let (at, name) = (0..words.tokens.len())
         .filter(|at| touches(&words.tokens[*at]))
         .find_map(|at| Some((at, words.part(at)?)))?;
-    let qualified = at > 0 && words.symbol(at - 1, ".");
-    if !qualified && words.is_reserved(at) {
-        return None;
-    }
-    let qualifier = (qualified && at > 1).then(|| words.part(at - 2)).flatten();
-    Some(QualifiedName { qualifier, name })
+    words.qualified(at, name)
+}
+
+/// The names before a parenthesis, in order: the functions and procedures `sql` calls,
+/// among others such as the table of an `insert into t (...)`.
+pub fn calls(sql: &str) -> Vec<QualifiedName> {
+    let words = Words::new(Dialect::Postgres, sql);
+    let opens = |at: usize| words.tokens.get(at).map(|token| token.kind);
+    (0..words.tokens.len())
+        .filter(|at| opens(at + 1) == Some(TokenKind::OpenParen))
+        .filter_map(|at| words.qualified(at, words.part(at)?))
+        .collect()
+}
+
+/// What `sql` does, for a statement that creates a routine: the body of one written as a
+/// `$tag$` string, and `sql` itself otherwise.
+pub fn routine_body(sql: &str) -> &str {
+    let body = tokenize(sql)
+        .into_iter()
+        .filter(|token| token.kind == TokenKind::String)
+        .map(|token| token.text(sql))
+        .find_map(|text| {
+            let (tag, rest) = text.strip_prefix('$')?.split_once('$')?;
+            rest.strip_suffix(&format!("${tag}$"))
+        });
+    body.unwrap_or(sql)
 }
 
 /// The significant tokens of a text.
@@ -191,6 +211,16 @@ impl<'a> Words<'a> {
             Dialect::Postgres => quote::is_keyword(&word),
             dialect => is_plain_keyword(dialect, &word),
         })
+    }
+
+    /// `name`, which is at `at`, with the word before its dot. `None` for a keyword.
+    fn qualified(&self, at: usize, name: NamePart) -> Option<QualifiedName> {
+        let qualified = at > 0 && self.symbol(at - 1, ".");
+        if !qualified && self.is_reserved(at) {
+            return None;
+        }
+        let qualifier = (qualified && at > 1).then(|| self.part(at - 2)).flatten();
+        Some(QualifiedName { qualifier, name })
     }
 
     fn is(&self, at: Option<usize>, words: &[&str]) -> bool {

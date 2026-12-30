@@ -1,10 +1,14 @@
 mod actions;
+mod bookmarks;
 mod column_form;
 mod confirm;
 mod connection;
 mod ddl;
+mod documentation;
 mod edit_table;
 mod engine_tiles;
+mod folders;
+mod full_text;
 mod keys;
 mod listing;
 mod menu;
@@ -27,16 +31,22 @@ pub(crate) mod tests;
 mod tools;
 mod transfer;
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use df_core::ObjectIndex;
 use df_core::keymap::Action;
+use df_core::workspace::ExplorerLayout;
 use df_driver_api::SchemaObjects;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
+use gpui_kit::component::list::ListItem;
 use gpui_kit::component::tree::{TreeEvent, TreeState, tree};
 use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::*;
 
-use crate::backend::{Backend, SourceKey, Sources};
+use crate::backend::{Backend, ListedSchemas, SourceKey, Sources};
 use crate::output::OutputPanel;
+use crate::project_store;
 use actions::OpenConfirmation;
 pub use connection::Connection;
 pub use ddl::DdlAnswered;
@@ -44,7 +54,7 @@ pub use engine_tiles::AddDataSourceRequested;
 pub use model::Node;
 use roots::Root;
 pub(crate) use row::object_icon;
-pub use shortcuts::{EditTable, bind_keys};
+pub use shortcuts::{EditTable, SearchText, bind_keys};
 
 /// How much of the dock the keys of a store of keys take.
 const KEYS_HEIGHT: DefiniteLength = relative(0.7);
@@ -57,6 +67,9 @@ pub struct NewQueryFileRequested;
 
 /// The data sources are to be edited, starting with this one.
 pub struct DataSourcesRequested(pub String);
+
+/// What uses this object is wanted.
+pub struct UsagesRequested(pub Node);
 
 /// Every session of the source is to end.
 pub struct DisconnectRequested(pub SourceKey);
@@ -71,10 +84,18 @@ pub struct ExplorerPanel {
     /// In the order of the sources.
     roots: Vec<Root>,
     /// The objects of the listed schemas, each connection named by its source's key.
-    index: ObjectIndex,
+    index: Arc<ObjectIndex>,
     /// A new index is being made, and whether something was listed since it began.
     indexing: bool,
     index_stale: bool,
+    /// The folders of the sources, and the bookmarks.
+    layout: ExplorerLayout,
+    /// The items of the arrangement that were closed: they are open until then.
+    closed: HashSet<SharedString>,
+    /// What the bookmarks lead to, as the tree shows them.
+    bookmarked: Vec<bookmarks::Target>,
+    /// Shown as soon as its schema is listed.
+    awaited: Option<Node>,
     filter: Option<tools::Filter>,
     /// What the "+" has open.
     popup: Option<new_popup::Open>,
@@ -111,7 +132,10 @@ impl ExplorerPanel {
             cx.observe(&output, |_, _, cx| cx.notify()),
         ];
         let mut this = Self {
-            index: ObjectIndex::new(std::iter::empty::<(&str, Vec<(&str, &SchemaObjects)>)>()),
+            index: Arc::new(ObjectIndex::new(std::iter::empty::<(
+                &str,
+                Vec<(&str, &SchemaObjects)>,
+            )>())),
             indexing: false,
             index_stale: false,
             focus_handle: cx.focus_handle(),
@@ -119,6 +143,10 @@ impl ExplorerPanel {
             sources,
             output,
             roots: Vec::new(),
+            layout: project_store::read(cx, |store, project| store.load_explorer_layout(project)),
+            closed: HashSet::new(),
+            bookmarked: Vec::new(),
+            awaited: None,
             filter: None,
             popup: None,
             chooser: None,
@@ -137,6 +165,7 @@ impl ExplorerPanel {
     }
 
     fn expanded(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+        self.closed.remove(id);
         let Some((root, id)) = self.located(id) else {
             return;
         };
@@ -150,17 +179,18 @@ impl ExplorerPanel {
     }
 
     fn collapsed(&mut self, id: &SharedString) {
-        let Some((root, id)) = self.located(id) else {
+        let Some((root, inner)) = self.located(id) else {
+            self.closed.insert(id.clone());
             return;
         };
-        let key = root.backend.key();
+        let (key, id) = (root.backend.key(), inner);
         if let Some(root) = self.root_mut(key) {
             root.model.collapse(&id);
         }
     }
 
     /// What can be searched without asking a server.
-    pub fn index(&self) -> &ObjectIndex {
+    pub fn index(&self) -> &Arc<ObjectIndex> {
         &self.index
     }
 
@@ -169,6 +199,15 @@ impl ExplorerPanel {
         let listed = self.root(source).map(|root| root.model.listed());
         let listed = listed.into_iter().flatten();
         listed.map(|(schema, objects)| (schema, objects.as_ref()))
+    }
+
+    /// [`Self::listed`], to be read elsewhere.
+    pub fn listed_whole(&self, source: SourceKey) -> ListedSchemas {
+        let listed = self.root(source).map(|root| root.model.listed());
+        let listed = listed.into_iter().flatten();
+        listed
+            .map(|(schema, objects)| (schema.to_owned(), objects.clone()))
+            .collect()
     }
 
     /// The selected node's source and its id there.
@@ -186,25 +225,62 @@ impl ExplorerPanel {
         Some(&self.root(node.source)?.backend)
     }
 
-    /// Expands the object's schema, which is shown again if it was hidden, and its folder,
-    /// selects it and scrolls to it.
-    pub fn reveal(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows the object in the tree, which takes the focus. `false` when it is not listed.
+    pub fn reveal(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.close_filter(cx);
+        let found = self.select_node(node, cx);
+        if found {
+            self.focus_selected(window, cx);
+        }
+        found
+    }
+
+    /// [`Self::reveal`], once the object's schema is listed if it is not yet.
+    fn reveal_listed(&mut self, node: Node, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reveal(&node, window, cx) {
+            return;
+        }
+        let schema = model::schema_id(&node.schema);
+        self.touch(node.source, cx);
+        self.update_model(node.source, cx, |model| model.expand(&schema));
+        self.awaited = Some(node);
+    }
+
+    fn reveal_awaited(&mut self, key: SourceKey, schema: &str, cx: &mut Context<Self>) {
+        let awaited = self
+            .awaited
+            .take_if(|node| node.source == key && node.schema == schema);
+        if let Some(node) = awaited {
+            self.select_node(&node, cx);
+        }
+    }
+
+    /// Expands the object's schema, which is shown again if it was hidden, and the folders
+    /// it is in, selects it and scrolls to it. `false` when it is not listed.
+    fn select_node(&mut self, node: &Node, cx: &mut Context<Self>) -> bool {
         self.show_schema(node.source, &node.schema, cx);
-        let Some(root) = self.root_mut(node.source) else {
-            return;
+        let root = self.root_mut(node.source);
+        let Some(id) = root.and_then(|root| root.model.reveal(node)) else {
+            return false;
         };
-        let Some(id) = root.model.reveal(node) else {
-            return;
-        };
+        self.open_folders_of(node.source);
         self.rebuild_tree(Some(roots::scoped_id(node.source, &id)), cx);
         self.list_expanded(node.source, cx);
-        self.tree.update(cx, |tree, cx| {
+        self.scroll_to_selected(cx);
+        true
+    }
+
+    fn scroll_to_selected(&self, cx: &mut Context<Self>) {
+        self.tree.update(cx, |tree, _| {
             if let Some(ix) = tree.selected_index() {
                 tree.scroll_to_item(ix, ScrollStrategy::Center);
             }
-            tree.focus(window, cx);
         });
+    }
+
+    fn focus_selected(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.scroll_to_selected(cx);
+        self.tree.update(cx, |tree, cx| tree.focus(window, cx));
     }
 
     /// Opens a table or view in the output dock.
@@ -218,11 +294,13 @@ impl ExplorerPanel {
         });
     }
 
-    /// Selects the node at `ix` and opens its data.
-    fn open(&mut self, ix: usize, id: &SharedString, cx: &mut Context<Self>) {
+    /// Selects the item at `ix` and opens its data, or goes where the bookmark leads.
+    fn open(&mut self, ix: usize, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.tree
             .update(cx, |tree, cx| tree.set_selected_index(Some(ix), cx));
-        if let Some(node) = self.node(id).cloned() {
+        if let Some(target) = self.bookmarked(id).cloned() {
+            self.follow_bookmark(&target, window, cx);
+        } else if let Some(node) = self.node(id).cloned() {
             self.open_data(&node, cx);
         }
     }
@@ -235,6 +313,8 @@ impl EventEmitter<NewQueryRequested> for ExplorerPanel {}
 impl EventEmitter<NewQueryFileRequested> for ExplorerPanel {}
 
 impl EventEmitter<DataSourcesRequested> for ExplorerPanel {}
+
+impl EventEmitter<UsagesRequested> for ExplorerPanel {}
 
 impl EventEmitter<DisconnectRequested> for ExplorerPanel {}
 
@@ -263,21 +343,11 @@ impl Render for ExplorerPanel {
         let this = cx.entity().downgrade();
         let panel = this.clone();
         let rows = tree(&self.tree, move |ix, entry, selected, _, cx| {
-            let this = this.clone();
-            let id = entry.item().id.clone();
             // The explorer is gone only while the window closes.
-            let shown = this
-                .upgrade()
-                .and_then(|this| row::Shown::of(&this, &id, cx));
-            let badge = this
-                .upgrade()
-                .and_then(|this| schema_chooser::badge(&this, &id, cx));
-            let opens = shown.as_ref().is_some_and(|shown| shown.kind.opens());
-            let open = opens.then_some(move |cx: &mut App| {
-                // The explorer is gone only while the window closes.
-                let _ = this.update(cx, |this, cx| this.open(ix, &id, cx));
-            });
-            row::row(ix, entry, shown, open, badge, cx).selected(selected)
+            match this.upgrade() {
+                Some(this) => row::row(ix, entry, &this, cx).selected(selected),
+                None => ListItem::new(ix),
+            }
         })
         .context_menu(move |_, entry, menu, window, cx| {
             menu::build(menu, &entry.item().id, &panel, window, cx)
@@ -294,7 +364,7 @@ impl Render for ExplorerPanel {
             v_flex()
                 .size_full()
                 .child(self.tools(cx))
-                .child(div().flex_1().min_h_0().child(rows))
+                .child(folders::drops_at_top(div().flex_1().min_h_0(), cx).child(rows))
                 .children(keys.map(|keys| {
                     div()
                         .flex_none()
@@ -318,6 +388,20 @@ impl Render for ExplorerPanel {
             .on_action(cx.listener(|this, _: &shortcuts::OpenData, window, cx| {
                 this.run_on_selected(Action::OpenData.id(), window, cx)
             }))
+            .on_action(cx.listener(|this, _: &shortcuts::Document, window, cx| {
+                this.run_on_selected(Action::QuickDocumentation.id(), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &shortcuts::FindUsages, window, cx| {
+                this.run_on_selected(Action::FindUsages.id(), window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &shortcuts::ToggleBookmark, _, cx| this.toggle_selected(cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &shortcuts::MoveToFolder, window, cx| {
+                    this.move_selected(window, cx)
+                }),
+            )
             .child(content)
     }
 }

@@ -15,23 +15,26 @@
 //! A data source behind an SSH bastion has, after `tls`, one line for each member of
 //! its [`SshConfig`]: `ssh-host`, `ssh-port`, `ssh-user`, `ssh-key-file` and
 //! `ssh-known-hosts`.
+//!
+//! Each driver property has, before `read-only`, a line `property: name=value`.
 
 use std::path::{Path, PathBuf};
 
-use df_driver_api::SslMode;
+use df_driver_api::{Properties, SslMode};
 use forge_ssh::SshConfig;
 
 use super::draft::free_name;
 use super::{ConnectionFields, DataSourceDraft};
 use crate::connection::ConnectionProfile;
+use crate::driver_properties;
 
 /// The first line of a copied data source, by which a paste recognises it.
 const MARKER: &str = "# DataForge data source";
 
 /// The clipboard text of a data source. Only the profile's configuration and bastion
 /// are read, so neither the password nor its secret reference can reach it. `None` for
-/// an engine that has no connection URL, and for a CA file or a bastion that
-/// [`root_cert_line`] or [`ssh_lines`] cannot write.
+/// an engine that has no connection URL, and for a CA file, a bastion or a property that
+/// [`root_cert_line`], [`ssh_lines`] or [`property_lines`] cannot write.
 pub fn copy_data_source(profile: &ConnectionProfile) -> Option<String> {
     let config = &profile.config;
     let fields = ConnectionFields {
@@ -59,8 +62,9 @@ pub fn copy_data_source(profile: &ConnectionProfile) -> Option<String> {
         Some(ssh) => ssh_lines(ssh)?,
         None => String::new(),
     };
+    let properties = property_lines(&config.properties)?;
     Some(format!(
-        "{MARKER}\nname: {name}\nengine: {}\nurl: {url}\ntls: {tls}\n{root_cert}{ssh}read-only: {}\n",
+        "{MARKER}\nname: {name}\nengine: {}\nurl: {url}\ntls: {tls}\n{root_cert}{ssh}{properties}read-only: {}\n",
         config.engine, config.read_only
     ))
 }
@@ -98,6 +102,15 @@ fn ssh_lines(ssh: &SshConfig) -> Option<String> {
     })
 }
 
+/// The lines of the driver properties. `None` when one would not paste back as it is.
+fn property_lines(properties: &[(String, String)]) -> Option<String> {
+    let line = |(name, value): &(String, String)| {
+        let all_writable = writable(name) && !name.contains('=') && writable(value);
+        all_writable.then(|| format!("property: {name}={value}\n"))
+    };
+    properties.iter().map(line).collect()
+}
+
 /// What pasting `text` into the explorer offers: a draft when it is a copied data
 /// source or a connection URL, nothing otherwise. A copy keeps its name unless one of
 /// the `taken` names has it.
@@ -132,6 +145,13 @@ fn parse_copy(text: &str) -> Option<DataSourceDraft> {
         true => Some(parse_ssh(&mut lines)?),
         false => None,
     };
+    let mut properties = Vec::new();
+    while lines.peek()?.starts_with("property:") {
+        let (name, value) = value(&mut lines, "property")?.split_once('=')?;
+        properties.push((name.to_owned(), value.to_owned()));
+    }
+    // What the form would refuse is not offered either.
+    Properties::check(driver_properties(fields.engine), &properties).ok()?;
     let read_only = value(&mut lines, "read-only")?.parse().ok()?;
     if lines.next().is_some() || name.is_empty() || engine != fields.engine.to_string() {
         return None;
@@ -142,6 +162,7 @@ fn parse_copy(text: &str) -> Option<DataSourceDraft> {
         read_only,
         ssl_mode,
         ssh,
+        properties,
     })
 }
 

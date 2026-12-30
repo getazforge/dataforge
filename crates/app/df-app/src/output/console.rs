@@ -4,7 +4,7 @@
 use std::time::SystemTime;
 
 use df_core::query::ResultTabs;
-use df_driver_api::ExecOutcome;
+use df_driver_api::{Engine, ExecOutcome};
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::*;
 
@@ -88,6 +88,10 @@ impl ConsoleOutput {
 
     pub fn plan(&self) -> Option<&Entity<PlanView>> {
         self.plan.as_ref()
+    }
+
+    pub fn engine(&self, cx: &App) -> Engine {
+        self.grid.read(cx).engine(cx)
     }
 
     pub fn view(&self) -> View {

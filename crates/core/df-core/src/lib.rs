@@ -16,6 +16,7 @@ pub mod ddl_source;
 pub mod definition;
 pub mod diagnostics;
 pub mod diagram;
+pub mod documentation;
 pub mod dump;
 pub mod editor;
 pub mod error;
@@ -36,6 +37,8 @@ pub mod schema;
 pub mod settings;
 #[cfg(test)]
 mod test_session;
+pub mod transfer;
+pub mod usages;
 pub mod value_panel;
 pub mod workspace;
 

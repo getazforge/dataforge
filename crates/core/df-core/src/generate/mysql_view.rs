@@ -1,26 +1,18 @@
 //! A MySQL view as the one statement that creates it, in its own database, since its query
 //! names tables with theirs. The definer and grants are not part of it.
 
-use df_driver_api::ViewDefinition;
+use df_driver_api::{Engine, ViewDefinition};
 use df_sql::ddl::mysql::{ViewClauses, create_view};
 
+use super::view::{refuse_extras, refused};
 use crate::CoreError;
 
 /// Refuses a view with anything a MySQL statement would not carry over.
 pub(super) fn statement(view: &ViewDefinition) -> Result<String, CoreError> {
-    let refused = |what: &str| {
-        let name = format!("{}.{}", view.schema, view.name);
-        CoreError::UnexpectedResult(format!("{what} on the MySQL view {name}"))
-    };
-    if view.materialized {
-        return Err(refused("`materialized`"));
-    }
-    if view.comment.is_some() {
-        return Err(refused("a comment"));
-    }
+    refuse_extras(Engine::MySql, view)?;
     let mut clauses = ViewClauses::default();
     for option in &view.options {
-        let unknown = || refused(&format!("the option `{option}`"));
+        let unknown = || refused(Engine::MySql, view, &format!("the option `{option}`"));
         let (name, value) = option.split_once('=').ok_or_else(unknown)?;
         let (clause, values): (_, &[&str]) = match name {
             "algorithm" => (&mut clauses.algorithm, &["UNDEFINED", "MERGE", "TEMPTABLE"]),

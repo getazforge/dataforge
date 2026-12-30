@@ -6,6 +6,7 @@
 //! tables that exist on both sides, column order, types, views, routines, triggers,
 //! sequences, comments, owners and grants are not compared.
 
+pub mod data;
 mod ddl;
 mod diff;
 mod read;

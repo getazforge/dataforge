@@ -8,6 +8,8 @@ const RELATIONS: Kinds = TABLES.and(Kinds::VIEW).and(Kinds::MATERIALIZED_VIEW);
 /// The kinds that live inside a schema, and so have a qualified name.
 const IN_SCHEMA: Kinds = RELATIONS.and(Kinds::ROUTINE);
 const EVERY_KIND: Kinds = IN_SCHEMA.and(Kinds::SCHEMA);
+/// The kinds with rows to look through, their own or their tables'.
+const SEARCHED: Kinds = RELATIONS.and(Kinds::SCHEMA);
 
 const fn action(action: Action, title: &'static str, group: Group, kinds: Kinds) -> Command {
     Command::new(Id::Action(action), title, group, kinds)
@@ -32,7 +34,7 @@ const fn destructive(
 
 /// In menu order, with the commands of a group next to each other.
 #[rustfmt::skip]
-static COMMANDS: [Command; 46] = [
+static COMMANDS: [Command; 53] = [
     action(Action::OpenData, "Open data", Group::Open, RELATIONS),
     own("new_query", "New query", Group::Open, EVERY_KIND),
     own("new_table", "New table", Group::Open, Kinds::SCHEMA),
@@ -41,9 +43,15 @@ static COMMANDS: [Command; 46] = [
     own("copy_name", "Copy name", Group::Copy, EVERY_KIND),
     // A schema's name is already qualified.
     own("copy_qualified_name", "Copy qualified name", Group::Copy, IN_SCHEMA),
+    action(Action::QuickDocumentation, "Quick documentation", Group::Navigate, IN_SCHEMA),
+    action(Action::FindUsages, "Find usages", Group::Navigate, IN_SCHEMA),
+    action(Action::FullTextSearch, "Full-text search", Group::Navigate, SEARCHED),
+    action(Action::ToggleBookmark, "Bookmark", Group::Navigate, EVERY_KIND),
     own("generate_ddl", "Generate DDL", Group::GenerateSql, EVERY_KIND),
     own("export", "Export", Group::Transfer, RELATIONS),
     own("import", "Import", Group::Transfer, TABLES),
+    own("copy_table", "Copy to…", Group::Transfer, TABLES),
+    own("compare_data", "Compare data…", Group::Transfer, TABLES),
     action(Action::Refresh, "Refresh", Group::Change, EVERY_KIND),
     destructive(Destructive::Rename, "rename", "Rename", Group::Change, EVERY_KIND),
     destructive(Destructive::Truncate, "truncate", "Truncate", Group::Change, TABLES),
@@ -59,7 +67,6 @@ static COMMANDS: [Command; 46] = [
     own("files", "Files", Group::App, Kinds::NONE),
     action(Action::FindObject, "Find object", Group::App, Kinds::NONE),
     action(Action::GoToDefinition, "Go to definition", Group::App, Kinds::NONE),
-    action(Action::FindUsages, "Find usages", Group::App, Kinds::NONE),
     action(Action::FindAction, "Find action", Group::App, Kinds::NONE),
     action(Action::ToggleLineComment, "Comment with line comment", Group::App, Kinds::NONE),
     action(Action::DuplicateLine, "Duplicate line or selection", Group::App, Kinds::NONE),
@@ -70,6 +77,7 @@ static COMMANDS: [Command; 46] = [
     own("restore_layout", "Restore current layout", Group::App, Kinds::NONE),
     own("layouts", "Layouts…", Group::App, Kinds::NONE),
     own("data_sources", "Data sources", Group::App, Kinds::NONE),
+    action(Action::MoveToFolder, "Move to folder", Group::App, Kinds::NONE),
     action(Action::Settings, "Settings", Group::App, Kinds::NONE),
     own("close_project", "Close project", Group::App, Kinds::NONE),
     action(Action::Quit, "Quit", Group::App, Kinds::NONE),
@@ -81,6 +89,7 @@ static COMMANDS: [Command; 46] = [
     action(Action::Submit, "Submit", Group::App, Kinds::NONE),
     action(Action::ManageColumns, "Manage columns", Group::App, Kinds::NONE),
     action(Action::RecordView, "Record view", Group::App, Kinds::NONE),
+    own("about", "About DataForge", Group::App, Kinds::NONE),
 ];
 
 /// Every registered command.

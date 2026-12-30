@@ -58,6 +58,9 @@ pub(super) struct Core {
     pub(super) action_canceller: query::CancellerSlot,
     /// For DDL and table definitions, so that reading a large schema never holds up browsing.
     pub(super) ddl_session: Mutex<Option<Box<dyn Session>>>,
+    /// For usages and texts, which can take long to find.
+    pub(super) search_session: Mutex<Option<Box<dyn Session>>>,
+    pub(super) search_running: query::CancellerSlot,
     pub(super) keys: Mutex<Option<KeyBrowser>>,
 }
 
@@ -74,6 +77,8 @@ impl Core {
             action_tab: Mutex::default(),
             action_canceller: Default::default(),
             ddl_session: Mutex::default(),
+            search_session: Mutex::default(),
+            search_running: Default::default(),
             keys: Mutex::default(),
         }
     }
@@ -104,6 +109,7 @@ impl Core {
     fn stop_all(&self) {
         self.stop_grid();
         query::cancel(&self.action_canceller);
+        query::cancel(&self.search_running);
     }
 
     async fn handle(&self, command: BrowseCommand) {
@@ -132,6 +138,11 @@ impl Core {
             BrowseCommand::CountRows(reply) => answer(reply, self.count_rows().await),
             BrowseCommand::Export(export, reply) => answer(reply, self.export_table(export).await),
             BrowseCommand::Import(import, reply) => answer(reply, self.import_table(import).await),
+            BrowseCommand::LendSession(reply) => answer(reply, self.lend_session().await),
+            BrowseCommand::Copy(request, reply) => answer(reply, self.copy_table(request).await),
+            BrowseCommand::Compare(request, reply) => {
+                answer(reply, self.compare_tables(request).await)
+            }
             BrowseCommand::StopCount => self.stop_grid(),
             BrowseCommand::RunAction(confirmation, reply) => {
                 answer(reply, self.run_action(confirmation).await)
@@ -144,6 +155,14 @@ impl Core {
             BrowseCommand::GenerateDdl(engine, request, reply) => {
                 answer(reply, self.generate_ddl(engine, request).await)
             }
+            BrowseCommand::Document(request, reply) => answer(reply, self.document(request).await),
+            BrowseCommand::Usages(target, listed, reply) => {
+                answer(reply, self.usages(&target, &listed).await)
+            }
+            BrowseCommand::SearchText(query, schema, table, reply) => {
+                answer(reply, self.search_text(&query, &schema, &table).await)
+            }
+            BrowseCommand::StopSearch => query::cancel(&self.search_running),
             BrowseCommand::Keys(search, reply) => answer(reply, self.list_keys(search).await),
             BrowseCommand::OpenKey(at, reply) => answer(reply, self.open_key(at).await),
             BrowseCommand::EditField(at, edit, reply) => {
@@ -164,6 +183,7 @@ impl Core {
         *self.explorer.lock().await = None;
         *self.action_tab.lock().await = None;
         *self.ddl_session.lock().await = None;
+        *self.search_session.lock().await = None;
         *self.keys.lock().await = None;
     }
 

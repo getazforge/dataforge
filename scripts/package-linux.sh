@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the .deb and the AppImage into a folder: scripts/package-linux.sh <folder>
-# Needs `cargo install cargo-packager --version 0.11.8 --locked`.
+# Needs cargo-packager 0.11.8 and cargo-about 0.9.3 (see "Packages" in README.md).
 set -euo pipefail
 mkdir -p "$1"
 out=$(realpath "$1")
@@ -31,5 +31,5 @@ fetch runtime-x86_64 \
 # Without it, appimagetool downloads the newest one.
 export LDAI_RUNTIME_FILE="$cache/runtime-x86_64"
 
-cargo build --release --locked -p df-app
+cargo build --release --locked -p df-app -p df-mcp
 cargo packager --release --packages df-app --formats deb,appimage --out-dir "$out"
