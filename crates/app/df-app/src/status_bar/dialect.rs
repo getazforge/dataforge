@@ -13,7 +13,7 @@ impl StatusLine {
         let console = self.editors.read(cx).active_console()?;
         let panel = console.read(cx);
         let current = panel.dialect().filter(|_| panel.is_unbound())?;
-        let console = console.downgrade();
+        let editors = self.editors.clone();
         let button = Button::new("dialect")
             .label(current.to_string())
             .tooltip("Dialect")
@@ -22,13 +22,11 @@ impl StatusLine {
             .dropdown_caret(true)
             .dropdown_menu(move |menu, _, _| {
                 Dialect::ALL.into_iter().fold(menu, |menu, dialect| {
-                    let console = console.clone();
+                    let editors = editors.clone();
                     let item = PopupMenuItem::new(dialect.to_string())
                         .checked(dialect == current)
                         .on_click(move |_, _, cx| {
-                            // A console closed meanwhile has no text to read otherwise.
-                            let _ = console
-                                .update(cx, |console, cx| console.choose_dialect(dialect, cx));
+                            editors.update(cx, |editors, cx| editors.choose_dialect(dialect, cx));
                         });
                     menu.item(item)
                 })
