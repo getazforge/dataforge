@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
+use df_sql::Dialect;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
@@ -12,7 +13,7 @@ use crate::explorer::tests::{dialog_open, press};
 use crate::files::tests::{double_click, file};
 use crate::notifications;
 use crate::workspace::Workspace;
-use crate::workspace::tests::{Folder, open_in};
+use crate::workspace::tests::{Folder, click, open_in};
 
 const SOURCE: &str = "fixture";
 const NAME: &str = "a.sql";
@@ -340,4 +341,31 @@ fn a_closed_tab_comes_back_with_its_file(cx: &mut TestAppContext) {
     type_text("a", cx);
     pause(cx);
     assert!(held(&path).contains('a'));
+}
+
+#[gpui_kit::test]
+fn a_file_without_a_data_source_opens_in_the_dialect_last_chosen(cx: &mut TestAppContext) {
+    const GONE: &str = "gone";
+    let folder = Folder::new("file-dialect");
+    let path = folder.query(GONE, NAME, "one");
+    let (workspace, cx) = start(&folder, cx);
+    let dialect = |cx: &mut VisualTestContext| {
+        workspace.read_with(cx, |workspace, cx| {
+            let console = workspace.editors().read(cx).active_console();
+            console.expect("a console").read(cx).dialect()
+        })
+    };
+    press("stripe-files", cx);
+    double_click(file(GONE, NAME), cx);
+    assert_eq!(dialect(cx), Some(Dialect::Postgres));
+
+    // The second of the menu.
+    click("dialect", cx);
+    cx.simulate_keystrokes("down down enter");
+    cx.run_until_parked();
+    close_tab(2, cx);
+    double_click(file(GONE, NAME), cx);
+
+    assert_eq!(dialect(cx), Some(Dialect::MySql));
+    assert_eq!(held(&path), "one");
 }
