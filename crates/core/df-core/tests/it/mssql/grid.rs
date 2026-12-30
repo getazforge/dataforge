@@ -2,6 +2,7 @@
 //! the variables of the driver's tests. Each test works in its own table.
 
 use super::support::{DropOnExit, catalog_turn, rows, run, session};
+use crate::full_text;
 use df_core::{CoreError, TableGrid, TxMode, TxState};
 use df_driver_api::{Engine, Row};
 use df_driver_mssql::MssqlSession;
@@ -249,4 +250,23 @@ async fn a_read_that_loses_the_transaction_says_so_at_once() {
     assert!(matches!(failed, Err(CoreError::Driver(_))), "{failed:?}");
     let sql = format!("select id, qty from dbo.{table}");
     assert_eq!(stored(&mut other, &sql).await, [row(&["1", "1"])]);
+}
+
+#[tokio::test]
+async fn a_text_is_found_in_any_column() {
+    let _turn = catalog_turn().await;
+    let Some(mut session) = session().await else {
+        return;
+    };
+    let table = format!("df_text_{}", std::process::id());
+    let _cleanup = DropOnExit::new([format!("table dbo.{table}")]);
+    for sql in [
+        format!(
+            "create table dbo.{table} (id int, note nvarchar(20), raw varbinary(9), v rowversion)"
+        ),
+        format!("insert into dbo.{table} {}", full_text::ROWS),
+    ] {
+        run(&mut session, &sql).await;
+    }
+    full_text::check(Engine::SqlServer, &mut session, "dbo", &table).await;
 }

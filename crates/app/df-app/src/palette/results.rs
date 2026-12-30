@@ -30,8 +30,10 @@ pub enum AppCommand {
     Files,
     CloseProject,
     Quit,
+    About,
     FindObject,
     FindAction,
+    MoveToFolder,
     Layout(LayoutCommand),
     Grid(GridCommand),
 }
@@ -43,6 +45,7 @@ impl AppCommand {
             (Action::Settings, Self::Settings),
             (Action::FindObject, Self::FindObject),
             (Action::FindAction, Self::FindAction),
+            (Action::MoveToFolder, Self::MoveToFolder),
             (Action::Quit, Self::Quit),
         ]
         .into_iter()
@@ -52,6 +55,7 @@ impl AppCommand {
             "new_query_file" => Some(Self::NewQueryFile),
             "files" => Some(Self::Files),
             "data_sources" => Some(Self::DataSources),
+            "about" => Some(Self::About),
             _ => None,
         })
         .or_else(|| ConsoleCommand::of(command).map(Self::Console))
@@ -81,6 +85,8 @@ pub struct Available {
     pub grid: Takes,
     /// Whether there is a place for query files.
     pub files: bool,
+    /// Whether the explorer has a data source or a folder selected.
+    pub movable: bool,
 }
 
 impl Targets<'_> {
@@ -93,16 +99,28 @@ impl Targets<'_> {
                 AppCommand::CloseProject => self.available.project,
                 AppCommand::Grid(command) => self.available.grid.accept(command),
                 AppCommand::NewQueryFile | AppCommand::Files => self.available.files,
+                AppCommand::MoveToFolder => self.available.movable,
                 AppCommand::Settings
                 | AppCommand::DataSources
                 | AppCommand::Quit
+                | AppCommand::About
                 | AppCommand::FindObject
                 | AppCommand::FindAction => true,
             })
         } else {
-            self.node
-                .is_some_and(|node| self.explorer.accepts(command, node))
+            self.on_node(command) || self.on_name(command)
         }
+    }
+
+    /// Whether the explorer's selected object takes `command`.
+    pub fn on_node(&self, command: &Command) -> bool {
+        self.node
+            .is_some_and(|node| self.explorer.accepts(command, node))
+    }
+
+    /// Whether the name under the console's caret does.
+    pub fn on_name(&self, command: &Command) -> bool {
+        ConsoleCommand::of(command).is_some_and(|command| self.available.console.accepts(command))
     }
 }
 
@@ -214,7 +232,7 @@ fn menu_of(command: &Command, menus: &[Menu]) -> &'static str {
         .map_or("", |menu| menu.title)
 }
 
-fn kind_name(kind: &ObjectKind) -> &'static str {
+pub fn kind_name(kind: &ObjectKind) -> &'static str {
     match kind {
         ObjectKind::Schema => "schema",
         ObjectKind::Table => "table",

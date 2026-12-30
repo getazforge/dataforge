@@ -5,12 +5,14 @@
 use std::sync::Arc;
 
 use df_driver_api::SchemaObjects;
+use serde::{Deserialize, Serialize};
 
 /// Where PostgreSQL and SQL Server look for a name without a schema.
 const DEFAULT_SCHEMAS: [&str; 2] = ["public", "dbo"];
 
 /// What a found object is, which is also the folder of the tree that holds it.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ObjectKind {
     Schema,
     Table,

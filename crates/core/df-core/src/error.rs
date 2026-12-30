@@ -52,6 +52,23 @@ pub enum CoreError {
     UnexpectedResult(String),
     #[error("the export was cancelled")]
     ExportCancelled,
+    #[error("the compare was cancelled")]
+    CompareCancelled,
+    #[error("choose the columns that identify a row")]
+    NoCompareKey,
+    #[error("more than {0} rows have no pair yet: these are too different to compare")]
+    TooManyUnmatched(usize),
+    #[error("the copy was cancelled and no row of it was stored")]
+    CopyCancelled,
+    /// Refused before anything is sent.
+    #[error("{0} cannot be copied onto itself")]
+    CopyOntoItself(String),
+    /// Refused before anything is sent.
+    #[error("replacing the rows of {0} needs a confirmation that names it")]
+    ReplaceNotConfirmed(String),
+    /// Refused before anything is sent.
+    #[error("no column is chosen to copy")]
+    NothingToCopy,
     /// Refused before anything is sent.
     #[error("SQL updates need a table with a primary key and at least one column outside it")]
     NoUpdateKey,

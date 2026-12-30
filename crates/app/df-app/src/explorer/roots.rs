@@ -6,6 +6,9 @@ use df_driver_api::Engine;
 use gpui_kit::component::tree::TreeItem;
 use gpui_kit::*;
 
+use super::bookmarks::Target;
+use super::documentation::Documents;
+use super::folders::Placed;
 use super::keys::KeysPanel;
 use super::model::{SEP, SOURCE, TreeModel};
 use super::{Connection, ExplorerPanel, Node};
@@ -21,6 +24,7 @@ pub(super) struct Root {
     pub connection: Connection,
     /// Of a source that has keys instead of tables.
     pub keys: Option<Entity<KeysPanel>>,
+    pub documents: Documents,
     /// Bumped when its sessions end, so that what was asked of them is dropped.
     pub generation: u64,
     /// The schemas nobody has expanded are being listed.
@@ -35,16 +39,17 @@ impl Root {
         failed.then(|| self.model.failure().unwrap_or("Connection lost"))
     }
 
-    /// Takes the name the source has now, for the open project too.
-    fn follow_name(&mut self, cx: &mut Context<ExplorerPanel>) {
-        let Ok(source) = self.backend.source() else {
-            return;
-        };
+    /// Takes the name the source has now, for the open project too. Answers with the one it
+    /// had and the new one.
+    fn follow_name(&mut self, cx: &mut Context<ExplorerPanel>) -> Option<(String, String)> {
+        let source = self.backend.source().ok()?;
         self.model.name(&source.name, source.database_node());
-        if self.name != source.name {
-            self.name = source.name;
-            self.save_hidden(cx);
+        if self.name == source.name {
+            return None;
         }
+        let before = std::mem::replace(&mut self.name, source.name.clone());
+        self.save_hidden(cx);
+        Some((before, source.name))
     }
 
     pub fn save_hidden(&self, cx: &mut Context<ExplorerPanel>) {
@@ -95,6 +100,7 @@ impl ExplorerPanel {
             model,
             connection: Connection::Closed,
             keys,
+            documents: Documents::default(),
             generation: 0,
             listing: false,
             _lost: lost,
@@ -127,18 +133,25 @@ impl ExplorerPanel {
     fn list_sources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let backends: Vec<_> = self.sources.read(cx).iter().cloned().collect();
         let mut before = std::mem::take(&mut self.roots);
+        let mut renamed = Vec::new();
         for backend in backends {
             let known = before.iter().position(|root| root.backend == backend);
             let root = match known {
                 Some(position) => {
                     let mut root = before.swap_remove(position);
-                    root.follow_name(cx);
+                    renamed.extend(root.follow_name(cx));
                     root
                 }
                 None => self.new_root(backend, window, cx),
             };
             self.roots.push(root);
         }
+        self.change_layout(cx, |layout| {
+            for gone in before {
+                layout.remove_source(&gone.name);
+            }
+            layout.rename_sources(&renamed);
+        });
         self.refresh_tree(cx);
         self.index_objects(cx);
     }
@@ -156,6 +169,7 @@ impl ExplorerPanel {
         root.generation += 1;
         root.listing = false;
         root.model.forget();
+        root.documents.clear();
         let connected = std::mem::take(&mut root.connection) != Connection::Closed;
         if reopen && connected {
             self.connect(key, cx);
@@ -186,7 +200,11 @@ impl ExplorerPanel {
         Some((root, id.to_owned().into()))
     }
 
+    /// The object the item `id` stands for, in its source or among the bookmarks.
     pub(super) fn node(&self, id: &str) -> Option<&Node> {
+        if let Some(Target::Object(node)) = self.bookmarked(id) {
+            return Some(node);
+        }
         let (root, id) = self.located(id)?;
         root.model.node(&id)
     }
@@ -194,7 +212,11 @@ impl ExplorerPanel {
     /// The root of the selected node, or else the first.
     pub(super) fn current_root(&self, cx: &App) -> Option<&Root> {
         let selected = self.selected(cx).map(|(root, _)| root);
-        selected.or(self.roots.first())
+        let bookmarked = || {
+            let id = &self.tree.read(cx).selected_item()?.id;
+            self.root(self.bookmarked(id)?.source())
+        };
+        selected.or_else(bookmarked).or(self.roots.first())
     }
 
     /// The source of the selected node, or else the first.
@@ -352,13 +374,19 @@ impl ExplorerPanel {
             return vec![TreeItem::new("unavailable", why.to_owned())];
         }
         let roots = self.roots.iter_mut();
-        roots
-            .flat_map(|root| {
+        let mut sources: Vec<Placed> = roots
+            .map(|root| {
                 let key = root.backend.key();
                 let items = root.model.items().into_iter();
-                items.map(move |item| scoped(key, item))
+                let folder = self.layout.folder_of(&root.backend.source_name());
+                let items = items.map(|item| scoped(key, item)).collect();
+                (folder.map(str::to_owned), items)
             })
-            .collect()
+            .collect();
+        let filtered = self.is_filtered(cx);
+        let bookmarks = self.bookmark_items().filter(|_| !filtered);
+        let sources = self.arrange(None, filtered, &mut sources);
+        bookmarks.into_iter().chain(sources).collect()
     }
 }
 

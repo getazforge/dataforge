@@ -68,7 +68,7 @@ fn roots(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(Stri
 
 #[gpui_kit::test]
 fn each_saved_tab_comes_back_on_its_own_source(cx: &mut TestAppContext) {
-    let folder = Folder::new("sources-tabs");
+    let folder = Folder::new("sources-saved-tabs");
     // The last is from before a tab had its source saved.
     let tabs = [tab("b", "select 'b'"), tab("", "select 'any'")];
     let (workspace, sources, cx) = open_saved(&folder, &tabs, cx);

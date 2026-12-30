@@ -4,15 +4,16 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
+use df_sql::Dialect;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Command};
 use crate::explorer::tests::{dialog_open, press};
 use crate::files::tests::{double_click, file};
 use crate::notifications;
 use crate::workspace::Workspace;
-use crate::workspace::tests::{Folder, open_in};
+use crate::workspace::tests::{Folder, click, open_in};
 
 const SOURCE: &str = "fixture";
 const NAME: &str = "a.sql";
@@ -94,6 +95,28 @@ pub(crate) fn tabs(
         let text = active.editor().read(cx).value().to_string();
         (names.collect(), text)
     })
+}
+
+#[gpui_kit::test]
+fn opening_a_file_sends_nothing_to_the_server(cx: &mut TestAppContext) {
+    let folder = Folder::new("file-not-run");
+    folder.query(SOURCE, NAME, "drop table t;");
+    let (backend, mut commands) = Backend::fake();
+    let (workspace, visual) = open_in(backend, Some(folder.0.clone()), cx);
+    while commands.try_recv().is_ok() {}
+    press("stripe-files", visual);
+    double_click(file(SOURCE, NAME), visual);
+    assert_eq!(tabs(&workspace, visual).1, "drop table t;");
+    assert!(commands.try_recv().is_err());
+    assert!(visual.simulate_close());
+
+    // Nor does the tab restored by the next start.
+    let (backend, mut commands) = Backend::fake();
+    let (workspace, visual) = open_in(backend, Some(folder.0.clone()), cx);
+    assert_eq!(tabs(&workspace, visual).0.len(), 2);
+    while let Ok(command) = commands.try_recv() {
+        assert!(!matches!(command, Command::Query(_)));
+    }
 }
 
 #[gpui_kit::test]
@@ -340,4 +363,31 @@ fn a_closed_tab_comes_back_with_its_file(cx: &mut TestAppContext) {
     type_text("a", cx);
     pause(cx);
     assert!(held(&path).contains('a'));
+}
+
+#[gpui_kit::test]
+fn a_file_without_a_data_source_opens_in_the_dialect_last_chosen(cx: &mut TestAppContext) {
+    const GONE: &str = "gone";
+    let folder = Folder::new("file-dialect");
+    let path = folder.query(GONE, NAME, "one");
+    let (workspace, cx) = start(&folder, cx);
+    let dialect = |cx: &mut VisualTestContext| {
+        workspace.read_with(cx, |workspace, cx| {
+            let console = workspace.editors().read(cx).active_console();
+            console.expect("a console").read(cx).dialect()
+        })
+    };
+    press("stripe-files", cx);
+    double_click(file(GONE, NAME), cx);
+    assert_eq!(dialect(cx), Some(Dialect::Postgres));
+
+    // The second of the menu.
+    click("dialect", cx);
+    cx.simulate_keystrokes("down down enter");
+    cx.run_until_parked();
+    close_tab(2, cx);
+    double_click(file(GONE, NAME), cx);
+
+    assert_eq!(dialect(cx), Some(Dialect::MySql));
+    assert_eq!(held(&path), "one");
 }

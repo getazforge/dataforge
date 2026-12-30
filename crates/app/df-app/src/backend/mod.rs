@@ -13,11 +13,13 @@
 mod action;
 mod command;
 mod completion;
+mod copy;
 mod ddl;
 mod export;
 mod grid;
 mod import;
 mod keys;
+mod lookups;
 mod password;
 #[cfg(test)]
 mod password_tests;
@@ -29,6 +31,7 @@ mod sources_tests;
 mod staging;
 #[cfg(test)]
 mod staging_tests;
+mod stop;
 #[cfg(test)]
 pub(crate) mod tests;
 mod worker;
@@ -45,11 +48,13 @@ use tokio::sync::{Notify, mpsc, oneshot};
 
 use command::Reply;
 pub use command::{BrowseCommand, Command};
+pub use copy::{CompareRequest, CopyRequest, Lent};
 pub use ddl::DdlRequest;
 pub use export::Export;
 pub use grid::{CellEdit, Edited, Failure, Page, SubmitFrom, Submitted, TableRows};
 pub use import::Import;
 pub use keys::{KeyAt, KeySearch};
+pub use lookups::{DocumentRequest, Documentation, ListedSchemas};
 pub use password::PasswordRequest;
 pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
 pub use source::{ActiveSource, DataSource, SourceKey, profile_store};

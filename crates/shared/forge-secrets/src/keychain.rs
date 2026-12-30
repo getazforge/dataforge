@@ -1,7 +1,6 @@
 //! Secrets in the OS keychain: Secret Service, Keychain or Credential Manager.
 
 use keyring::{Entry, Error};
-use zeroize::Zeroizing;
 
 use crate::{Secret, SecretError, SecretRef, SecretStore};
 
@@ -33,7 +32,7 @@ impl KeychainStore {
 
 impl SecretStore for KeychainStore {
     fn get(&self, reference: &SecretRef) -> Result<Option<Secret>, SecretError> {
-        found(self.entry(reference)?.get_password().map(Zeroizing::new))
+        found(self.entry(reference)?.get_password().map(Secret::new))
     }
 
     fn set(&self, reference: &SecretRef, secret: Secret) -> Result<(), SecretError> {

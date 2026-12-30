@@ -88,6 +88,78 @@ fn a_copy_pastes_back_as_the_same_data_source() {
     }
 }
 
+fn with_properties(engine: Engine, given: &[(&str, &str)]) -> ConnectionProfile {
+    let owned = |(name, value): &(&str, &str)| ((*name).to_owned(), (*value).to_owned());
+    profile(ConnectionConfig {
+        properties: given.iter().map(owned).collect(),
+        ..config(engine, None)
+    })
+}
+
+#[test]
+fn the_driver_properties_paste_back() {
+    let cases = [
+        (
+            Engine::Postgres,
+            &[("search_path", " a=b, josé "), ("connect_timeout", "3")][..],
+        ),
+        (Engine::MySql, &[("time_zone", "+02:00")]),
+        (Engine::MariaDb, &[("lock_wait_timeout", "5")]),
+    ];
+    for (engine, given) in cases {
+        for ssh in [None, Some(bastion())] {
+            let source = ConnectionProfile {
+                ssh,
+                ..with_properties(engine, given)
+            };
+            let text = copy_data_source(&source).expect("the engine has a URL");
+            let pasted = draft_from_clipboard(&text, &[]).map(|draft| draft.properties);
+            assert_eq!(pasted, Some(source.config.properties), "{text}");
+        }
+    }
+}
+
+#[test]
+fn writes_the_properties_before_read_only() {
+    let source = with_properties(Engine::Postgres, &[("timezone", "UTC")]);
+    let text = copy_data_source(&source).expect("the engine has a URL");
+    assert!(
+        text.contains("\ntls: disable\nproperty: timezone=UTC\nread-only: false\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn refuses_a_copy_with_a_property_the_form_would_refuse() {
+    let source = with_properties(Engine::Postgres, &[("connect_timeout", "3")]);
+    let copy = copy_data_source(&source).expect("the engine has a URL");
+    for line in [
+        "property: connect_timeout=0\n",
+        "property: sslmode=disable\n",
+        "property: password=x\n",
+        "property: time_zone=UTC\n",
+        "property: connect_timeout\n",
+        "property:connect_timeout=3\n",
+        "property: connect_timeout=3\nproperty: connect_timeout=4\n",
+    ] {
+        let text = copy.replace("property: connect_timeout=3\n", line);
+        assert_eq!(draft_from_clipboard(&text, &[]), None, "{text}");
+    }
+}
+
+#[test]
+fn a_property_that_would_not_paste_back_is_not_copied() {
+    for given in [
+        ("", "x"),
+        ("timezone=a", "x"),
+        ("timezone", ""),
+        ("timezone", "UTC\nread-only: true"),
+    ] {
+        let source = with_properties(Engine::Postgres, &[given]);
+        assert_eq!(copy_data_source(&source), None, "{given:?}");
+    }
+}
+
 #[test]
 fn writes_one_line_per_member() {
     assert_eq!(

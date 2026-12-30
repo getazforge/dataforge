@@ -16,7 +16,7 @@ use crate::explorer::Node;
 use crate::query_history::CONTEXT;
 use crate::shortcuts;
 
-actions!(console, [Execute, GoToDefinition, FindUsages]);
+actions!(console, [Execute, GoToDefinition, FindUsages, Document]);
 
 /// The console wants an object shown in the explorer.
 pub struct ShowObject(pub Node);
@@ -35,6 +35,7 @@ pub enum ConsoleCommand {
     ToggleCase,
     GoToDefinition,
     FindUsages,
+    Document,
 }
 
 impl ConsoleCommand {
@@ -52,6 +53,7 @@ impl ConsoleCommand {
             (Action::ToggleCase.id(), Self::ToggleCase),
             (Action::GoToDefinition.id(), Self::GoToDefinition),
             (Action::FindUsages.id(), Self::FindUsages),
+            (Action::QuickDocumentation.id(), Self::Document),
         ]
         .into_iter()
         .find_map(|(id, console)| (command.id() == id).then_some(console))
@@ -71,7 +73,7 @@ pub struct Available {
 impl Available {
     pub fn accepts(self, command: ConsoleCommand) -> bool {
         match command {
-            ConsoleCommand::GoToDefinition => self.object,
+            ConsoleCommand::GoToDefinition | ConsoleCommand::Document => self.object,
             ConsoleCommand::FindUsages => self.name,
             _ => self.open,
         }
@@ -90,6 +92,7 @@ pub(super) fn bind_keys(cx: &mut App) {
         shortcuts::bind(Action::Execute, Execute, CONTEXT, cx);
         shortcuts::bind(Action::GoToDefinition, GoToDefinition, CONTEXT, cx);
         shortcuts::bind(Action::FindUsages, FindUsages, CONTEXT, cx);
+        shortcuts::bind(Action::QuickDocumentation, Document, CONTEXT, cx);
     }
 }
 
@@ -127,6 +130,9 @@ impl ConsolePanel {
             ConsoleCommand::ToggleCase => self.toggle_case(&ToggleCase, window, cx),
             ConsoleCommand::GoToDefinition => self.go_to_definition(cx),
             ConsoleCommand::FindUsages => self.find_usages(window, cx),
+            ConsoleCommand::Document => {
+                self.run_on_object(Action::QuickDocumentation, window, cx);
+            }
         }
     }
 
@@ -137,6 +143,9 @@ impl ConsolePanel {
             .on_action(cx.listener(|this, _: &GoToDefinition, _, cx| this.go_to_definition(cx)))
             .on_action(cx.listener(|this, _: &FindUsages, window, cx| {
                 this.find_usages(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Document, window, cx| {
+                this.run_on_object(Action::QuickDocumentation, window, cx);
             }))
     }
 
@@ -164,8 +173,28 @@ impl ConsolePanel {
         }
     }
 
-    /// Finds the name under the caret in the rest of the text.
+    /// Has the explorer run the command of `action` on the object under the caret; `false`
+    /// when there is none it can run on.
+    fn run_on_object(
+        &mut self,
+        action: Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(node) = self.definition(cx).map(Node::from) else {
+            return false;
+        };
+        self.explorer.update(cx, |explorer, cx| {
+            explorer.run_by_id(action.id(), &node, window, cx)
+        })
+    }
+
+    /// Lists where the object under the caret is used. Any other name is found in the rest
+    /// of the text.
     fn find_usages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.run_on_object(Action::FindUsages, window, cx) {
+            return;
+        }
         let editor = self.editor.read(cx);
         let Some(found) = name_at(self.names_dialect(), &editor.value(), editor.cursor()) else {
             return;

@@ -18,7 +18,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use df_driver_api::{
     Canceller, Closer, DriverError, ExecOutcome, Param, RowStream, SchemaObjects, ServerInfo,
-    Session, TableDefinition, TableDetails,
+    Session, TableDefinition, TableDetails, ViewDefinition,
 };
 
 use link::{Client, Link};
@@ -107,6 +107,14 @@ impl Session for MssqlSession {
         table: &str,
     ) -> Result<Option<TableDefinition>, DriverError> {
         definition::table(self, schema, table).await
+    }
+
+    async fn describe_view(
+        &mut self,
+        schema: &str,
+        view: &str,
+    ) -> Result<Option<ViewDefinition>, DriverError> {
+        definition::view(self, schema, view).await
     }
 
     fn canceller(&self) -> Arc<dyn Canceller> {

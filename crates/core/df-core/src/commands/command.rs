@@ -7,6 +7,8 @@ use crate::keymap::{Action, Chord, Keymap};
 pub enum Group {
     Open,
     Copy,
+    /// What tells more of an object, or leads back to it.
+    Navigate,
     GenerateSql,
     Transfer,
     Change,

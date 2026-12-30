@@ -64,7 +64,7 @@ fn closing_with_unsaved_changes_asks(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_tab_opens_once_and_is_not_saved_with_the_consoles(cx: &mut TestAppContext) {
-    let folder = Folder::new("sources-tabs");
+    let folder = Folder::new("sources-tab-once");
     let (workspace, cx) = open(&folder, cx);
     let saved_tabs = |cx: &mut VisualTestContext| {
         workspace.read_with(cx, |workspace, cx| {

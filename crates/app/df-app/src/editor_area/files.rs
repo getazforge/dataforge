@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use df_core::workspace::{Caret, OpenTab, QueryFile, QueryFileError, QueryFileStore, SavedTab};
+use df_sql::Dialect;
 use gpui_kit::*;
 
 use super::EditorArea;
@@ -92,10 +93,27 @@ impl EditorArea {
                 caret: Caret { line: 1, column: 1 },
             },
             file: Some(file.clone()),
-            dialect: None,
+            dialect: store.dialect(file),
         };
         let number = self.open_tab(None, open, window, cx);
         self.focus(number, window, cx);
+    }
+
+    /// Reads the active console's text in `dialect`, and its file from now on.
+    pub fn choose_dialect(&mut self, dialect: Dialect, cx: &mut Context<Self>) {
+        let Some(console) = self.active.and_then(|number| self.consoles.get(&number)) else {
+            return;
+        };
+        console
+            .panel
+            .update(cx, |panel, cx| panel.choose_dialect(dialect, cx));
+        let (Some(store), Some(open)) = (&self.files, &console.file) else {
+            return;
+        };
+        if let Err(error) = store.set_dialect(&open.file, dialect) {
+            let name = open.file.name();
+            not_done(&format!("Dialect of {name} not saved"), &error, cx);
+        }
     }
 
     /// Shows what the file holds now in a tab without edits of its own.
