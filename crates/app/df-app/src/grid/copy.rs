@@ -102,20 +102,6 @@ impl GridDelegate {
         }
     }
 
-    /// A console's result as a file of `format`, and how many rows it has. A file has
-    /// every column as the server sent it, as a table's does.
-    pub(super) fn result_text(&self, format: Format) -> Option<(String, u64)> {
-        let Source::Result(rows) = &self.source else {
-            return None;
-        };
-        let kind = match format {
-            Format::Insert(_) => CopyAs::SqlInsert,
-            Format::Markdown => CopyAs::Markdown,
-            format => CopyAs::File(format),
-        };
-        Some((self.text_of(&self.schema, rows, kind), rows.len() as u64))
-    }
-
     /// The row's values as the grid shows them, pending changes included; `None`
     /// while its page is not held.
     pub(super) fn shown_row(&self, row: usize) -> Option<Row> {

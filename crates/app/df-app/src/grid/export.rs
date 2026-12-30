@@ -1,19 +1,16 @@
-//! Exporting to a file: every row of the open table, on the server's side of the
-//! filter, or the rows a console's result holds.
+//! Exporting every row of the open table, on the server's side of the filter, or the rows
+//! a console's result holds.
 
-use std::io::Write;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
 use df_core::Format;
-use df_driver_api::Engine;
+use df_driver_api::{Engine, RowSet};
 use gpui_kit::*;
 
 use super::GridPanel;
 use super::delegate::{GridDelegate, Source, Status};
-use crate::backend::Export;
-use crate::transfer::{self, Transfer};
+use crate::data_transfer::{self, Destination, ExportSource, Exporting, start_export};
 
 impl GridDelegate {
     pub(super) fn can_export(&self) -> bool {
@@ -26,6 +23,23 @@ impl GridDelegate {
         self.exporting.is_none() && readable
     }
 
+    /// The rows an export writes: with every column as the server sent it.
+    pub(super) fn exported(&self) -> Option<ExportSource> {
+        if !self.can_export() {
+            return None;
+        }
+        if let Source::Result(rows) = &self.source {
+            let held = RowSet {
+                columns: self.schema.clone(),
+                rows: rows.clone(),
+                has_more: false,
+            };
+            return Some(ExportSource::Result(self.engine, Arc::new(held)));
+        }
+        let rows = self.table_shown()?;
+        Some(ExportSource::Table(self.backend.clone(), rows))
+    }
+
     pub(super) fn stop_export(&self) {
         if let Some(cancel) = &self.exporting {
             cancel.store(true, Ordering::Relaxed);
@@ -34,63 +48,31 @@ impl GridDelegate {
 }
 
 impl GridPanel {
-    /// Asks for a file, then writes the rows to it.
-    pub(super) fn export(&mut self, format: Format, cx: &mut Context<Self>) {
-        let delegate = self.table.read(cx).delegate();
-        let table = delegate.table_name.as_ref();
-        let name = table.map_or("result", |open| &open.table);
-        let name = format!("{name}.{}", format.extension());
-        let shown = delegate.opened;
-        let chosen = transfer::new_file(&name, cx);
-        cx.spawn(async move |panel, cx| {
-            let Some(path) = chosen.await else {
-                return;
-            };
+    /// Opens the dialog that chooses how the rows are exported.
+    pub(super) fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(source) = self.table.read(cx).delegate().exported() else {
+            return;
+        };
+        let panel = cx.weak_entity();
+        let run = move |source, format, to, cx: &mut App| {
             // The panel is gone only with its window.
-            let _ = panel.update(cx, |panel, cx| {
-                // Another table took the grid while the dialog was open.
-                if panel.table.read(cx).delegate().opened == shown {
-                    panel.export_to(path, format, cx);
-                }
-            });
-        })
-        .detach();
+            let _ = panel.update(cx, |panel, cx| panel.export_to(source, format, to, cx));
+        };
+        data_transfer::export(source, run, window, cx);
     }
 
-    pub(super) fn export_to(&mut self, path: PathBuf, format: Format, cx: &mut Context<Self>) {
-        let delegate = self.table.read(cx).delegate();
-        if !delegate.can_export() {
-            return;
-        }
-        let file = transfer::file_name(&path);
-        let cancel = Arc::new(AtomicBool::new(false));
-        let written = match delegate.table_shown() {
-            Some(rows) => {
-                let export = Export {
-                    rows,
-                    format,
-                    path,
-                    cancel: cancel.clone(),
-                };
-                let answer = delegate.backend.export_table(export);
-                cx.spawn(async move |_, _| answer.await)
-            }
-            None => {
-                let Some((text, rows)) = delegate.result_text(format) else {
-                    return;
-                };
-                let cancel = cancel.clone();
-                cx.background_spawn(async move {
-                    write(&path, &text, &cancel).map_err(|error| error.to_string())?;
-                    Ok(rows)
-                })
-            }
-        };
+    pub(super) fn export_to(
+        &mut self,
+        source: ExportSource,
+        format: Format,
+        to: Destination,
+        cx: &mut Context<Self>,
+    ) {
+        let Exporting { cancel, done } = start_export(source, format, to, cx);
         self.table.update(cx, |state, cx| {
-            state.delegate_mut().exporting = Some(cancel.clone());
+            state.delegate_mut().exporting = Some(cancel);
             cx.notify();
         });
-        let done = transfer::follow(Transfer::Export, file, cancel, written, cx);
         cx.spawn(async move |panel, cx| {
             done.await;
             // The panel is gone only with its window.
@@ -110,19 +92,4 @@ impl GridPanel {
             cx.notify();
         });
     }
-}
-
-/// Writes the file whole, or leaves none it has begun.
-fn write(path: &Path, text: &str, cancel: &AtomicBool) -> std::io::Result<()> {
-    let stopped = || Err(std::io::Error::other("the export was stopped"));
-    if cancel.load(Ordering::Relaxed) {
-        return stopped();
-    }
-    let written = std::fs::File::create(path)?.write_all(text.as_bytes());
-    if written.is_ok() && !cancel.load(Ordering::Relaxed) {
-        return Ok(());
-    }
-    // Best effort: the error being returned matters more than a failed removal.
-    let _ = std::fs::remove_file(path);
-    written.and_then(|()| stopped())
 }

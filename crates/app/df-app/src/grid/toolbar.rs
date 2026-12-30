@@ -13,7 +13,6 @@ use super::delegate::{Count, Status};
 use super::navigate::{GoTo, go};
 use crate::console::divider;
 use crate::icons::icon_button;
-use crate::transfer;
 
 const PAGE_SIZES: [usize; 4] = [100, 200, 500, 1000];
 
@@ -303,21 +302,9 @@ impl GridPanel {
                 }))
                 .into_any_element();
         }
-        let engine = delegate.engine;
-        let panel = cx.weak_entity();
         icon_button("export-rows", IconName::Upload, "Export")
             .disabled(!delegate.can_export())
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
-                transfer::formats(engine, cx)
-                    .into_iter()
-                    .fold(menu, |menu, (name, format)| {
-                        let panel = panel.clone();
-                        menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
-                            // The panel is gone only with its window.
-                            let _ = panel.update(cx, |panel, cx| panel.export(format.clone(), cx));
-                        }))
-                    })
-            })
+            .on_click(cx.listener(|this, _, window, cx| this.export(window, cx)))
             .into_any_element()
     }
 }
