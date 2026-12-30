@@ -106,7 +106,7 @@ fn the_line_edits_run_on_the_active_consoles_text(cx: &mut TestAppContext) {
         assert_eq!(text, edited, "{title}");
 
         // The console took the focus, so the next key is its own.
-        keys("ctrl-z", cx);
+        keys("secondary-z", cx);
         let text = editor.read_with(cx, |editor, _| editor.value().to_string());
         assert_eq!(text, "select a\nfrom t", "{title}");
     }

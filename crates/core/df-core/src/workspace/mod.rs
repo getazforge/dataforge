@@ -5,6 +5,7 @@
 
 mod columns;
 mod explorer_layout;
+mod export_choice;
 mod file;
 mod history;
 mod layouts;
@@ -26,6 +27,7 @@ pub use explorer_layout::{
     Bookmark, BookmarkedObject, ExplorerLayout, FOLDER_SEPARATOR, FolderError,
     parent as parent_folder,
 };
+pub use export_choice::{ExportChoice, FieldChoice};
 pub use history::{HistoryEntry, HistoryOutcome, QueryHistory};
 pub use layouts::{LayoutError, LayoutStore, ListedLayout};
 pub use local_history::{DiffLine, LocalHistory, REVISIONS_PER_CONSOLE, Revision};

@@ -15,10 +15,22 @@ use super::closing::After;
 use super::data_sources::Then;
 use crate::dialog::{DialogBody, open_dialog};
 
-/// Whether to discard what `then` would take along.
+/// What to do with the work that would be lost.
 struct PendingView {
     question: SharedString,
-    then: Then,
+    discard: Then,
+}
+
+/// Says in `question` what would be lost, and goes on with `discard` if that is the answer.
+pub(super) fn ask_about_pending(
+    question: impl Into<SharedString>,
+    discard: Then,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let question = question.into();
+    let view = cx.new(|_| PendingView { question, discard });
+    open_dialog("Pending changes".into(), &view, window, cx);
 }
 
 impl EditorArea {
@@ -79,8 +91,8 @@ impl EditorArea {
             self.reveal(number, window, cx);
             self.end_session(number, After::CloseWindow(close), window, cx);
         } else if let Some(table) = pending {
-            let question = format!("{table} has pending changes").into();
-            self.ask_to_discard(question, close, window, cx);
+            let question = format!("{table} has pending changes");
+            ask_about_pending(question, close, window, cx);
         } else if let Some(id) = designed {
             self.show_designer(id, window, cx);
             let editors = cx.entity();
@@ -90,21 +102,9 @@ impl EditorArea {
                     editors.close_window(close.clone(), window, cx);
                 });
             };
-            self.ask_to_discard(self.design_question(id, cx), Rc::new(then), window, cx);
+            ask_about_pending(self.design_question(id, cx), Rc::new(then), window, cx);
         }
         false
-    }
-
-    /// Asks before `then` discards something.
-    pub(super) fn ask_to_discard(
-        &mut self,
-        question: SharedString,
-        then: Then,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let view = cx.new(|_| PendingView { question, then });
-        open_dialog("Pending changes".into(), &view, window, cx);
     }
 }
 
@@ -116,7 +116,7 @@ impl DialogBody for PendingView {
 
 impl Render for PendingView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let then = self.then.clone();
+        let then = self.discard.clone();
         let cancel = Button::new("pending-cancel")
             .label("Cancel")
             .on_click(|_, window, cx| window.close_dialog(cx));

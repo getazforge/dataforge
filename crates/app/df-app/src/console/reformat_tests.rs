@@ -52,13 +52,13 @@ fn the_chord_reformats_the_whole_text_and_one_undo_restores_it(cx: &mut TestAppC
     const WRITTEN: &str = "SELECT  a,b FROM t   WHERE a=1;\n\n\nSELECT 2;\n";
     let (editor, cx) = console_with(WRITTEN, cx);
 
-    press("ctrl-alt-l", cx);
+    press("secondary-alt-l", cx);
     assert_eq!(
         text(&editor, cx),
         "select a, b\nfrom t\nwhere a = 1;\nselect 2;\n"
     );
 
-    press("ctrl-z", cx);
+    press("secondary-z", cx);
     assert_eq!(text(&editor, cx), WRITTEN);
 }
 
@@ -69,10 +69,10 @@ fn the_caret_stays_at_its_token(cx: &mut TestAppContext) {
     // In front of `FROM`, inside it, behind `a` among the blanks, and at the end.
     for (written, formatted) in [(13, 9), (15, 11), (11, 8), (WRITTEN.len(), 15)] {
         select(written..written, &editor, cx);
-        press("ctrl-alt-l", cx);
+        press("secondary-alt-l", cx);
         assert_eq!(text(&editor, cx), "select a\nfrom t");
         assert_eq!(selection(&editor, cx), formatted..formatted, "{written}");
-        press("ctrl-z", cx);
+        press("secondary-z", cx);
         assert_eq!(text(&editor, cx), WRITTEN);
     }
 }
@@ -84,14 +84,14 @@ fn a_selection_is_all_that_changes_and_stays_selected(cx: &mut TestAppContext) {
     // The second line with its line break, which has to outlive the reformat.
     select(11..31, &editor, cx);
 
-    press("ctrl-alt-l", cx);
+    press("secondary-alt-l", cx);
 
     assert_eq!(
         text(&editor, cx),
         "SELECT  1;\nselect A\nfrom t;\nSELECT  3;"
     );
     assert_eq!(selection(&editor, cx), 11..28);
-    press("ctrl-z", cx);
+    press("secondary-z", cx);
     assert_eq!(text(&editor, cx), WRITTEN);
 }
 
@@ -111,13 +111,13 @@ fn formatted_text_is_left_untouched(cx: &mut TestAppContext) {
         })
     });
 
-    press("ctrl-alt-l", cx);
+    press("secondary-alt-l", cx);
     select(0..8, &editor, cx);
-    press("ctrl-alt-l", cx);
+    press("secondary-alt-l", cx);
 
     assert_eq!(changes.get(), 0);
     assert_eq!(selection(&editor, cx), 0..8);
-    press("ctrl-z", cx);
+    press("secondary-z", cx);
     assert_eq!(text(&editor, cx), "select 1\nfrom t;\n");
 }
 
@@ -127,7 +127,7 @@ fn dollar_quoted_bodies_and_comments_survive(cx: &mut TestAppContext) {
     const COMMENT: &str = "-- SELECT   Me";
     let (editor, cx) = console_with(&format!("{COMMENT}\nDO   {BODY};"), cx);
 
-    press("ctrl-alt-l", cx);
+    press("secondary-alt-l", cx);
 
     assert_eq!(text(&editor, cx), format!("{COMMENT}\ndo {BODY};"));
 }

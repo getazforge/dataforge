@@ -38,6 +38,11 @@ async fn connect(port_variable: &str, ssl_mode: SslMode) -> Option<Box<dyn Sessi
     Some(Box::new(session.expect("connects")))
 }
 
+/// Another session on the server of [`Source`].
+pub(crate) async fn session() -> Option<Box<dyn Session>> {
+    connect("DF_TEST_PG_PORT", SslMode::Disable).await
+}
+
 async fn run(session: &mut dyn Session, sql: &str) {
     session.execute(sql, 0).await.expect(sql);
 }
@@ -208,7 +213,7 @@ async fn appends_replaces_and_cancels_with_an_exact_count_and_keeps_what_it_must
 }
 
 /// The most memory this process has held, in MiB.
-fn peak_memory() -> u64 {
+pub(crate) fn peak_memory() -> u64 {
     let status = std::fs::read_to_string("/proc/self/status").expect("Linux");
     let line = status.lines().find(|line| line.starts_with("VmHWM:"));
     let kib = line.and_then(|line| line.split_whitespace().nth(1));

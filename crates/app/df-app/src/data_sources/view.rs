@@ -11,7 +11,7 @@ use gpui_kit::*;
 
 use super::connection_test::Test;
 use super::picker::PICKER_WIDTH;
-use super::{Applied, CloseRequested, DataSourcesPanel};
+use super::{Applied, ApplyRequested, CloseRequested, DataSourcesPanel};
 use crate::editor_area::{TabTitle, tab_list};
 use crate::form_layout::line;
 
@@ -110,7 +110,7 @@ impl DataSourcesPanel {
                     .label("Apply")
                     .loading(self.is_applying())
                     .disabled(!self.can_apply())
-                    .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ApplyRequested::Apply))),
             )
             .child(
                 Button::new("source-ok")
@@ -118,7 +118,7 @@ impl DataSourcesPanel {
                     .small()
                     .label("OK")
                     .disabled(!editable)
-                    .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ApplyRequested::Confirm))),
             )
     }
 }
@@ -126,6 +126,8 @@ impl DataSourcesPanel {
 impl EventEmitter<PanelEvent> for DataSourcesPanel {}
 
 impl EventEmitter<CloseRequested> for DataSourcesPanel {}
+
+impl EventEmitter<ApplyRequested> for DataSourcesPanel {}
 
 impl EventEmitter<Applied> for DataSourcesPanel {}
 

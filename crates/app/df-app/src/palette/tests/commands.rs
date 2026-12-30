@@ -5,28 +5,18 @@ use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
 
 use super::{chord, command_enabled, highlighted, keys, labels, open, select_orders, type_in};
 use crate::explorer::tests::{SEP, click, dialog_open, label, press};
-
-/// The titles of the commands enabled when typed in full.
-fn enabled_commands(cx: &mut VisualTestContext) -> Vec<&'static str> {
-    commands::commands()
-        .iter()
-        .map(RegisteredCommand::title)
-        .filter(|title| command_enabled(title, cx))
-        .collect()
-}
+use crate::workspace::tests::enabled_commands;
 
 fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
     cx.read_from_clipboard().and_then(|item| item.text())
 }
 
 #[gpui_kit::test]
-fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
-    cx: &mut TestAppContext,
-) {
-    let (_, mut commands, cx) = open(cx);
+fn commands_are_enabled_as_the_selection_allows(cx: &mut TestAppContext) {
+    let (workspace, mut commands, cx) = open(cx);
     // The schema clicked to list it is selected.
     assert_eq!(
-        enabled_commands(cx),
+        enabled_commands(&workspace, cx),
         [
             "New query",
             "New table",
@@ -57,9 +47,13 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
         ]
     );
 
+    // The palette draws them so.
+    assert!(command_enabled("New table", cx));
+    assert!(!command_enabled("Truncate", cx));
+
     select_orders(&mut commands, cx);
     assert_eq!(
-        enabled_commands(cx),
+        enabled_commands(&workspace, cx),
         [
             "Open data",
             "New query",
@@ -102,7 +96,7 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
     // A folder is not an object.
     click(format!("0{SEP}g{SEP}sales{SEP}tables").into(), cx);
     assert_eq!(
-        enabled_commands(cx),
+        enabled_commands(&workspace, cx),
         [
             "Execute",
             "Run script",

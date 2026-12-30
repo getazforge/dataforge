@@ -8,6 +8,7 @@ mod copy;
 mod draft;
 mod failed_commit;
 mod full_text;
+mod import;
 mod mariadb;
 mod mongodb;
 mod mssql;

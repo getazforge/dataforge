@@ -9,7 +9,7 @@ use super::edit_tests::{editing, open, page, press, select, staged, value};
 use super::tests::{click, enter, label, shown};
 use crate::backend::Edited;
 
-const TOGGLE: &str = "ctrl-shift-enter";
+const TOGGLE: &str = "secondary-shift-enter";
 
 fn field(position: usize, cx: &mut VisualTestContext) -> Option<String> {
     cx.run_until_parked();
@@ -146,7 +146,7 @@ fn a_shortcut_sets_the_selected_field_to_null(cx: &mut TestAppContext) {
     select(&panel, 1, 0, cx);
     press(TOGGLE, cx);
 
-    press("ctrl-alt-n", cx);
+    press("secondary-alt-n", cx);
 
     let (edit, _reply) = staged(&mut commands);
     assert_eq!(

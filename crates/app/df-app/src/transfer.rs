@@ -1,6 +1,8 @@
 //! What moving a table's rows shares: the formats, the file, and what is told while it
 //! runs and at its end.
 
+mod form;
+
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,12 +14,15 @@ use gpui_kit::*;
 
 use crate::notifications::{Level, Notice, notify};
 use crate::{preferences, tasks};
+pub use form::{format_menu, one_line, preview, preview_lines};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transfer {
     Export,
     Import,
     Copy,
+    /// An export to the clipboard.
+    Clipboard,
 }
 
 impl Transfer {
@@ -26,7 +31,7 @@ impl Transfer {
         match self {
             Self::Export => ["Export", "Exported", "Export failed"],
             Self::Import => ["Import", "Imported", "Import failed"],
-            Self::Copy => ["Copy", "Copied", "Copy failed"],
+            Self::Copy | Self::Clipboard => ["Copy", "Copied", "Copy failed"],
         }
     }
 
@@ -36,8 +41,8 @@ impl Transfer {
     }
 }
 
-/// The formats an export offers, by name.
-pub fn formats(engine: Engine, cx: &App) -> Vec<(SharedString, Format)> {
+/// The formats an import offers, by name.
+pub fn readable_formats(cx: &App) -> Vec<(SharedString, Format)> {
     let described = preferences::get(cx).csv_formats.iter();
     let described = described.map(|format| {
         (
@@ -45,22 +50,27 @@ pub fn formats(engine: Engine, cx: &App) -> Vec<(SharedString, Format)> {
             Format::Delimited(format.clone()),
         )
     });
-    let insert = (engine != Engine::MongoDb).then(|| ("SQL INSERT".into(), Format::Insert(engine)));
     [("CSV".into(), Format::Csv), ("TSV".into(), Format::Tsv)]
         .into_iter()
         .chain(described)
-        .chain([
-            ("JSON".into(), Format::Json),
-            ("Markdown".into(), Format::Markdown),
-        ])
+        .chain([("JSON".into(), Format::Json)])
+        .collect()
+}
+
+/// The formats an export offers, by name.
+pub fn formats(engine: Engine, cx: &App) -> Vec<(SharedString, Format)> {
+    let insert = (engine != Engine::MongoDb).then(|| ("SQL INSERT".into(), Format::Insert(engine)));
+    readable_formats(cx)
+        .into_iter()
+        .chain([("Markdown".into(), Format::Markdown)])
         .chain(insert)
         .collect()
 }
 
-/// Asks where to write a file, proposing `name`; `None` when there is nowhere to.
-pub fn new_file(name: &str, cx: &mut App) -> impl Future<Output = Option<PathBuf>> + use<> {
-    let folder = std::env::home_dir().unwrap_or_default();
-    let chosen = cx.prompt_for_new_path(&folder, Some(name));
+/// Asks where to write a file, proposing `path`; `None` when there is nowhere to.
+pub fn new_file(path: &Path, cx: &mut App) -> impl Future<Output = Option<PathBuf>> + use<> {
+    let folder = path.parent().unwrap_or(path);
+    let chosen = cx.prompt_for_new_path(folder, Some(&file_name(path)));
     chosen_in(Transfer::Export, cx, async move {
         match chosen.await {
             Ok(Ok(path)) => Ok(path),
@@ -128,14 +138,23 @@ pub fn follow(
             Ok(rows) => {
                 Notice::new(Level::Success, format!("{done} {file}")).detail(row_count(rows))
             }
-            // A copy says what became of the target, only when the core knows: a commit
-            // that failed while stopping is told as the failure it is.
-            Err(error) if error == CoreError::CopyCancelled.to_string() => {
-                Notice::new(Level::Success, format!("Copy of {file} cancelled"))
+            // What became of the target is said only when the core knows: a commit that
+            // failed while stopping is told as the failure it is.
+            Err(error)
+                if [CoreError::CopyCancelled, CoreError::ImportCancelled]
+                    .iter()
+                    .any(|cancelled| cancelled.to_string() == error) =>
+            {
+                Notice::new(Level::Success, format!("{running} of {file} cancelled"))
                     .detail(row_count(0))
             }
             // The user asked for it to end.
-            Err(_) if cancel.load(Ordering::Relaxed) && transfer != Transfer::Copy => return,
+            Err(_)
+                if cancel.load(Ordering::Relaxed)
+                    && matches!(transfer, Transfer::Export | Transfer::Clipboard) =>
+            {
+                return;
+            }
             Err(error) => transfer.failed(error),
         };
         cx.update(|cx| notify(notice, cx));

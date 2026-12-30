@@ -75,7 +75,7 @@ fn record_some(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
 }
 
 fn show(cx: &mut VisualTestContext) {
-    cx.simulate_keystrokes("ctrl-alt-e");
+    cx.simulate_keystrokes("secondary-alt-e");
     cx.run_until_parked();
 }
 

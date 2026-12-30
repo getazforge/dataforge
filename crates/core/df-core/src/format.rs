@@ -37,7 +37,7 @@ impl Format {
 
     /// How the fields of a delimited format are written, `None` for the other formats.
     /// `header` is for CSV and TSV: a described format has its own.
-    pub(crate) fn delimited(&self, header: bool) -> Option<CsvFormat> {
+    pub fn delimited(&self, header: bool) -> Option<CsvFormat> {
         match self {
             Self::Csv => Some(CsvFormat::csv(header)),
             Self::Tsv => Some(CsvFormat::tsv(header)),
