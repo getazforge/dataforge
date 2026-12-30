@@ -27,6 +27,7 @@ fn server(port_variable: &str, ssl_mode: SslMode) -> Option<(ConnectionConfig, S
         user: Some(var("DF_TEST_PG_USER", "postgres")),
         read_only: false,
         ssl_mode,
+        properties: Default::default(),
     };
     Some((config, var("DF_TEST_PG_PASSWORD", "postgres")))
 }
