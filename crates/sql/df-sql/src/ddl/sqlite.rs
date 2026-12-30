@@ -11,6 +11,8 @@ use super::alter::{add_column_with, drop_column_with, rename_column_with};
 use super::create::{Column, ForeignKey, Index, Partitioning, TableDesign, names, table_statement};
 use super::object::{drop_statement, rename_statement};
 use super::without_terminator;
+use crate::Dialect;
+use crate::lexer::{TokenKind, tokenize_as};
 use crate::quote::{qualified_with, quoted_ident};
 
 /// A foreign key stays within its table's schema, so the referenced table is bare. One
@@ -56,8 +58,22 @@ pub fn create_view(schema: &str, name: &str, column_list: Option<&str>, source: 
     format!(
         "create view {}{columns} as\n{}",
         qualified_with(quote, schema, name),
-        without_terminator(source)
+        view_query(Dialect::Sqlite, source)
     )
+}
+
+/// A view's query, ready for what its statement adds after it: without its terminator, or
+/// with a line break when it ends in a line comment, which would swallow the addition.
+pub(super) fn view_query(dialect: Dialect, source: &str) -> String {
+    let source = source.trim();
+    let commented = tokenize_as(dialect, source)
+        .last()
+        .is_some_and(|last| last.kind == TokenKind::Comment && last.text(source).starts_with("--"));
+    if commented {
+        format!("{source}\n")
+    } else {
+        without_terminator(source).to_owned()
+    }
 }
 
 pub fn drop_view(schema: &str, name: &str, if_exists: bool) -> String {
@@ -188,6 +204,22 @@ mod tests {
             create_view("main", "v", Some("(x, [y])"), "select 1, 2"),
             "create view \"main\".\"v\" (x, [y]) as\nselect 1, 2"
         );
+    }
+
+    #[test]
+    fn a_line_comment_that_ends_a_view_ends_its_line() {
+        let cases = [
+            ("select 1 -- a;\n", "select 1 -- a;\n"),
+            ("select 1 /* -- a */;", "select 1 /* -- a */"),
+            ("select '-- a'", "select '-- a'"),
+            ("select 1 -- a\n, 2", "select 1 -- a\n, 2"),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(
+                create_view("main", "v", None, source),
+                format!("create view \"main\".\"v\" as\n{expected}")
+            );
+        }
     }
 
     #[test]
