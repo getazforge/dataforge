@@ -105,7 +105,7 @@ fn is_column(dialect: Dialect, code: &Code<'_>, at: usize) -> bool {
     if code.kind(at) != Some(TokenKind::Word) {
         return true;
     }
-    if in_phrase(code, at) {
+    if in_cast_type(code, at) || in_phrase(code, at) {
         return false;
     }
     match dialect {
@@ -121,6 +121,15 @@ fn is_column(dialect: Dialect, code: &Code<'_>, at: usize) -> bool {
                 || code.is_any(before(1), &["where", "and", "or", "not"])
         }
     }
+}
+
+/// Whether only bare words stand between an `as` and the one at `at`, as in
+/// `cast(x as unsigned big int)`: SQLite takes any words as a type.
+fn in_cast_type(code: &Code<'_>, at: usize) -> bool {
+    (0..at)
+        .rev()
+        .take_while(|&i| code.kind(i) == Some(TokenKind::Word))
+        .any(|i| code.is(i, "as"))
 }
 
 /// Whether the bare word at `at` is part of a type or phrase of several words, such as
@@ -327,7 +336,21 @@ mod tests {
                 true,
             ),
         ];
-        for (dialect, elements, column, expected) in postgres.into_iter().chain(others) {
+        // SQLite takes any words as the name of a type.
+        let casts = [
+            ("(cast(x as unsigned big int))", "unsigned", false),
+            ("(cast(x as unsigned big int))", "big", false),
+            ("(cast(x as unsigned big int))", "int", false),
+            ("(cast(x as unsigned big int))", "x", true),
+            ("(cast(x as varchar(10)))", "varchar", false),
+            ("(cast(x as decimal(10, 2)))", "decimal", false),
+            ("(cast(big as int))", "big", true),
+            ("(lower(int) || cast(x as text))", "int", true),
+            ("(cast(x as int), big)", "big", true),
+        ]
+        .map(|(elements, column, expected)| (Dialect::Sqlite, elements, column, expected));
+        let cases = postgres.into_iter().chain(others).chain(casts);
+        for (dialect, elements, column, expected) in cases {
             let found = mentions(dialect, elements, column);
             assert_eq!(found, expected, "{dialect}: {column} in {elements}");
         }
