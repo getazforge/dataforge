@@ -3,9 +3,9 @@
 //! one when `DF_TEST_PG_PORT` is; each is skipped otherwise.
 //!
 //! Variables: `DF_TEST_SSH_PORT` and `DF_TEST_SSH_KEY` (the bastion on 127.0.0.1, user
-//! `tunnel`, and the private key it accepts); `DF_TEST_PG_HOST` (`pg-a`, as the bastion
-//! sees it), `DF_TEST_PG_USER`, `DF_TEST_PG_PASSWORD`, `DF_TEST_PG_DB`, `DF_TEST_PG_PORT`
-//! (the server on 127.0.0.1).
+//! `tunnel`, and the private key it accepts); `DF_TEST_PG_PORT` (the server on 127.0.0.1,
+//! for the direct dump); `DF_TEST_PG_HOST` (as the bastion or, for the direct dump, this
+//! machine sees it), `DF_TEST_PG_USER`, `DF_TEST_PG_PASSWORD`, `DF_TEST_PG_DB`.
 
 use std::path::Path;
 
@@ -21,17 +21,22 @@ fn var(name: &str, default: &str) -> String {
 fn profile(ssh_port: Option<&str>, dir: &Path) -> (ConnectionProfile, MemoryStore) {
     let secrets = MemoryStore::default();
     let reference = SecretRef::new("test");
-    let password = var("DF_TEST_PG_PASSWORD", "Audit_pass1!");
+    // The bastion's server and the one reached directly come seeded with different accounts.
+    let [host, user, password, database] = match ssh_port {
+        Some(_) => ["pg-a", "audit", "Audit_pass1!", "shop"],
+        None => ["127.0.0.1", "postgres", "postgres", "postgres"],
+    };
+    let password = var("DF_TEST_PG_PASSWORD", password);
     secrets.set(&reference, Secret::new(password)).unwrap();
     let profile = ConnectionProfile {
         config: ConnectionConfig {
             name: "test".to_owned(),
             engine: Engine::Postgres,
-            host: var("DF_TEST_PG_HOST", "pg-a"),
+            host: var("DF_TEST_PG_HOST", host),
             host_addr: None,
             port: 5432,
-            database: var("DF_TEST_PG_DB", "shop"),
-            user: Some(var("DF_TEST_PG_USER", "audit")),
+            database: var("DF_TEST_PG_DB", database),
+            user: Some(var("DF_TEST_PG_USER", user)),
             read_only: false,
             ssl_mode: SslMode::Disable,
             properties: Vec::new(),
@@ -100,9 +105,7 @@ async fn pg_dump_takes_the_connections_properties() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("dump_properties-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    // Only the address and the bastion differ from the tunnelled dump's profile.
     let (mut profile, secrets) = profile(None, &dir);
-    profile.config.host = "127.0.0.1".to_owned();
     profile.config.port = pg_port.parse().expect("DF_TEST_PG_PORT is a port number");
     let property = |name: &str, value: &str| (name.to_owned(), value.to_owned());
     profile.config.properties = vec![
