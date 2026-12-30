@@ -1,7 +1,8 @@
 //! The statement that creates a view.
 
 use super::qualified;
-use crate::ddl::without_terminator;
+use crate::Dialect;
+use crate::ddl::sqlite::view_query;
 
 /// The clauses of a view besides its query.
 #[derive(Clone, Copy, Debug, Default)]
@@ -29,9 +30,12 @@ pub fn create_view(schema: &str, name: &str, clauses: ViewClauses, source: &str)
     if !attributes.is_empty() {
         statement += &format!(" with {}", attributes.join(", "));
     }
-    statement += &format!(" as\n{}", without_terminator(source));
+    statement += &format!(" as\n{}", view_query(Dialect::SqlServer, source));
     if clauses.check_option {
-        statement += "\nwith check option";
+        if !statement.ends_with('\n') {
+            statement.push('\n');
+        }
+        statement += "with check option";
     }
     statement
 }
@@ -52,6 +56,10 @@ mod tests {
             view_metadata: true,
             ..ViewClauses::default()
         };
+        let checked = ViewClauses {
+            check_option: true,
+            ..ViewClauses::default()
+        };
         let cases = [
             (
                 create_view("dbo", "a]b", ViewClauses::default(), "select 1 as x;"),
@@ -65,6 +73,18 @@ mod tests {
                 create_view("dbo", "v", every, "select a, b from dbo.t"),
                 "create view [dbo].[v] ([k], [l]) with schemabinding, view_metadata as\n\
                  select a, b from dbo.t\nwith check option",
+            ),
+            (
+                create_view("dbo", "v", ViewClauses::default(), "select 1 as x -- a;"),
+                "create view [dbo].[v] as\nselect 1 as x -- a;\n",
+            ),
+            (
+                create_view("dbo", "v", checked, "select a from dbo.t -- a\n"),
+                "create view [dbo].[v] as\nselect a from dbo.t -- a\nwith check option",
+            ),
+            (
+                create_view("dbo", "v", checked, "select a from dbo.t /* -- a */;"),
+                "create view [dbo].[v] as\nselect a from dbo.t /* -- a */\nwith check option",
             ),
         ];
         for (statement, expected) in cases {
