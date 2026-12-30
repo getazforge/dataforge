@@ -11,6 +11,7 @@ mod file_dialog;
 mod files;
 #[cfg(test)]
 pub(crate) mod files_tests;
+mod output_dock;
 mod panel_tab;
 mod reopen;
 mod restore;
@@ -73,6 +74,8 @@ pub struct EditorArea {
     config_dir: Option<PathBuf>,
     data_sources: Option<data_sources::Tab>,
     settings_tab: Option<settings_tab::Tab>,
+    /// Whether the output dock was open, while the tabs on screen hide it.
+    output_before: Option<bool>,
     /// The tabs being closed together.
     batch: batch::Batch,
     closed: Vec<reopen::ClosedTab>,
@@ -128,6 +131,7 @@ impl EditorArea {
             config_dir,
             data_sources: None,
             settings_tab: None,
+            output_before: None,
             batch: Default::default(),
             closed: Vec::new(),
             usages: None,
@@ -430,13 +434,7 @@ impl EditorArea {
     /// Brings the console's output on screen, opening the output dock when it is closed.
     fn reveal_output(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.output.update(cx, |panel, cx| panel.reveal_console(cx));
-        self.dock_area.update(cx, |area, cx| {
-            // A zoomed panel covers the docks.
-            area.set_zoomed_out(window, cx);
-            if !area.is_dock_open(DockPlacement::Bottom) {
-                area.toggle_dock(DockPlacement::Bottom, window, cx);
-            }
-        });
+        self.show_output_dock(window, cx);
     }
 
     fn panel_id(&self, number: u64) -> Option<PanelId> {

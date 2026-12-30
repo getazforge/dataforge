@@ -12,12 +12,11 @@ use df_core::commands::Command;
 use df_core::workspace::{LayoutError, LayoutStore};
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::dialog::DialogId;
-use gpui_kit::component::dock::{DockArea, DockPlacement};
+use gpui_kit::component::dock::DockArea;
 use gpui_kit::*;
 
 use crate::dialog::{DialogBody, open_dialog};
 use crate::editor_area::EditorArea;
-use crate::saved_tabs::docks;
 use list::{ListEvent, ListView};
 use prompt::{PromptView, Submitted};
 
@@ -128,8 +127,7 @@ impl Layouts {
             let Some(name) = current else {
                 return Ok(false);
             };
-            if let (Some(store), Some(docks)) = (&self.store, docks::read(self.dock_area.read(cx)))
-            {
+            if let (Some(store), Some(docks)) = (&self.store, self.editors.read(cx).docks(cx)) {
                 store.save_changes(&name, docks)?;
             }
             Ok(true)
@@ -159,18 +157,13 @@ impl Layouts {
         // A zoomed panel covers the docks.
         self.dock_area
             .update(cx, |area, cx| area.set_zoomed_out(window, cx));
-        docks::apply(saved, &self.dock_area, window, cx);
+        self.editors
+            .update(cx, |editors, cx| editors.apply_docks(saved, window, cx));
         Ok(())
     }
 
     /// Logs a failure that no dialog can show, and opens the output dock on it.
     fn report(&self, what: &str, error: LayoutError, window: &mut Window, cx: &mut App) {
-        self.dock_area.update(cx, |area, cx| {
-            area.set_zoomed_out(window, cx);
-            if !area.is_dock_open(DockPlacement::Bottom) {
-                area.toggle_dock(DockPlacement::Bottom, window, cx);
-            }
-        });
         self.editors.update(cx, |editors, cx| {
             editors.log_failure(what.to_owned(), error.to_string(), window, cx);
         });
@@ -255,7 +248,7 @@ impl Layouts {
         };
         match change {
             // The dialog is modal: the docks are as they were when it opened.
-            Change::SaveNew => match docks::read(self.dock_area.read(cx)) {
+            Change::SaveNew => match self.editors.read(cx).docks(cx) {
                 Some(docks) => store.save_new(typed, docks),
                 None => Ok(()),
             },
