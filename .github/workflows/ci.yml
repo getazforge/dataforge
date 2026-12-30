@@ -295,12 +295,13 @@ jobs:
       # pending cases do not fail the job, failures do.
       # Release build: the cases' time limits are targets for the shipped binary, and a debug
       # build runs them several times slower.
-      # The servers start during the build, all at once; the run starts any it misses.
+      # The servers start during the build, all at once.
+      # A registry can refuse a download: the run then tries that server again.
       - run: |
           docker compose -p dfaudit -f tests/conformance/env/docker-compose.yml up -d --quiet-pull &
           servers=$!
           cargo build --release -p df-conformance
-          wait "$servers"
+          wait "$servers" || true
           cargo run --release -p df-conformance
         env:
           # The `runner` context exists only at step level.
