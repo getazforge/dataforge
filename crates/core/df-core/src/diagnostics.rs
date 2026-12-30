@@ -5,15 +5,18 @@
 use std::ops::Range;
 
 use df_driver_api::SchemaObjects;
-use df_sql::references::table_references;
+use df_sql::Dialect;
+use df_sql::references::table_references_as;
 
 use crate::Explorer;
+use crate::completion::named;
 
 /// A table name that its schema does not have.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnknownTable {
-    /// Both names as the catalog would store them.
+    /// As the catalog has it.
     pub schema: String,
+    /// Without its quotes, and folded as the engine does.
     pub name: String,
     /// Byte range of the table's name in the text, without the schema.
     pub span: Range<usize>,
@@ -21,28 +24,35 @@ pub struct UnknownTable {
 
 /// The byte ranges of the table names that do not exist, as [`unknown_tables_in`]
 /// finds them in the schemas the explorer has cached.
-pub fn unknown_tables(text: &str, explorer: &Explorer) -> Vec<Range<usize>> {
-    unknown_tables_in(text, |schema| explorer.cached_schema(schema))
+pub fn unknown_tables(dialect: Dialect, text: &str, explorer: &Explorer) -> Vec<Range<usize>> {
+    let schemas: Vec<_> = explorer
+        .listed()
+        .map(|(name, objects)| (name, Some(objects)))
+        .collect();
+    unknown_tables_in(dialect, text, &schemas)
         .into_iter()
         .map(|unknown| unknown.span)
         .collect()
 }
 
-/// The table names that do not exist, in the order written; `objects_of` gives what a
-/// loaded schema holds. Only `schema.table` with a loaded schema is judged: a bare
-/// name depends on the search path.
-pub fn unknown_tables_in<'a>(
+/// The table names that do not exist, in the order written. `schemas` has every
+/// schema with what it holds, or `None` while that is not loaded, so that a loaded one whose
+/// name differs only in case is not judged in its place. Only `schema.table` with a loaded
+/// schema is judged: a bare name depends on the search path.
+pub fn unknown_tables_in(
+    dialect: Dialect,
     text: &str,
-    objects_of: impl Fn(&str) -> Option<&'a SchemaObjects>,
+    schemas: &[(&str, Option<&SchemaObjects>)],
 ) -> Vec<UnknownTable> {
-    table_references(text)
+    table_references_as(dialect, text)
         .into_iter()
         .filter_map(|reference| {
-            let schema = reference.schema?.name;
+            let written = reference.schema?.name;
+            let (schema, objects) = named(dialect, schemas, |(name, _)| Some(name), &written)?;
             let table = reference.table;
-            let missing = !has_relation(objects_of(&schema)?, &table.name);
+            let missing = !has_relation(dialect, (*objects)?, &table.name);
             missing.then_some(UnknownTable {
-                schema,
+                schema: (*schema).to_owned(),
                 name: table.name,
                 span: table.span,
             })
@@ -51,16 +61,12 @@ pub fn unknown_tables_in<'a>(
 }
 
 /// Whether the schema has something that can be read under `name`.
-fn has_relation(objects: &SchemaObjects, name: &str) -> bool {
-    objects
-        .tables
-        .iter()
-        .any(|table| table.name == name || table.partitions.iter().any(|p| p == name))
-        || objects
-            .views
-            .iter()
-            .chain(&objects.materialized_views)
-            .any(|view| view == name)
+fn has_relation(dialect: Dialect, objects: &SchemaObjects, name: &str) -> bool {
+    let has = |names: &[String]| named(dialect, names, |listed| Some(listed), name).is_some();
+    named(dialect, &objects.tables, |table| Some(&table.name), name).is_some()
+        || objects.tables.iter().any(|table| has(&table.partitions))
+        || has(&objects.views)
+        || has(&objects.materialized_views)
 }
 
 #[cfg(test)]
@@ -68,6 +74,18 @@ mod tests {
     use df_driver_api::{RoutineEntry, RoutineKind, TableEntry};
 
     use super::*;
+
+    /// The text of each name marked.
+    fn marked<'t>(
+        dialect: Dialect,
+        text: &'t str,
+        schemas: &[(&str, Option<&SchemaObjects>)],
+    ) -> Vec<&'t str> {
+        unknown_tables_in(dialect, text, schemas)
+            .into_iter()
+            .map(|unknown| &text[unknown.span])
+            .collect()
+    }
 
     #[test]
     fn marks_only_names_known_to_be_missing() {
@@ -103,16 +121,20 @@ mod tests {
             ("select * from elsewhere.nope", &[]),
         ];
         for (text, expected) in cases {
-            let marked: Vec<&str> =
-                unknown_tables_in(text, |schema| (schema == "catalog").then_some(&catalog))
-                    .into_iter()
-                    .map(|unknown| &text[unknown.span])
-                    .collect();
-            assert_eq!(marked, *expected, "{text}");
+            let schemas = [("catalog", Some(&catalog))];
+            assert_eq!(
+                marked(Dialect::Postgres, text, &schemas),
+                *expected,
+                "{text}"
+            );
         }
 
         // The names are the catalog's, whatever was typed; the range is the table's.
-        let unknown = unknown_tables_in("select * from CATALOG.Nope", |_| Some(&catalog));
+        let unknown = unknown_tables_in(
+            Dialect::Postgres,
+            "select * from CATALOG.Nope",
+            &[("catalog", Some(&catalog))],
+        );
         assert_eq!(
             unknown,
             [UnknownTable {
@@ -121,5 +143,49 @@ mod tests {
                 span: 22..26,
             }]
         );
+    }
+
+    #[test]
+    fn names_are_read_by_the_rules_of_the_engine() {
+        let sales = SchemaObjects {
+            tables: vec![TableEntry {
+                name: "Order Lines".into(),
+                ..TableEntry::default()
+            }],
+            views: vec!["Recent".into()],
+            ..SchemaObjects::default()
+        };
+        // `sales` is another schema, not loaded, on a server that tells case apart.
+        let twins = [("Sales", Some(&sales)), ("sales", None)];
+        let alone = &twins[..1];
+        let (mysql, mssql) = (Dialect::MySql, Dialect::SqlServer);
+        let cases: &[(Dialect, &str, &[&str])] = &[
+            (mysql, "select 1 from `Sales`.`Order Lines`", &[]),
+            (
+                mysql,
+                "select 1 from SALES.`order LINES` join sales.recent",
+                &[],
+            ),
+            (
+                mysql,
+                "select 1 # it's\n from `Sales`.`No Such`",
+                &["`No Such`"],
+            ),
+            (mysql, "select 1 from SALES.Nope", &["Nope"]),
+            (mssql, "select 1 from [Sales].[Order Lines]", &[]),
+            (
+                mssql,
+                "select 1 from SALES.[order LINES] cross join sales.recent",
+                &[],
+            ),
+            (mssql, "select 1 from [Sales].[No Such]", &["[No Such]"]),
+            (mssql, "select 1 from SALES.Nope", &["Nope"]),
+            (mssql, "select 1 from other.Sales.nope", &[]),
+        ];
+        for (dialect, text, expected) in cases {
+            assert_eq!(marked(*dialect, text, alone), *expected, "{text}");
+        }
+        assert!(marked(mysql, "select 1 from sales.nope", &twins).is_empty());
+        assert_eq!(marked(mysql, "select 1 from Sales.nope", &twins), ["nope"]);
     }
 }

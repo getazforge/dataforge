@@ -1,25 +1,27 @@
 //! "Go to definition": the listed object that a name in a SQL text stands for. Nothing is
 //! read from the server.
 
-use df_sql::references::{TableReference, name_at, table_references};
-use df_sql::statement_at;
+use df_sql::references::{TableReference, name_at, table_references_as};
+use df_sql::{Dialect, statement_at_as};
 
+use crate::completion::named;
 use crate::{ObjectIndex, ObjectPath};
 
 /// The object of `connection` named at `offset`, a byte offset of `sql`. An alias, or a
 /// column behind one, gives its table. `None` for a name that no listed schema has.
 pub fn definition_at<'a>(
+    dialect: Dialect,
     sql: &str,
     offset: usize,
     index: &'a ObjectIndex,
     connection: &str,
 ) -> Option<&'a ObjectPath> {
-    let found = name_at(sql, offset)?;
-    let tables = statement_at(sql, offset)
-        .map(|statement| table_references(statement.text))
+    let found = name_at(dialect, sql, offset)?;
+    let tables = statement_at_as(dialect, sql, offset)
+        .map(|statement| table_references_as(dialect, statement.text))
         .unwrap_or_default();
     let aliased = |alias: &str| {
-        let table = tables.iter().find(|table| goes_by(table, alias))?;
+        let table = named(dialect, &tables, called, alias)?;
         let schema = table.schema.as_ref().map(|schema| schema.name.as_str());
         index.named(connection, schema, &table.table.name)
     };
@@ -32,9 +34,9 @@ pub fn definition_at<'a>(
     }
 }
 
-/// Whether the statement calls the table `name`. An alias hides the table's own name.
-fn goes_by(table: &TableReference, name: &str) -> bool {
-    table.alias.as_ref().unwrap_or(&table.table).name == name
+/// What the statement calls the table. An alias hides the table's own name.
+fn called(table: &TableReference) -> Option<&str> {
+    Some(&table.alias.as_ref().unwrap_or(&table.table).name)
 }
 
 #[cfg(test)]
@@ -54,6 +56,13 @@ mod tests {
                 .collect(),
             ..SchemaObjects::default()
         }
+    }
+
+    /// The definition, as `schema.name`, of the name at the caret, which `|` marks.
+    fn found(dialect: Dialect, marked: &str, index: &ObjectIndex) -> Option<String> {
+        let offset = marked.find('|').unwrap_or(0);
+        let path = definition_at(dialect, &marked.replacen('|', "", 1), offset, index, "shop")?;
+        Some(format!("{}.{}", path.schema, path.name))
     }
 
     #[test]
@@ -82,10 +91,61 @@ mod tests {
             ("select  |  1", None),
             ("", None),
         ] {
-            let offset = marked.find('|').unwrap_or(0);
-            let found = definition_at(&marked.replacen('|', "", 1), offset, &index, "shop");
-            let found = found.map(|path| format!("{}.{}", path.schema, path.name));
-            assert_eq!(found.as_deref(), expected, "{marked}");
+            assert_eq!(
+                found(Dialect::Postgres, marked, &index).as_deref(),
+                expected,
+                "{marked}"
+            );
+        }
+    }
+
+    #[test]
+    fn names_are_read_by_the_rules_of_the_engine() {
+        let sales = schema(&["Order Lines", "orders", "Orders"]);
+        // Only a server that tells case apart has both.
+        let (upper, lower) = (schema(&["Stock"]), schema(&["stock"]));
+        let index = ObjectIndex::new([(
+            "shop",
+            vec![("Sales", &sales), ("Shop", &upper), ("shop", &lower)],
+        )]);
+        let (mysql, mssql) = (Dialect::MySql, Dialect::SqlServer);
+        for (dialect, marked, expected) in [
+            (
+                mysql,
+                "select 1 from `Sales`.`Order| Lines`",
+                Some("Sales.Order Lines"),
+            ),
+            (
+                mysql,
+                "select l.i|d from sales.`order lines` L",
+                Some("Sales.Order Lines"),
+            ),
+            (
+                mysql,
+                "select 1 # it's\n from `Sales`.Ord|ers",
+                Some("Sales.Orders"),
+            ),
+            (mysql, "select 1 from shop.Sto|ck", Some("shop.stock")),
+            (mysql, "select 1 from Shop.sto|ck", Some("Shop.Stock")),
+            (mysql, "select 1 from `Sales`.`mis|sing`", None),
+            (
+                mssql,
+                "select 1 from [Sales].[Order| Lines]",
+                Some("Sales.Order Lines"),
+            ),
+            (
+                mssql,
+                "select [L].i|d from SALES.[ORDER LINES] as l",
+                Some("Sales.Order Lines"),
+            ),
+            (mssql, "select 1 from sales.ord|ers", Some("Sales.orders")),
+            (mssql, "select 1 from [Sales].[mis|sing]", None),
+        ] {
+            assert_eq!(
+                found(dialect, marked, &index).as_deref(),
+                expected,
+                "{marked}"
+            );
         }
     }
 }

@@ -1,5 +1,5 @@
-//! The console editor's completion: what the core offers at the caret, on PostgreSQL and
-//! MongoDB, and on SQL the keywords that match the word being typed.
+//! The console editor's completion: what the core offers at the caret, on every engine but
+//! SQLite and Redis, and on SQL the keywords that match the word being typed.
 
 use anyhow::Result;
 use df_core::completion::{Suggestion, SuggestionKind};
@@ -24,8 +24,7 @@ const FIRST: [&str; 16] = [
 
 #[derive(Debug)]
 pub(super) struct ConsoleCompletions {
-    /// `None` unless the source is MongoDB or PostgreSQL, whose naming rules the core
-    /// reads and quotes names by.
+    /// `None` for a source whose names the core does not complete, or while there is none.
     core: Option<Backend>,
     /// Knows whether the source is connected.
     explorer: WeakEntity<ExplorerPanel>,
@@ -42,7 +41,8 @@ impl ConsoleCompletions {
         explorer: WeakEntity<ExplorerPanel>,
     ) -> Self {
         let engine = backend.source().map(|source| source.engine);
-        let known = matches!(engine, Ok(Engine::Postgres | Engine::MongoDb));
+        let known =
+            matches!(engine, Ok(engine) if !matches!(engine, Engine::Sqlite | Engine::Redis));
         Self {
             core: known.then(|| backend.clone()),
             explorer,

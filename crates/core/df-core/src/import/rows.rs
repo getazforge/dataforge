@@ -146,7 +146,13 @@ impl Target {
     }
 
     fn statement(&self, records: &[Record]) -> Insert {
-        Insert::new(self.engine, &self.name, self.columns.as_deref(), records)
+        Insert::new(
+            self.engine,
+            &self.name,
+            self.columns.as_deref(),
+            records,
+            &[],
+        )
     }
 
     /// Runs `statement` under a savepoint. A server rejection is rolled back and

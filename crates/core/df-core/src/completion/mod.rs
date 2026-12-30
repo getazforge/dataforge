@@ -9,11 +9,14 @@ mod join;
 mod resolve;
 mod schema;
 
-use df_sql::quote;
-use df_sql::references::{from_site, join_site, qualifier_at, table_references};
-use df_sql::statement_at;
+use df_driver_api::Engine;
+use df_sql::references::{TableReference, from_site, join_site, qualifier_at, table_references_as};
+use df_sql::{Dialect, statement_at_as};
 
-use self::resolve::{CurrentSchema, is_alias_or_table, schema_of};
+pub(crate) use self::resolve::named;
+use self::resolve::{CurrentSchema, alias, is_alias_or_table, listed_schema, schema_of};
+use crate::grid::quoting::quote_for;
+use crate::schema::dialect_of;
 use crate::{CoreError, Explorer};
 pub use df_driver_mongodb::database;
 pub use documents::complete_documents;
@@ -48,40 +51,49 @@ pub enum SuggestionKind {
 /// `current_schema`, the tab's, come first. After a dot, the columns in table order when
 /// the word before it is an alias or a table of the statement, else the tables, views and
 /// materialized views of the schema it names, or none. A table written without its schema
-/// is that of `current_schema`. All come from the explorer's cache, which loads on first
-/// use.
+/// is that of `current_schema`. Names are read and written by the rules of `engine`, and
+/// one that is not SQL has no suggestions here. All come from the explorer's cache, which
+/// loads on first use.
 pub async fn complete(
+    engine: Engine,
     text: &str,
     caret: usize,
     current_schema: Option<&str>,
     explorer: &mut Explorer,
 ) -> Result<Vec<Suggestion>, CoreError> {
-    let statement = statement_at(text, caret).map_or("", |s| s.text);
-    if let Some(site) = join_site(text, caret) {
-        return join::suggest(&site, statement, current_schema, explorer).await;
-    }
-    if from_site(text, caret) {
-        return from::suggest(current_schema, explorer).await;
-    }
-    let Some(word) = qualifier_at(text, caret) else {
+    let Ok(dialect) = dialect_of(engine) else {
         return Ok(Vec::new());
     };
-    let references = table_references(statement);
-    if !is_alias_or_table(&references, &word.name) {
-        return schema::suggest(&word.name, explorer).await;
+    let statement = statement_at_as(dialect, text, caret).map_or("", |s| s.text);
+    if let Some(site) = join_site(dialect, text, caret) {
+        return join::suggest(dialect, site, statement, current_schema, explorer).await;
+    }
+    if from_site(dialect, text, caret) {
+        return from::suggest(dialect, current_schema, explorer).await;
+    }
+    let Some(word) = qualifier_at(dialect, text, caret) else {
+        return Ok(Vec::new());
+    };
+    let references = table_references_as(dialect, statement);
+    if !is_alias_or_table(dialect, &references, &word.name) {
+        return schema::suggest(dialect, &word.name, explorer).await;
     }
     // Only a statement that leaves a schema out needs the current one's tables.
     let current = match current_schema {
         Some(name) if references.iter().any(|r| r.schema.is_none()) => {
             let tables = &explorer.schema(name).await?.tables;
             let names = tables.iter().map(|t| t.name.clone());
-            Some(CurrentSchema::new(name, names, statement))
+            Some(CurrentSchema::new(dialect, name, names, statement))
         }
         _ => None,
     };
-    let Some((schema, table)) = table_before_dot(text, caret, current.as_ref()) else {
+    let Some((schema, table)) =
+        table_before_dot(dialect, &references, &word.name, current.as_ref())
+    else {
         return Ok(Vec::new());
     };
+    let schema = listed_schema(dialect, schema, explorer).await?;
+    let quote = quote_for(engine);
     let details = explorer.table(&schema, &table).await?;
     Ok(details
         .columns
@@ -91,7 +103,7 @@ pub async fn complete(
             kind: SuggestionKind::Column {
                 type_name: column.type_name.clone(),
             },
-            insert: quote::ident(&column.name).into_owned(),
+            insert: quote(&column.name).into_owned(),
         })
         .collect())
 }
@@ -101,23 +113,22 @@ fn outside(schema: &str, current_schema: Option<&str>) -> bool {
     current_schema != Some(schema)
 }
 
-/// The `(schema, table)` that the word before the dot stands for in the caret's
-/// statement: an alias first, then a table's own name.
+/// The `(schema, table)` that `word`, before the dot, stands for among the `references` of
+/// the caret's statement: an alias first, then a table's own name.
 fn table_before_dot(
-    text: &str,
-    caret: usize,
+    dialect: Dialect,
+    references: &[TableReference],
+    word: &str,
     current: Option<&CurrentSchema<'_>>,
 ) -> Option<(String, String)> {
-    let word = qualifier_at(text, caret)?.name;
-    let references = table_references(statement_at(text, caret)?.text);
-    let reference = references
-        .iter()
-        .find(|r| r.alias.as_ref().is_some_and(|alias| alias.name == word))
-        .or_else(|| {
-            references
-                .iter()
-                .find(|r| r.table.name == word && schema_of(r, current).is_some())
-        })?;
+    let reference = named(dialect, references, alias, word).or_else(|| {
+        named(
+            dialect,
+            references,
+            |r| schema_of(r, current).map(|_| r.table.name.as_str()),
+            word,
+        )
+    })?;
     let schema = schema_of(reference, current)?;
     Some((schema.to_owned(), reference.table.name.clone()))
 }
@@ -125,6 +136,21 @@ fn table_before_dot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The table, as `schema.table`, of the word before the caret, which `|` marks.
+    fn table_at(dialect: Dialect, marked: &str, tables: Option<&[&str]>) -> Option<String> {
+        let caret = marked.find('|').expect("every case marks its caret");
+        let text = marked.replacen('|', "", 1);
+        let statement = statement_at_as(dialect, &text, caret)?.text;
+        let current = tables.map(|tables| {
+            let tables = tables.iter().map(|&name| name.to_owned());
+            CurrentSchema::new(dialect, "sales", tables, statement)
+        });
+        let word = qualifier_at(dialect, &text, caret)?.name;
+        let references = table_references_as(dialect, statement);
+        table_before_dot(dialect, &references, &word, current.as_ref())
+            .map(|(schema, table)| format!("{schema}.{table}"))
+    }
 
     #[test]
     fn resolves_the_word_before_the_dot_to_a_table_of_the_statement() {
@@ -168,9 +194,7 @@ mod tests {
             ("select c.id| from catalog.categories c", None),
         ];
         for (marked, expected) in cases {
-            let caret = marked.find('|').expect("every case marks its caret");
-            let text = marked.replacen('|', "", 1);
-            let table = table_before_dot(&text, caret, None).map(|(s, t)| format!("{s}.{t}"));
+            let table = table_at(Dialect::Postgres, marked, None);
             assert_eq!(table.as_deref(), expected, "{marked}");
         }
     }
@@ -216,14 +240,61 @@ mod tests {
             ),
         ];
         for (marked, expected) in cases {
-            let caret = marked.find('|').expect("every case marks its caret");
-            let text = marked.replacen('|', "", 1);
-            let statement = statement_at(&text, caret).map_or("", |s| s.text);
-            let tables = ["orders", "Order Lines", "totals"].map(str::to_owned);
-            let current = CurrentSchema::new("sales", tables, statement);
-            let table = table_before_dot(&text, caret, Some(&current));
-            let table = table.map(|(s, t)| format!("{s}.{t}"));
+            let tables = ["orders", "Order Lines", "totals"];
+            let table = table_at(Dialect::Postgres, marked, Some(&tables));
             assert_eq!(table.as_deref(), expected, "{marked}");
+        }
+    }
+
+    #[test]
+    fn resolves_names_by_the_rules_of_each_dialect() {
+        use Dialect::{MySql, SqlServer};
+        let cases = [
+            (
+                MySql,
+                "select `l`.| from `my shop`.`Order Lines` l",
+                Some("my shop.Order Lines"),
+            ),
+            (MySql, "select L.| from s.`order` l", Some("s.order")),
+            // The exact alias wins where case matters.
+            (MySql, "select A.| from s.x a join s.y A", Some("s.y")),
+            // MySQL's comments and strings do not hide the table.
+            (
+                MySql,
+                "select 'it\\'s', # it's\n o.| from s.Orders o",
+                Some("s.Orders"),
+            ),
+            (MySql, "select o.| from ORDERS o", Some("sales.ORDERS")),
+            (
+                MySql,
+                "with Orders as (select 1) select o.| from orders o",
+                None,
+            ),
+            (
+                SqlServer,
+                "select [l].| from [dbo].[Order Lines] as L",
+                Some("dbo.Order Lines"),
+            ),
+            (
+                SqlServer,
+                "select \"x y\".| from dbo.[a]]b] [X Y]",
+                Some("dbo.a]b"),
+            ),
+            (
+                SqlServer,
+                "select orders.| from dbo.Orders",
+                Some("dbo.Orders"),
+            ),
+            (
+                SqlServer,
+                "select [Order].| from dbo.[order]",
+                Some("dbo.order"),
+            ),
+            (SqlServer, "select x.| from dbo.orders o", None),
+        ];
+        for (dialect, marked, expected) in cases {
+            let table = table_at(dialect, marked, Some(&["orders"]));
+            assert_eq!(table.as_deref(), expected, "{dialect} {marked}");
         }
     }
 }

@@ -119,3 +119,21 @@ fn production_is_asked_about_before_an_import(cx: &mut TestAppContext) {
     press("production-run", cx);
     assert!(matches!(browse(&mut commands), BrowseCommand::Import(..)));
 }
+
+#[test]
+fn a_table_of_an_engine_with_tables_is_copied_and_compared() {
+    for id in ["copy_table", "compare_data"] {
+        let command = commands().iter().find(|command| command.id() == id);
+        let command = command.expect("it is registered");
+        for engine in [
+            Engine::Postgres,
+            Engine::MySql,
+            Engine::MariaDb,
+            Engine::Sqlite,
+            Engine::SqlServer,
+        ] {
+            assert!(can_run(command, &table(), engine), "{id} {engine}");
+        }
+        assert!(!can_run(command, &table(), Engine::MongoDb), "{id}");
+    }
+}

@@ -190,8 +190,32 @@ fn a_postgres_source_marks_the_unknown_table(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_mysql_source_marks_nothing(cx: &mut TestAppContext) {
-    assert!(marked_on(Engine::MySql, cx).is_empty());
+fn a_mysql_source_marks_by_its_own_rules(cx: &mut TestAppContext) {
+    let (console, cx) = console_on(Engine::MySql, cx);
+    let editor = console.read_with(cx, |console, _| console.editor().clone());
+    assert_eq!(ranges(&editor, cx), [NAME]);
+
+    let text = "select 1 from CATALOG.`Categories` join `catalog`.`no such`";
+    cx.update(|window, cx| {
+        editor.update(cx, |editor, cx| editor.replace_all(text, window, cx));
+    });
+    let marked = ranges(&editor, cx).into_iter().map(|range| &text[range]);
+    assert_eq!(marked.collect::<Vec<_>>(), ["`no such`"]);
+}
+
+#[gpui_kit::test]
+fn a_mariadb_source_marks_the_unknown_table(cx: &mut TestAppContext) {
+    assert_eq!(marked_on(Engine::MariaDb, cx), [NAME]);
+}
+
+#[gpui_kit::test]
+fn a_sql_server_source_marks_the_unknown_table(cx: &mut TestAppContext) {
+    assert_eq!(marked_on(Engine::SqlServer, cx), [NAME]);
+}
+
+#[gpui_kit::test]
+fn a_sqlite_source_marks_nothing(cx: &mut TestAppContext) {
+    assert!(marked_on(Engine::Sqlite, cx).is_empty());
 }
 
 #[gpui_kit::test]

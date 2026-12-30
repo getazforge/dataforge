@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use df_core::completion::{Suggestion, SuggestionKind, complete};
 use df_core::{Explorer, ParamValues, TxMode};
+use df_driver_api::Engine;
 
 use super::{
     Check, OpError, OpOutcome, OpResult, Params, open_query_tab, open_session, report_checks,
@@ -25,10 +26,11 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
         usize::try_from(params.u64("caret")?)?
     };
 
+    let engine = env.default_profile().config.engine;
     let mut explorer = Explorer::new(open_session(env, None).await?);
     // This first call loads the catalog; the timed ones find it cached.
-    let suggestions = complete(text, caret, None, &mut explorer).await?;
-    let p95 = p95_ms(text, caret, &mut explorer).await?;
+    let suggestions = complete(engine, text, caret, None, &mut explorer).await?;
+    let p95 = p95_ms(engine, text, caret, &mut explorer).await?;
     let mut sent = explorer.take_sent();
 
     let mut accepted = None;
@@ -55,11 +57,16 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
 }
 
 /// The 95th percentile of completion with cached metadata, without drawing anything.
-async fn p95_ms(text: &str, caret: usize, explorer: &mut Explorer) -> Result<f64, OpError> {
+async fn p95_ms(
+    engine: Engine,
+    text: &str,
+    caret: usize,
+    explorer: &mut Explorer,
+) -> Result<f64, OpError> {
     let mut times = Vec::with_capacity(TIMED_CALLS);
     for _ in 0..TIMED_CALLS {
         let started = Instant::now();
-        complete(text, caret, None, explorer).await?;
+        complete(engine, text, caret, None, explorer).await?;
         times.push(started.elapsed().as_secs_f64() * 1000.0);
     }
     times.sort_by(f64::total_cmp);

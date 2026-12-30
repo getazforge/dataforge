@@ -73,6 +73,8 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
             "Generate DDL",
             "Export",
             "Import",
+            "Copy to…",
+            "Compare data…",
             "Refresh",
             "Rename",
             "Truncate",
