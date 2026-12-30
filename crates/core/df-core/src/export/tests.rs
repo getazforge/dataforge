@@ -108,7 +108,7 @@ async fn insert_writes_every_row_of_several_batches() {
 async fn insert_writes_into_the_table_it_is_given() {
     let path = file("sql-table");
 
-    table_to_file(
+    export_table(
         &mut session(result(1)),
         "select",
         Some(&Table {
@@ -116,7 +116,7 @@ async fn insert_writes_into_the_table_it_is_given() {
             key: &[],
             columns: 2,
         }),
-        &path,
+        Output::File(&path),
         options(INSERT),
         &AtomicBool::new(false),
         &mut |_| {},
@@ -153,11 +153,11 @@ async fn a_cancelled_export_stops_the_server_and_removes_its_file() {
         let cancel = AtomicBool::new(false);
         let mut progress = Vec::new();
 
-        let written = table_to_file(
+        let written = export_table(
             &mut session,
             "select",
             Some(&keyed(&key())),
-            &path,
+            Output::File(&path),
             options(format),
             &cancel,
             &mut |total| {
@@ -193,11 +193,11 @@ async fn update_writes_one_statement_per_row_over_several_batches() {
     let key = key();
     let mut progress = Vec::new();
 
-    table_to_file(
+    export_table(
         &mut session(result(count)),
         "select",
         Some(&keyed(&key)),
-        &path,
+        Output::File(&path),
         options(UPDATE),
         &AtomicBool::new(false),
         &mut |total| progress.push(total),
@@ -241,11 +241,11 @@ async fn an_empty_result_writes_no_condition_and_no_update() {
     let (clause, _) = exported("where-empty", WHERE, Vec::new()).await;
     let path = file("update-empty");
 
-    table_to_file(
+    export_table(
         &mut session(Vec::new()),
         "select",
         Some(&keyed(&key())),
-        &path,
+        Output::File(&path),
         options(UPDATE),
         &AtomicBool::new(false),
         &mut |_| {},
@@ -271,11 +271,11 @@ async fn update_is_refused_before_the_query_is_sent_or_the_file_touched() {
     for table in [None, Some(keyed(&none)), Some(keyed(&all))] {
         let mut session = session(result(1));
 
-        let written = table_to_file(
+        let written = export_table(
             &mut session,
             "select",
             table.as_ref(),
-            &path,
+            Output::File(&path),
             options(UPDATE),
             &AtomicBool::new(false),
             &mut |_| {},
@@ -290,4 +290,36 @@ async fn update_is_refused_before_the_query_is_sent_or_the_file_touched() {
         "kept"
     );
     std::fs::remove_file(path).expect("the file is removed");
+}
+
+#[tokio::test]
+async fn a_text_is_the_file_until_it_does_not_fit() {
+    let rows = result(BATCH_ROWS + 5);
+    let expected = to_text(&columns(), &rows, options(Format::Csv));
+
+    for (room, fits) in [(expected.len(), true), (expected.len() - 1, false)] {
+        let mut session = session(rows.clone());
+        let mut text = LimitedText::new(room);
+        let written = export_table(
+            &mut session,
+            "select",
+            None,
+            Output::Text(&mut text),
+            options(Format::Csv),
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .await;
+
+        // One cut short leaves nothing for the server to send.
+        assert_eq!(session.cancelled.0.load(Ordering::Relaxed), !fits);
+        match written {
+            Ok(count) => {
+                assert!(fits);
+                assert_eq!(count, rows.len() as u64);
+                assert_eq!(text.into_string(), expected);
+            }
+            Err(error) => assert!(!fits && matches!(error, CoreError::TooLargeToCopy(_))),
+        }
+    }
 }

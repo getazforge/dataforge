@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use super::columns::TableColumns;
 use super::{
-    Caret, ExplorerLayout, LocalHistory, OpenTab, QueryFile, QueryHistory, SavedLayout, SavedTab,
-    WorkspaceError,
+    Caret, ExplorerLayout, ExportChoice, LocalHistory, OpenTab, QueryFile, QueryHistory,
+    SavedLayout, SavedTab, WorkspaceError,
 };
 use crate::json_file;
 
@@ -40,6 +40,9 @@ pub(super) struct WorkspaceFile {
     /// Absent in files written before there were folders and bookmarks.
     #[serde(default)]
     pub(super) explorer: ExplorerLayout,
+    /// Absent until something is exported.
+    #[serde(default)]
+    pub(super) export: Option<ExportChoice>,
 }
 
 impl WorkspaceFile {

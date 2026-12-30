@@ -1,8 +1,8 @@
 //! A node's context menu. An object has the registry's commands for its kind, in its order
 //! and groups; those the app cannot run yet are disabled. A data source has its own.
 
+use df_core::ObjectKind;
 use df_core::commands::{self, Command};
-use df_core::{Format, ObjectKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
@@ -14,9 +14,8 @@ use super::model::{Kind, Node};
 use super::{
     Connection, DataSourcesRequested, DisconnectRequested, ExplorerPanel, NewQueryRequested,
 };
-use crate::backend::{Backend, SourceKey};
+use crate::backend::SourceKey;
 use crate::popup::{self, menu_icon};
-use crate::transfer;
 
 #[derive(Debug)]
 pub enum Entry {
@@ -169,20 +168,7 @@ fn object_menu(
     for entry in entries(&node.kind) {
         menu = match entry {
             Entry::Separator => menu.separator(),
-            Entry::Item(command) => match export_source(command, node, panel, cx) {
-                Some(source) => {
-                    let node = node.clone();
-                    let icon = Some(menu_icon(popup::command_icon(command)));
-                    let title = command.title();
-                    menu.submenu_with_icon(icon, title, window, cx, move |submenu, _, cx| {
-                        let formats = transfer::formats(source.engine(), cx).into_iter();
-                        formats.fold(submenu, |submenu, (name, format)| {
-                            submenu.item(export_item(name, format, &node, &source))
-                        })
-                    })
-                }
-                None => menu.item(item(command, node, panel, cx)),
-            },
+            Entry::Item(command) => menu.item(item(command, node, panel, cx)),
             Entry::Submenu(title, commands) => {
                 let (node, panel) = (node.clone(), panel.clone());
                 let icon = Some(menu_icon(Some(IconName::FileCode)));
@@ -195,26 +181,6 @@ fn object_menu(
         };
     }
     menu
-}
-
-/// The source `node` is exported from, when that is what `command` does and it can.
-fn export_source(
-    command: &Command,
-    node: &Node,
-    panel: &WeakEntity<ExplorerPanel>,
-    cx: &App,
-) -> Option<Backend> {
-    let explorer = panel.upgrade()?;
-    let explorer = explorer.read(cx);
-    let exports = Run::of(command) == Some(Run::Export) && explorer.accepts(command, node);
-    explorer.backend_of(node).filter(|_| exports).cloned()
-}
-
-fn export_item(name: SharedString, format: Format, node: &Node, source: &Backend) -> PopupMenuItem {
-    let (node, source) = (node.clone(), source.clone());
-    PopupMenuItem::new(name).on_click(move |_, _, cx| {
-        super::transfer::export(&node, source.clone(), format.clone(), cx);
-    })
 }
 
 fn item(

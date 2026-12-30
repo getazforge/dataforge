@@ -138,6 +138,10 @@ impl Core {
             BrowseCommand::Preview(reply) => answer(reply, self.preview().await),
             BrowseCommand::CountRows(reply) => answer(reply, self.count_rows().await),
             BrowseCommand::Export(export, reply) => answer(reply, self.export_table(export).await),
+            BrowseCommand::ExportText(export, reply) => {
+                answer(reply, self.export_text(export).await)
+            }
+            BrowseCommand::SampleTable(rows, reply) => answer(reply, self.sample_table(rows).await),
             BrowseCommand::Import(import, reply) => answer(reply, self.import_table(import).await),
             BrowseCommand::SampleFile(path, format, header, reply) => {
                 answer(reply, sample_file(path, format, header).await)

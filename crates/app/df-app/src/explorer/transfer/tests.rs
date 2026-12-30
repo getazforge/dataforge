@@ -9,9 +9,10 @@ use df_driver_api::{ColumnInfo, Engine, TableDetails};
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::import_dialog::ImportView;
-use super::{Node, TableAt, export_to, open_import};
-use crate::backend::{Backend, BrowseCommand, SourceKey};
+use super::{Node, TableAt, open_import};
+use crate::backend::{Backend, BrowseCommand, SourceKey, TableRows};
 use crate::data_sources::tests::label;
+use crate::data_transfer::{Destination, ExportSource, start_export};
 use crate::explorer::actions::can_run;
 use crate::explorer::tests::{Commands, browse, dialog_open, objects, open_listing, press};
 use crate::notifications;
@@ -135,7 +136,15 @@ fn a_table_is_exported_and_imported_where_the_core_can() {
 fn an_export_writes_the_whole_table_and_says_how_many_rows(cx: &mut TestAppContext) {
     let (source, mut commands, cx) = open(cx);
     cx.update(|_, cx| {
-        export_to(PathBuf::from("t.json"), &table(), &source, Format::Json, cx);
+        let rows = TableRows {
+            schema: "s".into(),
+            table: "t".into(),
+            ..TableRows::default()
+        };
+        let to = Destination::File(PathBuf::from("t.json"));
+        start_export(ExportSource::Table(source, rows), Format::Json, to, cx)
+            .done
+            .detach();
     });
     let BrowseCommand::Export(export, reply) = browse(&mut commands) else {
         panic!("expected an export");

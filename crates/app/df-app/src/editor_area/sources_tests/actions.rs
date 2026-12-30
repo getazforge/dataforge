@@ -93,7 +93,12 @@ fn a_table_is_exported_from_and_imported_into_its_own_source(cx: &mut TestAppCon
     let (workspace, [mut north, mut south], cx) = open_on_south(cx);
 
     run_on_table("export", &workspace, cx);
-    cx.simulate_new_path_selection(|_| Some(PathBuf::from("t.csv")));
+    let sent = asked(&mut south, cx);
+    assert!(matches!(
+        sent.as_slice(),
+        [Command::Browse(BrowseCommand::SampleTable(..))]
+    ));
+    click("export-run", cx);
     let sent = asked(&mut south, cx);
     assert!(matches!(
         sent.as_slice(),

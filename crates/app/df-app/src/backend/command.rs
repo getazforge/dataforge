@@ -9,14 +9,14 @@ use df_core::import::Sample;
 use df_core::usages::Usages;
 use df_core::{Confirmation, CoreError, Format, ObjectPath, ScriptConfirmation};
 use df_driver_api::{
-    Engine, HashFieldEdit, KeyPage, KeyValue, SchemaObjects, TableDefinition, TableDetails,
+    Engine, HashFieldEdit, KeyPage, KeyValue, RowSet, SchemaObjects, TableDefinition, TableDetails,
 };
 use tokio::sync::oneshot;
 
 use super::completion::CompletionRequest;
 use super::{
     ActiveSource, CellEdit, Changed, CompareRequest, CopyRequest, DdlRequest, DocumentRequest,
-    Documentation, Edited, Export, Import, KeyAt, KeySearch, Lent, ListedSchemas, Page,
+    Documentation, Edited, Export, ExportText, Import, KeyAt, KeySearch, Lent, ListedSchemas, Page,
     QueryCommand, Staging, SubmitFrom, Submitted, TableRows,
 };
 
@@ -53,6 +53,9 @@ pub enum BrowseCommand {
     Preview(Reply<Vec<Dml>>),
     CountRows(Reply<u64>),
     Export(Export, Reply<u64>),
+    ExportText(ExportText, Reply<(String, u64)>),
+    /// Reads the first rows an export writes.
+    SampleTable(TableRows, Reply<RowSet>),
     Import(Import, Reply<u64>),
     /// Reads the first rows of a file; the flag says whether its first line is a header.
     SampleFile(PathBuf, Format, bool, Reply<Sample>),
