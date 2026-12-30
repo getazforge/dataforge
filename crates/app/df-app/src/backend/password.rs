@@ -50,6 +50,12 @@ impl Passwords {
 impl Core {
     /// Opens a session, asking the user for a password that is not kept.
     pub(super) async fn session(&self) -> Result<Box<dyn Session>, CoreError> {
+        // Boxed: whatever opens a session on its way would hold all of it, and all of them
+        // together no longer fit in a thread's stack.
+        Box::pin(self.open_session()).await
+    }
+
+    async fn open_session(&self) -> Result<Box<dyn Session>, CoreError> {
         let source = self.source();
         let saved = source.current();
         if !source.must_ask(&saved) {

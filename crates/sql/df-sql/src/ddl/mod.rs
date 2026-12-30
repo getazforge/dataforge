@@ -28,7 +28,8 @@ pub use index::{
     set_index_tablespace,
 };
 pub use routine::{
-    RoutineKind, drop_routine, lowercase_keywords, rename_routine, without_terminator,
+    RoutineKind, drop_routine, lowercase_keywords, rename_routine, routine_signature,
+    without_terminator,
 };
 pub use schema::{drop_schema, rename_schema};
 pub use sequence::{Sequence, alter_sequence_owned_by, comment_on_sequence, create_sequence};

@@ -122,6 +122,8 @@ mod tests {
                     "copy_name",
                     "copy_qualified_name",
                     "open_data",
+                    "quick_documentation",
+                    "find_usages",
                     "generate_ddl",
                     "rename",
                     "truncate",
@@ -130,7 +132,6 @@ mod tests {
                     "find",
                     "find_object",
                     "go_to_definition",
-                    "find_usages",
                     "find_action",
                     "toggle_line_comment",
                     "duplicate_line",
@@ -147,7 +148,7 @@ mod tests {
             (
                 "find",
                 &["find_action"],
-                &["find", "find_action", "find_object", "find_usages"],
+                &["find", "find_action", "find_usages", "find_object"],
             ),
             (
                 "new",

@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use crate::full_text;
 use df_core::{CoreError, TableGrid};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, Session, SslMode};
 use df_driver_sqlite::{SqliteSession, connect};
@@ -143,4 +144,15 @@ async fn finds_a_row_again_whatever_each_value_is() {
     assert!(rows(&mut other, "select * from t").await.is_empty());
     drop((grid, other));
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_text_is_found_in_any_column() {
+    let (dir, path) = database("text");
+    let mut session = session(&path).await;
+    rows(&mut session, "create table t (id int, note text, raw blob)").await;
+    rows(&mut session, &format!("insert into t {}", full_text::ROWS)).await;
+    full_text::check(Engine::Sqlite, &mut session, "main", "t").await;
+    drop(session);
+    fs::remove_dir_all(dir).unwrap();
 }

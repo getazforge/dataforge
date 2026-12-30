@@ -1,6 +1,7 @@
 //! Editing rows through the grid.
 
 use super::{database, rows, table_name};
+use crate::full_text;
 use crate::mysql::support::{mariadb_session, run};
 use df_core::TableGrid;
 use df_driver_api::Engine;
@@ -43,4 +44,19 @@ async fn edits_inserts_and_deletes_rows() {
             cells([Some("3"), None, None]),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_text_is_found_in_any_column() {
+    let Some(mut session) = mariadb_session().await else {
+        return;
+    };
+    let (table, _cleanup) = table_name("text");
+    for sql in [
+        format!("create table {table} (id int, note varchar(20), raw blob)"),
+        format!("insert into {table} {}", full_text::ROWS),
+    ] {
+        run(&mut session, &sql).await;
+    }
+    full_text::check(Engine::MariaDb, &mut session, &database(), &table).await;
 }
