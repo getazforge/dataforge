@@ -8,18 +8,19 @@ mod error;
 mod execute;
 mod link;
 mod server_info;
+mod view;
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
     Canceller, Closer, DriverError, ExecOutcome, Param, RowStream, SchemaObjects, ServerInfo,
-    Session, TableDetails,
+    Session, TableDetails, ViewDefinition,
 };
 
 use link::Link;
 
-pub use connect::connect;
+pub use connect::{PROPERTIES, connect};
 
 /// The driver's name and version, as this build has them.
 pub const NAME: &str = env!("CARGO_PKG_NAME");
@@ -73,6 +74,14 @@ impl Session for SqliteSession {
         table: &str,
     ) -> Result<TableDetails, DriverError> {
         catalog::describe_table(self, schema, table).await
+    }
+
+    async fn describe_view(
+        &mut self,
+        schema: &str,
+        view: &str,
+    ) -> Result<Option<ViewDefinition>, DriverError> {
+        view::describe_view(self, schema, view).await
     }
 
     fn canceller(&self) -> Arc<dyn Canceller> {

@@ -258,3 +258,40 @@ fn half_typed_text_names_nothing() {
         assert_eq!(names(sql), Vec::<String>::new(), "{sql}");
     }
 }
+
+#[test]
+fn calls_are_the_names_before_a_parenthesis() {
+    let sql = "select f(1), s.\"G\" (x), count(*) from t where id in (1) and (a)";
+    let calls: Vec<_> = calls(sql)
+        .into_iter()
+        .map(|call| {
+            let schema = call.qualifier.map(|schema| schema.name);
+            (schema, call.name.name)
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            (None, "f".to_owned()),
+            (Some("s".to_owned()), "G".to_owned()),
+            (None, "count".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn a_routines_body_is_what_its_dollar_quotes_hold() {
+    for (sql, body) in [
+        (
+            "create function f() as $x$ select '$$' $x$",
+            " select '$$' ",
+        ),
+        ("create function f() as $$select 1$$", "select 1"),
+        (
+            "create procedure p() select 'a'",
+            "create procedure p() select 'a'",
+        ),
+    ] {
+        assert_eq!(routine_body(sql), body);
+    }
+}

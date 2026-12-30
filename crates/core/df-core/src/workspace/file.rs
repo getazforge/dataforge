@@ -6,12 +6,14 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use df_sql::Dialect;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::columns::TableColumns;
 use super::{
-    Caret, LocalHistory, OpenTab, QueryFile, QueryHistory, SavedLayout, SavedTab, WorkspaceError,
+    Caret, ExplorerLayout, LocalHistory, OpenTab, QueryFile, QueryHistory, SavedLayout, SavedTab,
+    WorkspaceError,
 };
 use crate::json_file;
 
@@ -35,6 +37,9 @@ pub(super) struct WorkspaceFile {
     /// By data source name. Absent in files written before schemas could be hidden.
     #[serde(default)]
     pub(super) hidden_schemas: BTreeMap<String, BTreeSet<String>>,
+    /// Absent in files written before there were folders and bookmarks.
+    #[serde(default)]
+    pub(super) explorer: ExplorerLayout,
 }
 
 impl WorkspaceFile {
@@ -51,6 +56,7 @@ impl WorkspaceFile {
                     },
                 },
                 file: shape.file,
+                dialect: shape.dialect.and_then(|name| Dialect::named(&name)),
             })
             .collect()
     }
@@ -58,12 +64,13 @@ impl WorkspaceFile {
     pub(super) fn set_tabs(&mut self, tabs: &[OpenTab]) {
         self.tabs = tabs
             .iter()
-            .map(|OpenTab { tab, file }| TabShape {
+            .map(|OpenTab { tab, file, dialect }| TabShape {
                 data_source: tab.data_source.clone(),
                 text: tab.text.clone(),
                 line: tab.caret.line,
                 column: tab.caret.column,
                 file: file.clone(),
+                dialect: dialect.map(|dialect| dialect.to_string()),
             })
             .collect();
     }
@@ -78,6 +85,9 @@ struct TabShape {
     /// Absent in files written before there were query files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     file: Option<QueryFile>,
+    /// By name. Absent unless one was chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dialect: Option<String>,
 }
 
 /// The folder that holds one file per project.

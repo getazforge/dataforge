@@ -36,6 +36,8 @@ mod unknown_tables;
 #[cfg(test)]
 mod unknown_tables_tests;
 
+use std::time::SystemTime;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::component::input::{Editor, EditorState};
@@ -46,7 +48,7 @@ use gpui_kit::*;
 
 use df_core::workspace::{HistoryEntry, QueryHistory};
 use df_core::{TxMode, TxState, query};
-use df_driver_api::Engine;
+use df_sql::Dialect;
 use df_sql::affected::Affected;
 
 use crate::backend::{Backend, RunReport};
@@ -62,7 +64,6 @@ pub use find::{Find, Replace};
 pub use line_edits::{DuplicateLine, JoinLines, ToggleCase, ToggleLineComment};
 pub use source::SourceChosen;
 pub(crate) use toolbar::divider;
-pub use transaction::tx_badge;
 
 /// The name the console goes by in a captured layout. Its number, saved next to it,
 /// tells the consoles apart.
@@ -101,6 +102,8 @@ pub struct ConsolePanel {
     editor: Entity<EditorState>,
     /// The data source it runs on, which its tab shows.
     backend: Backend,
+    /// The dialect chosen for the text while there is no data source to say it.
+    chosen: Option<Dialect>,
     /// Bumped when its session ends, so that what is still to be heard of it is dropped.
     session: u64,
     output: Entity<ConsoleOutput>,
@@ -109,6 +112,8 @@ pub struct ConsolePanel {
     /// As the console's session last reported them.
     mode: TxMode,
     tx_state: TxState,
+    /// When the open transaction was first seen.
+    tx_since: Option<SystemTime>,
     /// What its DDL changed and the explorer has not been told.
     changes: Vec<Affected>,
     /// The app's one history.
@@ -123,10 +128,6 @@ pub struct ConsolePanel {
     explorer: Entity<ExplorerPanel>,
     /// Keeps the unknown tables marked; `None` where none are judged.
     _unknown_tables: Option<[Subscription; 2]>,
-}
-
-fn is_sql(engine: Engine) -> bool {
-    !matches!(engine, Engine::Redis | Engine::MongoDb)
 }
 
 impl ConsolePanel {
@@ -152,7 +153,7 @@ impl ConsolePanel {
                 .line_number(true)
                 .default_value(text)
         });
-        source::set_language(&editor, &backend, &explorer, cx);
+        source::set_language(&editor, &backend, backend.engine(), &explorer, cx);
         let output = cx.new(|cx| ConsoleOutput::new(backend.clone(), window, cx));
         cx.observe(&output, |this, output, cx| {
             let running = output.read(cx).is_running();
@@ -172,11 +173,13 @@ impl ConsolePanel {
             title,
             editor,
             backend,
+            chosen: None,
             session: 0,
             output,
             running: false,
             mode: TxMode::Auto,
             tx_state: TxState::Idle,
+            tx_since: None,
             changes: Vec::new(),
             history,
             history_dialog: None,
@@ -206,7 +209,7 @@ impl ConsolePanel {
     /// Whether it takes SQL. Redis commands and MongoDB expressions have no plan, SQL
     /// comments or layout, and no transaction the console could end.
     fn takes_sql(&self) -> bool {
-        is_sql(self.backend.engine())
+        self.dialect().is_some()
     }
 
     pub fn output(&self) -> &Entity<ConsoleOutput> {
@@ -235,7 +238,7 @@ impl ConsolePanel {
         let selection = editor.selected_range();
         if selection.is_empty() {
             let script = editor.value();
-            query::statement_at(self.backend.engine(), &script, editor.cursor())
+            query::statement_at(self.engine(), &script, editor.cursor())
                 .map(|statement| (statement.span.start, statement.text.to_owned()))
         } else {
             Some((selection.start, editor.selected_value().to_string()))
@@ -253,7 +256,7 @@ impl ConsolePanel {
     /// [`production::question`] asks about, once the user agreed.
     fn run(&mut self, sql: String, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
         let source = self.backend.source_name();
-        let Some(question) = production::question(&source, self.backend.engine(), &sql, cx) else {
+        let Some(question) = production::question(&source, self.engine(), &sql, cx) else {
             return self.send(sql, offset, window, cx);
         };
         let console = cx.weak_entity();
@@ -295,14 +298,16 @@ impl ConsolePanel {
         let history = self.history.downgrade();
         // The source the run was sent to, whatever the console is on by the end.
         let data_source = self.backend.source_name();
+        let engine = self.backend.engine();
+        let kept = !source_label::of(&data_source, cx).no_history;
         let mut cx = cx.to_async();
         async move {
             let answer = answer.await;
-            if let Ok(report) = &answer {
+            if let (Ok(report), true) = (&answer, kept) {
                 // The history outlives every console, and goes only with the window.
                 let _ = history.update(&mut cx, |history, cx| {
                     for result in &report.run.statements {
-                        history.push(HistoryEntry::new(&data_source, result));
+                        history.push(HistoryEntry::new(&data_source, engine, result));
                     }
                     cx.notify();
                 });
@@ -331,9 +336,7 @@ impl ConsolePanel {
         self.editor.focus_handle(cx).focus(window, cx);
         // A selection may hold nothing but blanks and comments.
         let statement = self.statement_at_caret(cx).map(|(_, sql)| sql);
-        let Some(sql) =
-            statement.filter(|sql| !query::split(self.backend.engine(), sql).is_empty())
-        else {
+        let Some(sql) = statement.filter(|sql| !query::split(self.engine(), sql).is_empty()) else {
             return;
         };
         self.touch(cx);
@@ -400,6 +403,7 @@ impl Panel for ConsolePanel {
             tint: source_label::color_of(&source, cx),
             source: (!source.is_empty()).then(|| source.into()),
             shown: self.shown,
+            mark: self.tx_mark(cx),
         };
         let close_id = ("close-console", self.number).into();
         title.render(close_id, |cx| cx.emit(CloseRequested), cx)

@@ -5,6 +5,7 @@ mod ai_access;
 mod csv;
 mod fields;
 mod passwords;
+mod preview;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -21,6 +22,7 @@ use ai_access::AiSources;
 use csv::CsvPage;
 use fields::Fields;
 use passwords::Passwords;
+use preview::Preview;
 pub use view::PANEL_NAME;
 
 /// The close button of the tab was clicked.
@@ -43,6 +45,7 @@ pub struct SettingsPanel {
     search: Entity<InputState>,
     fields: Fields,
     csv: CsvPage,
+    preview: Preview,
     passwords: Passwords,
     ai_sources: AiSources,
     /// Why the last change was not saved, and the setting it was to.
@@ -69,6 +72,7 @@ impl SettingsPanel {
             search,
             fields: Fields::new(window, cx),
             csv: CsvPage::new(window, cx),
+            preview: Preview::new(window, cx),
             passwords: Passwords::new(store.clone()),
             ai_sources: AiSources::new(store),
             error: None,

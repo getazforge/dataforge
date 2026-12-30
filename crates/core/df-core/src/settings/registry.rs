@@ -7,6 +7,7 @@ pub const RESULTS_TOOLBAR: &str = "results toolbar";
 
 pub const APPEARANCE: &str = "Appearance";
 pub const EDITOR: &str = "Editor";
+pub const CODE_STYLE: &str = "Code style";
 pub const DATA_GRID: &str = "Data grid";
 pub const CSV_FORMATS: &str = "CSV formats";
 pub const QUERY_EXECUTION: &str = "Query execution";
@@ -71,7 +72,7 @@ const fn setting(
 
 const FONT_SIZE: Kind = Kind::Number(8, 32);
 
-static SETTINGS: [Setting; 16] = [
+static SETTINGS: [Setting; 21] = [
     setting(
         APPEARANCE,
         "theme",
@@ -93,6 +94,39 @@ static SETTINGS: [Setting; 16] = [
     ),
     setting(EDITOR, "editor_font", "Editor font", Kind::Font),
     setting(EDITOR, "editor_font_size", "Editor font size", FONT_SIZE),
+    setting(
+        CODE_STYLE,
+        "keyword_case",
+        "Keywords",
+        Kind::Choice(&[
+            ("lower", "select"),
+            ("upper", "SELECT"),
+            ("as_written", "As written"),
+        ]),
+    ),
+    setting(
+        CODE_STYLE,
+        "column_breaks",
+        "Columns",
+        Kind::Choice(&[
+            ("never", "On one line"),
+            ("after_comma", "One per line"),
+            ("before_comma", "Commas first"),
+        ]),
+    ),
+    setting(
+        CODE_STYLE,
+        "break_conditions",
+        "One condition per line",
+        Kind::Toggle,
+    ),
+    setting(
+        CODE_STYLE,
+        "indent_subqueries",
+        "Indent subqueries",
+        Kind::Toggle,
+    ),
+    setting(CODE_STYLE, "indent_size", "Indent", Kind::Number(1, 8)),
     setting(DATA_GRID, "page_size", "Page size", Kind::Number(1, 10_000)),
     setting(
         DATA_GRID,

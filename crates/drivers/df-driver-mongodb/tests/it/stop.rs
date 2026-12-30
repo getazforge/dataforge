@@ -18,7 +18,7 @@ async fn slow(test: &str) -> Option<Fixture> {
 }
 
 async fn assert_idle(fixture: &mut Fixture) {
-    assert_eq!(running(fixture).await, 0, "the server still runs it");
+    assert_eq!(running(fixture).await, [], "the server still runs it");
     let set = fixture.rows("find({_id: 1})").await;
     assert_eq!(set.rows.len(), 1, "the session still works");
 }
@@ -130,8 +130,7 @@ async fn closing_ends_a_slow_statement_and_the_session() {
     // Twice is no harm, and there is nothing left to stop.
     closer.close().await;
     assert_eq!(fixture.session.canceller().cancel().await, Ok(()));
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(running(&fixture).await, 0, "the server still runs it");
+    assert_eq!(running(&fixture).await, [], "the server still runs it");
 }
 
 /// Creates the user `df_it_limited`, who may only read and write the test's database.
@@ -177,6 +176,6 @@ async fn a_user_without_privileges_on_the_server_can_stop_too() {
     let (outcome, stopped, listed) = ended.expect("connects");
     assert_eq!(outcome, Err(ErrorKind::Cancelled));
     assert_eq!(stopped, Ok(()));
-    assert_eq!(left, 0, "the server still runs it");
+    assert_eq!(left, [], "the server still runs it");
     assert_eq!(listed, Ok(vec![fixture.config.database.clone()]));
 }

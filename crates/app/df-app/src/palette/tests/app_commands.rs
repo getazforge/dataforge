@@ -1,4 +1,4 @@
-//! The application's own commands: the settings tab and the console's line edits.
+//! The application's own commands: the settings tab, About and the console's line edits.
 
 use df_core::keymap::Action;
 use gpui_kit::test::TestWindowExt;
@@ -64,6 +64,21 @@ fn the_settings_command_opens_one_tab_and_focuses_it_again(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn the_chord_opens_one_settings_tab_and_focuses_it_again(cx: &mut TestAppContext) {
     opens_one_settings_tab(|cx| keys(&chord(Action::Settings), cx), cx);
+}
+
+#[gpui_kit::test]
+fn about_shows_the_version_of_the_package(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx);
+
+    run_command("About DataForge", cx);
+
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let version = window.find("about-version");
+        let expected = format!("Version {}", env!("CARGO_PKG_VERSION"));
+        assert_eq!(version.label(), Some(expected.as_str()));
+    });
 }
 
 #[gpui_kit::test]

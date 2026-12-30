@@ -24,6 +24,8 @@ pub enum Effect {
     DropTable,
     DropSchema,
     DropDatabase,
+    /// Any other kind of object, by its name.
+    Drop(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,7 +55,7 @@ impl Loss {
     pub fn is_drop(&self) -> bool {
         matches!(
             self.effect,
-            Effect::DropTable | Effect::DropSchema | Effect::DropDatabase
+            Effect::DropTable | Effect::DropSchema | Effect::DropDatabase | Effect::Drop(_)
         )
     }
 
@@ -77,10 +79,28 @@ impl fmt::Display for Loss {
             Effect::DropTable => format!("Drop {table}"),
             Effect::DropSchema => "Drop schema".to_owned(),
             Effect::DropDatabase => "Drop database".to_owned(),
+            Effect::Drop(kind) => return write!(f, "Drop {kind} {}", self.path.join(".")),
         };
         write!(f, "{what} {}", self.path.join("."))
     }
 }
+
+/// The objects without rows of their own that a `drop` can name.
+const KINDS: [&str; 13] = [
+    "view",
+    "index",
+    "sequence",
+    "function",
+    "procedure",
+    "proc",
+    "trigger",
+    "type",
+    "domain",
+    "event",
+    "extension",
+    "role",
+    "user",
+];
 
 /// What starts a statement where nothing has to separate it from the one before.
 const STARTS: [&str; 9] = [
@@ -209,17 +229,20 @@ impl Reader<'_> {
 
     fn dropped(&self, mut i: usize) -> Vec<Loss> {
         let code = self.code;
-        i += usize::from(code.is(i, "temporary"));
+        i += usize::from(code.is_any(i, &["temporary", "materialized"]));
         let effect = if code.is_any(i, &["table", "tables"]) {
             Effect::DropTable
         } else if code.is(i, "schema") {
             Effect::DropSchema
         } else if code.is(i, "database") {
             Effect::DropDatabase
+        } else if let Some(kind) = KINDS.into_iter().find(|kind| code.is(i, kind)) {
+            Effect::Drop(kind)
         } else {
             return Vec::new();
         };
         i += 1;
+        i += usize::from(code.is(i, "concurrently"));
         if code.is(i, "if") && code.is(i + 1, "exists") {
             i += 2;
         }

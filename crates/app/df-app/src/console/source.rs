@@ -3,8 +3,10 @@
 
 use std::rc::Rc;
 
+use df_core::schema::{dialect_of, engine_of};
 use df_core::{TxMode, TxState};
 use df_driver_api::Engine;
+use df_sql::Dialect;
 use gpui_kit::component::Sizable;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::EditorState;
@@ -12,10 +14,11 @@ use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::*;
 
 use super::completions::ConsoleCompletions;
-use super::{ConsolePanel, is_sql, unknown_tables};
+use super::{ConsolePanel, unknown_tables};
 use crate::backend::{Backend, TxRequest};
 use crate::engine_icon::engine_icon;
 use crate::explorer::ExplorerPanel;
+use crate::highlighter::highlight;
 use crate::popup::marked_item;
 
 /// Another data source was chosen for the console, which stays on its own until told.
@@ -23,20 +26,23 @@ pub struct SourceChosen(pub Backend);
 
 impl EventEmitter<SourceChosen> for ConsolePanel {}
 
-/// Gives the editor the language and the completion of the source's engine.
+/// Gives the editor the language and the completion of `engine`, and the names of
+/// `backend`.
 pub(super) fn set_language(
     editor: &Entity<EditorState>,
     backend: &Backend,
+    engine: Engine,
     explorer: &Entity<ExplorerPanel>,
     cx: &mut App,
 ) {
-    let sql = is_sql(backend.engine());
-    let completes = sql || backend.engine() == Engine::MongoDb;
+    let dialect = dialect_of(engine).ok();
+    let completes = dialect.is_some() || engine == Engine::MongoDb;
     editor.update(cx, |state, cx| {
-        state.set_highlighter(if sql { "sql" } else { "text" }, cx);
+        highlight(state, dialect, cx);
         let lsp = state.lsp_mut();
-        lsp.completion_provider = completes
-            .then(|| Rc::new(ConsoleCompletions::new(backend, explorer.downgrade())) as Rc<_>);
+        lsp.completion_provider = completes.then(|| {
+            Rc::new(ConsoleCompletions::new(backend, dialect, explorer.downgrade())) as Rc<_>
+        });
         // A join with its `on` condition is longer than a name.
         lsp.completion_menu.max_width = px(640.);
     });
@@ -47,12 +53,53 @@ impl ConsolePanel {
         &self.backend
     }
 
+    /// The engine its text is for: the source's, or while there is none the one of the
+    /// dialect chosen.
+    pub(super) fn engine(&self) -> Engine {
+        match self.chosen_dialect() {
+            Some(chosen) => engine_of(chosen),
+            None => self.backend.engine(),
+        }
+    }
+
+    /// The SQL its text is in; `None` for what is not SQL.
+    pub fn dialect(&self) -> Option<Dialect> {
+        dialect_of(self.engine()).ok()
+    }
+
+    /// The dialect the user chose, which a data source overrules.
+    pub fn chosen_dialect(&self) -> Option<Dialect> {
+        self.chosen.filter(|_| self.is_unbound())
+    }
+
+    /// Whether there is no data source to say which dialect its text is in.
+    pub fn is_unbound(&self) -> bool {
+        self.backend.source().is_err()
+    }
+
+    pub fn choose_dialect(&mut self, dialect: Dialect, cx: &mut Context<Self>) {
+        self.chosen = Some(dialect);
+        self.speak(cx);
+        cx.notify();
+    }
+
+    fn speak(&self, cx: &mut App) {
+        set_language(
+            &self.editor,
+            &self.backend,
+            self.engine(),
+            &self.explorer,
+            cx,
+        );
+    }
+
     /// Goes on with another source. The session on the one before ends, and rolls back
     /// what is open on it.
     pub fn set_backend(&mut self, backend: Backend, cx: &mut Context<Self>) {
         self.end();
         self.backend = backend;
-        set_language(&self.editor, &self.backend, &self.explorer, cx);
+        self.chosen = None;
+        self.speak(cx);
         self.editor.update(cx, |editor, cx| {
             // They were about names of the source before.
             if let Some(marks) = editor.diagnostics_mut() {
@@ -85,7 +132,8 @@ impl ConsolePanel {
         self.session += 1;
         // The explorer lists the source anew when it connects again.
         self.changes.clear();
-        let was_open = std::mem::replace(&mut self.tx_state, TxState::Idle).is_open();
+        let was_open = self.tx_state.is_open();
+        self.set_tx_state(TxState::Idle);
         if self.mode == TxMode::Manual && self.backend.source().is_ok() {
             // It reaches the core before the next run does.
             self.request_transaction(TxRequest::SetMode(TxMode::Manual), cx)

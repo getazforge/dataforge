@@ -4,6 +4,8 @@
 use anyhow::Result;
 use df_core::completion::{Suggestion, SuggestionKind};
 use df_driver_api::Engine;
+use df_sql::Dialect;
+use df_sql::keywords::{is_plain_keyword, plain_keywords};
 use gpui_kit::component::input::{CompletionProvider, Rope, RopeExt};
 use gpui_kit::*;
 use lsp_types::{
@@ -14,7 +16,8 @@ use lsp_types::{
 use crate::backend::Backend;
 use crate::explorer::{Connection, ExplorerPanel};
 
-const KEYWORDS: [&str; 16] = [
+/// The keywords offered before the others: the ones typed most.
+const FIRST: [&str; 16] = [
     "select", "from", "where", "group", "by", "order", "limit", "insert", "into", "values",
     "update", "set", "delete", "join", "left", "commit",
 ];
@@ -24,20 +27,26 @@ pub(super) struct ConsoleCompletions {
     /// `None` unless the source is MongoDB or PostgreSQL, whose naming rules the core
     /// reads and quotes names by.
     core: Option<Backend>,
-    /// MongoDB's expressions have no keywords, and name things in other places.
-    documents: bool,
     /// Knows whether the source is connected.
     explorer: WeakEntity<ExplorerPanel>,
+    /// The dialect whose keywords are offered. `None` for MongoDB, whose expressions have
+    /// none and name things in other places.
+    dialect: Option<Dialect>,
 }
 
 impl ConsoleCompletions {
-    pub(super) fn new(backend: &Backend, explorer: WeakEntity<ExplorerPanel>) -> Self {
+    /// `dialect` is `None` for MongoDB.
+    pub(super) fn new(
+        backend: &Backend,
+        dialect: Option<Dialect>,
+        explorer: WeakEntity<ExplorerPanel>,
+    ) -> Self {
         let engine = backend.source().map(|source| source.engine);
         let known = matches!(engine, Ok(Engine::Postgres | Engine::MongoDb));
         Self {
             core: known.then(|| backend.clone()),
-            documents: engine == Ok(Engine::MongoDb),
             explorer,
+            dialect,
         }
     }
 
@@ -64,15 +73,16 @@ impl CompletionProvider for ConsoleCompletions {
             text.offset_to_position(start),
             text.offset_to_position(offset),
         );
-        let keywords = match self.documents {
-            true => Vec::new(),
-            false => keyword_items(&word, range),
-        };
         let before = text.slice(0..start).to_string();
-        let named = match self.documents {
-            true => names_in_documents(&before, &word),
+        let (keywords, named) = match self.dialect {
+            None => (Vec::new(), names_in_documents(&before, &word)),
+            // What follows a dot is a name.
+            Some(_) if before.ends_with('.') => (Vec::new(), true),
             // A name is only ever offered after a dot or a space.
-            false => before.ends_with(|c: char| c == '.' || c.is_whitespace()),
+            Some(dialect) => (
+                keyword_items(dialect, &word, range),
+                before.ends_with(char::is_whitespace),
+            ),
         };
         let core = self
             .core
@@ -148,11 +158,20 @@ fn names_in_documents(before: &str, word: &str) -> bool {
             && before.ends_with(|c: char| matches!(c, '{' | ',' | '(') || c.is_whitespace()))
 }
 
-/// None until a word is started.
-fn keyword_items(word: &str, range: Range) -> Vec<CompletionItem> {
-    KEYWORDS
-        .iter()
-        .filter(|keyword| !word.is_empty() && keyword.starts_with(word))
+/// None until a word is started, nor once it is a keyword: Enter then ends the line instead
+/// of making it another.
+fn keyword_items(dialect: Dialect, word: &str, range: Range) -> Vec<CompletionItem> {
+    if word.is_empty() || is_plain_keyword(dialect, word) {
+        return Vec::new();
+    }
+    let mut others: Vec<_> = plain_keywords(dialect)
+        .filter(|keyword| !FIRST.contains(keyword))
+        .collect();
+    others.sort_unstable();
+    FIRST
+        .into_iter()
+        .chain(others)
+        .filter(|keyword| keyword.starts_with(word))
         .map(|keyword| CompletionItem {
             label: keyword.to_string(),
             kind: Some(CompletionItemKind::KEYWORD),

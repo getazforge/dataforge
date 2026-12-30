@@ -62,7 +62,11 @@ impl DataSourcesPanel {
     }
 
     /// No session depends on the label, so how the last test went still holds.
-    fn set_label(&mut self, change: impl FnOnce(&mut SourceLabel), cx: &mut Context<Self>) {
+    pub(super) fn set_label(
+        &mut self,
+        change: impl FnOnce(&mut SourceLabel),
+        cx: &mut Context<Self>,
+    ) {
         let (Ok(session), Some(id)) = (&mut self.session, self.selected) else {
             return;
         };

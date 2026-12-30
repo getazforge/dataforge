@@ -4,6 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use df_driver_api::ConnectionConfig;
+use df_driver_postgres::{CLIENT_PROPERTIES, startup_options};
 use df_sql::quote;
 
 use super::{DumpFormat, DumpOptions, RestoreOptions};
@@ -14,6 +15,8 @@ pub(super) struct ToolCommand {
     pub args: Vec<OsString>,
     /// The file the tool reads as its standard input.
     pub input: Option<PathBuf>,
+    /// The names of the connection's properties the tool has no way to take.
+    pub left_out: Vec<String>,
 }
 
 impl ToolCommand {
@@ -22,6 +25,7 @@ impl ToolCommand {
             program: program.to_owned(),
             args: Vec::new(),
             input: None,
+            left_out: Vec::new(),
         }
     }
 
@@ -48,6 +52,17 @@ impl ToolCommand {
         self.args.push(arg);
     }
 
+    /// Adds an argument for each of the `given` properties that `options` has one for, and
+    /// leaves the others out.
+    pub(super) fn properties(&mut self, given: &[(String, String)], options: &[(&str, &str)]) {
+        for (name, value) in given {
+            match options.iter().find(|(property, _)| property == name) {
+                Some((_, option)) => self.arg(format!("{option}{value}")),
+                None => self.left_out.push(name.clone()),
+            }
+        }
+    }
+
     /// The command line as the user reads it, quoted as a shell would need.
     pub fn shown(&self) -> String {
         let word = |word: &OsStr| shell_word(&word.to_string_lossy());
@@ -69,7 +84,7 @@ pub(super) fn dump(config: &ConnectionConfig, options: &DumpOptions) -> ToolComm
     // `--schema` takes a pattern: quoting makes it match this name only.
     command.arg(format!("--schema={}", quote::ident(&options.schema)));
     command.path_arg("--file=", &options.file);
-    command.arg(database_arg(&config.database));
+    command.arg(database_arg(&config.database, &config.properties));
     command
 }
 
@@ -86,7 +101,7 @@ pub(super) fn restore(config: &ConnectionConfig, options: &RestoreOptions) -> To
     if options.single_transaction {
         command.arg("--single-transaction");
     }
-    command.arg(database_arg(&options.database));
+    command.arg(database_arg(&options.database, &config.properties));
     match options.format {
         DumpFormat::Plain => command.path_arg("--file=", &options.file),
         DumpFormat::Custom => command.arg(options.file.as_os_str()),
@@ -94,19 +109,37 @@ pub(super) fn restore(config: &ConnectionConfig, options: &RestoreOptions) -> To
     command
 }
 
-/// libpq reads a database name holding `=` or a URI prefix as a connection string,
+/// The database, with the connection's `properties` as libpq takes them: in a connection
+/// string, the client's under their own names and the server's in `options`.
+///
+/// libpq also reads a database name holding `=` or a URI prefix as a connection string,
 /// which could send the password to another server: such a name is passed quoted
 /// inside a connection string of its own.
-fn database_arg(database: &str) -> String {
+fn database_arg(database: &str, properties: &[(String, String)]) -> String {
     let is_connection_string = database.contains('=')
         || database.starts_with("postgresql://")
         || database.starts_with("postgres://");
-    if is_connection_string {
-        let escaped = database.replace('\\', "\\\\").replace('\'', "\\'");
-        format!("--dbname=dbname='{escaped}'")
-    } else {
-        format!("--dbname={database}")
+    if !is_connection_string && properties.is_empty() {
+        return format!("--dbname={database}");
     }
+    let mut arg = format!("--dbname=dbname={}", quoted(database));
+    for (name, value) in properties {
+        // Numbers, which need no quotes.
+        if CLIENT_PROPERTIES.contains(&name.as_str()) {
+            arg.push_str(&format!(" {name}={value}"));
+        }
+    }
+    let options = startup_options(properties);
+    if !options.is_empty() {
+        arg.push_str(&format!(" options={}", quoted(&options)));
+    }
+    arg
+}
+
+/// `value` as a connection string takes it.
+fn quoted(value: &str) -> String {
+    let escaped = value.replace('\\', "\\\\").replace('\'', "\\'");
+    format!("'{escaped}'")
 }
 
 fn shell_word(word: &str) -> String {
@@ -138,6 +171,7 @@ mod tests {
             user: Some("audit".to_owned()),
             read_only: false,
             ssl_mode: SslMode::Disable,
+            properties: Vec::new(),
         }
     }
 
@@ -218,7 +252,56 @@ mod tests {
             ("postgres://evil/db", "--dbname=dbname='postgres://evil/db'"),
         ];
         for (database, expected) in cases {
-            assert_eq!(database_arg(database), expected);
+            assert_eq!(database_arg(database, &[]), expected);
+        }
+    }
+
+    fn properties(given: &[(&str, &str)]) -> Vec<(String, String)> {
+        let owned = |(name, value): &(&str, &str)| ((*name).to_owned(), (*value).to_owned());
+        given.iter().map(owned).collect()
+    }
+
+    #[test]
+    fn properties_go_in_the_connection_string() {
+        let cases = [
+            (
+                &[("connect_timeout", "3"), ("keepalives_idle", "60")][..],
+                "--dbname=dbname='shop' connect_timeout=3 keepalives_idle=60",
+            ),
+            (
+                &[("statement_timeout", "500"), ("timezone", "UTC")],
+                "--dbname=dbname='shop' options='-c statement_timeout=500 -c timezone=UTC'",
+            ),
+            (
+                &[("search_path", r"it's, a\b ")],
+                r"--dbname=dbname='shop' options='-c search_path=it\'s,\\ a\\\\b\\ '",
+            ),
+        ];
+        for (given, expected) in cases {
+            assert_eq!(database_arg("shop", &properties(given)), expected);
+        }
+    }
+
+    #[test]
+    fn every_postgres_command_takes_the_properties() {
+        let config = ConnectionConfig {
+            properties: properties(&[("connect_timeout", "3")]),
+            ..config()
+        };
+        let plain = RestoreOptions::new(DumpFormat::Plain, "copy", "in.sql");
+        let custom = RestoreOptions::new(DumpFormat::Custom, "copy", "in.dump");
+        let commands = [
+            (
+                dump(&config, &DumpOptions::new(DumpFormat::Plain, "s", "o")),
+                "shop",
+            ),
+            (restore(&config, &plain), "copy"),
+            (restore(&config, &custom), "copy"),
+        ];
+        for (command, database) in commands {
+            let expected = format!("--dbname=dbname='{database}' connect_timeout=3");
+            assert!(command.args.iter().any(|arg| *arg == *expected));
+            assert!(command.left_out.is_empty());
         }
     }
 

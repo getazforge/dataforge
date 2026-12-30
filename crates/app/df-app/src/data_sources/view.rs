@@ -42,7 +42,9 @@ impl DataSourcesPanel {
     /// How the last thing done went.
     fn outcome(&self, cx: &App) -> Option<AnyElement> {
         let theme = cx.theme();
+        let refused = self.refused_property().filter(|why| !why.is_empty());
         let failure = self.session.as_ref().err().or(self.failure.as_ref());
+        let failure = failure.or(refused.as_ref());
         let (id, text, color) = match (failure, &self.test) {
             (Some(failure), _) => ("source-error", failure.clone(), theme.danger),
             (None, Some(Test::Failed(error))) => {
@@ -154,6 +156,7 @@ impl Panel for DataSourcesPanel {
             icon: Icon::new(IconName::Database).small().into_any_element(),
             name: "Data sources".into(),
             source: None,
+            mark: None,
             shown: self.shown,
             tint: None,
         };

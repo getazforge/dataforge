@@ -145,6 +145,7 @@ fn tab(
         database: String::new(),
         read_only: false,
         ssl_mode: SslMode::Disable,
+        properties: Vec::new(),
     };
     let session = Scripted {
         sent: Vec::new(),

@@ -1,10 +1,11 @@
 //! The test server and the collection that each live test has for itself.
 
 use std::env::var;
+use std::time::{Duration, Instant};
 
 use df_driver_api::{ConnectionConfig, DriverError, Engine, ExecOutcome, RowSet, Session, SslMode};
 use df_driver_mongodb::{MongoSession, connect};
-use mongodb::bson::{Document, doc};
+use mongodb::bson::{Bson, Document, doc};
 use mongodb::options::{ClientOptions, Credential, ServerAddress};
 use mongodb::{Client, Collection, Database};
 
@@ -24,6 +25,7 @@ pub fn test_server() -> Option<ConnectionConfig> {
         user: var("DF_TEST_MONGO_USER").ok(),
         read_only: false,
         ssl_mode: SslMode::Disable,
+        properties: Vec::new(),
     })
 }
 
@@ -72,6 +74,7 @@ impl Fixture {
         };
         // What a run that was killed left behind.
         drop_collections(&fixture.database, &fixture.name).await;
+        kill_cursors(&fixture).await;
         Some(fixture)
     }
 
@@ -118,6 +121,20 @@ async fn drop_collections(database: &Database, name: &str) {
     }
 }
 
+/// Kills the open cursors on the test's collection, which outlive it and their client.
+async fn kill_cursors(fixture: &Fixture) {
+    let listed = listed(fixture).await;
+    let cursors = listed.iter().filter_map(|left| {
+        let cursor = left.as_document()?.get_document("cursor").ok()?;
+        cursor.get_i64("cursorId").ok()
+    });
+    for cursor in cursors {
+        let kill = doc! {"killCursors": &fixture.name, "cursors": [cursor]};
+        let killed = fixture.database.run_command(kill).await;
+        killed.expect("the cursor is killed");
+    }
+}
+
 impl Drop for Fixture {
     /// On its own thread and runtime: `drop` cannot await the test's.
     fn drop(&mut self) {
@@ -136,18 +153,32 @@ impl Drop for Fixture {
     }
 }
 
-/// How many operations of any user the server is running with `name` in their command.
-pub async fn running(fixture: &Fixture) -> usize {
+/// The operations and open cursors of any user that the server still has on the test's
+/// collection. A cursor that was given up is killed in the background, so they get a moment
+/// to end.
+pub async fn running(fixture: &Fixture) -> Vec<Bson> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let listed = listed(fixture).await;
+        if listed.is_empty() || Instant::now() >= deadline {
+            return listed;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn listed(fixture: &Fixture) -> Vec<Bson> {
     let command = doc! {
         "aggregate": 1,
         "pipeline": [
-            {"$currentOp": {"allUsers": true}},
+            {"$currentOp": {"allUsers": true, "idleCursors": true}},
             {"$match": {"ns": format!("{}.{}", fixture.config.database, fixture.name)}},
+            {"$project": {"type": 1, "command": 1, "cursor": 1, "microsecs_running": 1}},
         ],
         "cursor": {},
     };
     let admin = fixture.database.client().database("admin");
     let reply = admin.run_command(command).await.expect("$currentOp");
     let cursor = reply.get_document("cursor").expect("a cursor");
-    cursor.get_array("firstBatch").expect("a batch").len()
+    cursor.get_array("firstBatch").expect("a batch").clone()
 }
