@@ -3,16 +3,20 @@
 //! console sends what the user typed, and the driver runs both.
 
 mod cell;
+mod effects;
 mod lexer;
 mod operation;
 mod parse;
+mod site;
 mod split;
 mod value;
 
 pub use cell::{CellError, MIXED, UNKNOWN, common_type};
+pub use effects::{losses, may_write};
 pub use operation::{Call, Operation};
+pub use site::{Place, Site, site};
 pub use split::{split, statement_at};
-pub use value::Value;
+pub use value::{Value, quoted};
 
 /// Why a text is not an expression this module reads.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

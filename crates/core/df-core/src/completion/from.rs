@@ -1,11 +1,14 @@
 //! The tables to offer after `from`, those of the tab's current schema first.
 
-use df_sql::quote;
+use df_sql::Dialect;
 
 use super::{Suggestion, SuggestionKind, outside};
+use crate::grid::quoting::qualified;
+use crate::schema::engine_of;
 use crate::{CoreError, Explorer};
 
 pub(super) async fn suggest(
+    dialect: Dialect,
     current_schema: Option<&str>,
     explorer: &mut Explorer,
 ) -> Result<Vec<Suggestion>, CoreError> {
@@ -19,18 +22,22 @@ pub(super) async fn suggest(
                 .map(|table| (schema.clone(), table.name.clone())),
         );
     }
-    Ok(offer(current_schema, tables))
+    Ok(offer(dialect, current_schema, tables))
 }
 
 /// `(schema, name)` pairs as suggestions. Names are inserted with their schema, so the
 /// statement means the same in any tab and `join` can follow its keys.
-fn offer(current_schema: Option<&str>, mut tables: Vec<(String, String)>) -> Vec<Suggestion> {
+fn offer(
+    dialect: Dialect,
+    current_schema: Option<&str>,
+    mut tables: Vec<(String, String)>,
+) -> Vec<Suggestion> {
     // Stable: otherwise the order of the schemas and their tables is kept.
     tables.sort_by_key(|(schema, _)| outside(schema, current_schema));
     tables
         .into_iter()
         .map(|(schema, name)| Suggestion {
-            insert: quote::qualified(&schema, &name),
+            insert: qualified(engine_of(dialect), &schema, &name),
             name,
             kind: SuggestionKind::Table,
         })
@@ -71,7 +78,7 @@ mod tests {
                 .filter_map(|t| t.split_once('.'))
                 .map(|(schema, name)| (schema.to_owned(), name.to_owned()))
                 .collect();
-            let offered: Vec<String> = offer(current, tables)
+            let offered: Vec<String> = offer(Dialect::Postgres, current, tables)
                 .into_iter()
                 .map(|s| s.insert)
                 .collect();

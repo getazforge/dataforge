@@ -2,6 +2,7 @@
 
 use super::RefactorError;
 use super::code::Code;
+use crate::Dialect;
 use crate::lexer::TokenKind;
 
 pub(super) struct With {
@@ -45,10 +46,10 @@ pub(super) fn parse(code: &Code<'_>, at: usize) -> Result<Option<With>, Refactor
     Ok(Some(With { recursive, ctes }))
 }
 
-/// The names the `with` clauses of `statement` define, those of subqueries included. It
+/// The names the `with` clauses of `statement`, written in `dialect`, define, those of subqueries included. It
 /// reads half-typed text, keeping the names that come before what it cannot read.
-pub fn cte_names(statement: &str) -> Vec<String> {
-    let (code, _) = Code::read(statement);
+pub fn cte_names(dialect: Dialect, statement: &str) -> Vec<String> {
+    let (code, _) = Code::read_as(dialect, statement);
     let mut ctes = Vec::new();
     for at in (0..code.len()).filter(|&at| code.is(at, "with")) {
         let list = at + 1 + usize::from(code.is(at + 1, "recursive"));
@@ -124,7 +125,11 @@ mod tests {
             ("with", ""),
         ];
         for (sql, expected) in cases {
-            assert_eq!(cte_names(sql).join(" "), expected, "{sql}");
+            assert_eq!(
+                cte_names(Dialect::Postgres, sql).join(" "),
+                expected,
+                "{sql}"
+            );
         }
     }
 }

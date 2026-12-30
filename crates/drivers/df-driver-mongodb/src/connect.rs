@@ -92,7 +92,7 @@ async fn log_in(
 }
 
 /// The database of the session; as in the shell, `test` when none is named.
-fn database(config: &ConnectionConfig) -> &str {
+pub fn database(config: &ConnectionConfig) -> &str {
     match config.database.trim() {
         "" => "test",
         name => name,

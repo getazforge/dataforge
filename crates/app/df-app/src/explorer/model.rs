@@ -234,13 +234,22 @@ impl TreeModel {
         self.expanded.retain(|id| id == SOURCE || id == DATABASE);
     }
 
+    /// Every schema, with its objects if they are listed.
+    pub fn schemas(&self) -> impl Iterator<Item = (&str, Option<&Arc<SchemaObjects>>)> {
+        let schemas = self.schemas.iter().flatten().flatten();
+        schemas.map(|schema| {
+            let objects = schema
+                .objects
+                .as_ref()
+                .and_then(|listed| listed.as_ref().ok());
+            (schema.name.as_str(), objects)
+        })
+    }
+
     /// The schemas whose objects are listed.
     pub fn listed(&self) -> impl Iterator<Item = (&str, &Arc<SchemaObjects>)> {
-        let schemas = self.schemas.iter().flatten().flatten();
-        schemas.filter_map(|schema| {
-            let objects = schema.objects.as_ref()?.as_ref().ok()?;
-            Some((schema.name.as_str(), objects))
-        })
+        self.schemas()
+            .filter_map(|(schema, objects)| Some((schema, objects?)))
     }
 
     /// Records the ancestors of the object's node as expanded and returns its id; the

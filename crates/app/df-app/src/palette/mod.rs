@@ -12,6 +12,7 @@ use gpui_kit::component::WindowExt;
 use gpui_kit::component::dialog::DialogId;
 use gpui_kit::*;
 
+use crate::about;
 use crate::editor_area::EditorArea;
 use crate::explorer::ExplorerPanel;
 use crate::files::FilesPanel;
@@ -177,6 +178,7 @@ impl PaletteHost {
                 .update(cx, |explorer, cx| explorer.move_selected(window, cx)),
             Some(AppCommand::CloseProject) => cx.emit(CloseProjectRequested),
             Some(AppCommand::Quit) => cx.emit(QuitRequested),
+            Some(AppCommand::About) => about::open(window, cx),
             Some(AppCommand::FindObject) => self.open("@", window, cx),
             Some(AppCommand::FindAction) => self.open("", window, cx),
             Some(AppCommand::Layout(command)) => self

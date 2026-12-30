@@ -1,5 +1,5 @@
-//! The console editor's completion: what the core offers at the caret, on PostgreSQL,
-//! then the keywords that match the word being typed.
+//! The console editor's completion: what the core offers at the caret, on every engine but
+//! SQLite and Redis, and on SQL the keywords that match the word being typed.
 
 use anyhow::Result;
 use df_core::completion::{Suggestion, SuggestionKind};
@@ -23,27 +23,28 @@ const FIRST: [&str; 16] = [
 ];
 
 #[derive(Debug)]
-pub(super) struct SqlCompletions {
-    /// `None` unless the source is PostgreSQL, whose naming rules the core reads and
-    /// quotes names by.
+pub(super) struct ConsoleCompletions {
+    /// `None` for a source whose names the core does not complete, or while there is none.
     core: Option<Backend>,
     /// Knows whether the source is connected.
     explorer: WeakEntity<ExplorerPanel>,
-    /// The dialect whose keywords are offered.
-    dialect: Dialect,
+    /// The dialect whose keywords are offered. `None` for MongoDB, whose expressions have
+    /// none and name things in other places.
+    dialect: Option<Dialect>,
 }
 
-impl SqlCompletions {
+impl ConsoleCompletions {
+    /// `dialect` is `None` for MongoDB.
     pub(super) fn new(
         backend: &Backend,
-        dialect: Dialect,
+        dialect: Option<Dialect>,
         explorer: WeakEntity<ExplorerPanel>,
     ) -> Self {
-        let postgres = backend
-            .source()
-            .is_ok_and(|source| source.engine == Engine::Postgres);
+        let engine = backend.source().map(|source| source.engine);
+        let known =
+            matches!(engine, Ok(engine) if !matches!(engine, Engine::Sqlite | Engine::Redis));
         Self {
-            core: postgres.then(|| backend.clone()),
+            core: known.then(|| backend.clone()),
             explorer,
             dialect,
         }
@@ -57,7 +58,7 @@ impl SqlCompletions {
     }
 }
 
-impl CompletionProvider for SqlCompletions {
+impl CompletionProvider for ConsoleCompletions {
     fn completions(
         &self,
         text: &Rope,
@@ -73,17 +74,20 @@ impl CompletionProvider for SqlCompletions {
             text.offset_to_position(offset),
         );
         let before = text.slice(0..start).to_string();
-        // What follows a dot is a name.
-        let keywords = if before.ends_with('.') {
-            Vec::new()
-        } else {
-            keyword_items(self.dialect, &word, range)
+        let (keywords, named) = match self.dialect {
+            None => (Vec::new(), names_in_documents(&before, &word)),
+            // What follows a dot is a name.
+            Some(_) if before.ends_with('.') => (Vec::new(), true),
+            // A name is only ever offered after a dot or a space.
+            Some(dialect) => (
+                keyword_items(dialect, &word, range),
+                before.ends_with(char::is_whitespace),
+            ),
         };
-        // A name is only ever offered after a dot or a space.
         let core = self
             .core
             .as_ref()
-            .filter(|_| before.ends_with(|c: char| c == '.' || c.is_whitespace()))
+            .filter(|_| named)
             .filter(|core| self.is_connected(core, cx));
         let Some(core) = core else {
             return Task::ready(Ok(CompletionResponse::Array(keywords)));
@@ -122,6 +126,8 @@ fn item(suggestion: Suggestion, word: &str, range: Range) -> CompletionItem {
         SuggestionKind::Table => (inserted, "table".to_owned()),
         SuggestionKind::View => (inserted, "view".to_owned()),
         SuggestionKind::MaterializedView => (inserted, "materialized view".to_owned()),
+        SuggestionKind::Collection => (suggestion.name, "collection".to_owned()),
+        SuggestionKind::Method => (suggestion.name, "method".to_owned()),
     };
     // The menu paints as many bytes of the label as this has.
     let matched = if label.to_lowercase().starts_with(word) {
@@ -139,6 +145,17 @@ fn item(suggestion: Suggestion, word: &str, range: Range) -> CompletionItem {
         ))),
         ..Default::default()
     }
+}
+
+/// Whether an expression may name something after `before`. A bracket, a comma or a space
+/// offers nothing until a word is started: the menu would take the Enter that only breaks
+/// the line.
+fn names_in_documents(before: &str, word: &str) -> bool {
+    before.ends_with(['.', '"', '\''])
+        || before.ends_with("\"$")
+        || before.ends_with("'$")
+        || (!word.is_empty()
+            && before.ends_with(|c: char| matches!(c, '{' | ',' | '(') || c.is_whitespace()))
 }
 
 /// None until a word is started, nor once it is a keyword: Enter then ends the line instead

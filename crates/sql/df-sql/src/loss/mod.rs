@@ -33,9 +33,20 @@ pub struct Loss {
     pub effect: Effect,
     /// The object's name as it is written, without quotes, after those that qualify it.
     path: Vec<String>,
+    /// The object is a collection of documents, not a table of rows.
+    documents: bool,
 }
 
 impl Loss {
+    pub(crate) fn of_documents(effect: Effect, path: Vec<String>) -> Self {
+        let documents = true;
+        Self {
+            effect,
+            path,
+            documents,
+        }
+    }
+
     /// The object's name, unqualified.
     pub fn object(&self) -> &str {
         self.path.last().map_or("", String::as_str)
@@ -56,14 +67,18 @@ impl Loss {
 
 impl fmt::Display for Loss {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (row, table) = match self.documents {
+            true => ("document", "collection"),
+            false => ("row", "table"),
+        };
         let what = match self.effect {
-            Effect::UpdateAll => "Update every row of",
-            Effect::UpdateSome => "Update arbitrary rows of",
-            Effect::DeleteAll | Effect::Truncate => "Delete every row of",
-            Effect::DeleteSome => "Delete arbitrary rows of",
-            Effect::DropTable => "Drop table",
-            Effect::DropSchema => "Drop schema",
-            Effect::DropDatabase => "Drop database",
+            Effect::UpdateAll => format!("Update every {row} of"),
+            Effect::UpdateSome => format!("Update arbitrary {row}s of"),
+            Effect::DeleteAll | Effect::Truncate => format!("Delete every {row} of"),
+            Effect::DeleteSome => format!("Delete arbitrary {row}s of"),
+            Effect::DropTable => format!("Drop {table}"),
+            Effect::DropSchema => "Drop schema".to_owned(),
+            Effect::DropDatabase => "Drop database".to_owned(),
             Effect::Drop(kind) => return write!(f, "Drop {kind} {}", self.path.join(".")),
         };
         write!(f, "{what} {}", self.path.join("."))
@@ -236,7 +251,14 @@ impl Reader<'_> {
 
     fn whole(&self, effect: Effect, names: usize) -> Vec<Loss> {
         let paths = names::list(self.code, names).into_iter();
-        paths.map(|path| Loss { effect, path }).collect()
+        let documents = false;
+        paths
+            .map(|path| Loss {
+                effect,
+                path,
+                documents,
+            })
+            .collect()
     }
 
     /// The update or delete at `at`, unless it has a `where` of its own.
@@ -266,6 +288,10 @@ impl Reader<'_> {
             .then(|| names::aliased(code, level, &path))
             .flatten()
             .unwrap_or(path);
-        Some(Loss { effect, path })
+        Some(Loss {
+            effect,
+            path,
+            documents: false,
+        })
     }
 }

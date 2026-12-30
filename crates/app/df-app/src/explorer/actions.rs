@@ -3,6 +3,7 @@
 use df_core::commands::Command;
 use df_core::grid::full_text::can_search;
 use df_core::keymap::Action;
+use df_core::transfer::TableId;
 use df_core::{DbObject, Format, ObjectAction, ObjectKind};
 use df_driver_api::Engine;
 use df_sql::quote;
@@ -17,6 +18,7 @@ use super::model::Node;
 use super::transfer::{self, can_import};
 use super::{ExplorerPanel, NewQueryRequested, UsagesRequested, ddl};
 use crate::backend::{Backend, SourceKey};
+use crate::data_transfer::{self, TableAt};
 use crate::dialog::{DialogBody, open_dialog};
 use crate::production;
 
@@ -57,6 +59,8 @@ pub(super) enum Run {
     EditTable,
     Export,
     Import,
+    CopyTable,
+    CompareData,
 }
 
 impl Run {
@@ -89,6 +93,8 @@ impl Run {
                 "new_table" => Some(Self::NewTable),
                 "export" => Some(Self::Export),
                 "import" => Some(Self::Import),
+                "copy_table" => Some(Self::CopyTable),
+                "compare_data" => Some(Self::CompareData),
                 _ => None,
             }
         }
@@ -108,6 +114,9 @@ pub(super) fn can_run(command: &Command, node: &Node, engine: Engine) -> bool {
                 | Run::Export
                 | Run::FindUsages,
             ) if engine == Engine::MongoDb => false,
+            Some(Run::CopyTable | Run::CompareData) => {
+                !matches!(engine, Engine::MongoDb | Engine::Redis)
+            }
             // The command is offered for every kind, the scripts only for some.
             Some(Run::GenerateDdl) => ddl::request(node).is_some(),
             Some(Run::Import) => can_import(engine),
@@ -167,7 +176,31 @@ impl ExplorerPanel {
             // The menu offers the other formats.
             Run::Export => transfer::export(node, backend, Format::Csv, cx),
             Run::Import => transfer::import(node, backend, window, cx),
+            Run::CopyTable => self.copy_table(node, backend, window, cx),
+            Run::CompareData => {
+                let left = table_at(node, backend);
+                let output = self.output.clone();
+                data_transfer::compare_with(left, &self.sources, output, window, cx);
+            }
         }
+    }
+
+    fn copy_table(
+        &mut self,
+        node: &Node,
+        backend: Backend,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let explorer = cx.weak_entity();
+        let copied = move |source: SourceKey, schema: String, cx: &mut App| {
+            // The explorer is gone only while the window closes.
+            let _ = explorer.update(cx, |explorer, cx| {
+                explorer.list_schema(source, schema, cx);
+            });
+        };
+        let from = table_at(node, backend);
+        data_transfer::copy_to(from, &self.sources, copied, window, cx);
     }
 
     /// Opens the dialog that shows the command's statement.
@@ -232,6 +265,16 @@ impl ExplorerPanel {
             })
         })
         .detach();
+    }
+}
+
+fn table_at(node: &Node, source: Backend) -> TableAt {
+    TableAt {
+        source,
+        table: TableId {
+            schema: node.schema.clone(),
+            table: node.name.clone(),
+        },
     }
 }
 

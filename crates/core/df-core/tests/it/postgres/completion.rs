@@ -38,7 +38,7 @@ async fn run(session: &mut PgSession, sql: &str) {
 
 /// Completes at the end of `text`.
 async fn at_end(explorer: &mut Explorer, text: &str) -> Vec<Suggestion> {
-    complete(text, text.len(), None, explorer)
+    complete(Engine::Postgres, text, text.len(), None, explorer)
         .await
         .expect("completes")
 }

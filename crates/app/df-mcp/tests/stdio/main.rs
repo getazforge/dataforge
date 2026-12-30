@@ -10,6 +10,7 @@
 // `cfg(test)` is not set without the test harness, which is what allows these.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod checks;
 mod client;
 mod data;
 mod engines;

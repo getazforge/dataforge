@@ -16,7 +16,9 @@ use df_driver_api::{DriverError, Engine, Session};
 
 pub use infer::SqlType;
 use insert::ident;
-use reader::{Reader, Record};
+pub(crate) use insert::{Insert, Written};
+use reader::Reader;
+pub(crate) use reader::Record;
 use rows::Target;
 
 use crate::query::{begin_statement, rollback_statement};

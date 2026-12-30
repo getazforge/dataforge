@@ -34,6 +34,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     {
         let mut explorer = Explorer::new(open_session(env, None).await?);
         let offered = complete(
+            env.default_profile().config.engine,
             COMPLETION_TEXT,
             COMPLETION_TEXT.len(),
             tab.current_schema(),

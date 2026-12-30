@@ -4,9 +4,12 @@
 // Without this, Windows opens a console beside the window. Debug builds keep it for messages.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod about;
+mod appimage;
 mod backend;
 mod console;
 mod data_sources;
+mod data_transfer;
 mod dialog;
 mod editor_area;
 mod engine_icon;
@@ -52,6 +55,10 @@ use forge_secrets::{KeychainStore, SecretStore};
 use gpui_kit::*;
 
 fn main() -> anyhow::Result<()> {
+    #[cfg(unix)]
+    if std::env::args_os().nth(1).as_deref() == Some(appimage::SERVER_ARGUMENT.as_ref()) {
+        return Err(appimage::become_server().into());
+    }
     let secrets: Arc<dyn SecretStore> =
         Arc::new(KeychainStore::new(df_core::connection::KEYCHAIN_SERVICE));
     let config_dir = config_dir::from_env()

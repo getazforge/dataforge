@@ -1,6 +1,7 @@
 //! The output dock: the focused console's messages, results and plan, and the table
 //! and the key opened from the explorer.
 
+mod compare;
 mod console;
 pub(crate) mod log;
 mod plan;
@@ -19,6 +20,7 @@ use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex
 use gpui_kit::*;
 
 use crate::backend::{Backend, KeyAt, SourceEvent, Sources};
+use crate::data_transfer::DiffView;
 use crate::engine_icon::engine_icon;
 pub use crate::grid::TableName;
 use crate::grid::{GridPanel, SelectionSummary};
@@ -32,6 +34,8 @@ enum Shown {
     Console,
     Table,
     Key,
+    /// The last compare.
+    Diff,
 }
 
 pub struct OutputPanel {
@@ -40,6 +44,7 @@ pub struct OutputPanel {
     console: Option<(Entity<ConsoleOutput>, Subscription)>,
     table: Entity<GridPanel>,
     key: Entity<KeyViewer>,
+    diff: Option<Entity<DiffView>>,
     shown: Shown,
     _source_events: Subscription,
 }
@@ -55,6 +60,7 @@ impl OutputPanel {
             console: None,
             table,
             key: cx.new(|cx| KeyViewer::new(backend, window, cx)),
+            diff: None,
             shown: Shown::Console,
             _source_events: cx.subscribe(sources, Self::follow_source),
         }
@@ -103,7 +109,7 @@ impl OutputPanel {
     pub fn selection_summary(&self, cx: &App) -> Option<SelectionSummary> {
         match self.shown {
             Shown::Table => self.table.read(cx).selection_summary().cloned(),
-            Shown::Key => None,
+            Shown::Key | Shown::Diff => None,
             Shown::Console => {
                 let (console, _) = self.console.as_ref()?;
                 console.read(cx).selection_summary(cx)
@@ -128,6 +134,8 @@ impl OutputPanel {
             Shown::Table
         } else if self.key.read(cx).key_name().is_some() {
             Shown::Key
+        } else if self.diff.is_some() {
+            Shown::Diff
         } else {
             Shown::Console
         };
@@ -182,7 +190,8 @@ impl OutputPanel {
         cx.notify();
     }
 
-    /// Messages, each result and the plan of the console, then the table and the key.
+    /// Messages, each result and the plan of the console, then the table, the key and the
+    /// compare.
     fn tabs(&self, cx: &mut Context<Self>) -> TabBar {
         let mut tabs = Vec::new();
         let mut selected = None;
@@ -228,6 +237,13 @@ impl OutputPanel {
             after_console.push((tabs.len(), shown));
             tabs.push(source_tab(name, source, cx));
         }
+        if let Some(diff) = &self.diff {
+            if self.shown == Shown::Diff {
+                selected = Some(tabs.len());
+            }
+            after_console.push((tabs.len(), Shown::Diff));
+            tabs.push(compare::diff_tab(diff, cx));
+        }
         let mut bar = TabBar::new("output-tabs")
             .underline()
             .small()
@@ -237,7 +253,8 @@ impl OutputPanel {
                 this.select(ix, shown.map_or(Shown::Console, |(_, shown)| *shown), cx);
             }));
         if let Some(toggle) = new_tabs_toggle {
-            bar = bar.suffix(toggle);
+            let compare = self.compare_button(cx);
+            bar = bar.suffix(h_flex().children(compare).child(toggle));
         }
         match selected {
             Some(ix) => bar.selected_index(ix),
@@ -353,7 +370,8 @@ impl Panel for OutputPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let has_tabs = self.console.is_some()
             || self.table.read(cx).table_name(cx).is_some()
-            || self.key.read(cx).key_name().is_some();
+            || self.key.read(cx).key_name().is_some()
+            || self.diff.is_some();
         h_flex()
             .gap_4()
             .text_sm()
@@ -375,6 +393,7 @@ impl Render for OutputPanel {
         let body = match self.shown {
             Shown::Table => Some(self.table.clone().into_any_element()),
             Shown::Key => Some(self.key.clone().into_any_element()),
+            Shown::Diff => self.diff.clone().map(IntoElement::into_any_element),
             Shown::Console => self
                 .console
                 .as_ref()
