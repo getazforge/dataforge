@@ -168,7 +168,7 @@ pub fn calls(sql: &str) -> Vec<QualifiedName> {
 /// What `sql` does, for a statement that creates a routine: the body of one written as a
 /// `$tag$` string, and `sql` itself otherwise.
 pub fn routine_body(sql: &str) -> &str {
-    let body = tokenize(sql)
+    let body = tokenize_as(Dialect::Postgres, sql)
         .into_iter()
         .filter(|token| token.kind == TokenKind::String)
         .map(|token| token.text(sql))
