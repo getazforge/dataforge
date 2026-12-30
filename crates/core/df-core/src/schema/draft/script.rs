@@ -1,7 +1,7 @@
 //! The script that creates or changes the table of a draft, and what the draft still
 //! lacks.
 
-use df_driver_api::Engine;
+use df_driver_api::{DriverError, Engine};
 use df_sql::Dialect;
 use df_sql::ddl::{self, Column, ForeignKey, Index, TableDesign, mysql};
 
@@ -98,6 +98,51 @@ impl TableDraft {
             check(blank(&found.expression), part, at, Field::Expression);
         }
         problems
+    }
+
+    /// The field the server refused the [script](Self::script) of a new table for: its
+    /// name when that is taken, or the type of the column the error points at. `None`
+    /// when the server does not say.
+    pub fn refused(&self, engine: Engine, error: &DriverError) -> Option<Problem> {
+        let taken = match engine {
+            Engine::Postgres => matches!(error.code.as_deref(), Some("42P07" | "42710")),
+            Engine::SqlServer => error.code.as_deref() == Some("2714"),
+            Engine::Sqlite => error.message.ends_with("already exists"),
+            _ => false,
+        };
+        if taken {
+            return Some(Problem {
+                part: None,
+                position: 0,
+                field: Field::Name,
+            });
+        }
+        let position = match engine {
+            // `Column, parameter, or variable #2: Cannot find data type nope.`
+            Engine::SqlServer => {
+                let (_, after) = error.message.split_once('#')?;
+                let digits = after.split(|c: char| !c.is_ascii_digit()).next()?;
+                digits.parse::<usize>().ok()?.checked_sub(1)?
+            }
+            // Each column has a line of its own, after the table's.
+            _ => {
+                let script = self.script(engine).ok()?;
+                let before = usize::try_from(error.position?).ok()?.checked_sub(1)?;
+                let before = script.script().chars().take(before);
+                let line = before.filter(|&c| c == '\n').count();
+                let whole = |text: &str| !text.contains('\n');
+                let mut columns = self.columns.iter();
+                if !whole(&self.name) || !columns.all(|column| whole(&column.name)) {
+                    return None;
+                }
+                line.checked_sub(1)?
+            }
+        };
+        (position < self.columns.len()).then_some(Problem {
+            part: Some(Part::Column),
+            position,
+            field: Field::Type,
+        })
     }
 
     /// The script that creates the table, or for one of the server changes it, or why

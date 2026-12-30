@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use df_core::ConnectionProfile;
+use df_core::Field;
 use df_core::connection::{PasswordStorage, ProfileStore, SavedProfile};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, SslMode};
 use forge_secrets::MemoryStore;
@@ -48,9 +49,11 @@ async fn core(folder: &Folder) -> Core {
     core
 }
 
-async fn names(core: &Core) -> Vec<Option<String>> {
+const NAMES: &str = "select name from t order by id";
+
+async fn read(core: &Core, sql: &str) -> Vec<Option<String>> {
     let mut session = core.session().await.expect("the file opens");
-    let read = session.execute("select name from t order by id", 9).await;
+    let read = session.execute(sql, 9).await;
     let Ok(ExecOutcome::Rows(set)) = read else {
         panic!("expected rows, got {read:?}");
     };
@@ -71,16 +74,70 @@ async fn a_file_is_added_whole_or_not_at_all() {
         format: Format::Csv,
         header: true,
         columns: vec![Some("id".into()), Some("name".into())],
+        create: None,
         cancel: Arc::default(),
+        started: oneshot::channel().0,
     };
 
     std::fs::write(&path, "id,name\n1,ann\n2,bob\n").expect("the file is written");
     assert_eq!(core.import_table(import()).await.expect("imported"), 2);
     let two = [Some("ann".to_owned()), Some("bob".to_owned())];
-    assert_eq!(names(&core).await, two);
+    assert_eq!(read(&core, NAMES).await, two);
 
     std::fs::write(&path, "id,name\n3,cat\n2,dan\n").expect("the file is written");
     let refused = core.import_table(import()).await.expect_err("2 is taken");
     assert!(refused.to_string().contains("UNIQUE"), "{refused}");
-    assert_eq!(names(&core).await, two);
+    assert_eq!(read(&core, NAMES).await, two);
+}
+
+#[tokio::test]
+async fn a_refused_table_says_which_field_and_a_failed_import_leaves_none() {
+    let folder = Folder::new("import-new-table");
+    let core = core(&folder).await;
+    let path = folder.0.join("rows.csv");
+    let import = |table: &str, data_type: &str| {
+        let mut draft = TableDraft::new("main");
+        draft.name = table.to_owned();
+        draft.columns[0].name = "code".to_owned();
+        draft.columns[0].data_type = data_type.to_owned();
+        let (started, starting) = oneshot::channel();
+        let import = Import {
+            table: TableId {
+                schema: "main".into(),
+                table: table.into(),
+            },
+            path: path.clone(),
+            format: Format::Csv,
+            header: true,
+            create: Some(Box::new(draft)),
+            columns: vec![Some("code".into())],
+            cancel: Arc::default(),
+            started,
+        };
+        (import, starting)
+    };
+    std::fs::write(&path, "code\n007\n").expect("the file is written");
+
+    for (table, data_type, field) in [
+        ("t", "text", Field::Name),
+        ("made", "text text((", Field::Type),
+    ] {
+        let (sent, starting) = import(table, data_type);
+        assert!(core.import_table(sent).await.is_err(), "{table}");
+        let refused = starting.await.expect("it is told");
+        assert_eq!(refused.expect_err("it is refused").0.field, field);
+    }
+
+    std::fs::write(&path, "code\n007\n8,9\n").expect("the file is written");
+    let (sent, starting) = import("made", "text");
+    assert!(core.import_table(sent).await.is_err(), "8 has a 9 too many");
+    assert_eq!(starting.await, Ok(Ok(())), "the table was there");
+    let tables = "select name from sqlite_schema where type = 'table'";
+    assert_eq!(read(&core, tables).await, [Some("t".to_owned())]);
+
+    std::fs::write(&path, "code\n007\n").expect("the file is written");
+    let (sent, _) = import("made", "text");
+    assert_eq!(core.import_table(sent).await.expect("imported"), 1);
+    let codes = read(&core, "select code from made").await;
+    assert_eq!(codes, [Some("007".to_owned())]);
 }

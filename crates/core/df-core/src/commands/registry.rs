@@ -49,7 +49,8 @@ static COMMANDS: [Command; 53] = [
     action(Action::ToggleBookmark, "Bookmark", Group::Navigate, EVERY_KIND),
     own("generate_ddl", "Generate DDL", Group::GenerateSql, EVERY_KIND),
     own("export", "Export", Group::Transfer, RELATIONS),
-    own("import", "Import", Group::Transfer, TABLES),
+    // Into a table, or a new one of a schema.
+    own("import", "Import", Group::Transfer, TABLES.and(Kinds::SCHEMA)),
     own("copy_table", "Copy to…", Group::Transfer, TABLES),
     own("compare_data", "Compare data…", Group::Transfer, TABLES),
     action(Action::Refresh, "Refresh", Group::Change, EVERY_KIND),

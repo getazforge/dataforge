@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use df_core::Format;
-use df_core::import::{self, ImportOptions, OnError};
+use df_core::import::{self, ImportOptions, NewTable, OnError};
 use df_core::transfer::TableId;
 
 use super::{
@@ -21,7 +21,9 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     let options = ImportOptions {
         format,
         header: params.bool("header", true)?,
-        create_table: params.bool("create_table", false)?,
+        create: params
+            .bool("create_table", false)?
+            .then_some(NewTable::Proposed),
         columns: Vec::new(),
         on_error: on_error(params)?,
     };
@@ -99,7 +101,9 @@ pub async fn preview(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     params.only(&["file", "header"])?;
     let (path, format) = file(env, params)?;
     let engine = env.default_profile().config.engine;
-    let columns = import::preview(engine, &path, format, params.bool("header", true)?).await?;
+    let columns = import::sample(engine, &path, &format, params.bool("header", true)?, 0)
+        .await?
+        .columns;
     let proposed: Vec<String> = columns
         .iter()
         .map(|c| format!("{} {}", c.name, c.sql_type.name(engine)))

@@ -27,6 +27,8 @@ pub const SOURCE: &str = "source";
 
 /// The id of the database's node.
 const DATABASE: &str = "database";
+/// The name of the group of a schema's tables, unless the engine has another.
+const TABLES: &str = "tables";
 
 #[derive(Debug, Default)]
 pub struct TreeModel {
@@ -289,6 +291,13 @@ impl TreeModel {
         self.nodes.get(id)
     }
 
+    /// The schema whose tables the node `id` of the tree groups.
+    pub fn schema_of_tables(&self, id: &str) -> Option<&Node> {
+        let (schema, group) = id.strip_prefix('g')?.strip_prefix(SEP)?.rsplit_once(SEP)?;
+        let schema = (group == TABLES).then(|| schema_id(schema))?;
+        self.nodes.get(&schema)
+    }
+
     /// What the node `id` of the tree stands for.
     pub fn kind(&self, id: &SharedString) -> Kind {
         if let Some(node) = self.nodes.get(id) {
@@ -332,7 +341,7 @@ fn relation_id(schema: &str, name: &str) -> SharedString {
 }
 
 /// The tables, partitions and views of a schema.
-fn relations(objects: &SchemaObjects) -> impl Iterator<Item = &String> {
+pub fn relations(objects: &SchemaObjects) -> impl Iterator<Item = &String> {
     let tables = objects.tables.iter();
     tables
         .flat_map(|table| std::iter::once(&table.name).chain(&table.partitions))

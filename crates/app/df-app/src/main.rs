@@ -40,6 +40,7 @@ mod source_label;
 mod start_window;
 mod status_bar;
 mod stripe;
+mod suggest;
 mod table_designer;
 mod tasks;
 mod theme;

@@ -144,9 +144,10 @@ impl Core {
             }
             BrowseCommand::SampleTable(rows, reply) => answer(reply, self.sample_table(rows).await),
             BrowseCommand::Import(import, reply) => answer(reply, self.import_table(import).await),
-            BrowseCommand::SampleFile(path, format, header, reply) => {
-                answer(reply, sample_file(path, format, header).await)
-            }
+            BrowseCommand::SampleFile(path, format, header, reply) => answer(
+                reply,
+                sample_file(self.config().engine, path, format, header).await,
+            ),
             BrowseCommand::LendSession(reply) => answer(reply, self.lend_session().await),
             BrowseCommand::Copy(request, reply) => answer(reply, self.copy_table(request).await),
             BrowseCommand::Compare(request, reply) => {
