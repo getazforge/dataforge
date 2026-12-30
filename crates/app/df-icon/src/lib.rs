@@ -6,7 +6,7 @@ use std::path::Path;
 
 use image::codecs::ico::{IcoEncoder, IcoFrame};
 use image::imageops::{self, FilterType};
-use image::{ExtendedColorType, ImageResult, RgbaImage};
+use image::{DynamicImage, ExtendedColorType, ImageResult, Rgba, RgbaImage};
 
 const SOURCE: &[u8] = include_bytes!("../../df-app/assets/icon/dataforge.png");
 
@@ -33,12 +33,34 @@ pub fn write_ico(source: &RgbaImage, path: &Path) -> ImageResult<()> {
     IcoEncoder::new(File::create(path)?).encode_images(&frames)
 }
 
+/// The pictures of the Windows installer, in the sizes WiX fixes. It writes its own text over
+/// them: on the left of the banner, and right of the first 164 pixels of the dialog.
+fn write_installer_images(source: &RgbaImage, directory: &Path) -> ImageResult<()> {
+    let white = Rgba([255; 4]);
+    let mut banner = RgbaImage::from_pixel(493, 58, white);
+    imageops::overlay(&mut banner, &scaled(source, 42), 441, 8);
+
+    let mut dialog = RgbaImage::from_pixel(493, 312, white);
+    imageops::overlay(&mut dialog, &scaled(source, 128), 18, 92);
+
+    for (image, name) in [(banner, "banner.bmp"), (dialog, "dialog.bmp")] {
+        // Windows Installer reads no transparency.
+        DynamicImage::from(image)
+            .into_rgb8()
+            .save(directory.join(name))?;
+    }
+    Ok(())
+}
+
 /// Writes every icon the packages of `target_os` need to `directory`.
 pub fn write_package_icons(directory: &Path, target_os: &str) -> ImageResult<()> {
     fs::create_dir_all(directory)?;
     let source = source()?;
     match target_os {
-        "windows" => return write_ico(&source, &directory.join("dataforge.ico")),
+        "windows" => {
+            write_ico(&source, &directory.join("dataforge.ico"))?;
+            return write_installer_images(&source, directory);
+        }
         // The packager reads the density from the name, and Linux themes stop at 512.
         "macos" => source.save(directory.join("512x512@2x.png"))?,
         _ => {}
@@ -67,7 +89,7 @@ mod tests {
             })
             .collect();
         fs::remove_dir_all(&directory).expect("the folder is removed");
-        files.sort_by_key(|(_, width)| *width);
+        files.sort_by_key(|(name, width)| (*width, name.clone()));
         files
     }
 
@@ -80,7 +102,14 @@ mod tests {
         with_retina.push(("512x512@2x.png".to_owned(), 1024));
         assert_eq!(written_for("macos"), with_retina);
         // Opening an ICO file gives its largest image.
-        let ico = vec![("dataforge.ico".to_owned(), 256)];
-        assert_eq!(written_for("windows"), ico);
+        let windows = [
+            ("dataforge.ico", 256),
+            ("banner.bmp", 493),
+            ("dialog.bmp", 493),
+        ];
+        assert_eq!(
+            written_for("windows"),
+            windows.map(|(name, width)| (name.to_owned(), width))
+        );
     }
 }
