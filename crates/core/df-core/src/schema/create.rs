@@ -11,19 +11,9 @@ use crate::CoreError;
 impl ScriptConfirmation {
     pub fn create_table(engine: Engine, design: &TableDesign) -> Result<Self, CoreError> {
         let dialect = dialect::of(engine)?;
-        let table = match dialect {
-            Dialect::Sqlite => ddl::sqlite::create_table,
-            Dialect::Postgres => ddl::create_table,
-            Dialect::MySql => ddl::mysql::create_table,
-            Dialect::SqlServer => ddl::mssql::create_table,
-        };
-        let indexes = design
-            .indexes
-            .iter()
-            .map(|index| index_statement(dialect, &design.schema, &design.table, index));
         Ok(Self::written_in(
             dialect,
-            std::iter::once(table(design)).chain(indexes),
+            table_statements(dialect, design, None),
         ))
     }
 
@@ -37,6 +27,26 @@ impl ScriptConfirmation {
         let statement = index_statement(dialect, schema, table, index);
         Ok(Self::written_in(dialect, [statement]))
     }
+}
+
+/// The table and then its indexes. `comment` is the table's where `create table` takes
+/// it, which is MySQL; the other engines comment with statements of their own.
+pub(super) fn table_statements(
+    dialect: Dialect,
+    design: &TableDesign,
+    comment: Option<&str>,
+) -> Vec<String> {
+    let table = match dialect {
+        Dialect::Sqlite => ddl::sqlite::create_table(design),
+        Dialect::Postgres => ddl::create_table(design),
+        Dialect::MySql => ddl::mysql::create_table_with_indexes(design, &[], comment),
+        Dialect::SqlServer => ddl::mssql::create_table(design),
+    };
+    let indexes = design
+        .indexes
+        .iter()
+        .map(|index| index_statement(dialect, &design.schema, &design.table, index));
+    std::iter::once(table).chain(indexes).collect()
 }
 
 fn index_statement(dialect: Dialect, schema: &str, table: &str, index: &Index) -> String {
