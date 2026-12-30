@@ -44,7 +44,7 @@ impl Core {
         }
         // No current schema, as in the console's runs: a PostgreSQL tab cannot name the
         // one the server's search path gives it.
-        complete(text, caret, None, explorer).await
+        complete(config.engine, text, caret, None, explorer).await
     }
 }
 

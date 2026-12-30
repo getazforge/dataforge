@@ -33,12 +33,19 @@ pub fn quoted_ident(name: &str) -> String {
 /// How a statement writes its names: [`ident`] for PostgreSQL, or an engine's own rule.
 pub(crate) type Quote = fn(&str) -> Cow<'_, str>;
 
-/// The name a quoted identifier stands for; `None` when `quoted` is not a whole one.
+/// The name that an identifier in double quotes, backticks or brackets stands for; `None`
+/// when `quoted` is not a whole one.
 pub fn unquote_ident(quoted: &str) -> Option<String> {
-    let inner = quoted.strip_prefix('"')?.strip_suffix('"')?;
-    // Inside, a quote only comes doubled.
-    let closed = inner.split("\"\"").all(|piece| !piece.contains('"'));
-    closed.then(|| inner.replace("\"\"", "\""))
+    let (inner, close) = match quoted.split_at_checked(1)? {
+        ("[", rest) => (rest, "]"),
+        (quote @ ("\"" | "`"), rest) => (rest, quote),
+        _ => return None,
+    };
+    let inner = inner.strip_suffix(close)?;
+    // Inside, the closing quote only comes doubled.
+    let doubled = close.repeat(2);
+    let closed = inner.split(&doubled).all(|piece| !piece.contains(close));
+    closed.then(|| inner.replace(&doubled, close))
 }
 
 /// Whether the lower-case `word` must be quoted to be used as a name.
@@ -323,6 +330,11 @@ mod tests {
             ("\"open\"\"", None),
             ("\"", None),
             ("plain", None),
+            ("", None),
+            ("`we``ird`", Some("we`ird")),
+            ("[we]]ird [db]", Some("we]ird [db")),
+            ("[open", None),
+            ("[open]]", None),
         ];
         for (quoted, name) in cases {
             assert_eq!(unquote_ident(quoted).as_deref(), name, "{quoted}");

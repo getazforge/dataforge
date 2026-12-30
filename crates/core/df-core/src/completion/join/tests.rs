@@ -1,3 +1,4 @@
+use df_sql::Dialect::{self, MySql, Postgres, SqlServer};
 use df_sql::references::join_site;
 
 use super::*;
@@ -90,8 +91,8 @@ fn offers_joins_before_the_other_tables() {
     ];
     let tables = shop();
     for (sql, joins, others) in cases {
-        let site = join_site(sql, sql.len()).expect("a join is being written");
-        let suggestions = offer(&site, sql, None, &tables);
+        let site = join_site(Postgres, sql, sql.len()).expect("a join is being written");
+        let suggestions = offer(Postgres, &site, sql, None, &tables);
         let (joined, plain): (Vec<_>, Vec<_>) = suggestions
             .iter()
             .partition(|s| s.kind == SuggestionKind::Join);
@@ -113,9 +114,9 @@ fn quotes_names_that_need_it() {
         table("S.user", &[]),
     ];
     let sql = "select * from \"S\".\"Order\" \"O\" join ";
-    let site = join_site(sql, sql.len()).expect("a join is being written");
+    let site = join_site(Postgres, sql, sql.len()).expect("a join is being written");
     assert_eq!(
-        offer(&site, sql, None, &tables)[0].insert,
+        offer(Postgres, &site, sql, None, &tables)[0].insert,
         "\"S\".\"user\" u on \"O\".\"User\" = u.\"Id\""
     );
 }
@@ -135,9 +136,9 @@ fn ranks_the_current_schema_first() {
         (Some("b"), "b.items a.items b.orders a.orders"),
     ];
     let sql = "select * from a.orders o join ";
-    let site = join_site(sql, sql.len()).expect("a join is being written");
+    let site = join_site(Postgres, sql, sql.len()).expect("a join is being written");
     for (current, expected) in cases {
-        let offered: Vec<String> = offer(&site, sql, current, &tables)
+        let offered: Vec<String> = offer(Postgres, &site, sql, current, &tables)
             .iter()
             .filter_map(|s| s.insert.split_whitespace().next().map(str::to_owned))
             .collect();
@@ -193,12 +194,49 @@ fn joins_from_tables_written_without_their_schema() {
         (None, "select * from orders o join ", &[]),
     ];
     for (current, sql, expected) in cases {
-        let site = join_site(sql, sql.len()).expect("a join is being written");
-        let joins: Vec<String> = offer(&site, sql, *current, &tables)
+        let site = join_site(Postgres, sql, sql.len()).expect("a join is being written");
+        let joins: Vec<String> = offer(Postgres, &site, sql, *current, &tables)
             .into_iter()
             .filter(|s| s.kind == SuggestionKind::Join)
             .map(|s| s.insert)
             .collect();
         assert_eq!(&joins, expected, "{current:?} {sql}");
+    }
+}
+
+#[test]
+fn writes_joins_by_the_rules_of_each_dialect() {
+    let tables = [
+        table("s.Order Lines", &[(&["order"], "s.Orders", &["Id"])]),
+        table("s.Orders", &[]),
+    ];
+    // What the query has, then the join offered.
+    let cases: [(Dialect, &str, &str); 4] = [
+        (
+            MySql,
+            "select * from s.Orders x join ",
+            "`s`.`Order Lines` `o` on `x`.`Id` = `o`.`order`",
+        ),
+        // The name in another case, and an alias that only differs in case from the new one.
+        (
+            MySql,
+            "select O.a from s.orders O join ",
+            "`s`.`Order Lines` `o1` on `O`.`Id` = `o1`.`order`",
+        ),
+        (
+            SqlServer,
+            "select * from s.[ORDER LINES] join ",
+            "[s].[Orders] [o] on [s].[Order Lines].[order] = [o].[Id]",
+        ),
+        (
+            SqlServer,
+            "select * from \"s\".[Orders] as [my o] join ",
+            "[s].[Order Lines] [o] on [my o].[Id] = [o].[order]",
+        ),
+    ];
+    for (dialect, sql, expected) in cases {
+        let site = join_site(dialect, sql, sql.len()).expect("a join is being written");
+        let offered = offer(dialect, &site, sql, None, &tables);
+        assert_eq!(offered[0].insert, expected, "{dialect} {sql}");
     }
 }

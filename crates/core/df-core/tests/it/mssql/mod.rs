@@ -6,6 +6,7 @@
 mod support;
 
 mod actions;
+mod completion;
 mod grid;
 mod import;
 mod plan;

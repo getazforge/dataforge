@@ -6,6 +6,7 @@
 pub(crate) mod support;
 
 mod actions;
+mod completion;
 mod grid;
 mod plan;
 mod retype;

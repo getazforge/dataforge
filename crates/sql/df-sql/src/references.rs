@@ -4,8 +4,9 @@
 
 use std::ops::Range;
 
-use crate::lexer::{Token, TokenKind, tokenize};
-use crate::{quote, statement_at};
+use crate::keywords::is_plain_keyword;
+use crate::lexer::{Token, TokenKind, tokenize_as};
+use crate::{Dialect, quote, statement_at_as};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableReference {
@@ -16,7 +17,9 @@ pub struct TableReference {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamePart {
-    /// The name as the catalog stores it: unquoted, or folded to lower case.
+    /// The name without its quotes. PostgreSQL's bare names are folded to lower case, as its
+    /// catalog stores them; those of other dialects stay as written, for the server's
+    /// settings say whether case matters.
     pub name: String,
     /// Byte range in the source, quotes included.
     pub span: Range<usize>,
@@ -41,12 +44,24 @@ pub struct JoinSite {
     pub takes_on: bool,
 }
 
-/// Unreserved words that can follow a table name, so they are not its alias.
-const CLAUSES_AFTER_TABLE: &[&str] = &["set", "overriding"];
+/// Words that can follow a table name and that [`Words::is_reserved`] does not know, so they
+/// are not its alias.
+fn clauses_after_table(dialect: Dialect) -> &'static [&'static str] {
+    match dialect {
+        Dialect::Postgres | Dialect::Sqlite => &["set", "overriding"],
+        Dialect::MySql => &["for", "lock", "partition", "window"],
+        Dialect::SqlServer => &["for", "option", "tablesample"],
+    }
+}
+
+/// [`table_references_as`] for PostgreSQL.
+pub fn table_references(sql: &str) -> Vec<TableReference> {
+    table_references_as(Dialect::Postgres, sql)
+}
 
 /// The names after `from`, `join`, `update`, `insert into` and `merge into`, in order.
-pub fn table_references(sql: &str) -> Vec<TableReference> {
-    let words = Words::new(sql);
+pub fn table_references_as(dialect: Dialect, sql: &str) -> Vec<TableReference> {
+    let words = Words::new(dialect, sql);
     let mut found = Vec::new();
     // One flag per open parenthesis: whether a `select` or `delete` appeared at that
     // depth. Without one, `from` belongs to a function, as in `extract(year from x)`.
@@ -86,11 +101,11 @@ pub fn table_references(sql: &str) -> Vec<TableReference> {
 }
 
 /// The join being written when `caret`, a byte offset, comes after `join` and a space.
-pub fn join_site(sql: &str, caret: usize) -> Option<JoinSite> {
-    let words = Words::new(sql);
+pub fn join_site(dialect: Dialect, sql: &str, caret: usize) -> Option<JoinSite> {
+    let words = Words::new(dialect, sql);
     let join = words.spaced_word_before(caret, "join")?;
-    let statement = statement_at(sql, words.tokens[join].span.start)?;
-    let in_statement = Words::new(statement.text);
+    let statement = statement_at_as(dialect, sql, words.tokens[join].span.start)?;
+    let in_statement = Words::new(dialect, statement.text);
     let names_in_use = (0..in_statement.tokens.len())
         .filter(|at| !in_statement.symbol(at + 1, "."))
         .filter_map(|at| in_statement.part(at))
@@ -108,8 +123,8 @@ pub fn join_site(sql: &str, caret: usize) -> Option<JoinSite> {
 
 /// Whether `caret`, a byte offset, comes after the `from` of a query and a space, where
 /// its first table is typed.
-pub fn from_site(sql: &str, caret: usize) -> bool {
-    let words = Words::new(sql);
+pub fn from_site(dialect: Dialect, sql: &str, caret: usize) -> bool {
+    let words = Words::new(dialect, sql);
     words
         .spaced_word_before(caret, "from")
         .is_some_and(|from| words.belongs_to_query(from))
@@ -117,8 +132,8 @@ pub fn from_site(sql: &str, caret: usize) -> bool {
 
 /// The word before the dot when `caret`, a byte offset, sits right after `<word>.`: an
 /// alias or a table name whose columns are being typed.
-pub fn qualifier_at(sql: &str, caret: usize) -> Option<NamePart> {
-    let words = Words::new(sql);
+pub fn qualifier_at(dialect: Dialect, sql: &str, caret: usize) -> Option<NamePart> {
+    let words = Words::new(dialect, sql);
     let dot = words
         .tokens
         .iter()
@@ -131,13 +146,13 @@ pub fn qualifier_at(sql: &str, caret: usize) -> Option<NamePart> {
 /// The name that `offset`, a byte offset, is in or beside. A keyword is not one, unless
 /// it follows a dot.
 pub fn name_at(sql: &str, offset: usize) -> Option<QualifiedName> {
-    let words = Words::new(sql);
+    let words = Words::new(Dialect::Postgres, sql);
     let touches = |token: &Token| token.span.start <= offset && offset <= token.span.end;
     let (at, name) = (0..words.tokens.len())
         .filter(|at| touches(&words.tokens[*at]))
         .find_map(|at| Some((at, words.part(at)?)))?;
     let qualified = at > 0 && words.symbol(at - 1, ".");
-    if !qualified && words.keyword(at).is_some_and(|w| quote::is_keyword(&w)) {
+    if !qualified && words.is_reserved(at) {
         return None;
     }
     let qualifier = (qualified && at > 1).then(|| words.part(at - 2)).flatten();
@@ -146,15 +161,20 @@ pub fn name_at(sql: &str, offset: usize) -> Option<QualifiedName> {
 
 /// The significant tokens of a text.
 struct Words<'a> {
+    dialect: Dialect,
     source: &'a str,
     tokens: Vec<Token>,
 }
 
 impl<'a> Words<'a> {
-    fn new(source: &'a str) -> Self {
-        let mut tokens = tokenize(source);
+    fn new(dialect: Dialect, source: &'a str) -> Self {
+        let mut tokens = tokenize_as(dialect, source);
         tokens.retain(|token| !token.kind.is_trivia());
-        Self { source, tokens }
+        Self {
+            dialect,
+            source,
+            tokens,
+        }
     }
 
     /// The bare word at `at`, lower-cased.
@@ -163,6 +183,14 @@ impl<'a> Words<'a> {
             .get(at)
             .filter(|t| t.kind == TokenKind::Word)
             .map(|t| t.text(self.source).to_ascii_lowercase())
+    }
+
+    /// Whether the bare word at `at` cannot be a name.
+    fn is_reserved(&self, at: usize) -> bool {
+        self.keyword(at).is_some_and(|word| match self.dialect {
+            Dialect::Postgres => quote::is_keyword(&word),
+            dialect => is_plain_keyword(dialect, &word),
+        })
     }
 
     fn is(&self, at: Option<usize>, words: &[&str]) -> bool {
@@ -179,7 +207,7 @@ impl<'a> Words<'a> {
     /// The index of `word` when only whitespace, at least some, separates it from `caret`.
     fn spaced_word_before(&self, caret: usize, word: &str) -> Option<usize> {
         let at = self.tokens.iter().rposition(|t| t.span.end < caret)?;
-        let spaced = tokenize(self.source).iter().any(|token| {
+        let spaced = tokenize_as(self.dialect, self.source).iter().any(|token| {
             token.kind == TokenKind::Whitespace
                 && token.span.start < caret
                 && caret <= token.span.end
@@ -262,7 +290,7 @@ impl<'a> Words<'a> {
             at += 1;
         }
         // A reserved word here is the next clause of a half-typed statement.
-        if self.keyword(at).is_some_and(|w| quote::is_keyword(&w)) {
+        if self.is_reserved(at) {
             return None;
         }
         let first = self.part(at)?;
@@ -292,9 +320,8 @@ impl<'a> Words<'a> {
         if self.is(Some(at), &["as"]) {
             at += 1;
         }
-        let is_clause = self.keyword(at).is_some_and(|word| {
-            quote::is_keyword(&word) || CLAUSES_AFTER_TABLE.contains(&word.as_str())
-        });
+        let is_clause =
+            self.is_reserved(at) || self.is(Some(at), clauses_after_table(self.dialect));
         if is_clause { None } else { self.part(at) }
     }
 
@@ -302,7 +329,8 @@ impl<'a> Words<'a> {
         let token = self.tokens.get(at)?;
         let text = token.text(self.source);
         let name = match token.kind {
-            TokenKind::Word => text.to_ascii_lowercase(),
+            TokenKind::Word if self.dialect == Dialect::Postgres => text.to_ascii_lowercase(),
+            TokenKind::Word => text.to_owned(),
             TokenKind::QuotedIdent => quote::unquote_ident(text)?,
             _ => return None,
         };
