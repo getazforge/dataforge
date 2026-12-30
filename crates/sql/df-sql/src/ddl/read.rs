@@ -105,6 +105,9 @@ fn is_column(dialect: Dialect, code: &Code<'_>, at: usize) -> bool {
     if code.kind(at) != Some(TokenKind::Word) {
         return true;
     }
+    if in_phrase(code, at) {
+        return false;
+    }
     match dialect {
         // They print every column in quotes.
         Dialect::MySql | Dialect::SqlServer => false,
@@ -117,6 +120,22 @@ fn is_column(dialect: Dialect, code: &Code<'_>, at: usize) -> bool {
                 )
                 || code.is_any(before(1), &["where", "and", "or", "not"])
         }
+    }
+}
+
+/// Whether the bare word at `at` is part of a type or phrase of several words, such as
+/// `timestamp with time zone`, that [`is_plain_keyword`] does not know.
+fn in_phrase(code: &Code<'_>, at: usize) -> bool {
+    const FIELDS: &[&str] = &["year", "month", "day", "hour", "minute", "second"];
+    let follows = |words: &[&str]| code.is_any(at.wrapping_sub(1), words);
+    match code.text(at).to_ascii_lowercase().as_str() {
+        "at" | "without" => code.is(at + 1, "time"),
+        "time" => follows(&["at", "with", "without"]),
+        "zone" => follows(&["time"]),
+        "precision" => follows(&["double"]),
+        "varying" => follows(&["character", "char", "bit"]),
+        "to" => follows(FIELDS),
+        field => FIELDS.contains(&field) && follows(&["interval", "to"]),
     }
 }
 
@@ -238,6 +257,79 @@ mod tests {
         for (dialect, elements, column, expected) in cases {
             let found = mentions(dialect, elements, column);
             assert_eq!(found, expected, "{column} in {elements}");
+        }
+    }
+
+    #[test]
+    fn a_word_of_a_type_or_phrase_is_no_column() {
+        let postgres = [
+            ("(((x)::timestamp with time zone))", "zone", false),
+            ("(((x)::timestamp with time zone))", "time", false),
+            ("(((x)::time(3) without time zone))", "without", false),
+            ("((x AT TIME ZONE 'UTC'::text))", "zone", false),
+            ("((x at time zone 'UTC'::text))", "zone", false),
+            ("((x at time zone 'UTC'::text))", "time", false),
+            ("((x at time zone 'UTC'::text))", "at", false),
+            ("((x AT TIME ZONE zone))", "zone", true),
+            ("((at AT TIME ZONE 'UTC'::text))", "at", true),
+            ("(((x)::double precision))", "precision", false),
+            ("(((x)::character varying))", "varying", false),
+            ("(((x)::bit varying(3)))", "varying", false),
+            ("(((x)::interval day to second))", "day", false),
+            ("(((x)::interval day to second))", "to", false),
+            ("(((x)::interval day to second))", "second", false),
+            ("(((day)::interval day to second))", "day", true),
+            ("(zone)", "zone", true),
+            ("(lower(zone))", "zone", true),
+            ("(a, zone DESC)", "zone", true),
+            ("(a) WHERE (zone > 0)", "zone", true),
+            ("(a) WHERE zone > 0", "zone", true),
+            ("(\"zone\")", "zone", true),
+            ("(varying, \"precision\", \"time\")", "varying", true),
+            ("(varying, \"precision\", \"time\")", "precision", true),
+            ("(varying, \"precision\", \"time\")", "time", true),
+            (
+                "((CASE WHEN (a > 0) THEN second ELSE day END))",
+                "day",
+                true,
+            ),
+        ]
+        .map(|(elements, column, expected)| (Dialect::Postgres, elements, column, expected));
+        let others = [
+            (
+                Dialect::MySql,
+                "((cast(`x` as double precision)))",
+                "precision",
+                false,
+            ),
+            (
+                Dialect::MySql,
+                "((cast(`precision` as double precision)))",
+                "precision",
+                true,
+            ),
+            (
+                Dialect::Sqlite,
+                "(cast(x as double precision))",
+                "precision",
+                false,
+            ),
+            (
+                Dialect::Sqlite,
+                "(cast(x as char varying))",
+                "varying",
+                false,
+            ),
+            (
+                Dialect::Sqlite,
+                "(cast(varying as char varying))",
+                "varying",
+                true,
+            ),
+        ];
+        for (dialect, elements, column, expected) in postgres.into_iter().chain(others) {
+            let found = mentions(dialect, elements, column);
+            assert_eq!(found, expected, "{dialect}: {column} in {elements}");
         }
     }
 
