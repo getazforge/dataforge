@@ -55,7 +55,7 @@ fn an_edit_of_a_moved_column_is_of_that_column(cx: &mut TestAppContext) {
 
     press("left", cx);
     assert_eq!(copy(cx), "new");
-    press("ctrl-alt-z", cx);
+    press("secondary-alt-z", cx);
     let BrowseCommand::Stage(Staging::Revert { column, .. }, _) = sent(&mut commands) else {
         panic!("expected a revert");
     };
@@ -68,7 +68,7 @@ fn null_goes_to_the_column_shown(cx: &mut TestAppContext) {
     choose("column-0", "hide-column", cx);
     select(&panel, TableSelection::Cell(0, 1), cx);
 
-    press("ctrl-alt-n", cx);
+    press("secondary-alt-n", cx);
 
     let edit = staged(&mut commands);
     assert_eq!((edit.column.as_str(), edit.value), ("c", None));

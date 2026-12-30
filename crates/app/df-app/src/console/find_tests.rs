@@ -189,9 +189,9 @@ fn replace_changes_the_current_match_and_moves_to_the_next(cx: &mut TestAppConte
     assert_eq!(text(&editor, cx), replaced.replacen("AS", "was", 1));
 
     click_editor(&editor, cx);
-    press("ctrl-z", cx);
+    press("secondary-z", cx);
     assert_eq!(text(&editor, cx), replaced);
-    press("ctrl-z", cx);
+    press("secondary-z", cx);
     assert_eq!(text(&editor, cx), SQL);
 }
 
@@ -209,7 +209,7 @@ fn replace_all_is_one_undo_step(cx: &mut TestAppContext) {
     );
     assert_eq!(counter(cx).as_deref(), Some("0/0"));
     press("escape", cx);
-    press("ctrl-z", cx);
+    press("secondary-z", cx);
     assert_eq!(text(&editor, cx), SQL);
 }
 

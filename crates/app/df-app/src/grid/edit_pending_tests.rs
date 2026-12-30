@@ -34,7 +34,7 @@ fn a_failed_submit_keeps_the_marks_and_a_successful_one_clears_them(cx: &mut Tes
     select(&panel, 0, 0, cx);
     change("amy", 1, &mut commands, cx);
 
-    press("ctrl-enter", cx);
+    press("secondary-enter", cx);
     let error = CoreError::UnexpectedResult("violates check constraint".into());
     submitted(&mut commands).send(Err(error)).expect("waits");
 
@@ -62,7 +62,7 @@ fn a_submit_whose_reload_fails_still_clears_the_marks(cx: &mut TestAppContext) {
     select(&panel, 0, 0, cx);
     change("amy", 1, &mut commands, cx);
 
-    press("ctrl-enter", cx);
+    press("secondary-enter", cx);
     let failed = Submitted::ReloadFailed("connection lost".into());
     submitted(&mut commands).send(Ok(failed)).expect("waits");
 
