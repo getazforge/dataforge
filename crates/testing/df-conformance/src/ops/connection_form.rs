@@ -89,6 +89,7 @@ pub fn from_url(case: &Case, params: &Params<'_>) -> OpResult {
         read_only: _,
         ssl_mode: _,
         ssh: _,
+        properties: _,
     } = &draft;
     let ConnectionFields { user, .. } = fields;
 
@@ -221,12 +222,14 @@ pub fn copy_paste(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
                     read_only,
                     ssl_mode,
                     ssh,
+                    properties,
                 } = draft;
                 name == "pg-a [2]"
                     && fields.user.as_deref() == Some(user)
                     && *read_only == config.read_only
                     && *ssl_mode == config.ssl_mode
                     && *ssh == profile.ssh
+                    && *properties == config.properties
                     && !format!("{draft:?}").contains(password.as_str())
             });
             let shown = pasted.as_ref().map(|draft| &draft.name);

@@ -16,6 +16,8 @@ pub struct DataSourceDraft {
     pub ssl_mode: SslMode,
     /// The bastion, likewise only from a copied data source.
     pub ssh: Option<SshConfig>,
+    /// The driver properties, likewise.
+    pub properties: Vec<(String, String)>,
 }
 
 impl DataSourceDraft {
@@ -31,6 +33,7 @@ impl DataSourceDraft {
             read_only: false,
             ssl_mode: SslMode::default(),
             ssh: None,
+            properties: Vec::new(),
         })
     }
 }
