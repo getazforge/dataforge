@@ -111,6 +111,8 @@ pub struct GridDelegate {
     pub(super) reveal: Option<usize>,
     /// The focus of the view that shows the rows, when it is not the table.
     pub(super) view_focus: Option<FocusHandle>,
+    /// The user ended the session of the open table.
+    pub(super) disconnected: bool,
     pub status: Status,
 }
 
@@ -151,6 +153,7 @@ impl GridDelegate {
             switch: None,
             reveal: None,
             view_focus: None,
+            disconnected: false,
             status: Status::Idle(String::new()),
         }
     }
@@ -276,6 +279,7 @@ impl GridDelegate {
         let table = self.table_name.take();
         self.reset("");
         self.table_name = table;
+        self.disconnected = true;
         self.status = Status::Error("Disconnected".into());
     }
 
@@ -293,6 +297,7 @@ impl GridDelegate {
         self.next = None;
         self.preview = None;
         self.switch = None;
+        self.disconnected = false;
         self.table_name = None;
         self.columns.clear();
         self.schema.clear();

@@ -67,12 +67,25 @@ impl OutputPanel {
     }
 
     /// A table or a key read on a session that has ended is not shown as if it could go on.
-    fn follow_source(&mut self, _: Entity<Sources>, event: &SourceEvent, cx: &mut Context<Self>) {
+    /// The table is read again when its source was only changed.
+    fn follow_source(
+        &mut self,
+        sources: Entity<Sources>,
+        event: &SourceEvent,
+        cx: &mut Context<Self>,
+    ) {
         match event {
-            SourceEvent::Ended { key, .. } => {
+            SourceEvent::Ended { key, reopen } => {
                 let open = self.table_opened(cx);
                 if open.is_some_and(|open| open.source.key() == *key) {
-                    self.table.update(cx, |grid, cx| grid.disconnected(cx));
+                    let listed = sources.read(cx).iter().any(|source| source.key() == *key);
+                    self.table.update(cx, |grid, cx| {
+                        if *reopen && listed {
+                            grid.source_changed(cx);
+                        } else {
+                            grid.disconnected(cx);
+                        }
+                    });
                 }
                 let viewer = self.key.read(cx);
                 if viewer.key_name().is_some() && viewer.source().key() == *key {
