@@ -1,8 +1,10 @@
 //! The table designer, a tab: the table as a tree on the left, the form of the selected
-//! node on the right, and the script that creates it below. It runs the script and stays
-//! as it is when the server refuses it.
+//! node on the right, and the script that creates or changes it below. It runs the script
+//! and stays as it is when the server refuses it.
 
 mod catalog;
+#[cfg(test)]
+mod edit_tests;
 mod form;
 mod panes;
 mod suggest;
@@ -11,20 +13,32 @@ mod tests;
 mod tree;
 mod view;
 
-use df_core::{Part, TableDraft};
+use df_core::{CoreError, Part, ScriptConfirmation, TableChange, TableDraft};
 use df_driver_api::Engine;
 use gpui_kit::component::dock::PanelEvent;
 use gpui_kit::*;
 
 use crate::backend::Backend;
+use crate::production::{self, Question};
 use catalog::Catalog;
 use form::{Form, Slot};
 
 /// What the tab asks of the editor area.
 pub enum DesignerEvent {
     CloseRequested,
-    /// The table is on the server, in this schema.
-    Created(String),
+    /// The table is on the server as designed, in this schema.
+    Applied(String),
+}
+
+/// Which table a designer is for.
+#[derive(Clone, Debug)]
+pub enum Target {
+    New,
+    /// One of the server, with a part of the kind `add` to fill in.
+    Table {
+        name: String,
+        add: Option<Part>,
+    },
 }
 
 /// A node of the tree.
@@ -33,11 +47,22 @@ enum Node {
     Table,
     Folder(Part),
     Item(Part, usize),
+    /// One of the server's table that the draft no longer has, by its position there.
+    Removed(Part, usize),
+}
+
+/// Whether there is a table to design yet.
+enum Reading {
+    Done,
+    /// A part asked for before the table was read.
+    Loading(Option<Part>),
+    Failed(SharedString),
 }
 
 pub struct TableDesigner {
     backend: Backend,
     engine: Engine,
+    reading: Reading,
     draft: TableDraft,
     /// The draft as it was opened, to tell whether closing would lose anything.
     opened: TableDraft,
@@ -59,17 +84,26 @@ impl EventEmitter<PanelEvent> for TableDesigner {}
 impl EventEmitter<DesignerEvent> for TableDesigner {}
 
 impl TableDesigner {
-    /// A new table in `schema`, on the source of `backend`.
+    /// The table of `target` in `schema`, on the source of `backend`.
     pub fn new(
         backend: Backend,
         schema: &str,
+        target: Target,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let draft = TableDraft::new(schema);
+        let mut draft = TableDraft::new(schema);
+        let reading = match &target {
+            Target::New => Reading::Done,
+            Target::Table { name, add } => {
+                draft.name.clone_from(name);
+                Reading::Loading(*add)
+            }
+        };
         let mut designer = Self {
             engine: backend.engine(),
             backend,
+            reading,
             opened: draft.clone(),
             draft,
             selected: Node::Table,
@@ -83,8 +117,87 @@ impl TableDesigner {
             shown: false,
         };
         designer.load_catalog(window, cx);
-        designer.open_form(window, cx);
+        match target {
+            Target::New => designer.open_form(window, cx),
+            Target::Table { name, .. } => designer.read_table(&name, window, cx),
+        }
         designer
+    }
+
+    fn read_table(&mut self, table: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let schema = self.draft.schema.clone();
+        let definition = self.backend.table_definition(&schema, table);
+        let table = table.to_owned();
+        cx.spawn_in(window, async move |this, cx| {
+            let definition = definition.await;
+            // Fails only once the tab is gone.
+            let _ = this.update_in(cx, |this, window, cx| {
+                let draft = definition.and_then(|definition| {
+                    TableDraft::of_table(this.engine, &schema, &table, definition)
+                        .map_err(|refusal| refusal.to_string())
+                });
+                this.read(draft, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn read(
+        &mut self,
+        draft: Result<TableDraft, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let add = match self.reading {
+            Reading::Loading(add) => add,
+            Reading::Done | Reading::Failed(_) => None,
+        };
+        match draft {
+            Ok(draft) => {
+                self.opened = draft.clone();
+                self.draft = draft;
+                self.reading = Reading::Done;
+                self.open_form(window, cx);
+                if let Some(part) = add {
+                    self.add_part(part, window, cx);
+                    // Nothing typed yet, nothing to lose.
+                    self.opened = self.draft.clone();
+                }
+            }
+            Err(why) => self.reading = Reading::Failed(why.into()),
+        }
+        cx.notify();
+    }
+
+    /// Adds a part of this kind to fill in; a table has one primary key, which is shown
+    /// when it is there already.
+    pub fn add_part(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
+        match &mut self.reading {
+            Reading::Loading(add) => return *add = Some(part),
+            Reading::Failed(_) => return,
+            Reading::Done => {}
+        }
+        let primary = self.draft.keys.iter().position(|key| key.primary);
+        match primary {
+            Some(at) if part == Part::Key => {
+                self.select(Node::Item(part, at), window, cx);
+                self.focus(window, cx);
+            }
+            _ => self.add_node(part, window, cx),
+        }
+    }
+
+    /// Whether this is the designer of the table of `target`, one still worth showing.
+    pub fn edits(&self, backend: &Backend, schema: &str, target: &Target) -> bool {
+        let of_a_table = match self.reading {
+            Reading::Loading(_) => true,
+            Reading::Done => self.draft.is_existing(),
+            Reading::Failed(_) => false,
+        };
+        matches!(target, Target::Table { name, .. } if of_a_table
+            && self.backend.key() == backend.key()
+            && self.draft.schema == schema
+            && self.draft.name == *name)
     }
 
     pub fn backend(&self) -> &Backend {
@@ -164,17 +277,55 @@ impl TableDesigner {
         self.focus(window, cx);
     }
 
-    /// Sends the script shown; the button is disabled while there is a problem.
-    fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.running || !self.draft.problems().is_empty() {
-            return;
+    /// The script to send; `None` while there is nothing to run or something is missing.
+    fn runnable(&self) -> Option<Result<ScriptConfirmation, CoreError>> {
+        if self.running || !matches!(self.reading, Reading::Done) {
+            return None;
         }
-        let confirmation = match self.draft.script(self.engine) {
-            Ok(confirmation) => confirmation,
-            Err(refusal) => {
+        if !self.draft.problems().is_empty() {
+            return None;
+        }
+        let script = self.draft.script(self.engine);
+        let empty = script
+            .as_ref()
+            .is_ok_and(|confirmation| confirmation.script().is_empty());
+        (!empty).then_some(script)
+    }
+
+    /// Runs the script shown, asking first on production, and anywhere about a change
+    /// that can lose data or changes what identifies a row.
+    fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let script = match self.runnable() {
+            Some(Ok(confirmation)) => confirmation.script().to_owned(),
+            Some(Err(refusal)) => {
                 self.error = Some(refusal.to_string().into());
                 return cx.notify();
             }
+            None => return,
+        };
+        let source = self.backend.source_name();
+        let question = if production::is_production(&source, cx) {
+            Question::production(&source, script)
+        } else if self
+            .draft
+            .changes(self.engine)
+            .iter()
+            .any(TableChange::is_risky)
+        {
+            Question::anywhere(&source, script)
+        } else {
+            return self.send(window, cx);
+        };
+        let designer = cx.entity();
+        let run = move |window: &mut Window, cx: &mut App| {
+            designer.update(cx, |designer, cx| designer.send(window, cx));
+        };
+        production::ask(question, run, window, cx);
+    }
+
+    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Ok(confirmation)) = self.runnable() else {
+            return;
         };
         let answer = self.backend.run_script(confirmation);
         self.set_running(true, cx);
@@ -186,7 +337,7 @@ impl TableDesigner {
                 match answer {
                     Ok(()) => {
                         this.opened = this.draft.clone();
-                        cx.emit(DesignerEvent::Created(this.draft.schema.clone()));
+                        cx.emit(DesignerEvent::Applied(this.draft.schema.clone()));
                     }
                     Err(error) => this.error = Some(error.into()),
                 }
@@ -200,12 +351,7 @@ impl TableDesigner {
     fn set_running(&mut self, running: bool, cx: &mut Context<Self>) {
         self.running = running;
         self.error = None;
-        for (_, input) in &self.form.inputs {
-            input.update(cx, |input, cx| {
-                input.disabled = running;
-                cx.notify();
-            });
-        }
+        self.lock_inputs(cx);
         cx.notify();
     }
 

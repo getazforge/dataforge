@@ -7,8 +7,8 @@ use tokio::sync::oneshot;
 use super::{Setup, Workspace};
 use crate::backend::{PasswordRequest, Sources};
 use crate::explorer::{
-    DataSourcesRequested, DisconnectRequested, ExplorerPanel, NewQueryFileRequested,
-    NewTableRequested, UsagesRequested,
+    DataSourcesRequested, DesignerRequested, DisconnectRequested, ExplorerPanel,
+    NewQueryFileRequested, UsagesRequested,
 };
 use crate::notifications::{self, Notice};
 use crate::{password_prompt, source_label};
@@ -20,7 +20,7 @@ pub(super) struct Events {
     _data_sources: Subscription,
     _disconnect: Subscription,
     _new_file: Subscription,
-    _new_table: Subscription,
+    _designer: Subscription,
     _passwords: Task<()>,
 }
 
@@ -63,12 +63,12 @@ pub(super) fn watch(
                 .update(cx, |editors, cx| editors.new_query_file(window, cx));
         },
     );
-    let new_table = cx.subscribe_in(
+    let designer = cx.subscribe_in(
         explorer,
         window,
-        |this, _, requested: &NewTableRequested, window, cx| {
+        |this, _, requested: &DesignerRequested, window, cx| {
             this.editors.update(cx, |editors, cx| {
-                editors.open_designer(requested.backend.clone(), &requested.schema, window, cx)
+                editors.open_designer(requested, window, cx)
             });
         },
     );
@@ -86,7 +86,7 @@ pub(super) fn watch(
         _notices: notices,
         _data_sources: data_sources,
         _new_file: new_file,
-        _new_table: new_table,
+        _designer: designer,
         _disconnect: disconnect,
         _passwords: ask_passwords(&setup.sources, window, cx),
     }

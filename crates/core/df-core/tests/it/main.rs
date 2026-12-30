@@ -5,6 +5,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 mod copy;
+mod design;
 mod draft;
 mod failed_commit;
 mod full_text;

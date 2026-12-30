@@ -1,7 +1,8 @@
 //! The table as a tree: itself, a folder for each kind of its parts and what each holds,
-//! with the tools that add, remove, copy and reorder them.
+//! with the tools that add, remove, copy and reorder them. Of a table of the server, what
+//! is new, changed or removed looks it.
 
-use df_core::Part;
+use df_core::{Part, Status};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -20,12 +21,22 @@ const FOLDERS: [(Part, &str); 5] = [
     (Part::Check, "checks"),
 ];
 
+fn part_icon(part: Part) -> IconName {
+    match part {
+        Part::Column => IconName::Columns3,
+        Part::Key => IconName::KeyRound,
+        Part::ForeignKey => IconName::Link2,
+        Part::Index => IconName::ListOrdered,
+        Part::Check => IconName::Check,
+    }
+}
+
 impl Node {
     /// The list "+" adds to with this node selected.
     pub(super) fn part(self) -> Part {
         match self {
             Self::Table => Part::Column,
-            Self::Folder(part) | Self::Item(part, _) => part,
+            Self::Folder(part) | Self::Item(part, _) | Self::Removed(part, _) => part,
         }
     }
 }
@@ -35,14 +46,22 @@ impl TableDesigner {
     fn nodes(&self) -> Vec<Node> {
         let folders = FOLDERS.iter().flat_map(|&(part, _)| {
             let items = (0..self.draft.len(part)).map(move |at| Node::Item(part, at));
-            std::iter::once(Node::Folder(part)).chain(items)
+            let removed = self.draft.removed(part).into_iter();
+            let removed = removed.map(move |at| Node::Removed(part, at));
+            std::iter::once(Node::Folder(part))
+                .chain(items)
+                .chain(removed)
         });
         std::iter::once(Node::Table).chain(folders).collect()
     }
 
     /// What a node is called, and what is said beside it.
     fn node_text(&self, node: Node) -> (String, String) {
-        let draft = &self.draft;
+        // A removed one is told as the server had it.
+        let (draft, node) = match (node, self.draft.original()) {
+            (Node::Removed(part, at), Some(original)) => (original, Node::Item(part, at)),
+            _ => (&self.draft, node),
+        };
         let columns = |ids| draft.column_names(ids).join(", ");
         match node {
             Node::Table => (draft.name.clone(), draft.schema.clone()),
@@ -85,9 +104,12 @@ impl TableDesigner {
                     })
             }
             Node::Item(Part::Check, at) => {
-                let expression = draft.checks.get(at).cloned().unwrap_or_default();
-                (expression, String::new())
+                let check = draft.checks.get(at);
+                let expression = check.map(|check| check.expression.clone());
+                (expression.unwrap_or_default(), String::new())
             }
+            // Only of a table of the server, which `original` answered for above.
+            Node::Removed(..) => Default::default(),
         }
     }
 
@@ -121,14 +143,29 @@ impl TableDesigner {
         self.changed(cx);
     }
 
+    /// A server's table takes new columns at its end, whatever order is shown, so
+    /// nothing of it is moved.
     fn shift_node(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Node::Item(part, at) = self.selected else {
             return;
         };
+        if self.draft.is_existing() {
+            return;
+        }
         if let Some(to) = self.draft.shift(part, at, down) {
             self.select(Node::Item(part, to), window, cx);
             self.changed(cx);
         }
+    }
+
+    fn restore_node(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Node::Removed(part, at) = self.selected else {
+            return;
+        };
+        self.draft.restore(part, at);
+        let last = self.draft.len(part).saturating_sub(1);
+        self.select(Node::Item(part, at.min(last)), window, cx);
+        self.changed(cx);
     }
 
     /// The arrows walk the tree, with Alt they move the node; Insert adds and Delete
@@ -162,6 +199,8 @@ impl TableDesigner {
 
     fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let item = matches!(self.selected, Node::Item(..));
+        let existing = self.draft.is_existing();
+        let movable = item && !existing;
         let (at, last) = match self.selected {
             Node::Item(part, at) => (at, self.draft.len(part).saturating_sub(1)),
             _ => (0, 0),
@@ -177,6 +216,17 @@ impl TableDesigner {
                 .disabled(!enabled || self.running)
                 .on_click(cx.listener(move |this, _, window, cx| run(this, window, cx)))
         };
+        let restore = existing.then(|| {
+            let removed = matches!(self.selected, Node::Removed(..));
+            tool(
+                "designer-restore",
+                IconName::Undo2,
+                "Restore",
+                removed,
+                Self::restore_node,
+                cx,
+            )
+        });
         h_flex()
             .child(tool(
                 "designer-add",
@@ -206,7 +256,7 @@ impl TableDesigner {
                 "designer-up",
                 IconName::ArrowUp,
                 "Move up",
-                item && at > 0,
+                movable && at > 0,
                 |this, window, cx| this.shift_node(false, window, cx),
                 cx,
             ))
@@ -214,26 +264,33 @@ impl TableDesigner {
                 "designer-down",
                 IconName::ArrowDown,
                 "Move down",
-                item && at < last,
+                movable && at < last,
                 |this, window, cx| this.shift_node(true, window, cx),
                 cx,
             ))
+            .children(restore)
     }
 
     fn node_row(&self, row: usize, node: Node, wrong: bool, cx: &mut Context<Self>) -> Div {
         let (name, detail) = self.node_text(node);
         let theme = cx.theme();
         let (muted, danger) = (theme.muted_foreground, theme.danger);
+        let (success, warning) = (theme.success, theme.warning);
         let (depth, icon) = match node {
             Node::Table => (0., IconName::Table2),
             Node::Folder(_) => (1., IconName::Folder),
-            Node::Item(Part::Column, _) => (2., IconName::Columns3),
-            Node::Item(Part::Key, _) => (2., IconName::KeyRound),
-            Node::Item(Part::ForeignKey, _) => (2., IconName::Link2),
-            Node::Item(Part::Index, _) => (2., IconName::ListOrdered),
-            Node::Item(Part::Check, _) => (2., IconName::Check),
+            Node::Item(part, _) | Node::Removed(part, _) => (2., part_icon(part)),
         };
-        let label = format!("{name} {detail}").trim().to_owned();
+        let (color, state) = match node {
+            Node::Item(part, at) => match self.draft.status(part, at) {
+                Status::New => (Some(success), " (new)"),
+                Status::Changed => (Some(warning), " (changed)"),
+                Status::Unchanged => (None, ""),
+            },
+            Node::Removed(..) => (Some(muted), " (removed)"),
+            Node::Table | Node::Folder(_) => (None, ""),
+        };
+        let label = format!("{name} {detail}").trim().to_owned() + state;
         let content = h_flex()
             .id(("designer-node", row))
             .test_support()
@@ -241,6 +298,10 @@ impl TableDesigner {
             .aria_label(label)
             .gap_1p5()
             .pl(px(16.) * depth)
+            .when_some(color, |content, color| content.text_color(color))
+            .when(matches!(node, Node::Removed(..)), |content| {
+                content.line_through()
+            })
             .when(wrong, |content| content.text_color(danger))
             .child(Icon::new(icon).small())
             .child(name)
@@ -257,7 +318,7 @@ impl TableDesigner {
             problems.iter().any(|problem| match node {
                 Node::Table => problem.part.is_none(),
                 Node::Item(part, at) => problem.part == Some(part) && problem.position == at,
-                Node::Folder(_) => false,
+                Node::Folder(_) | Node::Removed(..) => false,
             })
         };
         let rows: Vec<_> = self

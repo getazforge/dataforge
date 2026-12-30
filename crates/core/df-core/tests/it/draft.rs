@@ -38,7 +38,7 @@ fn draft(schema: &str, label_type: &str) -> TableDraft {
     let index = draft.add(Part::Index);
     draft.indexes[index].columns = vec![label];
     let check = draft.add(Part::Check);
-    draft.checks[check] = "id > 0".to_owned();
+    draft.checks[check].expression = "id > 0".to_owned();
     assert!(draft.problems().is_empty());
     draft
 }

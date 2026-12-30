@@ -4,9 +4,10 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use tokio::sync::oneshot;
 
-use super::TableDesigner;
+use super::{TableDesigner, Target};
 use crate::backend::{Backend, BrowseCommand, Command};
 use crate::data_sources::tests::type_text;
+use crate::explorer::DesignerRequested;
 use crate::explorer::tests::{
     Commands, choose, dialog_open, label, objects, open_listing, open_menu, press, schema_id,
     table_id,
@@ -14,9 +15,9 @@ use crate::explorer::tests::{
 use crate::workspace::Workspace;
 use crate::workspace::tests::open_with;
 
-type Reply = oneshot::Sender<Result<(), CoreError>>;
+pub(super) type Reply = oneshot::Sender<Result<(), CoreError>>;
 
-fn designers(
+pub(super) fn designers(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Vec<Entity<TableDesigner>> {
@@ -32,13 +33,13 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &mut VisualTes
     (workspace, commands, cx)
 }
 
-fn keys(keys: &str, cx: &mut VisualTestContext) {
+pub(super) fn keys(keys: &str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.simulate_keystrokes(keys);
     cx.run_until_parked();
 }
 
-fn script(cx: &mut VisualTestContext) -> String {
+pub(super) fn script(cx: &mut VisualTestContext) -> String {
     label("designer-script", cx).expect("the preview is open")
 }
 
@@ -52,7 +53,7 @@ fn fill(cx: &mut VisualTestContext) {
 }
 
 /// The script sent to run, and the sender of its result.
-fn create_request(commands: &mut Commands) -> (String, Reply) {
+pub(super) fn create_request(commands: &mut Commands) -> (String, Reply) {
     loop {
         let command = commands.try_recv().expect("the designer sent a script");
         if let Command::Browse(BrowseCommand::RunScript(confirmation, reply)) = command {
@@ -61,7 +62,7 @@ fn create_request(commands: &mut Commands) -> (String, Reply) {
     }
 }
 
-fn sent_nothing_to_run(commands: &mut Commands) -> bool {
+pub(super) fn sent_nothing_to_run(commands: &mut Commands) -> bool {
     std::iter::from_fn(|| commands.try_recv().ok())
         .all(|command| !matches!(command, Command::Browse(BrowseCommand::RunScript(..))))
 }
@@ -260,7 +261,12 @@ fn sqlite_offers_no_comment(cx: &mut TestAppContext) {
     let (workspace, cx) = open_with(backend.clone(), cx);
     workspace.update_in(cx, |workspace, window, cx| {
         workspace.editors().clone().update(cx, |editors, cx| {
-            editors.open_designer(backend, "main", window, cx);
+            let requested = DesignerRequested {
+                backend,
+                schema: "main".into(),
+                target: Target::New,
+            };
+            editors.open_designer(&requested, window, cx);
         });
     });
     cx.run_until_parked();
@@ -271,16 +277,16 @@ fn sqlite_offers_no_comment(cx: &mut TestAppContext) {
     });
 }
 
-fn press_node(row: usize, cx: &mut VisualTestContext) {
+pub(super) fn press_node(row: usize, cx: &mut VisualTestContext) {
     click_box(("designer-row", row), cx);
 }
 
-fn click_box(id: (&'static str, usize), cx: &mut VisualTestContext) {
+pub(super) fn click_box(id: (&'static str, usize), cx: &mut VisualTestContext) {
     crate::data_sources::tests::click(id, cx);
 }
 
 /// The next command of the designer that is not about what it offers.
-fn next_browse(commands: &mut Commands) -> BrowseCommand {
+pub(super) fn next_browse(commands: &mut Commands) -> BrowseCommand {
     loop {
         match commands.try_recv().expect("the designer sent a command") {
             Command::Browse(BrowseCommand::Types(..) | BrowseCommand::Schemas(_)) => {}

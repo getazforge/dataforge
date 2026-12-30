@@ -8,7 +8,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_fle
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::{DesignerEvent, TableDesigner};
+use super::{DesignerEvent, Reading, TableDesigner};
 use crate::dialog::message;
 use crate::editor_area::{TabTitle, tab_list};
 use crate::form_layout::{PAGE_WIDTH, script_block};
@@ -66,16 +66,38 @@ impl TableDesigner {
             .child(
                 Button::new("designer-create")
                     .primary()
-                    .label("Create")
+                    .label(if self.draft.is_existing() {
+                        "Apply"
+                    } else {
+                        "Create"
+                    })
                     .loading(self.running)
-                    .disabled(self.running || !self.draft.problems().is_empty())
-                    .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),
+                    .disabled(!matches!(self.runnable(), Some(Ok(_))))
+                    .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
             )
     }
 }
 
 impl Render for TableDesigner {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let unread = match &self.reading {
+            Reading::Done => None,
+            Reading::Loading(_) => Some(div().child("Loading…").into_any_element()),
+            Reading::Failed(why) => {
+                let color = cx.theme().danger;
+                Some(message("designer-unread", why.clone(), color).into_any_element())
+            }
+        };
+        if let Some(unread) = unread {
+            return v_flex()
+                .id("table-designer")
+                .test_support()
+                .track_focus(&self.focus_handle)
+                .size_full()
+                .p_3()
+                .text_sm()
+                .child(unread);
+        }
         let (tree, form) = (self.tree(cx), self.form(cx));
         let (preview, buttons) = (self.preview(cx), self.buttons(cx));
         let danger = cx.theme().danger;
@@ -133,8 +155,12 @@ impl BasePanel for TableDesigner {
 
 impl Panel for TableDesigner {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let icon = match self.reading {
+            Reading::Done if !self.draft.is_existing() => IconName::Grid2x2Plus,
+            _ => IconName::Pencil,
+        };
         let title = TabTitle {
-            icon: Icon::new(IconName::Grid2x2Plus).small().into_any_element(),
+            icon: Icon::new(icon).small().into_any_element(),
             name: self.name(),
             source: Some(self.backend.source_name().into()),
             mark: None,

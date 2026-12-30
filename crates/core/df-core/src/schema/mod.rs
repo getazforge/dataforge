@@ -18,7 +18,8 @@ pub use df_sql::ddl::{Column, Constraint, ForeignKey, Index, TableDesign};
 pub(crate) use dialect::postgres_only;
 pub use dialect::{engine_of, of as dialect_of};
 pub use draft::{
-    ColumnId, DraftColumn, DraftForeignKey, DraftIndex, DraftKey, Field, Part, Problem, TableDraft,
+    ColumnId, DraftCheck, DraftColumn, DraftForeignKey, DraftIndex, DraftKey, Field, OnServer,
+    Part, Problem, Status, TableDraft,
 };
 pub(crate) use index::create_statement;
 pub use script::ScriptConfirmation;

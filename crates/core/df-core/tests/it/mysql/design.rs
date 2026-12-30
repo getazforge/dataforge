@@ -1,0 +1,36 @@
+//! Changing a table through its draft, on MySQL.
+
+use df_core::{QueryTab, TxMode};
+use df_driver_api::Engine;
+
+use super::support::{DropOnExit, connect_test, run, session, test_server, var};
+use super::turn::shared_turn;
+use crate::design::{Design, setup};
+
+#[tokio::test]
+async fn a_table_takes_every_change_of_its_draft() {
+    let _turn = shared_turn().await;
+    let Some(mut catalog) = session().await else {
+        return;
+    };
+    let schema = var("DF_TEST_MYSQL_DB", "shop");
+    let parent = format!("df_it_design_p_{}", std::process::id());
+    let table = format!("df_it_design_t_{}", std::process::id());
+    let _cleanup = DropOnExit::new([format!("table {table}"), format!("table {parent}")]);
+    for statement in setup(&schema, &parent, &table) {
+        run(&mut catalog, &statement).await;
+    }
+    let (config, _) = test_server(false).expect("the session was opened with it");
+    let other = connect_test(false).await.expect("as the first");
+    let mut tab = QueryTab::new(Box::new(other), &config, TxMode::Auto);
+
+    let design = Design {
+        engine: Engine::MySql,
+        catalog: &mut catalog,
+        tab: &mut tab,
+        schema: &schema,
+        parent: &parent,
+        table: &table,
+    };
+    design.change_every_part().await;
+}
