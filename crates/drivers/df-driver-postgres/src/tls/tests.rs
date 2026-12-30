@@ -13,7 +13,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 
 use super::common_name::common_name;
 use super::connector;
-use super::verify::{CaFileVerifier, NameCheck};
+use super::verify::{NameCheck, RootsVerifier};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -38,7 +38,7 @@ fn verify_names(
     now: UnixTime,
 ) -> Result<(), rustls::Error> {
     let provider = Arc::new(aws_lc_rs::default_provider());
-    let verifier = CaFileVerifier::from_file(&fixture(ca), names, provider).expect("a fixture CA");
+    let verifier = RootsVerifier::from_file(&fixture(ca), names, provider).expect("a fixture CA");
     let host = ServerName::try_from(host.to_owned()).expect("a host name");
     verifier
         .check(&certificate(server), &[], &host, &[], now)
@@ -114,6 +114,25 @@ fn refuses_a_certificate_the_ca_file_does_not_vouch_for() {
 }
 
 #[test]
+fn without_a_ca_file_only_what_the_system_trusts_is_accepted() {
+    for (server, host) in [
+        ("self-signed.crt", "localhost"),
+        ("leaf-san.crt", "db.example"),
+    ] {
+        for names in [NameCheck::Host, NameCheck::Skip] {
+            let provider = Arc::new(aws_lc_rs::default_provider());
+            let verifier = RootsVerifier::from_system(names, provider).expect("the system's roots");
+            let host = ServerName::try_from(host).expect("a host name");
+            let result = verifier.check(&certificate(server), &[], &host, &[], UnixTime::now());
+            assert!(
+                matches!(result, Err(rustls::Error::InvalidCertificate(_))),
+                "{server}, {names:?}: {result:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn refuses_the_supplied_certificate_once_it_has_expired() {
     let two_centuries = Duration::from_secs(200 * 366 * 24 * 3600);
     let later = UnixTime::since_unix_epoch(two_centuries);
@@ -134,35 +153,22 @@ fn refuses_the_supplied_certificate_once_it_has_expired() {
 
 #[test]
 fn types_the_errors_of_the_ca_file() {
-    for (root_cert, kind, message) in [
-        (None, ErrorKind::Unsupported, "system root certificates"),
+    for (root_cert, message) in [
+        (fixture("missing.crt"), "cannot read the CA file"),
+        (fixture(""), "cannot read the CA file"),
         (
-            Some(fixture("missing.crt")),
-            ErrorKind::Connection,
-            "cannot read the CA file",
-        ),
-        (
-            Some(fixture("")),
-            ErrorKind::Connection,
-            "cannot read the CA file",
-        ),
-        (
-            Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")),
-            ErrorKind::Connection,
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
             "holds no certificate",
         ),
     ] {
+        let root_cert = Some(root_cert);
         let verify_ca = SslMode::VerifyCa {
             root_cert: root_cert.clone(),
         };
         for mode in [verify_ca, SslMode::VerifyFull { root_cert }] {
             let err = connector(&mode).err().expect("a refusal");
-            assert_eq!(err.kind, kind, "{err}");
+            assert_eq!(err.kind, ErrorKind::Connection, "{err}");
             assert!(err.message.contains(message), "{err}");
-            // The refusal for want of a file says which mode asked for one.
-            if kind == ErrorKind::Unsupported {
-                assert!(err.message.starts_with(&format!("{mode} ")), "{err}");
-            }
         }
     }
 }

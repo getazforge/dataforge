@@ -4,15 +4,15 @@ use std::error::Error as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use df_driver_api::{DriverError, ErrorKind, SslMode};
+use df_driver_api::{DriverError, ErrorKind};
 use rustls::crypto::aws_lc_rs::cipher_suite::TLS13_AES_128_GCM_SHA256;
 use rustls::pki_types::{CertificateDer, pem};
 use rustls::{CertificateError, OtherError};
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum TlsError {
-    #[error("{0} needs a CA file: system root certificates are not supported yet")]
-    NoRootCert(SslMode),
+    #[error("cannot use the system's trusted certificates: {0}")]
+    SystemRoots(rustls::Error),
     #[error("cannot read the CA file {}: {source}", path.display())]
     UnreadableCaFile { path: PathBuf, source: pem::Error },
     #[error("the CA file {} holds no certificate", path.display())]
@@ -63,11 +63,7 @@ pub(super) fn fingerprint(certificate: &CertificateDer<'_>) -> Option<String> {
 
 impl From<TlsError> for DriverError {
     fn from(err: TlsError) -> Self {
-        let kind = match err {
-            TlsError::NoRootCert(_) => ErrorKind::Unsupported,
-            _ => ErrorKind::Connection,
-        };
-        DriverError::new(kind, err.to_string())
+        DriverError::new(ErrorKind::Connection, err.to_string())
     }
 }
 

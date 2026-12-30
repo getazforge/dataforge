@@ -1,5 +1,5 @@
-//! libpq's `verify-ca` and `verify-full`: the certificate has to chain to the CA file and,
-//! for the latter, name the host.
+//! libpq's `verify-ca` and `verify-full`: the certificate has to chain to the CA file, or
+//! to the system's roots without one, and, for the latter, name the host.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -11,6 +11,7 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::server::ParsedCertificate;
 use rustls::{CertificateError, DigitallySignedStruct, RootCertStore, SignatureScheme};
+use rustls_platform_verifier::Verifier as SystemVerifier;
 
 use super::common_name::common_name;
 use super::error::{Refused, TlsError};
@@ -18,13 +19,17 @@ use super::error::{Refused, TlsError};
 /// rustls's own verification, widened in the two places where it refuses what libpq
 /// accepts from a self-signed server.
 #[derive(Debug)]
-pub(super) struct CaFileVerifier {
-    chain: Arc<WebPkiServerVerifier>,
+pub(super) struct RootsVerifier {
+    chain: Arc<dyn ServerCertVerifier>,
+    /// The certificates of the CA file; none for the system's roots.
     trusted: Vec<CertificateDer<'static>>,
     names: NameCheck,
+    /// Whether `chain` refuses the name only of a certificate it trusts, as rustls does.
+    /// Otherwise its refusal of the name stands: it may hide that the chain is bad.
+    checks_name_last: bool,
 }
 
-/// What is asked of the name in a certificate the CA file vouches for.
+/// What is asked of the name in a certificate the roots vouch for.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum NameCheck {
     /// It has to be the host's (`verify-full`).
@@ -33,7 +38,7 @@ pub(super) enum NameCheck {
     Skip,
 }
 
-impl CaFileVerifier {
+impl RootsVerifier {
     pub(super) fn from_file(
         path: &Path,
         names: NameCheck,
@@ -67,6 +72,21 @@ impl CaFileVerifier {
             chain,
             trusted,
             names,
+            checks_name_last: true,
+        })
+    }
+
+    pub(super) fn from_system(
+        names: NameCheck,
+        provider: Arc<CryptoProvider>,
+    ) -> Result<Self, TlsError> {
+        let chain = SystemVerifier::new(provider).map_err(TlsError::SystemRoots)?;
+        Ok(Self {
+            chain: Arc::new(chain),
+            trusted: Vec::new(),
+            names,
+            // Those two verify by themselves; elsewhere rustls does, with the system's roots.
+            checks_name_last: !cfg!(any(windows, target_vendor = "apple")),
         })
     }
 
@@ -91,7 +111,7 @@ impl CaFileVerifier {
             // The chain is good; only the name is in question.
             Err(rustls::Error::InvalidCertificate(
                 CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. },
-            )) => {}
+            )) if self.checks_name_last => {}
             // The very certificate the user supplied: it is trusted as it is.
             Err(err) if is_authority_as_server(&err) => {
                 if !self.trusted.contains(end_entity) {
@@ -148,7 +168,7 @@ fn check_name(
     }
 }
 
-impl ServerCertVerifier for CaFileVerifier {
+impl ServerCertVerifier for RootsVerifier {
     fn verify_server_cert(
         &self,
         end_entity: &CertificateDer<'_>,
