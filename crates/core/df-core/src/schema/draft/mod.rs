@@ -79,6 +79,8 @@ pub struct DraftIndex {
     pub columns: Vec<ColumnId>,
     pub unique: bool,
     pub server: Option<OnServer>,
+    /// The columns a locked one uses, in its expressions and clauses too.
+    uses: Vec<ColumnId>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -214,8 +216,9 @@ impl TableDraft {
             .retain_mut(|key| kept(&mut key.columns, &key.server));
         self.foreign_keys
             .retain_mut(|key| kept(&mut key.columns, &key.server));
-        self.indexes
-            .retain_mut(|index| kept(&mut index.columns, &index.server));
+        self.indexes.retain_mut(|index| {
+            !index.uses.contains(&id) && kept(&mut index.columns, &index.server)
+        });
     }
 
     /// Adds a copy after `position` and returns where it is. A name that must be unique
@@ -247,6 +250,7 @@ impl TableDraft {
                 let mut copy = self.indexes[position].clone();
                 copy.name = suffixed(&copy.name);
                 copy.server = None;
+                copy.uses.clear();
                 self.indexes.insert(at, copy);
             }
             Part::Check => {

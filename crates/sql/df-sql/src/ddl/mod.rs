@@ -29,7 +29,7 @@ pub use index::{
     cluster_on_index, comment_on_index, create_index, drop_index, replica_identity_using_index,
     set_index_tablespace,
 };
-pub use read::{Listed, check_condition, listed};
+pub use read::{Listed, check_condition, listed, mentions};
 pub use routine::{
     RoutineKind, drop_routine, lowercase_keywords, rename_routine, routine_signature,
     without_terminator,

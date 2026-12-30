@@ -33,4 +33,18 @@ async fn a_table_takes_every_change_of_its_draft() {
         table: &table,
     };
     design.change_every_part().await;
+
+    // The parent is free by now: its foreign key was removed.
+    run(&mut catalog, &format!("alter table {parent} add name text")).await;
+    let index = format!("create index by_name on {parent} ((lower(left(name, 9))))");
+    run(&mut catalog, &index).await;
+    let design = Design {
+        engine: Engine::MySql,
+        catalog: &mut catalog,
+        tab: &mut tab,
+        schema: &schema,
+        parent: &parent,
+        table: &parent,
+    };
+    design.remove_an_indexed_column().await;
 }

@@ -6,7 +6,7 @@ use df_driver_api::{
     ColumnDefault, ColumnDefinition, ConstraintDefinition, Engine, IndexDefinition, TableDefinition,
 };
 use df_sql::Dialect;
-use df_sql::ddl::{check_condition, listed};
+use df_sql::ddl::{check_condition, listed, mentions};
 
 use super::{ColumnId, DraftCheck, DraftColumn, DraftForeignKey, DraftIndex, DraftKey};
 use super::{OnServer, TableDraft};
@@ -149,7 +149,11 @@ impl TableDraft {
         let columns = self.ids(&read.columns);
         let usual = matches!(found.method.as_str(), "btree" | "nonclustered");
         let plain = read.plain && columns.is_some() && usual && found.comment.is_none();
+        let uses =
+            |column: &&DraftColumn| !plain && mentions(dialect, &found.elements, &column.name);
+        let uses = self.columns.iter().filter(uses).map(|column| column.id);
         self.indexes.push(DraftIndex {
+            uses: uses.collect(),
             name: found.name.clone(),
             unique: found.unique,
             columns: columns.unwrap_or_default(),

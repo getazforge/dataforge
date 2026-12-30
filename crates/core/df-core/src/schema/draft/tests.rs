@@ -1,4 +1,4 @@
-use df_driver_api::Engine;
+use df_driver_api::{ColumnDefinition, Engine, IndexDefinition, TableDefinition};
 
 use super::*;
 
@@ -139,5 +139,49 @@ fn a_column_nothing_was_typed_in_is_not_part_of_the_table() {
     assert_eq!(
         script(&draft, Engine::Postgres),
         "create table s.t (\n    id int,\n    label text\n);"
+    );
+}
+
+#[test]
+fn a_removed_column_takes_the_expression_indexes_that_use_it() {
+    let column = |name: &str| ColumnDefinition {
+        name: name.to_owned(),
+        type_name: "text".to_owned(),
+        ..ColumnDefinition::default()
+    };
+    let index = |name: &str, elements: &str| IndexDefinition {
+        schema: "s".to_owned(),
+        name: name.to_owned(),
+        table: "t".to_owned(),
+        unique: false,
+        method: "btree".to_owned(),
+        elements: elements.to_owned(),
+        comment: None,
+        tablespace: None,
+        clustered: false,
+        replica_identity: false,
+    };
+    let definition = TableDefinition {
+        columns: vec![column("label"), column("note")],
+        indexes: vec![
+            index("on_it", "(lower(label))"),
+            index("on_another", "(lower(note))"),
+            index("in_a_string", "(((note || 'label'::text)))"),
+            index("in_its_filter", "(note) WHERE (label IS NOT NULL)"),
+        ],
+        ..TableDefinition::default()
+    };
+    let mut draft = TableDraft::of_table(Engine::Postgres, "s", "t", definition).expect("SQL");
+    let copy = draft.duplicate(Part::Index, 0);
+    assert!(draft.indexes[copy].columns.is_empty());
+    draft.remove(Part::Index, copy);
+
+    draft.remove(Part::Column, 0);
+
+    let left: Vec<_> = draft.indexes.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(left, ["on_another", "in_a_string"]);
+    assert_eq!(
+        script(&draft, Engine::Postgres),
+        "drop index s.on_it;\ndrop index s.in_its_filter;\nalter table s.t drop column label;"
     );
 }
