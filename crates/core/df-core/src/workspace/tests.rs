@@ -8,6 +8,7 @@ use super::*;
 use crate::{CoreError, StatementResult};
 
 mod columns;
+mod explorer_layout;
 mod local_history;
 mod recent;
 

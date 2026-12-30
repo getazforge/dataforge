@@ -1,6 +1,7 @@
 //! What the commands on an object do, chosen from its menu or from the palette.
 
 use df_core::commands::Command;
+use df_core::grid::full_text::can_search;
 use df_core::keymap::Action;
 use df_core::{DbObject, Format, ObjectAction, ObjectKind};
 use df_driver_api::Engine;
@@ -10,10 +11,11 @@ use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::input::InputState;
 use gpui_kit::*;
 
+use super::bookmarks::Target;
 use super::confirm::{ConfirmEvent, ConfirmView};
 use super::model::Node;
 use super::transfer::{self, can_import};
-use super::{ExplorerPanel, NewQueryRequested, ddl};
+use super::{ExplorerPanel, NewQueryRequested, UsagesRequested, ddl};
 use crate::backend::{Backend, SourceKey};
 use crate::dialog::{DialogBody, open_dialog};
 use crate::production;
@@ -45,6 +47,10 @@ pub(super) enum Run {
     CopyQualifiedName,
     Refresh,
     GenerateDdl,
+    Document,
+    FindUsages,
+    SearchText,
+    ToggleBookmark,
     /// Confirm the command's statement, then run it.
     Confirm,
     NewTable,
@@ -66,6 +72,14 @@ impl Run {
             Some(Self::EditTable)
         } else if id == Action::Refresh.id() {
             Some(Self::Refresh)
+        } else if id == Action::QuickDocumentation.id() {
+            Some(Self::Document)
+        } else if id == Action::FindUsages.id() {
+            Some(Self::FindUsages)
+        } else if id == Action::FullTextSearch.id() {
+            Some(Self::SearchText)
+        } else if id == Action::ToggleBookmark.id() {
+            Some(Self::ToggleBookmark)
         } else {
             match id {
                 "new_query" => Some(Self::NewQuery),
@@ -87,11 +101,17 @@ pub(super) fn can_run(command: &Command, node: &Node, engine: Engine) -> bool {
         && match Run::of(command) {
             // Their statements are SQL.
             Some(
-                Run::Confirm | Run::GenerateDdl | Run::NewTable | Run::EditTable | Run::Export,
+                Run::Confirm
+                | Run::GenerateDdl
+                | Run::NewTable
+                | Run::EditTable
+                | Run::Export
+                | Run::FindUsages,
             ) if engine == Engine::MongoDb => false,
             // The command is offered for every kind, the scripts only for some.
             Some(Run::GenerateDdl) => ddl::request(node).is_some(),
             Some(Run::Import) => can_import(engine),
+            Some(Run::SearchText) => can_search(engine),
             // A routine's statement takes its signature, and not every engine writes it.
             Some(Run::Confirm) if node.kind == ObjectKind::Routine => {
                 object_action(command, node).is_some_and(|action| action.preview(engine).is_ok())
@@ -137,6 +157,10 @@ impl ExplorerPanel {
             Run::CopyQualifiedName => copy(quote::qualified(&node.schema, &node.name), cx),
             Run::Refresh => self.list_schema(node.source, node.schema.clone(), cx),
             Run::GenerateDdl => self.generate_ddl(node, cx),
+            Run::Document => self.open_document(node, window, cx),
+            Run::FindUsages => cx.emit(UsagesRequested(node.clone())),
+            Run::SearchText => self.search_text(node, backend, window, cx),
+            Run::ToggleBookmark => self.toggle_bookmark(&Target::Object(node.clone()), cx),
             Run::Confirm => self.confirm(command, node, backend, window, cx),
             Run::NewTable => self.new_table(command, node, backend, window, cx),
             Run::EditTable => self.edit_table(node, backend, window, cx),

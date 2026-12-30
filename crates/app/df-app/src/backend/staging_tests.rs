@@ -141,6 +141,23 @@ async fn new_rows_keep_their_order_when_one_of_them_changes() {
 }
 
 #[tokio::test]
+async fn typing_into_a_new_row_keeps_it_before_a_later_deletion() {
+    let folder = Folder::new("staging-order");
+    let (core, page) = open(&folder).await;
+    stage(&core, Staging::AddRow).await;
+    stage(&core, Staging::Delete(at(&page, 0))).await;
+
+    set_new(&core, 0, "name", "cat").await;
+
+    let preview = core.preview().await.expect("a table is open");
+    let verbs: Vec<_> = preview
+        .iter()
+        .filter_map(|dml| dml.sql.split(' ').next())
+        .collect();
+    assert_eq!(verbs, ["insert", "delete"]);
+}
+
+#[tokio::test]
 async fn reverting_a_cell_keeps_the_other_cells_of_its_row() {
     let folder = Folder::new("staging-revert");
     let (core, page) = open(&folder).await;

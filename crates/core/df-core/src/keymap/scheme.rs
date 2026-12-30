@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use super::{Action, Chord, Desktop, Key};
 
 /// DataForge's keymap before any desktop has its say.
-const DEFAULT: [(Action, Chord); 25] = [
+const DEFAULT: [(Action, Chord); 29] = [
     (Action::Execute, Chord::ctrl(Key::Enter)),
     (Action::Refresh, Chord::ctrl(Key::Function(5))),
     (Action::OpenData, Chord::plain(Key::Function(4))),
@@ -29,6 +29,10 @@ const DEFAULT: [(Action, Chord); 25] = [
     (Action::ManageColumns, Chord::ctrl(Key::Function(12))),
     (Action::Quit, Chord::ctrl(Key::Char('Q'))),
     (Action::RecordView, Chord::ctrl_shift(Key::Enter)),
+    (Action::QuickDocumentation, Chord::plain(Key::Function(1))),
+    (Action::FullTextSearch, Chord::ctrl_shift(Key::Char('F'))),
+    (Action::MoveToFolder, Chord::plain(Key::Function(6))),
+    (Action::ToggleBookmark, Chord::plain(Key::Function(11))),
 ];
 
 /// What an action moves to where a desktop reserves its default chord.

@@ -11,7 +11,9 @@ use crate::backend::SourceKey;
 pub enum Kind {
     Source,
     Database,
+    /// Of a schema's objects, or of data sources.
     Folder,
+    Bookmarks,
     Object(ObjectKind),
     Part(Part),
     /// Says that there is nothing, or nothing yet.
@@ -22,7 +24,7 @@ pub enum Kind {
 
 impl Kind {
     pub fn counts_children(&self) -> bool {
-        matches!(self, Self::Folder)
+        matches!(self, Self::Folder | Self::Bookmarks)
     }
 
     /// Whether the node holds rows to show in the grid.
@@ -47,6 +49,16 @@ impl Node {
     /// Whether the object holds rows to show in the grid.
     pub fn opens(&self) -> bool {
         has_rows(&self.kind)
+    }
+
+    /// Its path in the index of what is listed.
+    pub fn path(&self) -> ObjectPath {
+        ObjectPath {
+            connection: self.source.to_string().into(),
+            schema: self.schema.clone(),
+            kind: self.kind.clone(),
+            name: self.name.clone(),
+        }
     }
 }
 

@@ -6,7 +6,7 @@ use df_core::{CoreError, QueryTab, TxMode};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, SslMode};
 use df_driver_postgres::connect;
 
-async fn tab(mode: TxMode) -> Option<QueryTab> {
+pub(super) async fn tab(mode: TxMode) -> Option<QueryTab> {
     let Ok(port) = std::env::var("DF_TEST_PG_PORT") else {
         eprintln!("DF_TEST_PG_PORT is not set; skipping");
         return None;

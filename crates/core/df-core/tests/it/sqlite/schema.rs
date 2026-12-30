@@ -1,13 +1,13 @@
 //! The table designer's scripts and the database tree's table actions on a real SQLite
 //! file. The designer's tests set up what the cases `SCH-001-create-table-sqlite` and
-//! `SCH-002-modify-table-sqlite` do.
+//! `SCH-002-modify-table-sqlite` do. Also the script of a view, run on the same file.
 
 use std::fs;
 use std::path::PathBuf;
 
 use df_core::{
-    Column, ConfirmAnswer, Constraint, DbObject, ForeignKey, Index, ObjectAction, QueryTab,
-    ScriptConfirmation, TableChange, TableDesign, TxEnd, TxMode,
+    Column, ConfirmAnswer, Constraint, DbObject, ForeignKey, Index, ObjectAction, ObjectKind,
+    QueryTab, ScriptConfirmation, TableChange, TableDesign, TxEnd, TxMode, documentation, view_ddl,
 };
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, Session, SslMode};
 use df_driver_sqlite::{SqliteSession, connect};
@@ -322,5 +322,37 @@ async fn creates_and_alters_a_table_named_with_sqlite_keywords() {
         .await,
         [row(&["unique\"d"])]
     );
+    db.remove();
+}
+
+#[tokio::test]
+async fn the_script_creates_a_dropped_view_again() {
+    let mut db = Database::create("view-ddl-sqlite", &["create table t (a, b)"]).await;
+    let views = [
+        "create view v as select a, b from t",
+        "create view v ( x,[y = z], \"p\"\"q\" /* ) */ ) as select a, b, 1 from t;",
+        "create view v as select a, b from t -- a note;",
+        "create view v (x) as -- first\nselect a /* ; */ from t -- last\n",
+    ];
+    for create in views {
+        db.rows(create).await;
+        let described = db.oracle.describe_view("main", "v").await.unwrap();
+        assert!(described.is_some(), "{create}");
+        let columns = db.rows("select name from pragma_table_info('v')").await;
+        let (engine, kind) = (Engine::Sqlite, ObjectKind::View);
+        let script = view_ddl(engine, &mut db.oracle, "main", "v").await.unwrap();
+        let shown =
+            documentation::definition(engine, &mut db.oracle, "main", &kind, "v", None).await;
+        assert_eq!(shown.unwrap(), script);
+
+        db.rows("drop view v").await;
+        db.rows(&script).await;
+
+        let created = db.oracle.describe_view("main", "v").await.unwrap();
+        assert_eq!(created, described, "{script}");
+        let created = db.rows("select name from pragma_table_info('v')").await;
+        assert_eq!(created, columns, "{script}");
+        db.rows("drop view v").await;
+    }
     db.remove();
 }

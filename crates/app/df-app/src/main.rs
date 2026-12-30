@@ -43,6 +43,7 @@ mod theme;
 mod title_bar;
 mod toolbar;
 mod transfer;
+mod usages;
 mod visible;
 mod workspace;
 

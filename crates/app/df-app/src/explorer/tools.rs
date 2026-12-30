@@ -138,6 +138,12 @@ impl ExplorerPanel {
         ]
     }
 
+    /// Whether the filter leaves something out.
+    pub(super) fn is_filtered(&self, cx: &App) -> bool {
+        let filter = self.filter.as_ref();
+        filter.is_some_and(|filter| !filter.input.read(cx).value().trim().is_empty())
+    }
+
     /// Whether there is a source to ask.
     pub(super) fn connects(&self) -> bool {
         !self.roots.is_empty()
@@ -152,9 +158,29 @@ impl ExplorerPanel {
 
     /// The command `id` and the selected object, when it can run on it.
     fn runnable(&self, id: &str, cx: &App) -> Option<(&'static Command, &Node)> {
-        let command = commands().iter().find(|command| command.id() == id)?;
         let node = self.selected_node(cx)?;
-        self.accepts(command, node).then_some((command, node))
+        Some((self.accepted(id, node)?, node))
+    }
+
+    /// The command `id`, when it can run on `node`.
+    fn accepted(&self, id: &str, node: &Node) -> Option<&'static Command> {
+        let mut commands = commands().iter();
+        commands.find(|command| command.id() == id && self.accepts(command, node))
+    }
+
+    /// Runs the command `id` on `node`; `false` when it cannot.
+    pub fn run_by_id(
+        &mut self,
+        id: &str,
+        node: &Node,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let command = self.accepted(id, node);
+        if let Some(command) = command {
+            self.run_command(command, node, window, cx);
+        }
+        command.is_some()
     }
 
     /// Opens the selected table's columns to change them.
@@ -168,9 +194,8 @@ impl ExplorerPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some((command, node)) = self.runnable(id, cx) {
-            let node = node.clone();
-            self.run_command(command, &node, window, cx);
+        if let Some(node) = self.selected_node(cx).cloned() {
+            self.run_by_id(id, &node, window, cx);
         }
     }
 

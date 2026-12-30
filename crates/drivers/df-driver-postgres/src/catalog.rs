@@ -140,8 +140,15 @@ cross join lateral (
 ) reads
 where n.nspname = $1 and c.relname = $2 and c.relkind in ('v', 'm')";
 
+/// `regprocedure` reads types only, and the listing's identity arguments have names too.
 const ROUTINE_SOURCE: &str = "\
-select pg_catalog.pg_get_functiondef($1::text::pg_catalog.regprocedure)";
+select pg_catalog.pg_get_functiondef(coalesce(
+    (select p.oid
+     from pg_catalog.pg_proc p
+     join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+     where pg_catalog.format('%I.%I(%s)', n.nspname, p.proname,
+                             pg_catalog.pg_get_function_identity_arguments(p.oid)) = $1::text),
+    $1::text::pg_catalog.regprocedure))";
 
 pub(crate) async fn list_schemas(session: &mut PgSession) -> Result<Vec<String>, DriverError> {
     names(session, LIST_SCHEMAS).await

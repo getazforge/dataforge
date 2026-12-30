@@ -9,7 +9,7 @@ use gpui_kit::*;
 
 use super::model::Unlisted;
 use super::{Connection, ExplorerPanel};
-use crate::backend::SourceKey;
+use crate::backend::{ListedSchemas, SourceKey};
 
 impl ExplorerPanel {
     /// Asks for what the open nodes hold and was not asked for yet.
@@ -75,10 +75,12 @@ impl ExplorerPanel {
             return;
         };
         root.model.set_objects(schema, objects.map(Arc::new));
+        root.documents.forget_schema(schema);
         // The tree is the same while the schema is closed.
         if root.model.shows_objects(schema) {
             self.refresh_tree(cx);
         }
+        self.reveal_awaited(key, schema, cx);
         self.index_objects(cx);
     }
 
@@ -145,7 +147,7 @@ impl ExplorerPanel {
                 };
                 let index = cx.background_spawn(async move { index(&listed) }).await;
                 let _ = this.update(cx, |this, cx| {
-                    this.index = index;
+                    this.index = Arc::new(index);
                     cx.notify();
                 });
             }
@@ -157,16 +159,15 @@ impl ExplorerPanel {
         let roots = self.roots.iter();
         roots
             .map(|root| {
-                let schemas = root.model.listed();
-                let schemas = schemas.map(|(name, objects)| (name.to_owned(), objects.clone()));
-                (root.backend.key().to_string(), schemas.collect())
+                let key = root.backend.key();
+                (key.to_string(), self.listed_whole(key))
             })
             .collect()
     }
 }
 
 /// Of each source, by its key, the schemas whose objects are listed.
-type Listed = Vec<(String, Vec<(String, Arc<SchemaObjects>)>)>;
+type Listed = Vec<(String, ListedSchemas)>;
 
 fn index(listed: &Listed) -> ObjectIndex {
     ObjectIndex::new(listed.iter().map(|(source, schemas)| {

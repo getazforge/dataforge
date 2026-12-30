@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use super::columns::TableColumns;
 use super::{
-    Caret, LocalHistory, OpenTab, QueryFile, QueryHistory, SavedLayout, SavedTab, WorkspaceError,
+    Caret, ExplorerLayout, LocalHistory, OpenTab, QueryFile, QueryHistory, SavedLayout, SavedTab,
+    WorkspaceError,
 };
 use crate::json_file;
 
@@ -36,6 +37,9 @@ pub(super) struct WorkspaceFile {
     /// By data source name. Absent in files written before schemas could be hidden.
     #[serde(default)]
     pub(super) hidden_schemas: BTreeMap<String, BTreeSet<String>>,
+    /// Absent in files written before there were folders and bookmarks.
+    #[serde(default)]
+    pub(super) explorer: ExplorerLayout,
 }
 
 impl WorkspaceFile {
@@ -52,10 +56,7 @@ impl WorkspaceFile {
                     },
                 },
                 file: shape.file,
-                dialect: shape.dialect.and_then(|name| {
-                    let mut all = Dialect::ALL.into_iter();
-                    all.find(|dialect| dialect.to_string() == name)
-                }),
+                dialect: shape.dialect.and_then(|name| Dialect::named(&name)),
             })
             .collect()
     }

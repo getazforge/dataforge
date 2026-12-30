@@ -20,6 +20,7 @@ use crate::grid::Takes;
 use crate::layouts::Layouts;
 use crate::popup;
 pub use keys::{CONTEXT, OpenCommands, OpenObjects, OpenSettings, Quit, bind_keys};
+pub use results::kind_name;
 use results::{AppCommand, Available, Targets};
 pub(crate) use view::restart_highlight;
 use view::{Palette, PaletteEvent};
@@ -90,19 +91,31 @@ impl PaletteHost {
             layouts: self.layouts.read(cx).available(),
             project: self.can_close_project,
             files: self.files.is_some(),
+            movable: self.explorer.read(cx).moves_selected(cx),
         }
     }
 
     /// Whether the palette would offer `command` as enabled now, with the focus
     /// in what takes `grid`.
     pub fn can_run(&self, command: &Command, grid: Takes, cx: &App) -> bool {
+        self.targets(grid, cx).accept(command)
+    }
+
+    fn targets<'a>(&self, grid: Takes, cx: &'a App) -> Targets<'a> {
         let explorer = self.explorer.read(cx);
         Targets {
             node: explorer.selected_node(cx),
             explorer,
             available: self.available(grid, cx),
         }
-        .accept(command)
+    }
+
+    /// Whether `command`, which the console has too, is meant for the explorer's object:
+    /// the explorer has the focus, or the caret is on nothing it can run on.
+    fn is_for_node(&self, command: &Command, window: &Window, cx: &App) -> bool {
+        let targets = self.targets(Takes::default(), cx);
+        let focused = self.explorer.focus_handle(cx).contains_focused(window, cx);
+        targets.on_node(command) && (focused || !targets.on_name(command))
     }
 
     fn chosen(
@@ -133,7 +146,8 @@ impl PaletteHost {
     pub fn run(&mut self, command: &'static Command, window: &mut Window, cx: &mut Context<Self>) {
         self.recent.retain(|id| *id != command.id());
         self.recent.insert(0, command.id());
-        match AppCommand::of(command) {
+        let app = AppCommand::of(command);
+        match app.filter(|_| !self.is_for_node(command, window, cx)) {
             Some(AppCommand::Console(command)) => {
                 if let Some(console) = self.editors.read(cx).active_console().cloned() {
                     console.update(cx, |console, cx| console.run_command(command, window, cx));
@@ -159,6 +173,9 @@ impl PaletteHost {
                     panel.update(cx, |panel, cx| panel.show(window, cx));
                 }
             }
+            Some(AppCommand::MoveToFolder) => self
+                .explorer
+                .update(cx, |explorer, cx| explorer.move_selected(window, cx)),
             Some(AppCommand::CloseProject) => cx.emit(CloseProjectRequested),
             Some(AppCommand::Quit) => cx.emit(QuitRequested),
             Some(AppCommand::About) => about::open(window, cx),

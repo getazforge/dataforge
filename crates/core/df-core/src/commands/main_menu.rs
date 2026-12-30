@@ -14,12 +14,12 @@ pub struct Menu {
 /// A title and its sections, each a list of command ids.
 type Layout = (&'static str, &'static [&'static [&'static str]]);
 
-/// The menus of the application's own commands, left to right.
+/// The menus of the application's own commands and of those that navigate, left to right.
 #[rustfmt::skip]
 const APP_MENUS: [Layout; 6] = [
     ("File", &[
         &["new", "new_query_file"],
-        &["data_sources", "settings", "close_project"],
+        &["data_sources", "move_to_folder", "settings", "close_project"],
         &["quit"],
     ]),
     ("Edit", &[
@@ -31,12 +31,17 @@ const APP_MENUS: [Layout; 6] = [
         &["manage_columns"],
     ]),
     ("View", &[&["files", "record_view"], &["save_layout_as", "save_layout_changes", "restore_layout", "layouts"]]),
-    ("Navigate", &[&["find_action", "find_object", "go_to_definition", "find_usages"]]),
+    ("Navigate", &[
+        &["find_action", "find_object", "go_to_definition"],
+        &["quick_documentation", "find_usages", "full_text_search"],
+        &["toggle_bookmark"],
+    ]),
     ("Run", &[&["execute", "run_script", "explain"]]),
     ("Help", &[&["about"]]),
 ];
 
-/// The menu before Help: the commands on an object, in the groups of its context menu.
+/// The menu before Help: the commands on an object, in the groups of its context menu, but
+/// those of the Navigate menu.
 const OBJECT_MENU: &str = "Object";
 
 /// The menus of the menu bar, left to right.
@@ -54,7 +59,7 @@ pub fn main_menu() -> Vec<Menu> {
         sections: by_group(
             commands()
                 .iter()
-                .filter(|command| command.group() != Group::App),
+                .filter(|command| !matches!(command.group(), Group::App | Group::Navigate)),
         ),
     };
     let mut menus: Vec<_> = of_application.collect();

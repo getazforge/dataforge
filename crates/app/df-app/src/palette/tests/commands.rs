@@ -31,6 +31,8 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
             "New query",
             "New table",
             "Copy name",
+            "Full-text search",
+            "Bookmark",
             "Generate DDL",
             "Refresh",
             "Rename",
@@ -64,6 +66,10 @@ fn every_command_is_found_by_its_title_and_enabled_as_the_selection_allows(
             "Edit table",
             "Copy name",
             "Copy qualified name",
+            "Quick documentation",
+            "Find usages",
+            "Full-text search",
+            "Bookmark",
             "Generate DDL",
             "Export",
             "Import",
@@ -196,7 +202,7 @@ fn a_used_command_moves_up_among_equal_matches(cx: &mut TestAppContext) {
     };
     assert_eq!(
         find(cx),
-        ["Find", "Find object", "Find usages", "Find action"]
+        ["Find", "Find usages", "Find object", "Find action"]
     );
 
     keys(&chord(Action::FindAction), cx);
@@ -208,7 +214,7 @@ fn a_used_command_moves_up_among_equal_matches(cx: &mut TestAppContext) {
 
     assert_eq!(
         find(cx),
-        ["Find", "Find action", "Find object", "Find usages"]
+        ["Find", "Find action", "Find usages", "Find object"]
     );
 }
 
