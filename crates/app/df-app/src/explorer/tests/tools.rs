@@ -56,7 +56,7 @@ fn refresh_lists_the_selections_schema_and_everything_for_the_source(cx: &mut Te
 
     for node in ["0\u{1f}source", "0\u{1f}database"] {
         press(node, cx);
-        cx.simulate_keystrokes("ctrl-f5");
+        cx.simulate_keystrokes("secondary-f5");
         cx.run_until_parked();
         let BrowseCommand::Schemas(reply) = browse(&mut commands) else {
             panic!("expected the schema list");
@@ -161,10 +161,16 @@ fn new_query_and_data_source_properties_open_their_tabs(cx: &mut TestAppContext)
     assert!(shows("data-sources".into(), cx));
 }
 
+const REFRESH: &str = if cfg!(target_os = "macos") {
+    "Refresh (Cmd+F5)"
+} else {
+    "Refresh (Ctrl+F5)"
+};
+
 const BUTTONS: [(&str, &str); 10] = [
     ("explorer-add", "New (Alt+Insert)"),
     ("explorer-data-source", "Data source properties"),
-    ("explorer-refresh", "Refresh (Ctrl+F5)"),
+    ("explorer-refresh", REFRESH),
     ("explorer-new-query", "New query"),
     ("explorer-open-data", "Open data (F4)"),
     ("explorer-ddl", "Generate DDL"),

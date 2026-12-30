@@ -1,10 +1,25 @@
+<img src="crates/app/df-app/assets/icon/dataforge.svg" alt="" width="112">
+
 # DataForge
 
 A native, cross-platform, open-source database IDE written in Rust. Part of the AZForge family, next to FileForge.
 
 DataForge aims to cover the database workflows people use JetBrains DataGrip for (connect, browse, query, edit data, change schemas, import and export) in a single native binary that starts fast and stays small.
 
-> **Status: pre-release.** The desktop app builds from source and runs. Do not use it on data you cannot afford to lose. [CHANGELOG.md](CHANGELOG.md) lists what each version does and its known limits. Installers will be on the [releases page](https://github.com/getazforge/dataforge/releases) once a version is published; until then, build it as described below.
+> **Status: beta.** Do not use it on data you cannot afford to lose. [CHANGELOG.md](CHANGELOG.md) lists what each version does and its known limits.
+
+## Install
+
+Download the file for your system from the [releases page](https://github.com/getazforge/dataforge/releases).
+
+| System | File | First start |
+|---|---|---|
+| Windows (x64) | `.msi` | SmartScreen: *More info*, then *Run anyway* |
+| macOS (Apple silicon or Intel) | `.dmg` | *System Settings → Privacy & Security*, then *Open Anyway* |
+| Debian, Ubuntu (x64, glibc 2.35 or newer) | `.deb` | `sudo apt install ./dataforge_*.deb` |
+| Other Linux (x64, glibc 2.35 or newer) | `.AppImage` | `chmod +x` it, then run it |
+
+Windows and macOS ask because the installers are not signed yet. To start, open the data sources and add one.
 
 ## What works
 
@@ -18,13 +33,14 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 | Data sources made from SQL files | their objects in the explorer |
 | Explorer: object tree, schema chooser, filter, find object | contents depend on the engine |
 | Consoles: run statement, selection or script, stop, auto or manual commit, history, query files | SQL engines, MongoDB and Redis; some actions are SQL only |
-| Completion of columns, tables and joins; unknown table marks | PostgreSQL (other engines get keywords) |
+| Completion of columns, tables and joins; unknown table marks | PostgreSQL, MySQL, MariaDB, SQL Server. MongoDB: collections, methods and fields. SQLite: keywords |
 | Data grid: paged results, server-side filter and sort, staged edits with preview, follow foreign keys, aggregates | SQL tables; MongoDB collections have their own editing |
 | Redis key viewer | hash fields can be edited, the rest is read-only |
 | Create and alter tables; drop, truncate, rename; generate DDL | SQL engines |
 | Explain plan | tree: PostgreSQL, MySQL, SQL Server; raw text: PostgreSQL, MySQL |
 | Import a CSV, TSV or JSON file into a table | PostgreSQL, SQLite, SQL Server |
 | Export from the grid: CSV, TSV, custom CSV formats, JSON, Markdown, SQL `INSERT` | no `INSERT` for MongoDB |
+| `dataforge-mcp`: lets an AI assistant read the data sources you allow, over MCP. Off until you turn it on; it never changes a database or sees a password | SQL engines |
 | Command palette, settings, light and dark themes, saved layouts | |
 | Confirmation before writes to a production data source, and before `update` or `delete` without `where` | |
 
@@ -34,7 +50,7 @@ Known limits of the app today:
 
 The core also does native dump and restore, schema comparison, ER diagrams and a value panel. The conformance suite covers them, but **the app has no screen for them yet**.
 
-## Build and run
+## Build from source
 
 Install [rustup](https://rustup.rs); `rust-toolchain.toml` selects the Rust version.
 
@@ -51,9 +67,7 @@ cargo run --release -p df-app
 cargo run --release -p df-app
 ```
 
-CI builds and tests on Linux and Windows. On macOS the code compiles, but some desktop-app tests currently fail and crash the test run, so expect problems there.
-
-To start, open the data sources and add one.
+CI runs the tests on Linux and Windows for every pull request, and on macOS once a day and before a release.
 
 ## Tests
 
@@ -123,7 +137,7 @@ These are a baseline for our own goals, not a benchmark of DataGrip. The two col
 |---|---|---|
 | Engines | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB, Redis | ClickHouse, DuckDB, Oracle and others |
 | Connections | Several data sources at once, fields or URL, keychain, TLS, SSH tunnels | TLS for MySQL and Redis |
-| Editor | Highlighting, completion, run and stop, transactions, reformat, history | Completion beyond PostgreSQL |
+| Editor | Highlighting, completion, run and stop, transactions, reformat, history | Completion of tables and columns on SQLite |
 | Data and schema | Grid editing, table editor, explain plans, export | Screens for dump and restore, schema comparison, diagrams, value panel; XLSX |
 | Distribution | Unsigned installers for Linux, Windows and macOS | Signed installers |
 
@@ -147,8 +161,6 @@ Rust, [GPUI](https://www.gpui.rs) through `gpui-kit`, Tokio, native drivers (`to
 `.github/workflows/release.yml` builds a `.deb` and an AppImage for Linux (x64, glibc 2.35 or newer), an `.msi` for Windows (x64) and a `.dmg` for macOS (Apple silicon and Intel). A manual run keeps them as workflow artifacts; a `v*` tag also puts them in a draft release with their SHA-256 sums and the version's notes from `CHANGELOG.md`. The tag must name the version in `Cargo.toml`, which is the only place to change it.
 
 Each one holds the app, `dataforge-mcp` and the licences of what they are built with (`about.toml`, `about.hbs`).
-
-They are not signed yet, so Windows SmartScreen and macOS Gatekeeper ask before the first start. On macOS, allow the app under System Settings → Privacy & Security.
 
 To build and check the Linux ones locally:
 

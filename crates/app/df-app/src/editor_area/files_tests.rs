@@ -241,7 +241,7 @@ fn the_files_version_can_be_loaded_and_undone(cx: &mut TestAppContext) {
     pause(cx);
     assert_eq!(held(&path), "theirs");
 
-    cx.simulate_keystrokes("ctrl-z");
+    cx.simulate_keystrokes("secondary-z");
     assert_eq!(tabs(&workspace, cx).1, "aone");
 }
 

@@ -2,6 +2,7 @@
 //! those that are open.
 
 use super::*;
+use crate::data_sources::tests::type_text;
 
 fn save(store: &ProfileStore, name: &str) {
     let saved = profile(name, Engine::Postgres, 1, PasswordStorage::Session);
@@ -171,4 +172,188 @@ fn the_tree_follows_the_saved_sources_and_keeps_what_is_expanded(cx: &mut TestAp
         listed.next().map(|(_, objects)| objects.tables.len())
     });
     assert_eq!(listed, Some(expected));
+}
+
+/// A window with `s.t` of `b` open and one change waiting, and the form of `b` on screen.
+fn open_form_of_b<'a>(
+    folder: &Folder,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Workspace>, Commands, &'a mut VisualTestContext) {
+    let (workspace, sources, cx) = open_saved(folder, &[tab("b", CHANGE)], cx);
+    let mut b = take(&sources, "b", cx);
+    connect(&mut b, cx);
+    let root_b = roots(&workspace, cx)[1].1.clone();
+    open_table(&root_b, &mut b, cx);
+    show_form_of_b(cx);
+    (workspace, b, cx)
+}
+
+fn show_form_of_b(cx: &mut VisualTestContext) {
+    click("open-data-sources", cx);
+    click(("data-source", 1_usize), cx);
+}
+
+/// Types `text` over what the input `id` holds.
+fn retype(id: &'static str, text: &str, cx: &mut VisualTestContext) {
+    click(id, cx);
+    cx.simulate_keystrokes("secondary-a");
+    type_text(text, cx);
+}
+
+/// Where the tables asked for since the last call are answered.
+fn tables_asked(
+    commands: &mut Commands,
+    cx: &mut VisualTestContext,
+) -> Vec<oneshot::Sender<Result<Page, CoreError>>> {
+    let asked = asked(commands, cx).into_iter();
+    let tables = asked.filter_map(|command| match command {
+        Command::Browse(BrowseCommand::OpenTable(schema, table, reply)) => {
+            assert_eq!((schema.as_str(), table.as_str()), ("s", "t"));
+            Some(reply)
+        }
+        _ => None,
+    });
+    tables.collect()
+}
+
+/// One row, with nothing waiting.
+fn page() -> Page {
+    Page::from(RowWindow {
+        columns: Vec::new(),
+        rows: vec![Vec::new()],
+        first_row: 0,
+        has_more: false,
+    })
+}
+
+fn port_of_b(folder: &Folder) -> u16 {
+    let saved = store(folder).load("b").expect("it is saved");
+    saved.profile.config.port
+}
+
+#[gpui_kit::test]
+fn applying_asks_before_it_drops_changes_and_the_table_loads_again(cx: &mut TestAppContext) {
+    let folder = Folder::new("sources-apply-asks");
+    let (workspace, mut b, cx) = open_form_of_b(&folder, cx);
+    retype("source-port", "2", cx);
+
+    for button in ["source-apply", "source-ok"] {
+        click(button, cx);
+        assert_eq!(
+            label("pending-question", cx).as_deref(),
+            Some("s.t has pending changes")
+        );
+        click("pending-cancel", cx);
+        assert_eq!(port_of_b(&folder), 1);
+        assert_eq!(table(&workspace, cx), ("s.t [b]".into(), true));
+        assert!(shows("source-apply", cx), "the form stays as it was");
+    }
+    assert!(asked(&mut b, cx).is_empty());
+
+    click("source-apply", cx);
+    click("pending-discard", cx);
+    assert_eq!(port_of_b(&folder), 2);
+    let mut opened = tables_asked(&mut b, cx);
+    assert_eq!(opened.len(), 1);
+    let sent = opened.remove(0).send(Ok(page()));
+    sent.expect("the grid waits");
+    assert_eq!(table(&workspace, cx), ("s.t [b]".into(), false));
+    assert!(shows("reload-rows", cx));
+
+    // With nothing to lose it asks nothing, and OK closes the tab.
+    retype("source-port", "3", cx);
+    click("source-ok", cx);
+    assert!(!shows("data-sources", cx));
+    assert_eq!(port_of_b(&folder), 3);
+    assert_eq!(tables_asked(&mut b, cx).len(), 1);
+}
+
+#[gpui_kit::test]
+fn removing_a_source_or_closing_its_form_asks_about_all_that_is_open(cx: &mut TestAppContext) {
+    let folder = Folder::new("sources-remove-asks");
+    let (workspace, mut b, cx) = open_form_of_b(&folder, cx);
+    click("close-data-sources", cx);
+    begin(&mut b, cx);
+    show_form_of_b(cx);
+    click("source-delete", cx);
+
+    click("close-data-sources", cx);
+    click("close-sources-apply", cx);
+    let question = label("pending-question", cx).expect("it asks");
+    let lines: Vec<_> = question.lines().collect();
+    assert_eq!(lines.len(), 2, "{question}");
+    assert!(lines[0].ends_with("has an open transaction"));
+    assert_eq!(lines[1], "s.t has pending changes");
+    click("pending-cancel", cx);
+    assert!(store(&folder).load("b").is_ok());
+    assert_eq!(table(&workspace, cx), ("s.t [b]".into(), true));
+
+    click("source-apply", cx);
+    click("pending-discard", cx);
+    assert!(store(&folder).load("b").is_err());
+    assert!(tables_asked(&mut b, cx).is_empty(), "it is gone");
+    assert_eq!(table(&workspace, cx), ("s.t [b]".into(), false));
+}
+
+#[gpui_kit::test]
+fn a_new_name_and_label_leave_the_open_table_and_its_changes_alone(cx: &mut TestAppContext) {
+    let folder = Folder::new("sources-rename-open");
+    let (workspace, mut b, cx) = open_form_of_b(&folder, cx);
+    asked(&mut b, cx);
+    retype("source-name", "bb", cx);
+    click(("source-color", 2_usize), cx);
+    click(("source-environment", 2_usize), cx);
+    click("source-apply", cx);
+
+    assert!(!shows("pending-question", cx));
+    let label = store(&folder).label("bb").expect("it is saved");
+    assert!(label.color.is_some() && label.environment.is_some());
+    assert!(matches!(asked(&mut b, cx).as_slice(), [Command::Take(_)]));
+    assert_eq!(table(&workspace, cx), ("s.t [bb]".into(), true));
+}
+
+#[gpui_kit::test]
+fn a_table_loads_again_filtered_as_it_was_unless_the_user_disconnected(cx: &mut TestAppContext) {
+    let folder = Folder::new("sources-reload-filter");
+    let (workspace, mut b, cx) = open_form_of_b(&folder, cx);
+    let sources = workspace.read_with(cx, |workspace, _| workspace.sources().clone());
+    let filtered = |b: &mut Commands, cx: &mut VisualTestContext| {
+        let asked = asked(b, cx).into_iter();
+        let mut filters = asked.filter_map(|command| match command {
+            Command::Browse(BrowseCommand::ApplyFilter(filter, order, reply)) => {
+                Some((filter, order, reply))
+            }
+            _ => None,
+        });
+        filters.next().expect("the table is filtered")
+    };
+    let on_port = |port: u16| {
+        let saved = profile("b", Engine::Postgres, port, PasswordStorage::Session);
+        store(&folder).save(&saved, None).expect("it is written");
+    };
+    retype("grid-where", "id = 1", cx);
+    retype("grid-order", "id desc", cx);
+    cx.simulate_keystrokes("enter");
+    let (_, _, reply) = filtered(&mut b, cx);
+    reply.send(Ok(page())).expect("the grid waits");
+    cx.run_until_parked();
+
+    // It also outlives a change that does not connect.
+    on_port(2);
+    reload(&sources, &[], cx);
+    let refused = Err(CoreError::UnexpectedResult("refused".into()));
+    let sent = tables_asked(&mut b, cx).remove(0).send(refused);
+    sent.expect("the grid waits");
+    on_port(3);
+    reload(&sources, &[], cx);
+    let sent = tables_asked(&mut b, cx).remove(0).send(Ok(page()));
+    sent.expect("the grid waits");
+    let (filter, order, _) = filtered(&mut b, cx);
+    assert_eq!((filter.as_str(), order.as_str()), ("id = 1", "id desc"));
+
+    let key_b = key(&roots(&workspace, cx)[1].1);
+    sources.update(cx, |sources, cx| sources.disconnect(key_b, cx));
+    on_port(4);
+    reload(&sources, &[], cx);
+    assert!(tables_asked(&mut b, cx).is_empty());
 }

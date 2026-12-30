@@ -28,7 +28,7 @@ theme, and no view names one of its own except the logos'. A test holds every te
 to WCAG AA. The app follows the desktop's until Settings says otherwise. The icons are
 Lucide's, as gpui-kit bundles them under their ISC licence. A database engine is shown by
 its logo, in its brand's colour, or a lighter tint of it on the dark theme;
-`assets/engines/NOTICE.md` says where the logos come from.
+`assets/engines/ENGINE-ICONS.md` says where the logos come from.
 
 The settings tab lists the settings of `df-core`'s table by page, and finds one by its
 label. A change is saved at once to `settings.json` in the configuration folder below, and

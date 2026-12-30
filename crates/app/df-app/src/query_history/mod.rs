@@ -8,6 +8,8 @@ mod tests;
 
 use gpui_kit::*;
 
+use crate::shortcuts::bind_keystroke;
+
 pub use popup::{HistoryDialog, open};
 
 actions!(query_history, [ShowQueryHistory]);
@@ -16,9 +18,5 @@ actions!(query_history, [ShowQueryHistory]);
 pub const CONTEXT: &str = "Console";
 
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new(
-        "ctrl-alt-e",
-        ShowQueryHistory,
-        Some(CONTEXT),
-    )]);
+    bind_keystroke("secondary-alt-e", ShowQueryHistory, CONTEXT, cx);
 }

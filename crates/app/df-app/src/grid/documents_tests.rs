@@ -45,13 +45,13 @@ fn an_array_is_edited_on_several_lines_and_staged_on_one(cx: &mut TestAppContext
         Some("[\n  \"a\",\n  \"b\"\n]")
     );
 
-    press("ctrl-a", cx);
+    press("secondary-a", cx);
     cx.simulate_input("[\"a\", ");
     click("grid-editor-done", cx);
     assert!(shown("grid-editor", cx), "broken JSON stays to be mended");
     assert!(commands.next().is_none());
 
-    press("ctrl-a", cx);
+    press("secondary-a", cx);
     cx.simulate_input("[\"a\", \"c\"]");
     click("grid-editor-done", cx);
     let (edit, reply) = staged(&mut commands);
@@ -87,7 +87,7 @@ fn a_page_with_a_new_field_widens_the_grid(cx: &mut TestAppContext) {
 fn a_submit_kept_in_part_shows_what_is_left(cx: &mut TestAppContext) {
     let (panel, mut commands, cx) = open_on(Engine::MongoDb, tagged(), cx);
     select(&panel, 0, 1, cx);
-    press("ctrl-alt-n", cx);
+    press("secondary-alt-n", cx);
     let (_, reply) = staged(&mut commands);
     reply.send(Ok(Edited::Staged(2))).expect("the grid waits");
     cx.run_until_parked();
@@ -118,7 +118,7 @@ fn an_array_left_open_is_staged_and_a_broken_one_holds_the_rows(cx: &mut TestApp
     let (panel, mut commands, cx) = open_on(Engine::MongoDb, tagged(), cx);
     select(&panel, 0, 1, cx);
     press("enter", cx);
-    press("ctrl-a", cx);
+    press("secondary-a", cx);
     cx.simulate_input("[\"a\", ");
     cx.update(|window, cx| window.blur(cx));
     cx.run_until_parked();
@@ -145,7 +145,7 @@ fn an_array_left_open_is_staged_and_a_broken_one_holds_the_rows(cx: &mut TestApp
         }
     });
     cx.update(|window, cx| input.focus_handle(cx).focus(window, cx));
-    press("ctrl-a", cx);
+    press("secondary-a", cx);
     cx.simulate_input("[]");
     cx.update(|window, cx| window.blur(cx));
     let (edit, _) = staged(&mut commands);

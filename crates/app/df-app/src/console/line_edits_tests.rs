@@ -23,7 +23,7 @@ fn check(keys: &str, cases: &[Case], cx: &mut TestAppContext) {
         assert_eq!(text(&editor, cx), edited, "{written:?} {selected:?}");
         assert_eq!(selection(&editor, cx), left, "{written:?} {selected:?}");
 
-        press("ctrl-z", cx);
+        press("secondary-z", cx);
         assert_eq!(text(&editor, cx), written);
         assert_eq!(selection(&editor, cx), selected);
     }
@@ -32,7 +32,7 @@ fn check(keys: &str, cases: &[Case], cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_chord_toggles_line_comments(cx: &mut TestAppContext) {
     check(
-        "ctrl-/",
+        "secondary-/",
         &[
             // A caret moves down a line.
             ("ab\ncd", 1..1, "-- ab\ncd", 7..7),
@@ -48,7 +48,7 @@ fn the_chord_toggles_line_comments(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_chord_duplicates_the_line_or_the_selection(cx: &mut TestAppContext) {
     check(
-        "ctrl-d",
+        "secondary-d",
         &[
             ("ab\ncd", 1..1, "ab\nab\ncd", 4..4),
             ("ab cd", 0..2, "abab cd", 2..4),
@@ -63,7 +63,7 @@ fn the_chord_duplicates_the_line_or_the_selection(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_chord_joins_lines(cx: &mut TestAppContext) {
     check(
-        "ctrl-shift-j",
+        "secondary-shift-j",
         &[
             ("ab\n  cd\nef", 1..1, "ab cd\nef", 2..2),
             ("ab\ncd\nef\ngh", 0..7, "ab cd ef\ngh", 2..2),
@@ -75,7 +75,7 @@ fn the_chord_joins_lines(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_chord_toggles_the_case_of_the_selection(cx: &mut TestAppContext) {
     check(
-        "ctrl-shift-u",
+        "secondary-shift-u",
         &[
             ("select a", 0..6, "SELECT a", 0..6),
             ("SELECT a", 0..6, "select a", 0..6),
@@ -89,7 +89,7 @@ fn a_caret_has_no_case_to_toggle(cx: &mut TestAppContext) {
     let (editor, cx) = console_with("select", cx);
     select(2..2, &editor, cx);
 
-    press("ctrl-shift-u", cx);
+    press("secondary-shift-u", cx);
 
     assert_eq!(text(&editor, cx), "select");
     assert_eq!(selection(&editor, cx), 2..2);
@@ -102,7 +102,7 @@ fn a_reversed_selection_stays_reversed(cx: &mut TestAppContext) {
         editor.set_selected_range_with_direction(0..6, true, cx);
     });
 
-    press("ctrl-shift-u", cx);
+    press("secondary-shift-u", cx);
 
     assert_eq!(selections(&editor, cx), [(0..6, true)]);
 }
@@ -116,11 +116,11 @@ fn every_cursor_is_edited_and_the_active_one_stays_first(cx: &mut TestAppContext
         editor.set_selections(vec![(6..8, false), (0..2, false)], cx);
     });
 
-    press("ctrl-shift-u", cx);
+    press("secondary-shift-u", cx);
 
     assert_eq!(text(&editor, cx), "AB\ncd\nEF");
     assert_eq!(selections(&editor, cx), [(6..8, false), (0..2, false)]);
-    press("ctrl-z", cx);
+    press("secondary-z", cx);
     assert_eq!(text(&editor, cx), WRITTEN);
 }
 
@@ -129,12 +129,12 @@ fn an_edit_is_an_undo_step_apart_from_the_typing_around_it(cx: &mut TestAppConte
     let (editor, cx) = console_with("", cx);
 
     cx.simulate_input("a");
-    press("ctrl-d", cx);
+    press("secondary-d", cx);
     cx.simulate_input("b");
     assert_eq!(text(&editor, cx), "a\nab");
 
     for before in ["a\na", "a", ""] {
-        press("ctrl-z", cx);
+        press("secondary-z", cx);
         assert_eq!(text(&editor, cx), before);
     }
 }
@@ -144,7 +144,7 @@ fn an_edit_opens_no_completion_menu(cx: &mut TestAppContext) {
     let (editor, cx) = console_with("sel", cx);
     select(0..3, &editor, cx);
 
-    press("ctrl-shift-u", cx);
+    press("secondary-shift-u", cx);
     // An open menu would take the key and write its first keyword.
     press("enter", cx);
 
@@ -169,7 +169,7 @@ fn an_edit_does_not_scroll_back_to_the_start(cx: &mut TestAppContext) {
     let before = scroll(cx);
     assert_ne!(before, edge);
 
-    press("ctrl-/", cx);
+    press("secondary-/", cx);
 
     assert_eq!(scroll(cx), before);
 }

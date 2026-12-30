@@ -223,7 +223,7 @@ fn the_list_shows_and_hides_columns_and_stays_open(cx: &mut TestAppContext) {
     let (panel, _commands, cx) = open(cx);
     select(&panel, TableSelection::Cell(0, 0), cx);
 
-    press("ctrl-f12", cx);
+    press("secondary-f12", cx);
     assert_eq!(
         label("columns-visible", cx).as_deref(),
         Some("4 of 4 visible")

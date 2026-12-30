@@ -14,10 +14,22 @@ use super::closing::After;
 use super::data_sources::Then;
 use crate::dialog::{DialogBody, open_dialog};
 
-/// What to do with the changes of the open table, which the window would take along.
+/// What to do with the work that would be lost.
 struct PendingView {
     question: SharedString,
-    close: Then,
+    discard: Then,
+}
+
+/// Says in `question` what would be lost, and goes on with `discard` if that is the answer.
+pub(super) fn ask_about_pending(
+    question: String,
+    discard: Then,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let question = question.into();
+    let view = cx.new(|_| PendingView { question, discard });
+    open_dialog("Pending changes".into(), &view, window, cx);
 }
 
 impl EditorArea {
@@ -77,9 +89,7 @@ impl EditorArea {
             self.reveal(number, window, cx);
             self.end_session(number, After::CloseWindow(close), window, cx);
         } else if let Some(table) = pending {
-            let question = format!("{table} has pending changes").into();
-            let view = cx.new(|_| PendingView { question, close });
-            open_dialog("Pending changes".into(), &view, window, cx);
+            ask_about_pending(format!("{table} has pending changes"), close, window, cx);
         }
         false
     }
@@ -93,7 +103,7 @@ impl DialogBody for PendingView {
 
 impl Render for PendingView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let close = self.close.clone();
+        let then = self.discard.clone();
         let cancel = Button::new("pending-cancel")
             .label("Cancel")
             .on_click(|_, window, cx| window.close_dialog(cx));
@@ -102,7 +112,7 @@ impl Render for PendingView {
             .danger()
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);
-                close(window, cx);
+                then(window, cx);
             });
         let question = div()
             .id("pending-question")
