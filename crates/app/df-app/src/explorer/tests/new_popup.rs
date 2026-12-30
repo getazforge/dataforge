@@ -89,11 +89,14 @@ fn a_template_opens_in_a_console_on_the_selected_table_and_runs_nothing(cx: &mut
     cx.simulate_keystrokes("alt-insert");
     assert_eq!(offered(cx)[..2], ["Query console", "Column"]);
     cx.simulate_keystrokes("escape");
-    create("column", cx);
+    create("check", cx);
 
     let (name, text) = console(&workspace, cx);
-    assert_eq!(name, "new_column.sql");
-    assert_eq!(text, "alter table s.t add column new_column varchar(100);");
+    assert_eq!(name, "new_check.sql");
+    assert_eq!(
+        text,
+        "alter table s.t\n    add constraint new_check check (1 = 1);"
+    );
     assert!(commands.try_recv().is_err());
 }
 

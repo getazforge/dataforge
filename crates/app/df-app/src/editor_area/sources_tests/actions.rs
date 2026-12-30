@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use df_core::StatementResult;
 use df_core::commands::commands;
-use df_driver_api::{ExecOutcome, TableDetails};
+use df_driver_api::ExecOutcome;
 
 use super::*;
 use crate::data_sources::tests::type_text;
@@ -123,38 +123,32 @@ fn an_index_is_created_and_a_table_edited_on_its_own_source(cx: &mut TestAppCont
 
     // The table has just opened, and the shortcut is still about the one in the tree.
     cx.simulate_keystrokes(&chord(Action::EditTable));
-    let read = asked(&mut south, cx);
-    let definition =
-        |command: &Command| matches!(command, Command::Browse(BrowseCommand::TableDefinition(..)));
-    assert!(read.iter().any(definition));
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    let definition = asked(&mut south, cx)
+        .into_iter()
+        .find_map(|command| match command {
+            Command::Browse(BrowseCommand::TableDefinition(_, _, reply)) => Some(reply),
+            _ => None,
+        });
+    let column = df_driver_api::ColumnDefinition {
+        name: "id".into(),
+        type_name: "integer".into(),
+        ..Default::default()
+    };
+    let sent =
+        definition
+            .expect("the table is read there")
+            .send(Ok(df_driver_api::TableDefinition {
+                columns: vec![column],
+                ..Default::default()
+            }));
+    sent.expect("the designer waits");
 
+    // The "+" adds to the tab that is open on it.
     click("explorer-add", cx);
     type_text("index", cx);
     cx.simulate_keystrokes("enter");
-    let details = asked(&mut south, cx)
-        .into_iter()
-        .find_map(|command| match command {
-            Command::Browse(BrowseCommand::TableDetails(_, _, reply)) => Some(reply),
-            _ => None,
-        });
-    let column = df_driver_api::ColumnInfo {
-        name: "id".into(),
-        type_name: "integer".into(),
-        nullable: true,
-        enum_labels: Vec::new(),
-    };
-    let sent = details
-        .expect("its columns are read")
-        .send(Ok(TableDetails {
-            columns: vec![column],
-            ..TableDetails::default()
-        }));
-    sent.expect("the dialog waits");
-    type_text("i", cx);
-    click(("index-column", 0_usize), cx);
-    click("new-index-create", cx);
+    click(("designer-columns", 0_usize), cx);
+    click("designer-create", cx);
     let created = asked(&mut south, cx)
         .into_iter()
         .find_map(|command| match command {
@@ -162,7 +156,7 @@ fn an_index_is_created_and_a_table_edited_on_its_own_source(cx: &mut TestAppCont
             _ => None,
         });
     let sent = created.expect("it is created there").send(Ok(()));
-    sent.expect("the dialog waits");
+    sent.expect("the designer waits");
     assert_eq!(listed(&mut south, cx), ["s"]);
     assert!(asked(&mut north, cx).is_empty());
 }

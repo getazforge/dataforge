@@ -49,7 +49,13 @@ pub(super) fn table_statements(
     std::iter::once(table).chain(indexes).collect()
 }
 
-fn index_statement(dialect: Dialect, schema: &str, table: &str, index: &Index) -> String {
+/// An index is created the same way in a new table and in one that exists.
+pub(super) fn index_statement(
+    dialect: Dialect,
+    schema: &str,
+    table: &str,
+    index: &Index,
+) -> String {
     let write = match dialect {
         Dialect::Sqlite => ddl::sqlite::create_design_index,
         Dialect::Postgres => ddl::create_design_index,

@@ -2,6 +2,7 @@
 //! `DF_TEST_MARIADB_PORT` is set, with the variables of the driver's tests. Each test works
 //! in tables of its own.
 
+mod design;
 mod grid;
 mod table;
 

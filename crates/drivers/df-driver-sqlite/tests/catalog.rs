@@ -6,7 +6,9 @@
 mod common;
 
 use common::{TestDb, run};
-use df_driver_api::{ForeignKey, IndexInfo, KeyInfo, Param, Session, ViewDefinition};
+use df_driver_api::{
+    ColumnDefault, ForeignKey, IndexInfo, KeyInfo, Param, Session, ViewDefinition,
+};
 use df_driver_sqlite::SqliteSession;
 
 fn names(values: &[&str]) -> Vec<String> {
@@ -319,5 +321,60 @@ async fn only_a_lasting_view_has_a_definition() {
     assert_eq!(
         view.unwrap().reads,
         [("the other".to_owned(), "n".to_owned())]
+    );
+}
+
+#[tokio::test]
+async fn a_definition_writes_the_keys_defaults_and_indexes() {
+    let db = TestDb::new("definition");
+    let mut session = db.connect().await;
+    for statement in [
+        "create table p (id integer primary key)",
+        "create table c (a integer not null default 7, \"b c\" text unique,
+           p integer references p on delete cascade)",
+        "create index by_a on c (a desc) where a > 0",
+        "create unique index by_p on c (p)",
+    ] {
+        run(&mut session, statement).await;
+    }
+
+    let found = session
+        .table_definition("main", "c")
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(
+        found.columns[0].default,
+        ColumnDefault::Expression("7".into())
+    );
+    assert!(found.columns[0].not_null);
+    let constraints: Vec<_> = found
+        .constraints
+        .iter()
+        .map(|constraint| constraint.definition.as_str())
+        .collect();
+    assert_eq!(
+        constraints,
+        [
+            "UNIQUE (\"b c\")",
+            "FOREIGN KEY (\"p\") REFERENCES main.p (\"id\") ON DELETE CASCADE",
+        ]
+    );
+    let indexes: Vec<_> = found
+        .indexes
+        .iter()
+        .map(|index| (index.name.as_str(), index.unique, index.elements.as_str()))
+        .collect();
+    assert_eq!(
+        indexes,
+        [
+            ("by_a", false, "(\"a\" desc) where ..."),
+            ("by_p", true, "(\"p\")"),
+        ]
+    );
+    assert_eq!(
+        session.table_definition("main", "none").await.unwrap(),
+        None
     );
 }

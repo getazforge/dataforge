@@ -1,8 +1,8 @@
 //! The "+" above the tree: what can be created, to search and choose from. A table and
-//! an index have a dialog; the rest starts from a script in a new console.
+//! its parts are designed in a tab; the rest starts from a script in a new console.
 
 use df_core::commands::commands;
-use df_core::{NewObject, ObjectKind};
+use df_core::{NewObject, ObjectKind, Part};
 use df_driver_api::Engine;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
@@ -164,11 +164,12 @@ impl ExplorerPanel {
             return;
         }
         let table = self.target_table(cx);
-        if let (NewObject::Index, Some(node)) = (kind, table)
-            && matches!(node.kind, ObjectKind::Table | ObjectKind::MaterializedView)
+        // A materialized view takes an index too, but has no designer.
+        if let (Some(part), Some(node)) = (designed(kind), table)
+            && node.kind == ObjectKind::Table
         {
             let node = node.clone();
-            return self.new_index(&node, source, window, cx);
+            return self.edit_table(&node, source, Some(part), cx);
         }
         let table = table.map(|node| node.name.as_str());
         let Some(script) = kind.template(source.engine(), schema.as_deref(), table) else {
@@ -207,6 +208,17 @@ impl ExplorerPanel {
         let first = root.model.shown_schemas().next();
         let schema = shown.find(|name| *name == default).or(first);
         schema.map(str::to_owned)
+    }
+}
+
+/// The part of a table the designer adds for `kind`.
+fn designed(kind: NewObject) -> Option<Part> {
+    match kind {
+        NewObject::Column => Some(Part::Column),
+        NewObject::PrimaryKey => Some(Part::Key),
+        NewObject::ForeignKey => Some(Part::ForeignKey),
+        NewObject::Index => Some(Part::Index),
+        _ => None,
     }
 }
 

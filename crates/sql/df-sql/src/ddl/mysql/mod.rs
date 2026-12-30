@@ -17,9 +17,12 @@ pub use table::{TableIndex, create_design_index, create_table, create_table_with
 pub use view::{ViewClauses, create_view};
 
 use super::alter::{
-    add_check_with, add_column_with, add_constraint_with, drop_column_with, rename_column_with,
+    add_check_with, add_column_with, add_constraint_with, add_element_with, drop_column_with,
+    drop_constraint_with, rename_column_with,
 };
-use super::create::{Column, Constraint};
+use super::create::{
+    Column, Constraint, ForeignKey, foreign_key_element, primary_key_element, unique_element,
+};
 use super::object::drop_statement;
 use super::routine::RoutineKind;
 use crate::quote::{mysql_ident, qualified_with};
@@ -42,6 +45,41 @@ pub fn add_check(schema: &str, table: &str, expression: &str) -> String {
 
 pub fn add_constraint(schema: &str, table: &str, constraint: &Constraint) -> String {
     add_constraint_with(quote, schema, table, constraint)
+}
+
+pub fn add_primary_key(schema: &str, table: &str, columns: &[String]) -> String {
+    add_element_with(quote, schema, table, &primary_key_element(columns, quote))
+}
+
+pub fn add_unique(schema: &str, table: &str, columns: &[String]) -> String {
+    add_element_with(quote, schema, table, &unique_element(columns, quote))
+}
+
+pub fn add_foreign_key(schema: &str, table: &str, key: &ForeignKey) -> String {
+    let referenced = qualified_with(quote, &key.ref_schema, &key.ref_table);
+    let element = foreign_key_element(key, &referenced, quote);
+    add_element_with(quote, schema, table, &element)
+}
+
+pub fn drop_primary_key(schema: &str, table: &str) -> String {
+    let table = qualified_with(quote, schema, table);
+    format!("alter table {table} drop primary key")
+}
+
+/// Drops an index, and with it the unique constraint it is.
+pub fn drop_index(schema: &str, table: &str, name: &str) -> String {
+    let table = qualified_with(quote, schema, table);
+    format!("alter table {table} drop index {}", quote(name))
+}
+
+pub fn drop_foreign_key(schema: &str, table: &str, name: &str) -> String {
+    let table = qualified_with(quote, schema, table);
+    format!("alter table {table} drop foreign key {}", quote(name))
+}
+
+/// Drops a check by its name (MySQL 8.0.19 and later, and MariaDB).
+pub fn drop_constraint(schema: &str, table: &str, name: &str) -> String {
+    drop_constraint_with(quote, schema, table, name)
 }
 
 /// `character_set` and `collation` are what the database's tables get when they name

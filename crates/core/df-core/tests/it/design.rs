@@ -1,0 +1,128 @@
+//! Changing a table through its draft on a real server: every part is added to a table
+//! read from the server, read back, then removed and read back again. Each engine's module
+//! sets the tables up and calls this.
+
+use df_core::{ConfirmAnswer, DraftCheck, DraftColumn, Part, QueryTab, TableDraft};
+use df_driver_api::{Engine, Session};
+
+/// The statements that make the two tables: `parent`, and the one changed, `table`, with
+/// a column of every kind of change and a check on `qty`.
+pub fn setup(schema: &str, parent: &str, table: &str) -> [String; 2] {
+    [
+        format!("create table {schema}.{parent} (id int primary key)"),
+        format!(
+            "create table {schema}.{table} (id int not null, name varchar(20), \
+             qty int default 1 check (qty > 0), parent int)"
+        ),
+    ]
+}
+
+pub struct Design<'a> {
+    pub engine: Engine,
+    /// Reads the table; `tab` runs the script on a session of its own.
+    pub catalog: &'a mut dyn Session,
+    pub tab: &'a mut QueryTab,
+    pub schema: &'a str,
+    pub parent: &'a str,
+    pub table: &'a str,
+}
+
+impl Design<'_> {
+    async fn read(&mut self) -> TableDraft {
+        let found = self.catalog.table_definition(self.schema, self.table).await;
+        let definition = found.expect("reads").expect("the table is there");
+        TableDraft::of_table(self.engine, self.schema, self.table, definition).expect("SQL")
+    }
+
+    /// Runs the script of the draft and reads the table again.
+    async fn apply(&mut self, draft: TableDraft) -> TableDraft {
+        assert_eq!(draft.problems(), []);
+        let confirmation = draft.script(self.engine).expect("the engine takes it");
+        let script = confirmation.script().to_owned();
+        let run = confirmation
+            .answer(ConfirmAnswer::Run, self.tab)
+            .await
+            .expect("confirmed");
+        assert!(run.first_error().is_none(), "{script}: {:?}", run.summary());
+        self.read().await
+    }
+
+    pub async fn change_every_part(mut self) {
+        let mut draft = self.read().await;
+        assert_eq!(draft.changes(self.engine), [], "read is not changed");
+
+        let id = column(&draft, "id").id;
+        let name = column(&draft, "name").id;
+        let qty = column(&draft, "qty").id;
+        let parent = column(&draft, "parent").id;
+        for found in &mut draft.columns {
+            if found.id == name {
+                found.not_null = true;
+            }
+            if found.id == qty {
+                found.name = "amount".to_owned();
+                found.default = "2".to_owned();
+            }
+        }
+        draft.remove(Part::Check, 0);
+        draft.set_in_primary_key(id, true);
+        let unique = draft.add(Part::Key);
+        draft.keys[unique].columns = vec![name];
+        let key = draft.add(Part::ForeignKey);
+        draft.foreign_keys[key].columns = vec![parent];
+        draft.foreign_keys[key].ref_table = self.parent.to_owned();
+        draft.foreign_keys[key].ref_columns = vec!["id".to_owned()];
+        let index = draft.add(Part::Index);
+        draft.indexes[index].name = format!("{}_i", self.table);
+        draft.indexes[index].columns = vec![qty, parent];
+
+        let mut draft = self.apply(draft).await;
+        assert!(column(&draft, "name").not_null);
+        assert!(column(&draft, "amount").default.contains('2'));
+        let keys: Vec<_> = draft
+            .keys
+            .iter()
+            .map(|key| (key.primary, draft.column_names(&key.columns)))
+            .collect();
+        assert_eq!(keys, [(true, names(&["id"])), (false, names(&["name"]))]);
+        assert_eq!(draft.foreign_keys.len(), 1);
+        assert_eq!(draft.foreign_keys[0].ref_table, self.parent);
+        let index = format!("{}_i", self.table);
+        assert!(draft.indexes.iter().any(|found| found.name == index));
+        assert_eq!(draft.checks, []);
+
+        while !draft.keys.is_empty() {
+            draft.remove(Part::Key, 0);
+        }
+        draft.remove(Part::ForeignKey, 0);
+        let at = draft.indexes.iter().position(|found| found.name == index);
+        draft.remove(Part::Index, at.expect("listed"));
+        for found in &mut draft.columns {
+            found.not_null &= found.name != "name";
+            if found.name == "amount" {
+                found.default.clear();
+            }
+        }
+        draft.checks.push(DraftCheck {
+            expression: "amount > 0".to_owned(),
+            server: None,
+        });
+
+        let draft = self.apply(draft).await;
+        assert!(!column(&draft, "name").not_null);
+        assert_eq!(column(&draft, "amount").default, "");
+        assert_eq!(draft.keys, []);
+        assert_eq!(draft.foreign_keys, []);
+        assert!(!draft.indexes.iter().any(|found| found.name == index));
+        assert_eq!(draft.checks.len(), 1);
+    }
+}
+
+fn column<'d>(draft: &'d TableDraft, name: &str) -> &'d DraftColumn {
+    let found = draft.columns.iter().find(|column| column.name == name);
+    found.unwrap_or_else(|| panic!("no column {name}"))
+}
+
+fn names(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}

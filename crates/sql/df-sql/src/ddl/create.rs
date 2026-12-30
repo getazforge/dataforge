@@ -97,20 +97,16 @@ pub(super) fn table_statement(
         .columns
         .iter()
         .map(|column| column_definition(column, quote));
-    let primary_key = (!design.primary_key.is_empty())
-        .then(|| format!("primary key ({})", names(&design.primary_key, quote)));
+    let primary_key =
+        (!design.primary_key.is_empty()).then(|| primary_key_element(&design.primary_key, quote));
     let unique_keys = design
         .unique_keys
         .iter()
-        .map(|columns| format!("unique ({})", names(columns, quote)));
-    let foreign_keys = design.foreign_keys.iter().map(|key| {
-        format!(
-            "foreign key ({}) references {} ({})",
-            names(&key.columns, quote),
-            referenced(key),
-            names(&key.ref_columns, quote)
-        )
-    });
+        .map(|columns| unique_element(columns, quote));
+    let foreign_keys = design
+        .foreign_keys
+        .iter()
+        .map(|key| foreign_key_element(key, &referenced(key), quote));
     let checks = design
         .checks
         .iter()
@@ -181,6 +177,23 @@ pub(super) fn names(columns: &[String], quote: Quote) -> String {
         .map(|column| quote(column))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+pub(super) fn primary_key_element(columns: &[String], quote: Quote) -> String {
+    format!("primary key ({})", names(columns, quote))
+}
+
+pub(super) fn unique_element(columns: &[String], quote: Quote) -> String {
+    format!("unique ({})", names(columns, quote))
+}
+
+/// `referenced` is the other table as the engine writes it here.
+pub(super) fn foreign_key_element(key: &ForeignKey, referenced: &str, quote: Quote) -> String {
+    format!(
+        "foreign key ({}) references {referenced} ({})",
+        names(&key.columns, quote),
+        names(&key.ref_columns, quote)
+    )
 }
 
 #[cfg(test)]

@@ -1,11 +1,19 @@
-//! A table as it is being designed: what the user has typed so far, complete or not. Keys
-//! and indexes name their columns by id, so renaming a column keeps them.
+//! A table as it is being designed, a new one or one of the server: what the user has
+//! typed so far, complete or not. Keys and indexes name their columns by id, so renaming a
+//! column keeps them.
 
+mod diff;
+mod load;
 mod script;
 #[cfg(test)]
 mod tests;
 
+pub use diff::Status;
 pub use script::{Field, Problem};
+
+use std::sync::Arc;
+
+use load::Loaded;
 
 /// Tells a column apart from the others whatever it is called.
 pub type ColumnId = u32;
@@ -30,7 +38,18 @@ pub struct DraftColumn {
     pub not_null: bool,
     /// An SQL expression; empty for none.
     pub default: String,
+    /// The default is the server's way of generating the value, which stays as it is.
+    pub fixed_default: bool,
     pub comment: String,
+}
+
+/// What the server knows a key, a check or an index of its own by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OnServer {
+    pub name: String,
+    /// Set when it says more than the draft can hold, to what the server prints: it can
+    /// be removed, but not edited.
+    pub locked: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -39,6 +58,8 @@ pub struct DraftKey {
     pub primary: bool,
     /// In key order.
     pub columns: Vec<ColumnId>,
+    /// `None` for one that is not on the server.
+    pub server: Option<OnServer>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -48,6 +69,7 @@ pub struct DraftForeignKey {
     pub ref_table: String,
     /// Paired with `columns` by position.
     pub ref_columns: Vec<String>,
+    pub server: Option<OnServer>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -56,6 +78,14 @@ pub struct DraftIndex {
     pub name: String,
     pub columns: Vec<ColumnId>,
     pub unique: bool,
+    pub server: Option<OnServer>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DraftCheck {
+    /// A boolean SQL expression.
+    pub expression: String,
+    pub server: Option<OnServer>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -67,9 +97,10 @@ pub struct TableDraft {
     pub keys: Vec<DraftKey>,
     pub foreign_keys: Vec<DraftForeignKey>,
     pub indexes: Vec<DraftIndex>,
-    /// One boolean SQL expression each.
-    pub checks: Vec<String>,
+    pub checks: Vec<DraftCheck>,
     next_column: ColumnId,
+    /// Set on a table of the server: what it was when it was read.
+    loaded: Option<Arc<Loaded>>,
 }
 
 /// Runs `body` with `list` bound to the list of `part`.
@@ -136,7 +167,7 @@ impl TableDraft {
                 let primary = !self.keys.iter().any(|key| key.primary);
                 self.keys.push(DraftKey {
                     primary,
-                    columns: Vec::new(),
+                    ..DraftKey::default()
                 });
             }
             Part::ForeignKey => self.foreign_keys.push(DraftForeignKey {
@@ -144,7 +175,7 @@ impl TableDraft {
                 ..DraftForeignKey::default()
             }),
             Part::Index => self.indexes.push(DraftIndex::default()),
-            Part::Check => self.checks.push(String::new()),
+            Part::Check => self.checks.push(DraftCheck::default()),
         }
         self.len(part) - 1
     }
@@ -161,13 +192,30 @@ impl TableDraft {
         let column = (part == Part::Column).then(|| self.columns[position].id);
         with_list!(self, part, list => drop(list.remove(position)));
         if let Some(id) = column {
-            self.set_in_primary_key(id, false);
-            let lists = self.keys.iter_mut().map(|key| &mut key.columns);
-            let lists = lists.chain(self.foreign_keys.iter_mut().map(|key| &mut key.columns));
-            for columns in lists.chain(self.indexes.iter_mut().map(|index| &mut index.columns)) {
-                columns.retain(|&of| of != id);
-            }
+            self.forget_column(id);
         }
+    }
+
+    /// Takes the column out of every key and index. An empty primary key is no key, and
+    /// one of the server goes too when it is left without columns, or cannot be written
+    /// again with fewer.
+    fn forget_column(&mut self, id: ColumnId) {
+        self.set_in_primary_key(id, false);
+        let kept = |columns: &mut Vec<ColumnId>, server: &Option<OnServer>| {
+            if !columns.contains(&id) {
+                return true;
+            }
+            columns.retain(|&of| of != id);
+            server
+                .as_ref()
+                .is_none_or(|server| server.locked.is_none() && !columns.is_empty())
+        };
+        self.keys
+            .retain_mut(|key| kept(&mut key.columns, &key.server));
+        self.foreign_keys
+            .retain_mut(|key| kept(&mut key.columns, &key.server));
+        self.indexes
+            .retain_mut(|index| kept(&mut index.columns, &index.server));
     }
 
     /// Adds a copy after `position` and returns where it is. A name that must be unique
@@ -187,19 +235,23 @@ impl TableDraft {
             Part::Key => {
                 let mut copy = self.keys[position].clone();
                 copy.primary = false;
+                copy.server = None;
                 self.keys.insert(at, copy);
             }
             Part::ForeignKey => {
-                let copy = self.foreign_keys[position].clone();
+                let mut copy = self.foreign_keys[position].clone();
+                copy.server = None;
                 self.foreign_keys.insert(at, copy);
             }
             Part::Index => {
                 let mut copy = self.indexes[position].clone();
                 copy.name = suffixed(&copy.name);
+                copy.server = None;
                 self.indexes.insert(at, copy);
             }
             Part::Check => {
-                let copy = self.checks[position].clone();
+                let mut copy = self.checks[position].clone();
+                copy.server = None;
                 self.checks.insert(at, copy);
             }
         }
@@ -223,6 +275,9 @@ impl TableDraft {
     /// Whether nothing was typed in the column and nothing names it. It is not part of
     /// the table yet: typing a table leaves one behind the last column.
     pub fn is_unused(&self, column: &DraftColumn) -> bool {
+        if self.original_column(column.id).is_some() {
+            return false;
+        }
         let typed = [
             &column.name,
             &column.data_type,
@@ -267,7 +322,8 @@ impl TableDraft {
             let at = found.unwrap_or_else(|| {
                 let key = DraftKey {
                     primary: true,
-                    columns: Vec::new(),
+                    server: self.dropped_primary_key(),
+                    ..DraftKey::default()
                 };
                 self.keys.insert(0, key);
                 0

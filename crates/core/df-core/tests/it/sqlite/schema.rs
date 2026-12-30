@@ -6,8 +6,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use df_core::{
-    Column, ConfirmAnswer, Constraint, DbObject, ForeignKey, Index, ObjectAction, ObjectKind,
-    QueryTab, ScriptConfirmation, TableChange, TableDesign, TxEnd, TxMode, documentation, view_ddl,
+    Column, ConfirmAnswer, Constraint, DbObject, ForeignKey, Index, ObjectAction, ObjectKind, Part,
+    QueryTab, ScriptConfirmation, TableChange, TableDesign, TableDraft, TxEnd, TxMode,
+    documentation, view_ddl,
 };
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, Session, SslMode};
 use df_driver_sqlite::{SqliteSession, connect};
@@ -356,5 +357,44 @@ async fn the_script_creates_a_dropped_view_again() {
         assert_eq!(created, columns, "{script}");
         db.rows("drop view v").await;
     }
+    db.remove();
+}
+
+/// SQLite changes a table's columns and indexes through its draft, and nothing else.
+#[tokio::test]
+async fn a_table_takes_the_changes_of_its_draft_that_sqlite_can_make() {
+    let mut db = Database::create(
+        "design",
+        &[
+            "create table t (id integer primary key, n integer default 1, gone text)",
+            "create index by_n on t (n)",
+        ],
+    )
+    .await;
+    let definition = db.oracle.table_definition("main", "t").await.unwrap();
+    let mut draft = TableDraft::of_table(Engine::Sqlite, "main", "t", definition.unwrap()).unwrap();
+    let n = draft.columns[1].id;
+    draft.remove(Part::Column, 2);
+    draft.remove(Part::Index, 0);
+    let index = draft.add(Part::Index);
+    draft.indexes[index].columns = vec![n];
+    draft.indexes[index].unique = true;
+    draft.columns[1].name = "m".to_owned();
+
+    db.run(draft.script(Engine::Sqlite).unwrap()).await;
+
+    assert_eq!(
+        db.rows("select name from pragma_table_info('t') order by cid")
+            .await,
+        [row(&["id"]), row(&["m"])]
+    );
+    assert_eq!(
+        db.rows("select name, \"unique\" from pragma_index_list('t')")
+            .await,
+        [row(&["t_m_idx", "1"])]
+    );
+    draft.columns[1].not_null = true;
+    let refused = draft.script(Engine::Sqlite).expect_err("refused");
+    assert!(refused.to_string().contains("not null"), "{refused}");
     db.remove();
 }
