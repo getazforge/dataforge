@@ -19,6 +19,8 @@ mod delegate;
 #[cfg(test)]
 mod documents_tests;
 #[cfg(test)]
+mod edit_pending_tests;
+#[cfg(test)]
 mod edit_tests;
 mod editor;
 mod export;
