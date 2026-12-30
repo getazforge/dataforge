@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use df_core::connection::{PasswordStorage, ProfileStore};
+use df_driver_api::Engine;
 use forge_secrets::MemoryStore;
 
 use super::*;
