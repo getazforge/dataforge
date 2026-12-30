@@ -270,3 +270,56 @@ fn debug_output_leaves_passwords_out() {
     );
     assert!(!format!("{editor:?}").contains("hunter2"));
 }
+
+#[test]
+fn a_password_not_kept_for_good_is_asked_for() {
+    let fixture = Fixture::new("editor-storage");
+    let store = stored(&fixture, &["a"]);
+    let mut editor = DataSourceEditor::load(&store).unwrap();
+    let a = id(&editor, "a");
+    let added = editor.create(driver("postgres"));
+    let uses = |editor: &DataSourceEditor, id| editor.get(id).unwrap().profile.password.is_some();
+
+    editor.set_storage(added, PasswordStorage::Never).unwrap();
+    assert!(uses(&editor, added));
+    editor.set_password(added, secret("typo")).unwrap();
+    editor.unset_password(added).unwrap();
+    assert!(uses(&editor, added), "it is still asked for");
+    editor
+        .set_storage(added, PasswordStorage::Keychain)
+        .unwrap();
+    assert!(!uses(&editor, added));
+    assert!(!editor.lacks_password(added));
+
+    editor.set_storage(a, PasswordStorage::Never).unwrap();
+    editor.set_storage(a, PasswordStorage::Keychain).unwrap();
+    assert_eq!(changes(&editor), [(ChangeKind::Added, "PostgreSQL".into())]);
+    editor.set_storage(a, PasswordStorage::Never).unwrap();
+    editor.apply(&store).unwrap();
+    editor.set_storage(a, PasswordStorage::Keychain).unwrap();
+    assert!(editor.lacks_password(a), "it was forgotten");
+    editor.set_password(a, secret("again")).unwrap();
+    assert!(!editor.lacks_password(a));
+}
+
+#[test]
+fn one_data_source_goes_back_and_the_others_keep_their_changes() {
+    let fixture = Fixture::new("editor-revert");
+    let store = stored(&fixture, &["a", "b"]);
+    let mut editor = DataSourceEditor::load(&store).unwrap();
+    let (a, b) = (id(&editor, "a"), id(&editor, "b"));
+    let added = editor.create(driver("postgres"));
+    editor.rename(a, "c").unwrap();
+    editor.set_password(a, secret("typo")).unwrap();
+    editor.set_storage(b, PasswordStorage::Never).unwrap();
+
+    editor.revert(a).unwrap();
+    editor.revert(added).unwrap();
+    assert_eq!(names(&editor), ["a", "b"]);
+    assert_eq!(changes(&editor), [(ChangeKind::Changed, "b".into())]);
+
+    // Its name has gone to another meanwhile.
+    editor.rename(a, "c").unwrap();
+    editor.rename(b, "a").unwrap();
+    assert_eq!(editor.revert(a), Err(EditError::NameTaken("a".into())));
+}
