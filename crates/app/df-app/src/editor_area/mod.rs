@@ -1,12 +1,13 @@
 //! The consoles open as tabs in the editor area, the centre of the dock area, and
-//! the tab groups they are split into. The data sources and settings tabs sit among
-//! them.
+//! the tab groups they are split into. The data sources, settings and table designer
+//! tabs sit among them.
 
 mod active;
 mod batch;
 mod closing;
 mod closing_window;
 mod data_sources;
+mod designer_tabs;
 mod file_dialog;
 mod files;
 #[cfg(test)]
@@ -73,6 +74,7 @@ pub struct EditorArea {
     config_dir: Option<PathBuf>,
     data_sources: Option<data_sources::Tab>,
     settings_tab: Option<settings_tab::Tab>,
+    designers: Vec<designer_tabs::Tab>,
     /// The tabs being closed together.
     batch: batch::Batch,
     closed: Vec<reopen::ClosedTab>,
@@ -128,6 +130,7 @@ impl EditorArea {
             config_dir,
             data_sources: None,
             settings_tab: None,
+            designers: Vec::new(),
             batch: Default::default(),
             closed: Vec::new(),
             usages: None,

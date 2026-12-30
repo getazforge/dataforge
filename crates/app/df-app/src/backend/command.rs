@@ -35,6 +35,8 @@ pub enum BrowseCommand {
     Schema(String, Reply<SchemaObjects>),
     /// Reads a table's columns, keys and indexes; kept until its schema is listed again.
     TableDetails(String, String, Reply<TableDetails>),
+    /// Reads the names of the types a PostgreSQL schema declares.
+    Types(String, Reply<Vec<String>>),
     OpenTable(String, String, Reply<Page>),
     /// Opens the table again with pages of this many rows.
     ResizePages(usize, TableRows, Reply<Page>),

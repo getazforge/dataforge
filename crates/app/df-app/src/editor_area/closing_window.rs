@@ -1,5 +1,6 @@
 //! Closing the window, or its project. What would be lost is asked about first, one
-//! question at a time: unsaved data sources, open transactions, pending changes.
+//! question at a time: unsaved data sources, open transactions, pending changes, tables
+//! being designed.
 
 use std::rc::Rc;
 
@@ -14,10 +15,10 @@ use super::closing::After;
 use super::data_sources::Then;
 use crate::dialog::{DialogBody, open_dialog};
 
-/// What to do with the changes of the open table, which the window would take along.
+/// Whether to discard what `then` would take along.
 struct PendingView {
     question: SharedString,
-    close: Then,
+    then: Then,
 }
 
 impl EditorArea {
@@ -66,7 +67,8 @@ impl EditorArea {
             open.then_some(*number)
         });
         let pending = self.output.read(cx).unsent_table(cx).cloned();
-        if in_transaction.is_none() && pending.is_none() {
+        let designed = self.unfinished_design(cx);
+        if in_transaction.is_none() && pending.is_none() && designed.is_none() {
             return true;
         }
         // The question on screen, perhaps this same one, is answered first.
@@ -78,10 +80,33 @@ impl EditorArea {
             self.end_session(number, After::CloseWindow(close), window, cx);
         } else if let Some(table) = pending {
             let question = format!("{table} has pending changes").into();
-            let view = cx.new(|_| PendingView { question, close });
-            open_dialog("Pending changes".into(), &view, window, cx);
+            self.ask_to_discard(question, close, window, cx);
+        } else if let Some(id) = designed {
+            self.show_designer(id, window, cx);
+            let editors = cx.entity();
+            let then = move |window: &mut Window, cx: &mut App| {
+                editors.update(cx, |editors, cx| {
+                    editors.remove_designer(id, window, cx);
+                    editors.close_window(close.clone(), window, cx);
+                });
+            };
+            self.ask_to_discard(self.design_question(id, cx), Rc::new(then), window, cx);
         }
         false
+    }
+}
+
+impl EditorArea {
+    /// Asks before `then` discards something.
+    pub(super) fn ask_to_discard(
+        &mut self,
+        question: SharedString,
+        then: Then,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.new(|_| PendingView { question, then });
+        open_dialog("Pending changes".into(), &view, window, cx);
     }
 }
 
@@ -93,7 +118,7 @@ impl DialogBody for PendingView {
 
 impl Render for PendingView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let close = self.close.clone();
+        let then = self.then.clone();
         let cancel = Button::new("pending-cancel")
             .label("Cancel")
             .on_click(|_, window, cx| window.close_dialog(cx));
@@ -102,7 +127,7 @@ impl Render for PendingView {
             .danger()
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);
-                close(window, cx);
+                then(window, cx);
             });
         let question = div()
             .id("pending-question")

@@ -9,10 +9,11 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Disableable, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::super::column_form::{ColumnInputs, add_column_button, column_list, script_block};
+use super::super::column_form::{ColumnInputs, add_column_button, column_list};
 use super::super::confirm::ConfirmEvent;
 use super::draft::Draft;
 use crate::dialog::{DialogBody, message};
+use crate::form_layout::script_block;
 
 enum Columns {
     Loading,

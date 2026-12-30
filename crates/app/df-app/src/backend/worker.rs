@@ -120,6 +120,7 @@ impl Core {
             BrowseCommand::TableDetails(schema, table, reply) => {
                 answer(reply, self.table_details(&schema, &table).await)
             }
+            BrowseCommand::Types(schema, reply) => answer(reply, self.types(&schema).await),
             BrowseCommand::OpenTable(schema, table, reply) => {
                 answer(reply, self.open_table(&schema, &table).await)
             }
@@ -203,6 +204,12 @@ impl Core {
         let mut explorer = self.explorer.lock().await;
         let explorer = get_or_open(&mut explorer, self.explorer_session()).await?;
         explorer.table(schema, table).await.cloned()
+    }
+
+    async fn types(&self, schema: &str) -> Result<Vec<String>, CoreError> {
+        let mut explorer = self.explorer.lock().await;
+        let explorer = get_or_open(&mut explorer, self.explorer_session()).await?;
+        explorer.types(schema).await
     }
 }
 

@@ -263,6 +263,12 @@ impl Backend {
         self.browse(move |reply| BrowseCommand::Schema(schema, reply))
     }
 
+    /// The types the schema declares, ready to type a column with. PostgreSQL only.
+    pub fn types(&self, schema: &str) -> impl Future<Output = Result<Vec<String>, String>> + use<> {
+        let schema = schema.to_owned();
+        self.browse(move |reply| BrowseCommand::Types(schema, reply))
+    }
+
     /// The table's columns, keys and indexes, for the explorer.
     pub fn table_details(
         &self,

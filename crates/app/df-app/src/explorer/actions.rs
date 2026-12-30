@@ -171,7 +171,7 @@ impl ExplorerPanel {
             Run::SearchText => self.search_text(node, backend, window, cx),
             Run::ToggleBookmark => self.toggle_bookmark(&Target::Object(node.clone()), cx),
             Run::Confirm => self.confirm(command, node, backend, window, cx),
-            Run::NewTable => self.new_table(command, node, backend, window, cx),
+            Run::NewTable => self.new_table(node, backend, cx),
             Run::EditTable => self.edit_table(node, backend, window, cx),
             // The menu offers the other formats.
             Run::Export => transfer::export(node, backend, Format::Csv, cx),

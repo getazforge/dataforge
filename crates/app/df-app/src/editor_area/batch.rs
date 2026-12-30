@@ -8,6 +8,7 @@ use gpui_kit::component::dock::PanelId;
 use gpui_kit::*;
 
 use super::EditorArea;
+use crate::table_designer::DesignerEvent;
 use crate::{data_sources, settings_page};
 
 #[derive(Default)]
@@ -58,6 +59,10 @@ impl EditorArea {
         let Some(view) = area.panel(id).map(|panel| panel.view()) else {
             return false;
         };
+        if let Some(panel) = self.designer(id) {
+            panel.update(cx, |_, cx| cx.emit(DesignerEvent::CloseRequested));
+            return true;
+        }
         match view.downcast::<settings_page::SettingsPanel>() {
             Ok(panel) => panel.update(cx, |_, cx| cx.emit(settings_page::CloseRequested)),
             Err(view) => {
