@@ -1,6 +1,8 @@
 //! What moving a table's rows shares: the formats, the file, and what is told while it
 //! runs and at its end.
 
+mod form;
+
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,12 +14,15 @@ use gpui_kit::*;
 
 use crate::notifications::{Level, Notice, notify};
 use crate::{preferences, tasks};
+pub use form::{format_menu, one_line, preview, preview_lines};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transfer {
     Export,
     Import,
     Copy,
+    /// An export to the clipboard.
+    Clipboard,
 }
 
 impl Transfer {
@@ -26,7 +31,7 @@ impl Transfer {
         match self {
             Self::Export => ["Export", "Exported", "Export failed"],
             Self::Import => ["Import", "Imported", "Import failed"],
-            Self::Copy => ["Copy", "Copied", "Copy failed"],
+            Self::Copy | Self::Clipboard => ["Copy", "Copied", "Copy failed"],
         }
     }
 
@@ -62,10 +67,10 @@ pub fn formats(engine: Engine, cx: &App) -> Vec<(SharedString, Format)> {
         .collect()
 }
 
-/// Asks where to write a file, proposing `name`; `None` when there is nowhere to.
-pub fn new_file(name: &str, cx: &mut App) -> impl Future<Output = Option<PathBuf>> + use<> {
-    let folder = std::env::home_dir().unwrap_or_default();
-    let chosen = cx.prompt_for_new_path(&folder, Some(name));
+/// Asks where to write a file, proposing `path`; `None` when there is nowhere to.
+pub fn new_file(path: &Path, cx: &mut App) -> impl Future<Output = Option<PathBuf>> + use<> {
+    let folder = path.parent().unwrap_or(path);
+    let chosen = cx.prompt_for_new_path(folder, Some(&file_name(path)));
     chosen_in(Transfer::Export, cx, async move {
         match chosen.await {
             Ok(Ok(path)) => Ok(path),
@@ -144,7 +149,12 @@ pub fn follow(
                     .detail(row_count(0))
             }
             // The user asked for it to end.
-            Err(_) if cancel.load(Ordering::Relaxed) && transfer == Transfer::Export => return,
+            Err(_)
+                if cancel.load(Ordering::Relaxed)
+                    && matches!(transfer, Transfer::Export | Transfer::Clipboard) =>
+            {
+                return;
+            }
             Err(error) => transfer.failed(error),
         };
         cx.update(|cx| notify(notice, cx));

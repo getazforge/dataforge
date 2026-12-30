@@ -22,7 +22,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use crate::export::{self, ExportOptions};
+use crate::export::{self, ExportOptions, LimitedText, Output};
 use crate::{CoreError, Format, TxMode, TxState};
 pub use aggregate::{Aggregate, aggregate};
 use df_driver_api::{Canceller, Column, ColumnInfo, Engine, ForeignKey, Row, Session};
@@ -205,6 +205,33 @@ impl TableGrid {
     pub async fn export(
         &mut self,
         path: &Path,
+        options: ExportOptions,
+        cancel: &AtomicBool,
+        progress: &mut (dyn FnMut(u64) + Send),
+    ) -> Result<u64, CoreError> {
+        let output = Output::File(path);
+        self.export_into(output, options, cancel, progress).await
+    }
+
+    /// [`Self::export`] to a text, with the number of rows in it. One of more than
+    /// `max_bytes` is refused, and no more than that is held.
+    pub async fn export_text(
+        &mut self,
+        options: ExportOptions,
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<(String, u64), CoreError> {
+        let mut text = LimitedText::new(max_bytes);
+        let output = Output::Text(&mut text);
+        let rows = self
+            .export_into(output, options, cancel, &mut |_| {})
+            .await?;
+        Ok((text.into_string(), rows))
+    }
+
+    async fn export_into(
+        &mut self,
+        output: Output<'_>,
         mut options: ExportOptions,
         cancel: &AtomicBool,
         progress: &mut (dyn FnMut(u64) + Send),
@@ -224,7 +251,7 @@ impl TableGrid {
         };
         let table = Some(&table);
         let written =
-            export::table_to_file(session, &sql, table, path, options, cancel, progress).await;
+            export::export_table(session, &sql, table, output, options, cancel, progress).await;
         let written = match written {
             // Nothing was sent, so the transaction has nothing to answer for.
             Err(err @ CoreError::NoUpdateKey) => Err(err),

@@ -10,10 +10,7 @@ use df_core::transfer::TableId;
 use df_core::{CoreError, Format};
 
 use super::stop::stoppable;
-use super::{Backend, BrowseCommand, Core};
-
-/// Rows shown of a file before it is imported.
-const SAMPLE_ROWS: usize = 8;
+use super::{Backend, BrowseCommand, Core, PREVIEW_ROWS};
 
 #[derive(Debug)]
 pub struct Import {
@@ -53,7 +50,7 @@ pub(super) async fn sample_file(
     format: Format,
     header: bool,
 ) -> Result<Sample, CoreError> {
-    import::sample(&path, &format, header, SAMPLE_ROWS).await
+    import::sample(&path, &format, header, PREVIEW_ROWS).await
 }
 
 impl Core {

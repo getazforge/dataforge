@@ -9,6 +9,7 @@ use crate::{CoreError, StatementResult};
 
 mod columns;
 mod explorer_layout;
+mod export_choice;
 mod local_history;
 mod recent;
 

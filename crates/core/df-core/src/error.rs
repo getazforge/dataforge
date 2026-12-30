@@ -52,6 +52,9 @@ pub enum CoreError {
     UnexpectedResult(String),
     #[error("the export was cancelled")]
     ExportCancelled,
+    /// The limit, in megabytes.
+    #[error("over {0} MB is too large to copy: export it to a file")]
+    TooLargeToCopy(usize),
     #[error("the compare was cancelled")]
     CompareCancelled,
     #[error("choose the columns that identify a row")]

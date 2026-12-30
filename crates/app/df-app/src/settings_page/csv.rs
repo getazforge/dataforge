@@ -15,6 +15,7 @@ use super::SettingsPanel;
 use crate::form_layout::{check_row, group, line, list_row, row};
 use crate::icons::icon_button;
 use crate::preferences;
+use crate::transfer::preview_lines;
 
 const KEY: &str = "csv_formats";
 const LIST_WIDTH: Pixels = px(200.);
@@ -296,12 +297,8 @@ impl SettingsPanel {
                 );
             }));
         let theme = cx.theme();
-        let text = sample(format);
-        // A tab has no width of its own.
-        let lines = text.lines().map(|line| line.replace('\t', "→   "));
-        let lines: Vec<_> = lines
-            .map(|line| div().child(SharedString::from(line)))
-            .collect();
+        let lines = preview_lines(&sample(format)).into_iter();
+        let lines = lines.map(|line| div().child(line));
         v_flex()
             .flex_1()
             .min_w_0()

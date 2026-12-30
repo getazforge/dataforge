@@ -9,18 +9,17 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Sizable, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::data_transfer::{TableAt, dialog_buttons};
 use crate::dialog::{DialogBody, message};
-use crate::visible::visible;
+use crate::form_layout::{check_row, row};
+use crate::transfer::one_line;
 use crate::{preferences, transfer};
 
 const COLUMN_WIDTH: Pixels = px(160.);
-/// Kept while the rows are read, so that the dialog does not jump.
-const PREVIEW_HEIGHT: Pixels = px(260.);
 /// What a preview's cell has room for, and more.
 const CELL_CHARACTERS: usize = 60;
 const SKIP: &str = "Skip";
@@ -179,27 +178,6 @@ impl ImportView {
         })
     }
 
-    fn format_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let formats = transfer::readable_formats(cx);
-        let chosen = formats.iter().find(|(_, format)| *format == self.format);
-        let label = chosen.map_or_else(SharedString::default, |(name, _)| name.clone());
-        let view = cx.entity();
-        Button::new("import-format")
-            .label(label)
-            .dropdown_caret(true)
-            .dropdown_menu(move |menu, _, _| {
-                formats
-                    .iter()
-                    .fold(menu.scrollable(true), |menu, (name, format)| {
-                        let (view, format) = (view.clone(), format.clone());
-                        let item = PopupMenuItem::new(name.clone());
-                        menu.item(item.on_click(move |_, _, cx| {
-                            view.update(cx, |view, cx| view.choose_format(format.clone(), cx));
-                        }))
-                    })
-            })
-    }
-
     fn target_menu(&self, ix: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let chosen = self.columns.get(ix).cloned().flatten();
         let targets = self.targets.clone();
@@ -236,7 +214,7 @@ impl ImportView {
         let cells = rows.iter().map(|row| {
             let cell = div().truncate();
             match row.get(ix).cloned().flatten() {
-                Some(value) => cell.child(one_line(&value)),
+                Some(value) => cell.child(one_line(&value, CELL_CHARACTERS)),
                 None => cell.text_color(muted).child(null.clone()),
             }
         });
@@ -248,13 +226,13 @@ impl ImportView {
                 div()
                     .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(one_line(name)),
+                    .child(one_line(name, CELL_CHARACTERS)),
             )
             .child(self.target_menu(ix, cx))
             .children(cells)
     }
 
-    fn preview(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn preview(&self, cx: &mut Context<Self>) -> Div {
         let columns = self.sample.iter().flat_map(|sample| {
             let names = sample.columns.iter().map(String::as_str).enumerate();
             names.map(|name| (name, &sample.rows))
@@ -262,14 +240,7 @@ impl ImportView {
         let columns: Vec<_> = columns
             .map(|(name, rows)| self.column(name, rows, cx))
             .collect();
-        h_flex()
-            .id("import-preview")
-            .h(PREVIEW_HEIGHT)
-            .items_start()
-            .gap_2()
-            .text_sm()
-            .overflow_scroll()
-            .children(columns)
+        transfer::preview("import-preview", columns, cx)
     }
 }
 
@@ -279,13 +250,6 @@ fn same_name(name: &str, targets: &[String]) -> Option<String> {
     let lower = name.to_lowercase();
     let same = || targets.iter().find(|target| target.to_lowercase() == lower);
     exact.or_else(same).cloned()
-}
-
-/// The start of `value`, its line breaks shown as a sign.
-fn one_line(value: &str) -> SharedString {
-    let start: String = value.chars().take(CELL_CHARACTERS).collect();
-    let start = start.replace("\r\n", "↵").replace(['\n', '\r'], "↵");
-    visible(&start).into_owned().into()
 }
 
 impl DialogBody for ImportView {
@@ -308,16 +272,19 @@ impl Render for ImportView {
                 .checked(self.header)
                 .on_click(cx.listener(|this, &on, _, cx| this.set_header(on, cx)))
         });
+        let view = cx.entity();
+        let format = transfer::format_menu(
+            "import-format",
+            transfer::readable_formats(cx),
+            &self.format,
+            move |format, _, cx| view.update(cx, |view, cx| view.choose_format(format, cx)),
+        );
         let danger = cx.theme().danger;
         let error = self.error.clone();
         v_flex()
             .gap_3()
-            .child(
-                h_flex()
-                    .gap_3()
-                    .child(self.format_menu(cx))
-                    .children(header),
-            )
+            .child(row("Format").child(format))
+            .children(header.map(check_row))
             .child(self.preview(cx))
             .children(error.map(|error| message("import-error", error, danger)))
             .child(dialog_buttons(
