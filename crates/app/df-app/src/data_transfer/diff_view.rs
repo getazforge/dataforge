@@ -40,6 +40,9 @@ impl DiffView {
             format!("{} changed", diff.changed),
             format!("{} same", diff.unchanged),
         ];
+        if diff.partial {
+            parts.push("loaded rows only".to_owned());
+        }
         let total = diff.added + diff.removed + diff.changed;
         if total > diff.rows.len() as u64 {
             parts.push(format!("first {} shown", diff.rows.len()));

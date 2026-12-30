@@ -148,7 +148,13 @@ fn a_copy_says_how_many_rows_it_stored_also_when_it_is_stopped(cx: &mut TestAppC
     let done = ("Copied t".into(), "1,234 rows".into());
     assert_eq!(follow(false, Ok(1234), cx), Some(done));
     let stopped = ("Copy of t cancelled".into(), "0 rows".into());
-    assert_eq!(follow(true, Err("cancelled".into()), cx), Some(stopped));
+    let cancelled = CoreError::CopyCancelled.to_string();
+    assert_eq!(follow(true, Err(cancelled), cx), Some(stopped));
+    let unsure = ("Copy failed".into(), "connection lost".into());
+    assert_eq!(
+        follow(true, Err("connection lost".into()), cx),
+        Some(unsure)
+    );
 }
 
 #[gpui_kit::test]

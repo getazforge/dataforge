@@ -112,6 +112,14 @@ fn a_value_printed_differently_by_two_engines_is_the_same() {
     )
     .unwrap();
     assert_eq!((diff.changed, diff.unchanged), (0, 1));
+    assert!(!diff.partial);
+    let first_page = RowSet {
+        has_more: true,
+        ..mysql
+    };
+    let side = (Engine::MySql, &first_page);
+    let diff = compare_results(side, side, &key("id")).unwrap();
+    assert!(diff.partial);
 }
 
 #[test]

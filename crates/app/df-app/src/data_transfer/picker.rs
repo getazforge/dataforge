@@ -57,7 +57,9 @@ impl TablePicker {
     pub fn chosen(&self, cx: &App) -> Option<TableAt> {
         let name = self.name.read(cx).value();
         let name = name.trim();
-        let schema = self.schema.clone().filter(|_| !name.is_empty())?;
+        // Until the source answers, the schema kept may be another source's.
+        let listed = |schema: &String| self.schemas.contains(schema) && !name.is_empty();
+        let schema = self.schema.clone().filter(listed)?;
         Some(TableAt {
             source: self.source.clone(),
             table: TableId {

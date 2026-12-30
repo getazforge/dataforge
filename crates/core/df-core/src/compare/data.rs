@@ -52,6 +52,8 @@ pub struct DataDiff {
     pub removed: u64,
     pub changed: u64,
     pub unchanged: u64,
+    /// A result held only its first rows, so only those were compared.
+    pub partial: bool,
 }
 
 /// A column of one side.
@@ -338,7 +340,9 @@ pub fn compare_results(
             matcher.take(row.clone(), is_left)?;
         }
     }
-    Ok(matcher.finish())
+    let mut diff = matcher.finish();
+    diff.partial = left.has_more || right.has_more;
+    Ok(diff)
 }
 
 /// Compares every row of two tables by the columns `key`, reading both as they stream.
