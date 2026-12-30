@@ -1,7 +1,6 @@
 //! View and materialized view statements.
 
 use super::object::{comment_statement, drop_statement, rename_statement};
-use super::routine::without_terminator;
 use crate::Dialect;
 use crate::lexer::{TokenKind, tokenize_as};
 use crate::quote::{ident, qualified};
@@ -40,8 +39,9 @@ pub fn create_materialized_view(
     source: &str,
 ) -> String {
     let head = "create materialized view";
-    let statement = view_statement(head, schema, name, options, source);
-    format!("{statement}\nwith no data")
+    let mut statement = view_statement(head, schema, name, options, source);
+    push_clause(&mut statement, "with no data");
+    statement
 }
 
 /// Replaces the view's query. The server resets the options the statement does not repeat.
@@ -64,22 +64,46 @@ fn view_statement(
     format!(
         "{head} {}{with} as\n{}",
         qualified(schema, name),
-        without_terminator(source)
+        view_query(Dialect::Postgres, source)
     )
 }
 
-/// A view's query, ready for what its statement adds after it: without its terminator, or
-/// with a line break when it ends in a line comment, which would swallow the addition.
+/// A view's query, ready for what its statement adds after it: without its terminator, even
+/// one before trailing comments, and with a line break when it ends in a line comment, which
+/// would swallow the addition.
 pub(super) fn view_query(dialect: Dialect, source: &str) -> String {
     let source = source.trim();
-    let commented = tokenize_as(dialect, source)
-        .last()
-        .is_some_and(|last| last.kind == TokenKind::Comment && last.text(source).starts_with("--"));
-    if commented {
-        format!("{source}\n")
-    } else {
-        without_terminator(source).to_owned()
+    let tokens = tokenize_as(dialect, source);
+    let end = tokens
+        .iter()
+        .rposition(|token| !token.kind.is_trivia() && token.kind != TokenKind::Semicolon)
+        .map_or(0, |last| last + 1);
+    let (body, tail) = tokens.split_at(end);
+    let unterminated = tail
+        .iter()
+        .filter(|token| token.kind != TokenKind::Semicolon);
+    let mut query: String = body
+        .iter()
+        .chain(unterminated)
+        .map(|token| token.text(source))
+        .collect();
+    query.truncate(query.trim_end().len());
+    let ends_in_line_comment = tail
+        .iter()
+        .rfind(|token| token.kind == TokenKind::Comment)
+        .is_some_and(|comment| !comment.text(source).starts_with("/*"));
+    if ends_in_line_comment {
+        query.push('\n');
     }
+    query
+}
+
+/// Adds `clause` on the line after a [`view_query`], which may have broken it already.
+pub(super) fn push_clause(statement: &mut String, clause: &str) {
+    if !statement.ends_with('\n') {
+        statement.push('\n');
+    }
+    statement.push_str(clause);
 }
 
 /// An empty comment removes it.
@@ -144,6 +168,46 @@ mod tests {
         for ((schema, name, options, source), expected) in cases {
             let options: Vec<String> = options.iter().map(|o| (*o).to_owned()).collect();
             assert_eq!(replace_view(schema, name, &options, source), expected);
+        }
+    }
+
+    #[test]
+    fn a_line_comment_that_ends_a_view_ends_its_line() {
+        let source = "select 1 -- note";
+        let cases = [
+            (
+                create_view("s", "v", &[], source),
+                "create view s.v as\nselect 1 -- note\n",
+            ),
+            (
+                replace_view("s", "v", &[], source),
+                "create or replace view s.v as\nselect 1 -- note\n",
+            ),
+            (
+                create_materialized_view("s", "v", &[], source),
+                "create materialized view s.v as\nselect 1 -- note\nwith no data",
+            ),
+        ];
+        for (statement, expected) in cases {
+            assert_eq!(statement, expected);
+        }
+    }
+
+    #[test]
+    fn a_query_loses_the_terminator_before_its_trailing_comments() {
+        let cases = [
+            ("select 1; -- note", "select 1 -- note\n"),
+            ("select 1; -- a;\n-- b\n", "select 1 -- a;\n-- b\n"),
+            ("select 1; /* a; */", "select 1 /* a; */"),
+            ("select 1; -- a\n/* b */;", "select 1 -- a\n/* b */"),
+            ("select 1 -- a\n;", "select 1 -- a\n"),
+            ("select ';' -- a", "select ';' -- a\n"),
+            ("select 1; select 2; -- a", "select 1; select 2 -- a\n"),
+        ];
+        for dialect in Dialect::ALL {
+            for (source, expected) in cases {
+                assert_eq!(view_query(dialect, source), expected, "{dialect}");
+            }
         }
     }
 

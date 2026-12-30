@@ -157,7 +157,7 @@ fn null_on_an_untouched_column_of_a_new_row_is_sent(cx: &mut TestAppContext) {
     let (_panel, mut commands, cx) = open(cx);
     add_row(&mut commands, cx);
 
-    cx.simulate_keystrokes("ctrl-alt-n");
+    cx.simulate_keystrokes("secondary-alt-n");
     cx.run_until_parked();
 
     let (staging, _reply) = staged(&mut commands);

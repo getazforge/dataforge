@@ -202,7 +202,7 @@ fn renaming_a_file_renames_its_tab_and_refuses_a_taken_name(cx: &mut TestAppCont
         Some("there is already a file named `b.sql`")
     );
 
-    keys("ctrl-a", cx);
+    keys("secondary-a", cx);
     cx.simulate_input("c");
     keys("enter", cx);
     assert!(!dialog_open(cx));

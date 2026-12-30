@@ -201,7 +201,7 @@ fn the_editing_items_change_the_text_and_keep_the_focus(cx: &mut TestAppContext)
         click(item.into(), cx);
         assert_eq!(text(&editor, cx), edited, "{item}");
         // The editor has the focus again, so the next key is its own.
-        press("ctrl-z", cx);
+        press("secondary-z", cx);
         assert_eq!(text(&editor, cx), "SELECT 1", "{item}");
     }
 
@@ -232,7 +232,7 @@ fn the_chords_run_go_to_definition_and_find_usages(cx: &mut TestAppContext) {
     let (workspace, editor, mut commands, cx) =
         open("select id from sales.orders where id = 1", cx);
 
-    press("ctrl-enter", cx);
+    press("secondary-enter", cx);
     assert_eq!(
         ran(&mut commands, cx).as_deref(),
         Some("select id from sales.orders where id = 1")
@@ -248,7 +248,7 @@ fn the_chords_run_go_to_definition_and_find_usages(cx: &mut TestAppContext) {
     press("escape", cx);
 
     select(24..24, &editor, cx);
-    press("ctrl-b", cx);
+    press("secondary-b", cx);
     let node = workspace.read_with(cx, |workspace, cx| {
         workspace.explorer().read(cx).selected_node(cx).cloned()
     });

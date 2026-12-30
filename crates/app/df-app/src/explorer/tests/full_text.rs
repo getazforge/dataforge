@@ -40,7 +40,7 @@ fn open_search(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &mut Vi
     let (workspace, commands, cx) = open(cx);
     // On a group, the search is of the schema it is in.
     click(format!("0{SEP}g{SEP}s{SEP}tables").into(), cx);
-    cx.simulate_keystrokes("ctrl-shift-f");
+    cx.simulate_keystrokes("secondary-shift-f");
     cx.run_until_parked();
     cx.update(|window, cx| window.input("a", cx));
     (workspace, commands, cx)

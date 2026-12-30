@@ -70,7 +70,7 @@ fn show_page(name: &str, cx: &mut VisualTestContext) {
 /// Replaces what the field holds.
 fn type_into(id: &'static str, text: &str, cx: &mut VisualTestContext) {
     click(id, cx);
-    cx.simulate_keystrokes("ctrl-a backspace");
+    cx.simulate_keystrokes("secondary-a backspace");
     cx.update(|window, cx| window.input(text, cx));
     cx.run_until_parked();
 }

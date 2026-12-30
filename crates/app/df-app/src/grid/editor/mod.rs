@@ -18,6 +18,7 @@ use super::copy::CopySelection;
 use super::delegate::GridDelegate;
 use super::range::{ExtendDown, ExtendLeft, ExtendRight, ExtendUp};
 use super::record;
+use crate::shortcuts::bind_keystroke;
 
 mod commit;
 mod view;
@@ -40,16 +41,13 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", EditCell, Some(CONTEXT)),
         KeyBinding::new("f2", EditCell, Some(CONTEXT)),
-        KeyBinding::new("ctrl-alt-n", SetNull, Some(CONTEXT)),
         KeyBinding::new("shift-up", ExtendUp, Some(CONTEXT)),
         KeyBinding::new("shift-down", ExtendDown, Some(CONTEXT)),
         KeyBinding::new("shift-left", ExtendLeft, Some(CONTEXT)),
         KeyBinding::new("shift-right", ExtendRight, Some(CONTEXT)),
-        #[cfg(target_os = "macos")]
-        KeyBinding::new("cmd-c", CopySelection, Some(CONTEXT)),
-        #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("ctrl-c", CopySelection, Some(CONTEXT)),
     ]);
+    bind_keystroke("secondary-alt-n", SetNull, CONTEXT, cx);
+    bind_keystroke("secondary-c", CopySelection, CONTEXT, cx);
     commands::bind_keys(cx);
     record::bind_keys(cx);
 }

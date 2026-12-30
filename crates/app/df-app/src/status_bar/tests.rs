@@ -44,7 +44,7 @@ fn a_text_without_a_data_source_is_read_in_the_dialect_chosen(cx: &mut TestAppCo
         write(&workspace, TEXT, cx);
         let editor = console.read_with(cx, |console, _| console.editor().clone());
         cx.focus(&editor);
-        cx.simulate_keystrokes("ctrl-alt-l");
+        cx.simulate_keystrokes("secondary-alt-l");
         cx.run_until_parked();
         editor.read_with(cx, |editor, _| editor.value().to_string())
     };
