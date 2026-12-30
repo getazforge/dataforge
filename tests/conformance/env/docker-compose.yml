@@ -60,6 +60,7 @@ services:
       PUBLIC_KEY_FILE: /keys/id_ed25519.pub
       PASSWORD_ACCESS: "true"
       USER_PASSWORD: *pw
-      DOCKER_MODS: linuxserver/mods:openssh-server-ssh-tunnel
     ports: ["127.0.0.1:52222:2222"]
-    volumes: ["${DFAUDIT_HOME}/ssh:/keys:ro"]
+    volumes:
+      - "${DFAUDIT_HOME}/ssh:/keys:ro"
+      - ./sshd:/custom-cont-init.d:ro
