@@ -71,6 +71,22 @@ fn restore_command_line_reads_the_file_as_input() {
 }
 
 #[test]
+fn a_property_without_an_option_is_left_out() {
+    let (mut profile, _) = profile();
+    profile.config.properties = [("connect_timeout", "3"), ("time_zone", "UTC")]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .into();
+    let dump = dump_command(&profile.config, &dump_options(), None);
+    assert_eq!(dump.left_out, ["connect_timeout", "time_zone"]);
+    assert!(!dump.shown().contains("timeout"), "{}", dump.shown());
+
+    let options = RestoreOptions::mysql("copy", "in.sql");
+    let restore = restore_command(&profile.config, &options, None);
+    assert_eq!(restore.left_out, ["time_zone"]);
+    assert!(restore.shown().contains("--connect-timeout=3"));
+}
+
+#[test]
 fn a_dump_needs_exactly_one_database() {
     for databases in [&[][..], &[""][..]] {
         let result = DumpOptions::mysql(databases, "out.sql");

@@ -8,7 +8,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use df_driver_api::{ConnectionConfig, DriverError, Engine, ErrorKind, SslMode};
+use df_driver_api::{ConnectionConfig, DriverError, Engine, ErrorKind, Property, SslMode};
 use forge_secrets::SecretStore;
 use tokio::process::Command;
 
@@ -156,6 +156,8 @@ fn dump_command(
     command.arg("--no-tablespaces");
     command.arg("--set-gtid-purged=OFF");
     command.path_arg("--result-file=", &options.file);
+    // `mysqldump` has an option for none of them.
+    command.properties(&config.properties, &[]);
     // A database named without `--databases` is dumped with no `create database` or
     // `use`, so it restores into whichever database is chosen then. After `--`, a name
     // starting with a dash is still a name.
@@ -176,6 +178,8 @@ pub(super) fn restore_command(
     // Routines and views keep their comments.
     command.arg("--comments");
     command.arg(format!("--database={}", options.database));
+    let timeout = (Property::CONNECT_TIMEOUT.name, "--connect-timeout=");
+    command.properties(&config.properties, &[timeout]);
     command.input = Some(options.file.clone());
     command
 }

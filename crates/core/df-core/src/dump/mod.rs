@@ -13,10 +13,10 @@ mod run;
 
 use std::path::PathBuf;
 
-use df_driver_api::Engine;
+use df_driver_api::{ConnectionConfig, Engine, Properties};
 use forge_secrets::SecretStore;
 
-use crate::{ConnectionProfile, CoreError};
+use crate::{ConnectionProfile, CoreError, driver_properties};
 
 pub use run::ToolRun;
 
@@ -115,12 +115,19 @@ impl RestoreOptions {
     }
 }
 
+/// The tools are given only what the engine's own driver would accept.
+fn check_properties(config: &ConnectionConfig) -> Result<(), CoreError> {
+    Properties::check(driver_properties(config.engine), &config.properties)?;
+    Ok(())
+}
+
 /// Dumps one schema of the profile's server.
 pub async fn dump(
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
     options: &DumpOptions,
 ) -> Result<ToolRun, CoreError> {
+    check_properties(&profile.config)?;
     match profile.config.engine {
         Engine::Postgres => {
             run::run(|config| command::dump(config, options), profile, secrets).await
@@ -137,6 +144,7 @@ pub async fn restore(
     options: &RestoreOptions,
 ) -> Result<ToolRun, CoreError> {
     let config = &profile.config;
+    check_properties(config)?;
     let command = match config.engine {
         Engine::Postgres => command::restore(config, options),
         Engine::MySql => mysql::restore_command(config, options, None),
