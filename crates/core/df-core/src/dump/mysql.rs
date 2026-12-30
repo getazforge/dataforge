@@ -1,7 +1,7 @@
 //! `mysqldump` and `mysql`: their command lines, and the private option file that hands
 //! them the password.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -14,7 +14,7 @@ use tokio::process::Command;
 
 use super::command::ToolCommand;
 use super::run::{ToolRun, finish};
-use super::{DumpFormat, DumpOptions, RestoreOptions};
+use super::{DumpFormat, DumpOptions, NO_FILE, RestoreOptions};
 use crate::connection::password;
 use crate::{ConnectionProfile, CoreError};
 
@@ -99,15 +99,9 @@ fn child(command: &ToolCommand) -> Result<Command, CoreError> {
         .env_remove("MYSQL_PWD")
         // `.mylogin.cnf` is read even with `--defaults-file`, and wins over it: this
         // names a login file that does not exist.
-        .env("MYSQL_TEST_LOGIN_FILE", NO_LOGIN_FILE);
+        .env("MYSQL_TEST_LOGIN_FILE", NO_FILE);
     Ok(child)
 }
-
-const NO_LOGIN_FILE: &str = if cfg!(windows) {
-    "NUL"
-} else {
-    "/dev/null/none"
-};
 
 /// The options every tool takes. `option_file` is `None` only for a command that is
 /// shown and never run.
@@ -201,12 +195,8 @@ impl OptionFile {
             std::process::id(),
             SERIAL.fetch_add(1, Ordering::Relaxed)
         ));
-        let mut open = OpenOptions::new();
         // Never follows or reuses a file someone else put there.
-        open.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-        let mut file = open.open(&path)?;
+        let mut file = forge_files::create_file(&path)?;
         let guard = Self { path };
         file.write_all(contents(password).as_bytes())?;
         Ok(guard)

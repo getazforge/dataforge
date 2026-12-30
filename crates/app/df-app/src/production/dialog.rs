@@ -12,6 +12,7 @@ use gpui_kit::*;
 use super::TypedName;
 use crate::dialog::{DialogBody, open_dialog};
 use crate::source_label;
+use crate::visible::visible;
 
 /// The statement is scrolled when it is taller.
 const STATEMENT_HEIGHT: Pixels = px(240.);
@@ -97,7 +98,10 @@ impl DialogBody for QuestionView {
 impl QuestionView {
     fn effects(&self) -> Option<impl IntoElement + use<>> {
         let losses = &self.question.losses;
-        let effects: Vec<_> = losses.iter().map(ToString::to_string).collect();
+        let effects: Vec<_> = losses
+            .iter()
+            .map(|loss| visible(&loss.to_string()).into_owned())
+            .collect();
         (!effects.is_empty()).then(|| {
             v_flex()
                 .id("production-effects")
@@ -140,7 +144,7 @@ impl QuestionView {
 
 impl Render for QuestionView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let what = self.question.what.clone();
+        let what = SharedString::from(visible(&self.question.what).into_owned());
         let statement = div()
             .id("production-statement")
             .test_support()

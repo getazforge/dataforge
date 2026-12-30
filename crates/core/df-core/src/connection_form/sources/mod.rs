@@ -82,7 +82,7 @@ pub struct DataSourceEditor {
 }
 
 impl fmt::Debug for DataSourceEditor {
-    // Passwords stay out: a `Secret` prints its value.
+    // What differs from the saved profiles, which are read from their files.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DataSourceEditor")
             .field("changes", &self.changes())
