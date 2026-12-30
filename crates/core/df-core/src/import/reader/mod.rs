@@ -1,11 +1,11 @@
-//! Reads the records of a file to import. Delimited files are read a record at a time;
-//! a JSON file is parsed whole.
+//! Reads the records of a file to import, one at a time.
 //!
 //! Delimited text follows what export writes: an unquoted field that holds the format's
 //! NULL text is NULL. For CSV and TSV that is an empty field, and `""` is the empty string.
 //! Blank lines are skipped, except in a file of one column: there one is a NULL.
 
-use std::collections::VecDeque;
+mod json;
+
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -25,13 +25,13 @@ pub(crate) struct Record {
 #[derive(Debug)]
 pub(super) enum Reader {
     Delimited {
-        lines: BufReader<File>,
+        lines: Box<BufReader<File>>,
         format: CsvFormat,
         lines_read: u64,
         /// A blank line is a record whose only field is NULL.
         blank_is_null: bool,
     },
-    Json(VecDeque<Record>),
+    Json(json::Records),
 }
 
 impl Reader {
@@ -43,14 +43,14 @@ impl Reader {
         header: bool,
     ) -> Result<(Self, Option<Vec<String>>), CoreError> {
         if matches!(format, Format::Json) {
-            let (names, records) = json_records(&tokio::fs::read(path).await?)?;
-            return Ok((Self::Json(records.into()), Some(names)));
+            let (records, names) = json::open(path).await?;
+            return Ok((Self::Json(records), Some(names)));
         }
         let unsupported = || CoreError::UnsupportedImportFormat(format.extension());
         let format = format.delimited(header).ok_or_else(unsupported)?;
         let header = format.header;
         let mut reader = Self::Delimited {
-            lines: BufReader::new(File::open(path).await?),
+            lines: Box::new(BufReader::new(File::open(path).await?)),
             format,
             lines_read: 0,
             blank_is_null: false,
@@ -70,7 +70,7 @@ impl Reader {
 
     pub async fn next(&mut self) -> Result<Option<Record>, CoreError> {
         match self {
-            Self::Json(records) => Ok(records.pop_front()),
+            Self::Json(records) => records.next().await,
             Self::Delimited {
                 lines,
                 format,
@@ -169,40 +169,6 @@ fn field(current: &mut String, quoted: bool, format: &CsvFormat) -> Option<Strin
     (quoted || text != format.null_text).then_some(text)
 }
 
-/// The keys of the first object and one record per object, values in key order.
-/// Numbers keep their digits; nested arrays and objects become their JSON text.
-fn json_records(bytes: &[u8]) -> Result<(Vec<String>, Vec<Record>), CoreError> {
-    let objects: Vec<serde_json::Map<String, serde_json::Value>> = serde_json::from_slice(bytes)
-        .map_err(|err| CoreError::MalformedFile {
-            line: err.line() as u64,
-            reason: err.to_string(),
-        })?;
-    let names: Vec<String> = objects
-        .first()
-        .map(|object| object.keys().cloned().collect())
-        .unwrap_or_default();
-    let records = objects
-        .iter()
-        .zip(1..)
-        .map(|(object, line)| Record {
-            line,
-            fields: names
-                .iter()
-                .map(|name| json_text(object.get(name)))
-                .collect(),
-        })
-        .collect();
-    Ok((names, records))
-}
-
-fn json_text(value: Option<&serde_json::Value>) -> Option<String> {
-    match value? {
-        serde_json::Value::Null => None,
-        serde_json::Value::String(text) => Some(text.clone()),
-        other => Some(other.to_string()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,23 +206,6 @@ mod tests {
                 Some("it's"),
                 Some("a|b"),
                 Some("\"c\"")
-            ])
-        );
-    }
-
-    #[test]
-    fn json_keeps_key_order_digits_and_null() {
-        let (names, records) =
-            json_records(br#"[{"id": 1, "n": 12345678901234567890.5, "t": null, "b": true}]"#)
-                .unwrap();
-        assert_eq!(names, ["id", "n", "t", "b"]);
-        assert_eq!(
-            records[0].fields,
-            owned(&[
-                Some("1"),
-                Some("12345678901234567890.5"),
-                None,
-                Some("true")
             ])
         );
     }
