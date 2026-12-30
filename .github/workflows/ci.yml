@@ -35,6 +35,12 @@ jobs:
       - run: cargo clippy --workspace --all-targets
       - run: ./scripts/check-layers.sh
       - uses: EmbarkStudios/cargo-deny-action@v2
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+        env:
+          RUSTFLAGS: ""
+      # The one ignored here has its reason in deny.toml.
+      - run: cargo audit --ignore RUSTSEC-2026-0724
 
   test:
     name: Test (${{ matrix.os }})

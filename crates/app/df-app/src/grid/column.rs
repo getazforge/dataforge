@@ -10,6 +10,7 @@ use gpui_kit::*;
 
 use super::delegate::GridDelegate;
 use super::look::Look;
+use crate::visible::visible;
 
 /// On each side of a cell's text and of a column's name.
 pub(super) const PADDING: Pixels = px(8.);
@@ -113,7 +114,7 @@ pub(super) fn columns<'a>(
                 None => look.null_text.chars().count(),
             });
             let width = needed_width(&column.name, longest.max().unwrap_or_default(), look);
-            let shown = Column::new(format!("c{ix}"), column.name.clone())
+            let shown = Column::new(format!("c{ix}"), visible(&column.name).into_owned())
                 .p_0()
                 .width(width.clamp(px(MIN_WIDTH), px(MAX_WIDTH)));
             match holds {
@@ -149,7 +150,12 @@ pub(super) fn heading(ix: usize, delegate: &GridDelegate, cx: &App) -> Option<St
         .text_sm()
         .text_color(theme.foreground)
         .child(Icon::new(icon).xsmall().text_color(color))
-        .child(div().min_w_0().truncate().child(column.name.clone()))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(visible(&column.name).into_owned()),
+        )
         // It would cover the menu.
         .when(delegate.header_menu.is_none(), |this| {
             this.tooltip(move |window, cx| {

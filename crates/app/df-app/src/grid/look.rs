@@ -13,6 +13,7 @@ use super::GridPanel;
 use super::column::{Holds, SAMPLE, columns};
 use super::delegate::{GridDelegate, Source};
 use crate::preferences;
+use crate::visible::visible;
 
 /// The font size the heights of the rows are for.
 const FONT_SIZE: f32 = 13.;
@@ -41,7 +42,7 @@ impl Look {
     }
 
     /// What a cell has room for of a value: its first line, as far as the settings let
-    /// it go, marked when there is more.
+    /// it go, marked when there is more, and with nothing in it hidden.
     pub fn line<'a>(&self, value: &'a str, holds: Holds) -> Cow<'a, str> {
         let line = value.lines().next().unwrap_or_default();
         let shown = match holds {
@@ -51,9 +52,9 @@ impl Look {
         };
         let end = shown.floor_char_boundary(self.max_bytes);
         if line.len() < value.len() || end < shown.len() {
-            format!("{} …", &shown[..end]).into()
+            format!("{} …", visible(&shown[..end])).into()
         } else {
-            shown
+            visible(&shown).into_owned().into()
         }
     }
 }
@@ -136,6 +137,7 @@ mod tests {
             // The ñ is the 16th and 17th bytes.
             ("0123456789abcdeñ", "0123456789abcde …"),
             ("one\ntwo", "one …"),
+            ("a\u{202e}b", "a\\u{202e}b"),
             ("", ""),
         ] {
             assert_eq!(look.line(value, Holds::Text), line);

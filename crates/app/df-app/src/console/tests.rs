@@ -2,9 +2,10 @@
 
 use std::time::{Duration, UNIX_EPOCH};
 
+use df_core::connection::SourceLabel;
 use df_core::workspace::{HistoryEntry, HistoryOutcome};
 use df_core::{CloseAnswer, CoreError, ScriptRun, StatementResult, TxMode, TxState};
-use df_driver_api::ExecOutcome;
+use df_driver_api::{Engine, ExecOutcome};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -12,8 +13,10 @@ use tokio::sync::oneshot;
 
 use super::ConsolePanel;
 use crate::backend::{Backend, Command, QueryCommand, RunReport, TxReport, TxRequest};
+use crate::data_sources::tests::label as form_label;
 use crate::explorer::tests::{dialog_open, label};
 use crate::output::log::Outcome;
+use crate::source_label;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{click, open_with, shown};
 
@@ -105,7 +108,12 @@ fn badges(cx: &mut VisualTestContext) -> Vec<String> {
         let badges = window.find_all("tx-badge");
         badges
             .iter()
-            .filter_map(|badge| badge.label().map(str::to_owned))
+            .filter_map(|badge| {
+                // The time it started at is not known here.
+                let (what, since) = badge.label()?.split_once(" · ")?;
+                assert_eq!(since.len(), "00:00:00".len());
+                Some(what.to_owned())
+            })
             .collect()
     })
 }
@@ -193,10 +201,13 @@ fn the_badge_tells_an_open_transaction_from_a_failed_one(cx: &mut TestAppContext
 
     run_leaving(TxState::InTransaction, &mut commands, cx);
     assert_eq!(badges(cx), ["In transaction", "In transaction"]);
+    let mark = form_label(("tab-transaction", 1_u64), cx).expect("the tab has its mark");
+    assert!(mark.starts_with("In transaction · "), "{mark}");
     run_leaving(TxState::Failed, &mut commands, cx);
     assert_eq!(badges(cx), ["Transaction failed", "Transaction failed"]);
     run_leaving(TxState::Idle, &mut commands, cx);
     assert!(badges(cx).is_empty());
+    assert_eq!(form_label(("tab-transaction", 1_u64), cx), None);
 }
 
 #[gpui_kit::test]
@@ -359,8 +370,8 @@ fn each_statement_of_a_run_is_recorded_once_failed_ones_included(cx: &mut TestAp
     };
     let failed = || result("select x", Err(CoreError::UnexpectedResult("boom".into())));
     let expected = [
-        HistoryEntry::new(&source, &done()),
-        HistoryEntry::new(&source, &failed()),
+        HistoryEntry::new(&source, Engine::Postgres, &done()),
+        HistoryEntry::new(&source, Engine::Postgres, &failed()),
     ];
 
     // The script's third statement was not run, and is not recorded.
@@ -372,6 +383,26 @@ fn each_statement_of_a_run_is_recorded_once_failed_ones_included(cx: &mut TestAp
     // Run records as Run script does.
     answer_run("run", vec![done()], &mut commands, cx);
     assert_eq!(recorded(&workspace, cx)[2..], [expected[0].clone()]);
+}
+
+#[gpui_kit::test]
+fn a_source_without_a_history_records_nothing(cx: &mut TestAppContext) {
+    let (workspace, mut commands, cx) = open(cx);
+    let panel = console(&workspace, cx);
+    let source = panel.read_with(cx, |console, _| console.backend().source_name());
+    let label = SourceLabel {
+        no_history: true,
+        ..SourceLabel::default()
+    };
+    cx.update(|_, cx| source_label::set(&source, label, cx));
+
+    let done = result(
+        "delete from t",
+        Ok(ExecOutcome::Command { rows_affected: 2 }),
+    );
+    answer_run("run", vec![done], &mut commands, cx);
+
+    assert!(recorded(&workspace, cx).is_empty());
 }
 
 #[gpui_kit::test]

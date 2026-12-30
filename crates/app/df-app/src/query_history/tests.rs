@@ -197,6 +197,26 @@ fn escape_closes_and_pastes_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn clearing_asks_first_and_leaves_the_other_data_sources(cx: &mut TestAppContext) {
+    let (workspace, cx) = open(cx);
+    record_some(&workspace, cx);
+    let kept = |cx: &mut VisualTestContext| {
+        workspace.read_with(cx, |workspace, cx| {
+            let history = workspace.editors().read(cx).history().read(cx);
+            history.entries().len()
+        })
+    };
+    show(cx);
+    click("history-clear", cx);
+    assert_eq!(kept(cx), 4);
+
+    click("layout-submit", cx);
+
+    assert!(!dialog_open(cx));
+    assert_eq!(kept(cx), 1);
+}
+
+#[gpui_kit::test]
 fn the_history_survives_closing_the_window(cx: &mut TestAppContext) {
     let folder = Folder::new("history");
     let entries = vec![

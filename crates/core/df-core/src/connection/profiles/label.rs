@@ -46,6 +46,9 @@ pub struct SourceLabel {
     pub color: Option<SourceColor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<Environment>,
+    /// The statements run on it are not kept in the query history.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_history: bool,
 }
 
 /// What a profile's file holds that a [`SavedProfile`](super::SavedProfile) does not.
