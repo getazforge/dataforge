@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+# New commits on a pull request stop the run of the old ones. Every other run finishes.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
@@ -26,6 +31,9 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Pull requests read main's cache: one of their own would push it out of the limit.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
       # df-app (GPUI) links these at build time.
       - name: Install the desktop app's system libraries
@@ -55,6 +63,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100
       - uses: Swatinem/rust-cache@v2
+        with:
+          # The dependencies are built differently here: see the last step.
+          key: optimised
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # df-app (GPUI) links these at build time.
       - name: Install the desktop app's system libraries
         if: runner.os == 'Linux'
@@ -62,7 +74,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libfontconfig1-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
       # Driver tests that need a server skip themselves here; they run in the jobs below.
-      - run: cargo test --workspace
+      # df-app's tests draw windows, and spend most of their time in the UI toolkit: with the
+      # dependencies optimised they take a quarter of the time. Only here, where those come
+      # from the cache, because building them takes longer.
+      - run: cargo test --workspace --config 'profile.dev.package."*".opt-level=1'
 
   app-performance:
     name: App start-up, idle memory and CPU
@@ -71,6 +86,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # df-app's build libraries, then a display and a software Vulkan driver to run it.
       - run: |
           sudo apt-get update
@@ -106,6 +123,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Most TLS tests skip themselves: this job's server has no certificate.
       - run: "cargo test -p df-driver-postgres --test it -- postgres::"
       # Some `df-core` tests read the `sales` schema of the conformance seed.
@@ -145,6 +164,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: >-
           docker exec ${{ job.services.mysql.id }} mysql -uroot -pmysql
           -e 'grant all on `df\_it\_%`.* to audit'
@@ -187,6 +208,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # One driver test describes a seeded table.
       - run: >-
           docker exec -i ${{ job.services.mariadb.id }} mariadb -uroot -pmysql shop
@@ -212,6 +235,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # `df-core` has no live Redis tests.
       - run: cargo test -p df-driver-redis --test it
 
@@ -240,6 +265,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test -p df-driver-mongodb --test it
       - run: "cargo test -p df-core --test it -- mongodb::"
 
@@ -266,6 +293,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The image creates no database of its own.
       - run: >-
           docker exec ${{ job.services.mssql.id }} /opt/mssql-tools18/bin/sqlcmd
@@ -282,6 +311,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # pg-b serves TLS with a self-signed certificate, which the compose file reads here.
       - run: |
           mkdir -p "$DFAUDIT_HOME/certs"
