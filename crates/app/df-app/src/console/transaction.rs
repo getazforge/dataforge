@@ -1,21 +1,78 @@
 //! The console's transaction: its mode, Commit and Roll back, and the badge of an
 //! open one.
 
+use std::time::SystemTime;
+
 use df_core::{CloseAnswer, TxMode, TxState};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{Disableable, Sizable, h_flex};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex};
 use gpui_kit::*;
 
 use super::{ConsolePanel, ShowOutput};
 use crate::backend::{TxReport, TxRequest};
 use crate::icons::icon_button;
+use crate::output::log::clock;
+use crate::source_label::dot;
 
 impl ConsolePanel {
     pub fn tx_state(&self) -> TxState {
         self.tx_state
+    }
+
+    pub(super) fn set_tx_state(&mut self, state: TxState) {
+        self.tx_state = state;
+        self.tx_since = state
+            .is_open()
+            .then(|| self.tx_since.unwrap_or_else(SystemTime::now));
+    }
+
+    /// What an open transaction is called, with the time it started at.
+    fn tx_text(&self) -> Option<SharedString> {
+        let what = match self.tx_state {
+            TxState::Idle => return None,
+            TxState::InTransaction => "In transaction",
+            TxState::Failed => "Transaction failed",
+        };
+        let since = self.tx_since.map(clock).unwrap_or_default();
+        Some(format!("{what} · {since}").into())
+    }
+
+    /// The open transaction, for the console and the status bar.
+    pub fn tx_badge(&self) -> Option<impl IntoElement + use<>> {
+        let text = self.tx_text()?;
+        let tag = match self.tx_state {
+            TxState::Failed => Tag::danger(),
+            _ => Tag::warning(),
+        };
+        let badge = div()
+            .id("tx-badge")
+            .test_support()
+            .role(Role::Label)
+            .aria_label(text.clone())
+            .child(tag.small().child(text));
+        Some(badge)
+    }
+
+    /// The open transaction, for the tab, which is there while another is shown.
+    pub(super) fn tx_mark(&self, cx: &App) -> Option<AnyElement> {
+        let text = self.tx_text()?;
+        let theme = cx.theme();
+        let color = match self.tx_state {
+            TxState::Failed => theme.danger,
+            _ => theme.warning,
+        };
+        let mark = div()
+            .id(("tab-transaction", self.number))
+            .test_support()
+            .role(Role::Label)
+            .aria_label(text.clone())
+            .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+            .child(dot(color));
+        Some(mark.into_any_element())
     }
 
     #[cfg(test)]
@@ -52,7 +109,7 @@ impl ConsolePanel {
     ) -> Result<(), String> {
         let error = match answer {
             Ok(report) => {
-                self.tx_state = report.state;
+                self.set_tx_state(report.state);
                 self.tell_changes(cx);
                 report.error
             }
@@ -90,7 +147,7 @@ impl ConsolePanel {
                 // A closed console has no badge left to update.
                 let _ = this.update(&mut cx, |this, cx| {
                     if this.session == session {
-                        this.tx_state = tx_state(report);
+                        this.set_tx_state(tx_state(report));
                         cx.notify();
                     }
                 });
@@ -126,7 +183,7 @@ impl ConsolePanel {
                     .on_click(send(TxRequest::Rollback)),
             )
             .child(div().flex_1())
-            .children(tx_badge(self.tx_state))
+            .children(self.tx_badge())
     }
 
     /// The transaction mode, to be changed for the other.
@@ -171,22 +228,6 @@ fn mode_name(mode: TxMode) -> &'static str {
         TxMode::Auto => "Auto",
         TxMode::Manual => "Manual",
     }
-}
-
-/// What an open transaction is called on the console and in the status bar.
-pub fn tx_badge(state: TxState) -> Option<impl IntoElement> {
-    let (text, tag) = match state {
-        TxState::Idle => return None,
-        TxState::InTransaction => ("In transaction", Tag::warning()),
-        TxState::Failed => ("Transaction failed", Tag::danger()),
-    };
-    let badge = div()
-        .id("tx-badge")
-        .test_support()
-        .role(Role::Label)
-        .aria_label(text)
-        .child(tag.small().child(text));
-    Some(badge)
 }
 
 fn action_name(request: TxRequest) -> &'static str {

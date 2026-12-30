@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -6,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 use df_driver_api::{Canceller, ConnectionConfig, DriverError, Engine, ExecOutcome, Session};
 
 use super::close::{CloseAnswer, CloseOutcome, ClosePrompt};
+use super::statements::mask_secrets;
 use super::transaction::{
     TxEffect, TxMode, TxState, after_failed_commit, begin_statement, effect_of, is_commit,
     leaves_outcome_unknown, rollback_statement, state_after_failure,
@@ -298,7 +300,7 @@ impl QueryTab {
             Err(_) => None,
         };
         tracing::info!(
-            statement = logged(self.engine, statement.text),
+            statement = &*logged(self.engine, statement.text),
             elapsed = ?started.elapsed(),
             rows,
             failed = outcome.is_err(),
@@ -337,10 +339,14 @@ impl QueryTab {
 
 /// What the log has of a statement. A Redis command has its values, and a password when it
 /// is `AUTH`, among its words, so only its name is written.
-fn logged(engine: Engine, statement: &str) -> &str {
+fn logged(engine: Engine, statement: &str) -> Cow<'_, str> {
     match engine {
-        Engine::Redis => statement.split_whitespace().next().unwrap_or_default(),
-        _ => statement,
+        Engine::Redis => statement
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .into(),
+        _ => mask_secrets(engine, statement),
     }
 }
 
@@ -380,6 +386,8 @@ mod tests {
     fn only_the_name_of_a_redis_command_is_logged() {
         assert_eq!(logged(Engine::Redis, "AUTH ann hunter2"), "AUTH");
         assert_eq!(logged(Engine::Postgres, "select 1"), "select 1");
+        let sql = "alter role ann password 'hunter2'";
+        assert!(!logged(Engine::Postgres, sql).contains("hunter2"));
     }
 
     #[test]

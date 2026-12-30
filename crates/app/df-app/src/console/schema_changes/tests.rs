@@ -7,6 +7,7 @@ use gpui_kit::{Entity, SharedString, TestAppContext, VisualTestContext};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::backend::{BrowseCommand, Command, QueryCommand, RunReport, TxReport};
+use crate::data_sources::tests::shows;
 use crate::explorer::tests::{SEP, click, objects, open_listing, table_id};
 use crate::workspace::Workspace;
 use crate::workspace::tests::write;
@@ -32,6 +33,10 @@ fn run(
     write(workspace, sql, cx);
     while commands.try_recv().is_ok() {}
     click("run".into(), cx);
+    // A drop is asked about first.
+    if shows("production-run", cx) {
+        click("production-run".into(), cx);
+    }
     let reply = loop {
         let command = commands.try_recv().expect("a run");
         if let Command::Query(QueryCommand::Run { reply, .. }) = command {

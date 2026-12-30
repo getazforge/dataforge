@@ -134,6 +134,9 @@ async fn verify_full_refuses_a_certificate_of_another_authority() {
     let err = result.unwrap_err();
     assert_eq!(err.kind, ErrorKind::Connection);
     assert!(err.message.contains("certificate is not trusted"), "{err}");
+    let (_, fingerprint) = err.message.split_once("SHA-256 fingerprint ").unwrap();
+    // 32 bytes in hexadecimal, 31 colons and the parenthesis.
+    assert_eq!(fingerprint.len(), 96, "{err}");
 }
 
 #[tokio::test]

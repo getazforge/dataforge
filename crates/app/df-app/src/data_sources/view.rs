@@ -156,6 +156,7 @@ impl Panel for DataSourcesPanel {
             icon: Icon::new(IconName::Database).small().into_any_element(),
             name: "Data sources".into(),
             source: None,
+            mark: None,
             shown: self.shown,
             tint: None,
         };

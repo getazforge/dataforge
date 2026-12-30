@@ -18,7 +18,8 @@ mod tx_words;
 pub use close::{CloseAnswer, CloseOutcome, ClosePrompt};
 pub use results::{ResultTab, ResultTabs};
 pub use script::{OnError, ScriptMode, ScriptRun, TxEnd};
-pub use statements::{losses, split, statement_at};
+pub(crate) use statements::mask_secrets;
+pub use statements::{losses, may_write, split, statement_at};
 pub use tab::{ParamValues, QueryTab, StatementResult};
 pub(crate) use transaction::{
     TxEffect, after_failed_commit, begin_statement, effect_of, release_statement,

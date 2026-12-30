@@ -13,7 +13,7 @@ use rustls::server::ParsedCertificate;
 use rustls::{CertificateError, DigitallySignedStruct, RootCertStore, SignatureScheme};
 
 use super::common_name::common_name;
-use super::error::TlsError;
+use super::error::{Refused, TlsError};
 
 /// rustls's own verification, widened in the two places where it refuses what libpq
 /// accepts from a self-signed server.
@@ -69,6 +69,42 @@ impl CaFileVerifier {
             names,
         })
     }
+
+    /// The refusal in rustls's own terms.
+    pub(super) fn check(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        let verified = self.chain.verify_server_cert(
+            end_entity,
+            intermediates,
+            server_name,
+            ocsp_response,
+            now,
+        );
+        match verified {
+            Ok(verified) => return Ok(verified),
+            // The chain is good; only the name is in question.
+            Err(rustls::Error::InvalidCertificate(
+                CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. },
+            )) => {}
+            // The very certificate the user supplied: it is trusted as it is.
+            Err(err) if is_authority_as_server(&err) => {
+                if !self.trusted.contains(end_entity) {
+                    return Err(CertificateError::UnknownIssuer.into());
+                }
+            }
+            Err(err) => return Err(err),
+        }
+        if let NameCheck::Host = self.names {
+            check_name(end_entity, server_name)?;
+        }
+        Ok(ServerCertVerified::assertion())
+    }
 }
 
 /// `openssl req -x509` marks a self-signed certificate as an authority, which rustls
@@ -121,31 +157,8 @@ impl ServerCertVerifier for CaFileVerifier {
         ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
-        let verified = self.chain.verify_server_cert(
-            end_entity,
-            intermediates,
-            server_name,
-            ocsp_response,
-            now,
-        );
-        match verified {
-            Ok(verified) => return Ok(verified),
-            // The chain is good; only the name is in question.
-            Err(rustls::Error::InvalidCertificate(
-                CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. },
-            )) => {}
-            // The very certificate the user supplied: it is trusted as it is.
-            Err(err) if is_authority_as_server(&err) => {
-                if !self.trusted.contains(end_entity) {
-                    return Err(CertificateError::UnknownIssuer.into());
-                }
-            }
-            Err(err) => return Err(err),
-        }
-        if let NameCheck::Host = self.names {
-            check_name(end_entity, server_name)?;
-        }
-        Ok(ServerCertVerified::assertion())
+        self.check(end_entity, intermediates, server_name, ocsp_response, now)
+            .map_err(|err| Refused::wrap(err, end_entity))
     }
 
     fn verify_tls12_signature(
