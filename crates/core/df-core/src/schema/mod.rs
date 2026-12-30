@@ -7,7 +7,6 @@ mod create;
 pub(crate) mod dialect;
 mod draft;
 mod index;
-mod retype;
 mod routine;
 mod script;
 mod types;

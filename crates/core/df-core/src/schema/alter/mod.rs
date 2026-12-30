@@ -1,33 +1,69 @@
-//! Changing the columns and constraints of an existing table.
+//! Changing the columns, constraints and indexes of an existing table.
 
 use std::fmt;
 
+mod columns;
+mod statement;
+
 use df_driver_api::{Engine, Session, TableDefinition};
 use df_sql::Dialect;
-use df_sql::ddl::mysql::{ColumnAttributes, ColumnValue};
-use df_sql::ddl::{self, Column};
+use df_sql::ddl::{Column, ForeignKey, Index};
 
 use super::ScriptConfirmation;
 use super::dialect;
-use super::retype::attributes_by_change;
 use crate::CoreError;
+use columns::{Redefined, redefined_by_change};
+use statement::statement;
 
-/// One change the user made to a table. Names are unquoted; types and check expressions
-/// are SQL the user writes.
+/// One change the user made to a table. Names are unquoted; types, defaults and check
+/// expressions are SQL the user writes. Keys, checks and indexes are dropped by the name
+/// the server gave them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TableChange {
     RenameColumn { name: String, new_name: String },
     AddColumn(Column),
     RetypeColumn { name: String, data_type: String },
     DropColumn { name: String },
+    SetNotNull { name: String },
+    DropNotNull { name: String },
+    SetDefault { name: String, expression: String },
+    DropDefault { name: String },
+    AddPrimaryKey { columns: Vec<String> },
+    DropPrimaryKey { name: String },
+    AddUnique { columns: Vec<String> },
+    DropUnique { name: String },
+    AddForeignKey(ForeignKey),
+    DropForeignKey { name: String },
+    AddIndex(Index),
+    DropIndex { name: String },
     AddCheck { expression: String },
+    DropCheck { name: String },
 }
 
 impl TableChange {
-    /// SQLite's `alter table` can rename, add and drop columns, and nothing else.
+    /// SQLite's `alter table` can rename, add and drop columns, and nothing else; its
+    /// indexes are objects of their own.
     fn is_native_to(&self, dialect: Dialect) -> bool {
         dialect != Dialect::Sqlite
-            || !matches!(self, Self::RetypeColumn { .. } | Self::AddCheck { .. })
+            || matches!(
+                self,
+                Self::RenameColumn { .. }
+                    | Self::AddColumn(_)
+                    | Self::DropColumn { .. }
+                    | Self::AddIndex(_)
+                    | Self::DropIndex { .. }
+            )
+    }
+
+    /// Whether it can lose data, or changes what identifies a row, and so is asked about.
+    pub fn is_risky(&self) -> bool {
+        matches!(
+            self,
+            Self::RetypeColumn { .. }
+                | Self::DropColumn { .. }
+                | Self::AddPrimaryKey { .. }
+                | Self::DropPrimaryKey { .. }
+        )
     }
 }
 
@@ -43,7 +79,22 @@ impl fmt::Display for TableChange {
                 write!(f, "change the type of column {name} to {data_type}")
             }
             Self::DropColumn { name } => write!(f, "drop column {name}"),
+            Self::SetNotNull { name } => write!(f, "make column {name} not null"),
+            Self::DropNotNull { name } => write!(f, "let column {name} be null"),
+            Self::SetDefault { name, .. } => write!(f, "set the default of column {name}"),
+            Self::DropDefault { name } => write!(f, "drop the default of column {name}"),
+            Self::AddPrimaryKey { columns } => {
+                write!(f, "add primary key ({})", columns.join(", "))
+            }
+            Self::DropPrimaryKey { name } => write!(f, "drop primary key {name}"),
+            Self::AddUnique { columns } => write!(f, "add unique ({})", columns.join(", ")),
+            Self::DropUnique { name } => write!(f, "drop unique constraint {name}"),
+            Self::AddForeignKey(key) => write!(f, "add foreign key to {}", key.ref_table),
+            Self::DropForeignKey { name } => write!(f, "drop foreign key {name}"),
+            Self::AddIndex(index) => write!(f, "add index {}", index.name),
+            Self::DropIndex { name } => write!(f, "drop index {name}"),
             Self::AddCheck { expression } => write!(f, "add check ({expression})"),
+            Self::DropCheck { name } => write!(f, "drop check {name}"),
         }
     }
 }
@@ -53,7 +104,8 @@ impl ScriptConfirmation {
     /// new name. A change the engine cannot make to an existing table refuses the whole
     /// script, so nothing of it is sent.
     ///
-    /// A MySQL or SQL Server retype is refused here: it needs the column as it is. See
+    /// MySQL and SQL Server define a column anew to retype it or to change what it may
+    /// hold, which is refused here: it needs the column as it is. See
     /// [`Self::modify_table_with`] and [`Self::modify_table_on`].
     pub fn modify_table(
         engine: Engine,
@@ -68,8 +120,8 @@ impl ScriptConfirmation {
         Ok(script(dialect, schema, table, changes, &[]))
     }
 
-    /// [`Self::modify_table`] for a table already read. MySQL and SQL Server define a
-    /// column anew to retype it, so what the column has in `definition` is repeated.
+    /// [`Self::modify_table`] for a table already read: what a column defined anew has
+    /// in `definition` is repeated.
     pub fn modify_table_with(
         engine: Engine,
         definition: &TableDefinition,
@@ -78,12 +130,12 @@ impl ScriptConfirmation {
         changes: &[TableChange],
     ) -> Result<Self, CoreError> {
         let dialect = accepted(engine, changes)?;
-        let attributes = if needs_definition(dialect, changes) {
-            attributes_by_change(definition, changes)?
+        let columns = if needs_definition(dialect, changes) {
+            redefined_by_change(dialect, definition, changes)?
         } else {
             Vec::new()
         };
-        Ok(script(dialect, schema, table, changes, &attributes))
+        Ok(script(dialect, schema, table, changes, &columns))
     }
 
     /// [`Self::modify_table_with`] for a table on the server of `session`, whose definition
@@ -119,87 +171,41 @@ fn accepted(engine: Engine, changes: &[TableChange]) -> Result<Dialect, CoreErro
     }
 }
 
+/// Whether a change defines a column anew, or, on MySQL, may: MariaDB keeps a check
+/// inside its column.
 fn needs_definition(dialect: Dialect, changes: &[TableChange]) -> bool {
     matches!(dialect, Dialect::MySql | Dialect::SqlServer)
-        && changes
-            .iter()
-            .any(|change| matches!(change, TableChange::RetypeColumn { .. }))
+        && changes.iter().any(|change| {
+            matches!(
+                change,
+                TableChange::RetypeColumn { .. }
+                    | TableChange::SetNotNull { .. }
+                    | TableChange::DropNotNull { .. }
+            ) || dialect == Dialect::MySql
+                && matches!(
+                    change,
+                    TableChange::SetDefault { .. }
+                        | TableChange::DropDefault { .. }
+                        | TableChange::DropCheck { .. }
+                )
+        })
 }
 
-/// `attributes` goes with `changes`, one for one; only a retype reads its own.
+/// `columns` goes with `changes`, one for one, and is empty without a definition.
 fn script(
     dialect: Dialect,
     schema: &str,
     table: &str,
     changes: &[TableChange],
-    attributes: &[ColumnAttributes],
+    columns: &[Option<Redefined>],
 ) -> ScriptConfirmation {
-    let plain = ColumnAttributes::default();
     ScriptConfirmation::written_in(
         dialect,
         changes.iter().enumerate().map(|(index, change)| {
-            let column = attributes.get(index).unwrap_or(&plain);
+            let column = columns.get(index).and_then(Option::as_ref);
             statement(dialect, schema, table, change, column)
         }),
     )
-}
-
-fn statement(
-    dialect: Dialect,
-    schema: &str,
-    table: &str,
-    change: &TableChange,
-    column_now: &ColumnAttributes,
-) -> String {
-    match change {
-        TableChange::RenameColumn { name, new_name } => match dialect {
-            Dialect::Sqlite => ddl::sqlite::rename_column(schema, table, name, new_name),
-            Dialect::Postgres => ddl::rename_column(schema, table, name, new_name),
-            Dialect::MySql => ddl::mysql::rename_column(schema, table, name, new_name),
-            Dialect::SqlServer => ddl::mssql::rename_column(schema, table, name, new_name),
-        },
-        TableChange::AddColumn(column) => match dialect {
-            Dialect::Sqlite => ddl::sqlite::add_column(schema, table, column),
-            Dialect::Postgres => ddl::add_column(schema, table, column),
-            Dialect::MySql => ddl::mysql::add_column(schema, table, column),
-            Dialect::SqlServer => ddl::mssql::add_column(schema, table, column),
-        },
-        TableChange::RetypeColumn { name, data_type } => match dialect {
-            Dialect::MySql => ddl::mysql::retype_column(schema, table, name, data_type, column_now),
-            Dialect::SqlServer => {
-                let alter = ddl::mssql::retype_column(
-                    schema,
-                    table,
-                    name,
-                    data_type,
-                    column_now.collation.as_deref(),
-                    column_now.not_null,
-                );
-                match &column_now.value {
-                    ColumnValue::Default(expression) => ddl::mssql::retype_column_keeping_default(
-                        schema, table, name, expression, &alter,
-                    ),
-                    _ => alter,
-                }
-            }
-            // SQLite never gets here: `is_native_to` refused the change.
-            Dialect::Postgres | Dialect::Sqlite => {
-                ddl::retype_column(schema, table, name, data_type)
-            }
-        },
-        TableChange::DropColumn { name } => match dialect {
-            Dialect::Sqlite => ddl::sqlite::drop_column(schema, table, name),
-            Dialect::Postgres => ddl::drop_column(schema, table, name),
-            Dialect::MySql => ddl::mysql::drop_column(schema, table, name),
-            Dialect::SqlServer => ddl::mssql::drop_column(schema, table, name),
-        },
-        TableChange::AddCheck { expression } => match dialect {
-            Dialect::MySql => ddl::mysql::add_check(schema, table, expression),
-            Dialect::SqlServer => ddl::mssql::add_check(schema, table, expression),
-            // As above, SQLite never gets here.
-            Dialect::Postgres | Dialect::Sqlite => ddl::add_check(schema, table, expression),
-        },
-    }
 }
 
 #[cfg(test)]

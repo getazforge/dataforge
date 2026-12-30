@@ -1,57 +1,104 @@
-//! What each column a script retypes has at that point of the script.
+//! What a column a script defines anew has once its change is made.
 
 use df_driver_api::TableDefinition;
-use df_sql::ddl::mysql::ColumnAttributes;
+use df_sql::Dialect;
+use df_sql::ddl::mysql::{ColumnAttributes, ColumnValue};
 use df_sql::quote::mysql_ident;
 
 use super::TableChange;
 use crate::CoreError;
 use crate::generate::mysql_attributes;
 
-/// The attributes for each change, one for one: empty for a change that is no retype.
-/// Columns are followed through the changes before, so a renamed one is found by its new
-/// name. Names are compared as [`position`] says.
-pub(super) fn attributes_by_change(
+/// A column as a statement that defines it anew writes it.
+#[derive(Clone, Debug)]
+pub(super) struct Redefined {
+    pub data_type: String,
+    pub attributes: ColumnAttributes,
+}
+
+/// For each change, one for one, the column it changes as it then is; `None` for a
+/// change that is of no column. Columns are followed through the changes before, so a
+/// renamed one is found by its new name. Names are compared as [`position`] says.
+pub(super) fn redefined_by_change(
+    dialect: Dialect,
     definition: &TableDefinition,
     changes: &[TableChange],
-) -> Result<Vec<ColumnAttributes>, CoreError> {
-    let mut columns: Vec<(String, ColumnAttributes)> = definition
+) -> Result<Vec<Option<Redefined>>, CoreError> {
+    let mut columns: Vec<(String, Redefined)> = definition
         .columns
         .iter()
-        .map(|column| (column.name.clone(), mysql_attributes(column)))
+        .map(|column| {
+            let found = Redefined {
+                data_type: column.type_name.clone(),
+                attributes: mysql_attributes(column),
+            };
+            (column.name.clone(), found)
+        })
         .collect();
     let mut by_change = Vec::with_capacity(changes.len());
     for change in changes {
-        let mut of_change = ColumnAttributes::default();
+        let mut of_change = None;
         match change {
-            TableChange::RetypeColumn { name, .. } => {
-                of_change = columns[position(&columns, name)?].1.clone();
+            TableChange::RetypeColumn { name, .. }
+            | TableChange::SetNotNull { name }
+            | TableChange::DropNotNull { name }
+            | TableChange::SetDefault { name, .. }
+            | TableChange::DropDefault { name } => {
+                let at = position(&columns, name)?;
+                let column = &mut columns[at].1;
+                alter(column, change);
+                of_change = Some(column.clone());
             }
             TableChange::RenameColumn { name, new_name } => {
-                let index = position(&columns, name)?;
-                rename(&mut columns[index], new_name);
+                let at = position(&columns, name)?;
+                rename(&mut columns[at], new_name);
             }
             TableChange::AddColumn(column) => {
-                let added = ColumnAttributes {
-                    not_null: column.not_null,
-                    ..ColumnAttributes::default()
+                let added = Redefined {
+                    data_type: column.data_type.clone(),
+                    attributes: ColumnAttributes {
+                        not_null: column.not_null,
+                        ..ColumnAttributes::default()
+                    },
                 };
                 columns.push((column.name.clone(), added));
             }
             TableChange::DropColumn { name } => {
                 columns.remove(position(&columns, name)?);
             }
-            TableChange::AddCheck { .. } => {}
+            // MariaDB names the check of a column after it: dropping it is defining the
+            // column without it.
+            TableChange::DropCheck { name } if dialect == Dialect::MySql => {
+                if let Ok(at) = position(&columns, name)
+                    && columns[at].1.attributes.check.take().is_some()
+                {
+                    of_change = Some(columns[at].1.clone());
+                }
+            }
+            _ => {}
         }
         by_change.push(of_change);
     }
     Ok(by_change)
 }
 
+fn alter(column: &mut Redefined, change: &TableChange) {
+    match change {
+        TableChange::RetypeColumn { data_type, .. } => column.data_type.clone_from(data_type),
+        TableChange::SetNotNull { .. } => column.attributes.not_null = true,
+        TableChange::DropNotNull { .. } => column.attributes.not_null = false,
+        TableChange::SetDefault { expression, .. } => {
+            column.attributes.value = ColumnValue::Default(expression.clone());
+        }
+        TableChange::DropDefault { .. } => column.attributes.value = ColumnValue::Unset,
+        _ => {}
+    }
+}
+
 /// Renames a column in its own check too, as the server does. A check with a string in it
 /// is left as it was, since the string may hold the name: the server refuses the retype.
-fn rename((name, attributes): &mut (String, ColumnAttributes), new_name: &str) {
-    if let Some(check) = &mut attributes.check
+fn rename((name, column): &mut (String, Redefined), new_name: &str) {
+    if let Some(check) = &mut column.attributes.check
         && !check.contains('\'')
     {
         *check = check.replace(&mysql_ident(name), &mysql_ident(new_name));
@@ -62,7 +109,7 @@ fn rename((name, attributes): &mut (String, ColumnAttributes), new_name: &str) {
 /// MySQL's column names ignore case, as SQL Server's do under its usual collations. A
 /// database whose collation does not may hold two that differ in case alone, so the name
 /// written as asked goes first.
-fn position(columns: &[(String, ColumnAttributes)], name: &str) -> Result<usize, CoreError> {
+fn position(columns: &[(String, Redefined)], name: &str) -> Result<usize, CoreError> {
     let wanted = name.to_lowercase();
     columns
         .iter()
