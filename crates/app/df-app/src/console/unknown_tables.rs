@@ -2,7 +2,8 @@
 //! judged from the schemas the explorer has loaded. Nothing is read from the server.
 
 use df_core::diagnostics::{UnknownTable, unknown_tables_in};
-use df_driver_api::Engine;
+use df_core::schema::dialect_of;
+use df_sql::Dialect;
 use gpui_kit::component::highlighter::{Diagnostic, DiagnosticSeverity};
 use gpui_kit::component::input::{EditorState, InputEvent, RopeExt};
 use gpui_kit::*;
@@ -13,31 +14,32 @@ use crate::backend::{Backend, SourceKey};
 use crate::explorer::ExplorerPanel;
 
 /// Marks the editor's text now, and again whenever it or the loaded schemas change.
-/// `None` unless the source is PostgreSQL, whose naming rules the core reads names by.
+/// `None` without a source, and on SQLite, MongoDB and Redis.
 pub(super) fn watch(
     editor: &Entity<EditorState>,
     explorer: &Entity<ExplorerPanel>,
     backend: &Backend,
     cx: &mut Context<ConsolePanel>,
 ) -> Option<[Subscription; 2]> {
-    if backend.source().ok()?.engine != Engine::Postgres {
+    let dialect = dialect_of(backend.source().ok()?.engine).ok()?;
+    if dialect == Dialect::Sqlite {
         return None;
     }
     let source = backend.key();
-    mark(editor, explorer, source, cx);
+    mark(editor, explorer, source, dialect, cx);
     let typed = {
         let explorer = explorer.clone();
         cx.subscribe(editor, move |_, editor, event: &InputEvent, cx| {
             // The editor drops its marks on every edit.
             if matches!(event, InputEvent::Change) {
-                mark(&editor, &explorer, source, cx);
+                mark(&editor, &explorer, source, dialect, cx);
             }
         })
     };
     let listed = {
         let editor = editor.clone();
         cx.observe(explorer, move |_, explorer, cx| {
-            mark(&editor, &explorer, source, cx)
+            mark(&editor, &explorer, source, dialect, cx)
         })
     };
     Some([typed, listed])
@@ -48,14 +50,13 @@ fn mark(
     editor: &Entity<EditorState>,
     explorer: &Entity<ExplorerPanel>,
     source: SourceKey,
+    dialect: Dialect,
     cx: &mut App,
 ) {
     let text = editor.read(cx).value();
     let explorer = explorer.read(cx);
-    let unknown = unknown_tables_in(&text, |schema| {
-        let mut listed = explorer.listed(source);
-        listed.find_map(|(name, objects)| (name == schema).then_some(objects))
-    });
+    let schemas: Vec<_> = explorer.schemas(source).collect();
+    let unknown = unknown_tables_in(dialect, &text, &schemas);
     editor.update(cx, |editor, cx| {
         let rope = editor.text().clone();
         let Some(diagnostics) = editor.diagnostics_mut() else {
