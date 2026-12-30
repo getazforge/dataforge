@@ -49,7 +49,7 @@ fn a_known_property_says_what_it_is_and_is_saved(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn what_the_driver_refuses_is_flagged_and_never_saved(cx: &mut TestAppContext) {
     let folder = Folder::new("properties-refused");
-    save(&folder, &["a", "b"]);
+    save(&folder, &["a"]);
     let (_, cx) = open(&folder, cx);
     let saved = || on_disk(&folder).remove(0).properties;
     let error = |cx: &mut VisualTestContext| label(("property-error", 0_usize), cx);
@@ -72,12 +72,11 @@ fn what_the_driver_refuses_is_flagged_and_never_saved(cx: &mut TestAppContext) {
         assert!(saved().is_empty());
     }
 
-    // Out of sight, the footer names the data source that holds the others back.
-    click(("data-source", 1_usize), cx);
+    // Out of sight, the footer says what holds the changes back.
     click(Section::General.id(), cx);
     fill(Field::Host, "elsewhere", cx);
     click("source-apply", cx);
-    assert_eq!(on_disk(&folder)[1].host, "db");
+    assert_eq!(on_disk(&folder)[0].host, "db");
     let why = label("source-error", cx).expect("it says why");
     assert!(why.starts_with("a: "), "{why}");
 }

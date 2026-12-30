@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::{Secret, SecretRef};
 
-use super::{DataSourceEditor, SourceId};
+use super::{DataSourceEditor, Source, SourceId};
 use crate::connection::{
     AiAccess, BundledDriver, ConnectionProfile, PasswordStorage, SavedProfile, SourceLabel,
 };
@@ -150,18 +150,49 @@ impl DataSourceEditor {
     /// Takes back a password given and not yet applied: the saved one, if any, stays.
     pub fn unset_password(&mut self, id: SourceId) -> Result<(), EditError> {
         let index = self.index(id)?;
-        let source = &self.sources[index];
-        if source.password.is_none() {
-            return Ok(());
+        if self.sources[index].password.take().is_some() {
+            self.settle_password(index);
         }
-        let saved = source.stored.as_ref().or_else(|| self.original(source));
-        let used = saved.is_some_and(|saved| saved.profile.password.is_some());
-        let reference = used.then(|| self.reference(index));
+        Ok(())
+    }
+
+    /// Keeps the password as `storage` says once applied. One that is not kept for good is
+    /// asked for, so the data source uses one from then on.
+    pub fn set_storage(&mut self, id: SourceId, storage: PasswordStorage) -> Result<(), EditError> {
+        let index = self.index(id)?;
+        if let Some(draft) = &mut self.sources[index].draft {
+            draft.storage = storage;
+        }
+        self.settle_password(index);
+        Ok(())
+    }
+
+    /// Whether the data source is to keep for good a password that was never given to keep.
+    pub fn lacks_password(&self, id: SourceId) -> bool {
+        let Some(source) = self.sources.iter().find(|source| source.id == id) else {
+            return false;
+        };
+        let kept = |saved: &SavedProfile| {
+            saved.profile.password.is_some() && saved.storage == PasswordStorage::Keychain
+        };
+        source.password.is_none()
+            && source.draft.as_ref().is_some_and(kept)
+            && !self.saved(source).is_some_and(kept)
+    }
+
+    /// Goes back to what the store holds of the data source, which leaves the list when
+    /// that is nothing.
+    pub fn revert(&mut self, id: SourceId) -> Result<(), EditError> {
+        let index = self.index(id)?;
+        let Some(stored) = self.sources[index].stored.clone() else {
+            return self.delete(id);
+        };
+        // Through an edit, for the mappings that follow its name.
+        self.edit(id, stored.clone())?;
         let source = &mut self.sources[index];
-        if let Some(draft) = &mut source.draft {
-            draft.profile.password = reference;
-            source.password = None;
-        }
+        source.draft = Some(stored);
+        source.label = source.stored_label;
+        source.password = None;
         Ok(())
     }
 
@@ -247,6 +278,29 @@ impl DataSourceEditor {
             .iter()
             .position(|source| source.id == id && source.draft.is_some())
             .ok_or(EditError::UnknownSource)
+    }
+
+    /// What the store holds of `source`, or of the data source it is an unwritten copy of.
+    fn saved<'a>(&'a self, source: &'a Source) -> Option<&'a SavedProfile> {
+        source.stored.as_ref().or_else(|| self.original(source))
+    }
+
+    /// Says whether the data source at `index` uses a password: one was given or saved, or
+    /// it is to be asked for.
+    fn settle_password(&mut self, index: usize) {
+        let source = &self.sources[index];
+        let saved = self.saved(source);
+        let asks = source
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.storage != PasswordStorage::Keychain);
+        let used = asks
+            || source.password.is_some()
+            || saved.is_some_and(|saved| saved.profile.password.is_some());
+        let reference = used.then(|| self.reference(index));
+        if let Some(draft) = &mut self.sources[index].draft {
+            draft.profile.password = reference;
+        }
     }
 
     /// The reference the data source at `index` has, or had when saved, or a new one.

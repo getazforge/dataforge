@@ -1,4 +1,4 @@
-//! The form of a data source: its name and label, and one section of its fields at a time.
+//! The form of a data source: its name and colour, and one section of its fields at a time.
 
 use df_core::connection::SavedProfile;
 use df_driver_api::Engine;
@@ -11,15 +11,18 @@ use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::choices::{Section, takes_root_cert};
-use super::form::Field;
+use super::choices::{Section, has_read_only, takes_root_cert};
+use super::form::{Field, has_url};
 use super::{Choice, DataSourcesPanel};
 use crate::engine_icon::engine_icon;
-use crate::form_layout::{PAGE_WIDTH, check_row, line, row};
+use crate::form_layout::{PAGE_WIDTH, check_row, group, line, row};
 use crate::icons::icon_button;
 
 const PORT_WIDTH: Pixels = px(80.);
 const CHOICE_WIDTH: Pixels = px(180.);
+const STORAGE_WIDTH: Pixels = px(120.);
+/// How the password is kept.
+const SAVE: &str = "Save";
 
 impl DataSourcesPanel {
     pub(super) fn form(&self, saved: &SavedProfile, cx: &mut Context<Self>) -> AnyElement {
@@ -28,16 +31,18 @@ impl DataSourcesPanel {
         let error = error.map(|error| error_row("source-name-error", error, cx));
         let ddl = saved.profile.ddl.as_ref();
         let fields = match self.section {
-            _ if ddl.is_some() => ddl.map_or_else(Vec::new, |ddl| self.ddl_rows(ddl, cx)),
-            Section::General => self.general(engine, cx),
+            _ if ddl.is_some() => ddl.map_or_else(Vec::new, |ddl| {
+                let mut rows = self.ddl_rows(ddl, cx);
+                rows.push(self.environment_row(self.shown_label(), cx));
+                rows
+            }),
+            Section::General => self.general(saved, cx),
             Section::Ssh => self.ssh(saved, cx),
             Section::Ssl => self.ssl(saved, cx),
             Section::Options => self.options(saved, cx),
             Section::Properties => self.properties(saved, cx),
         };
-        let label = self.shown_label();
-        let access =
-            df_core::ai::supports(&saved.profile).then(|| self.ai_access_row(saved.ai_access, cx));
+        let colors = self.colors(self.shown_label(), cx);
         v_flex()
             .child(
                 v_flex()
@@ -45,11 +50,8 @@ impl DataSourcesPanel {
                     .px_3()
                     .py_2()
                     .max_w(PAGE_WIDTH)
-                    .child(self.labelled(Field::Name, engine, false, cx))
-                    .children(error)
-                    .child(self.color_row(label, cx))
-                    .child(self.environment_row(label, cx))
-                    .children(access),
+                    .child(self.labelled(Field::Name, engine, false, cx).child(colors))
+                    .children(error),
             )
             .children(ddl.is_none().then(|| self.tabs(engine, cx)))
             .child(v_flex().gap_2().p_3().max_w(PAGE_WIDTH).children(fields))
@@ -86,18 +88,27 @@ impl DataSourcesPanel {
             }))
     }
 
-    fn general(&self, engine: Engine, cx: &mut Context<Self>) -> Vec<Div> {
+    fn general(&self, saved: &SavedProfile, cx: &mut Context<Self>) -> Vec<Div> {
+        let config = &saved.profile.config;
+        let engine = config.engine;
         if engine == Engine::Sqlite {
             return vec![self.labelled(Field::Database, engine, false, cx)];
         }
-        let error = self.host_error.clone();
-        let error = error.map(|error| error_row("source-host-error", error, cx));
+        let error =
+            |id, error: Option<SharedString>, cx: &App| error.map(|error| error_row(id, error, cx));
+        let storage = choice("source-storage", &self.storage, SAVE).w(STORAGE_WIDTH);
+        let password = self.labelled(Field::Password, engine, false, cx);
+        let unknown = self.lacks_password().then(|| "Password required".into());
         let mut rows = vec![self.address(Field::Host, Field::Port, engine, false, cx)];
-        rows.extend(error);
-        rows.extend(
-            [Field::User, Field::Password, Field::Database]
-                .map(|field| self.labelled(field, engine, false, cx)),
-        );
+        rows.extend(error("source-host-error", self.host_error.clone(), cx));
+        rows.push(self.labelled(Field::User, engine, false, cx));
+        rows.push(password.child(SAVE).child(storage));
+        rows.extend(error("source-password-error", unknown, cx));
+        rows.push(self.labelled(Field::Database, engine, false, cx));
+        if has_url(config) {
+            rows.push(self.labelled(Field::Url, engine, false, cx));
+            rows.extend(error("source-url-error", self.url_error.clone(), cx));
+        }
         rows
     }
 
@@ -141,12 +152,25 @@ impl DataSourcesPanel {
             .on_click(cx.listener(|this, &on: &bool, _, cx| {
                 this.set_label(|label| label.no_history = !on, cx);
             }));
-        let mut rows = vec![check_row(read_only), check_row(history)];
         // The other drivers give the server no name.
-        if config.engine == Engine::Postgres {
-            rows.push(self.labelled(Field::ApplicationName, config.engine, false, cx));
-        }
-        rows
+        let application_name = (config.engine == Engine::Postgres)
+            .then(|| self.labelled(Field::ApplicationName, config.engine, false, cx));
+        let access =
+            df_core::ai::supports(&saved.profile).then(|| self.ai_access_row(saved.ai_access, cx));
+        let connection = has_read_only(config.engine).then(|| {
+            group("Connection", cx)
+                .child(check_row(read_only))
+                .children(application_name)
+        });
+        let safety = group("Safety", cx)
+            .child(self.environment_row(self.shown_label(), cx))
+            .children(access);
+        let console = group("Console", cx).child(check_row(history));
+        connection
+            .into_iter()
+            .chain([safety, console])
+            .map(|group| group.pb_2())
+            .collect()
     }
 
     pub(super) fn labelled(
@@ -199,12 +223,12 @@ impl DataSourcesPanel {
                     ),
             );
         }
-        if field == Field::Host {
+        if matches!(field, Field::Host | Field::Url) {
             let panel = cx.weak_entity();
             input = input.on_paste(move |clipboard, window, cx| {
                 // The form is gone with its panel.
                 panel
-                    .update(cx, |panel, cx| panel.pasted_in_host(clipboard, window, cx))
+                    .update(cx, |panel, cx| panel.pasted_address(clipboard, window, cx))
                     .unwrap_or(false)
             });
         }

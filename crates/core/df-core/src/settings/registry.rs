@@ -20,6 +20,8 @@ pub struct Setting {
     pub key: &'static str,
     pub label: &'static str,
     pub page: &'static str,
+    /// The title over it and its neighbours; empty on a page with a single subject.
+    pub group: &'static str,
     pub kind: Kind,
     /// Where else than its settings page it can be changed.
     pub also_in: &'static [&'static str],
@@ -57,6 +59,7 @@ impl Kind {
 
 const fn setting(
     page: &'static str,
+    group: &'static str,
     key: &'static str,
     label: &'static str,
     kind: Kind,
@@ -65,6 +68,7 @@ const fn setting(
         key,
         label,
         page,
+        group,
         kind,
         also_in: &[],
     }
@@ -75,27 +79,37 @@ const FONT_SIZE: Kind = Kind::Number(8, 32);
 static SETTINGS: [Setting; 21] = [
     setting(
         APPEARANCE,
+        "Window",
         "theme",
         "Theme",
         Kind::Choice(&[("system", "System"), ("dark", "Dark"), ("light", "Light")]),
     ),
-    setting(APPEARANCE, "ui_font", "Interface font", Kind::Font),
     setting(
         APPEARANCE,
-        "ui_font_size",
-        "Interface font size",
-        Kind::Number(10, 24),
-    ),
-    setting(
-        APPEARANCE,
+        "Window",
         "density",
         "Density",
         Kind::Choice(&[("comfortable", "Comfortable"), ("compact", "Compact")]),
     ),
-    setting(EDITOR, "editor_font", "Editor font", Kind::Font),
-    setting(EDITOR, "editor_font_size", "Editor font size", FONT_SIZE),
+    setting(APPEARANCE, "Font", "ui_font", "Interface font", Kind::Font),
+    setting(
+        APPEARANCE,
+        "Font",
+        "ui_font_size",
+        "Interface font size",
+        Kind::Number(10, 24),
+    ),
+    setting(EDITOR, "", "editor_font", "Editor font", Kind::Font),
+    setting(
+        EDITOR,
+        "",
+        "editor_font_size",
+        "Editor font size",
+        FONT_SIZE,
+    ),
     setting(
         CODE_STYLE,
+        "Case",
         "keyword_case",
         "Keywords",
         Kind::Choice(&[
@@ -106,6 +120,7 @@ static SETTINGS: [Setting; 21] = [
     ),
     setting(
         CODE_STYLE,
+        "Line breaks",
         "column_breaks",
         "Columns",
         Kind::Choice(&[
@@ -116,27 +131,43 @@ static SETTINGS: [Setting; 21] = [
     ),
     setting(
         CODE_STYLE,
+        "Line breaks",
         "break_conditions",
         "One condition per line",
         Kind::Toggle,
     ),
     setting(
         CODE_STYLE,
+        "Indentation",
         "indent_subqueries",
         "Indent subqueries",
         Kind::Toggle,
     ),
-    setting(CODE_STYLE, "indent_size", "Indent", Kind::Number(1, 8)),
-    setting(DATA_GRID, "page_size", "Page size", Kind::Number(1, 10_000)),
+    setting(
+        CODE_STYLE,
+        "Indentation",
+        "indent_size",
+        "Indent",
+        Kind::Number(1, 8),
+    ),
     setting(
         DATA_GRID,
+        "Limits",
+        "page_size",
+        "Page size",
+        Kind::Number(1, 10_000),
+    ),
+    setting(
+        DATA_GRID,
+        "Limits",
         "max_cell_bytes",
         "Max bytes per cell",
         Kind::Number(16, 1_048_576),
     ),
-    setting(DATA_GRID, "null_text", "NULL text", Kind::Text),
+    setting(DATA_GRID, "Values", "null_text", "NULL text", Kind::Text),
     setting(
         DATA_GRID,
+        "Values",
         "date_format",
         "Date format",
         Kind::Choice(&[
@@ -147,6 +178,7 @@ static SETTINGS: [Setting; 21] = [
     ),
     setting(
         DATA_GRID,
+        "Values",
         "number_format",
         "Number format",
         Kind::Choice(&[
@@ -155,19 +187,27 @@ static SETTINGS: [Setting; 21] = [
             ("point", "1.234,5"),
         ]),
     ),
-    setting(DATA_GRID, "grid_font", "Grid font", Kind::Font),
-    setting(DATA_GRID, "grid_font_size", "Grid font size", FONT_SIZE),
+    setting(DATA_GRID, "Rows", "grid_font", "Grid font", Kind::Font),
     setting(
         DATA_GRID,
+        "Rows",
+        "grid_font_size",
+        "Grid font size",
+        FONT_SIZE,
+    ),
+    setting(
+        DATA_GRID,
+        "Rows",
         "zebra_rows",
         "Alternate row colors",
         Kind::Toggle,
     ),
-    setting(CSV_FORMATS, "csv_formats", "Formats", Kind::CsvFormats),
+    setting(CSV_FORMATS, "", "csv_formats", "Formats", Kind::CsvFormats),
     Setting {
         also_in: &[RESULTS_TOOLBAR],
         ..setting(
             QUERY_EXECUTION,
+            "",
             "open_results_in_new_tab",
             "Open results in new tabs",
             Kind::Toggle,

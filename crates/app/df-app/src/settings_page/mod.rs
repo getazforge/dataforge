@@ -6,6 +6,7 @@ mod csv;
 mod fields;
 mod passwords;
 mod preview;
+mod shortcuts;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -14,7 +15,7 @@ use std::sync::Arc;
 
 use df_core::connection::{PasswordStorage, ProfileStore};
 use df_core::settings::{Setting, settings};
-use gpui_kit::component::input::{Escape, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
 use crate::preferences;
@@ -23,6 +24,7 @@ use csv::CsvPage;
 use fields::Fields;
 use passwords::Passwords;
 use preview::Preview;
+use shortcuts::Shortcuts;
 pub use view::PANEL_NAME;
 
 /// The close button of the tab was clicked.
@@ -34,9 +36,10 @@ pub struct StorageChanged {
     pub storage: PasswordStorage,
 }
 
-/// The pages of what is kept with each data source and not among the settings.
+/// The pages that show no setting: what is kept with each data source, and the keys.
 const PASSWORDS: &str = "Passwords";
 const AI_ACCESS: &str = "AI access";
+const SHORTCUTS: &str = "Shortcuts";
 
 pub struct SettingsPanel {
     /// Its tab is the one its group shows.
@@ -48,6 +51,7 @@ pub struct SettingsPanel {
     preview: Preview,
     passwords: Passwords,
     ai_sources: AiSources,
+    shortcuts: Shortcuts,
     /// Why the last change was not saved, and the setting it was to.
     error: Option<(&'static str, SharedString)>,
     focus_handle: FocusHandle,
@@ -75,6 +79,7 @@ impl SettingsPanel {
             preview: Preview::new(window, cx),
             passwords: Passwords::new(store.clone()),
             ai_sources: AiSources::new(store),
+            shortcuts: Shortcuts::new(window, cx),
             error: None,
             focus_handle: cx.focus_handle(),
             _search_events: search_events,
@@ -94,12 +99,6 @@ impl SettingsPanel {
         {
             self.page = first;
         }
-        cx.notify();
-    }
-
-    fn clear_search(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
-        self.search
-            .update(cx, |search, cx| search.set_value("", window, cx));
         cx.notify();
     }
 
@@ -129,8 +128,8 @@ fn pages(query: &str) -> Vec<&'static str> {
             pages.push(setting.page);
         }
     }
-    let kept = [PASSWORDS, AI_ACCESS];
-    pages.extend(kept.into_iter().filter(|page| contains(page, query)));
+    let others = [PASSWORDS, AI_ACCESS, SHORTCUTS];
+    pages.extend(others.into_iter().filter(|page| contains(page, query)));
     pages
 }
 

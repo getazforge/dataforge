@@ -1,5 +1,5 @@
-//! The rows of the form above its sections: its colour, its environment and whether an AI
-//! assistant may use it.
+//! How a data source is told apart, and what it is open to: its colour, its environment and
+//! whether an AI assistant may use it.
 
 use df_core::connection::{AiAccess, Environment, SourceColor, SourceLabel};
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants};
@@ -22,7 +22,7 @@ const ENVIRONMENTS: [Option<Environment>; 4] = [
 ];
 
 impl DataSourcesPanel {
-    pub(super) fn color_row(&self, label: SourceLabel, cx: &mut Context<Self>) -> Div {
+    pub(super) fn colors(&self, label: SourceLabel, cx: &mut Context<Self>) -> Div {
         let colors = std::iter::once(None).chain(SourceColor::ALL.map(Some));
         let swatches: Vec<_> = colors
             .enumerate()
@@ -32,7 +32,7 @@ impl DataSourcesPanel {
                 ))
             })
             .collect();
-        row("Color").child(h_flex().gap_0p5().children(swatches))
+        h_flex().flex_none().gap_0p5().children(swatches)
     }
 
     pub(super) fn environment_row(&self, label: SourceLabel, cx: &mut Context<Self>) -> Div {

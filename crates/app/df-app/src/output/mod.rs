@@ -38,6 +38,9 @@ enum Shown {
     Diff,
 }
 
+/// A table, a key or a compare was opened, and shows once the dock is open.
+pub struct Opened;
+
 pub struct OutputPanel {
     focus_handle: FocusHandle,
     /// The focused console's output, and the watch that redraws its tabs.
@@ -174,15 +177,19 @@ impl OutputPanel {
             table: table.to_owned(),
         };
         self.table.update(cx, |grid, cx| grid.open_table(to, cx));
-        self.shown = Shown::Table;
-        cx.notify();
+        self.opened(Shown::Table, cx);
     }
 
     /// Opens the rows of the table that `filter` selects.
     pub fn open_filtered(&mut self, to: TableName, filter: String, cx: &mut Context<Self>) {
         self.table
             .update(cx, |grid, cx| grid.open_filtered(to, filter, cx));
-        self.shown = Shown::Table;
+        self.opened(Shown::Table, cx);
+    }
+
+    fn opened(&mut self, shown: Shown, cx: &mut Context<Self>) {
+        self.shown = shown;
+        cx.emit(Opened);
         cx.notify();
     }
 
@@ -199,8 +206,7 @@ impl OutputPanel {
 
     pub fn open_key(&mut self, source: Backend, at: KeyAt, cx: &mut Context<Self>) {
         self.key.update(cx, |key, cx| key.open(source, at, cx));
-        self.shown = Shown::Key;
-        cx.notify();
+        self.opened(Shown::Key, cx);
     }
 
     /// Messages, each result and the plan of the console, then the table, the key and the
@@ -365,6 +371,8 @@ fn new_tabs_button(output: &Entity<ConsoleOutput>, on: bool) -> Button {
 }
 
 impl EventEmitter<PanelEvent> for OutputPanel {}
+
+impl EventEmitter<Opened> for OutputPanel {}
 
 impl Focusable for OutputPanel {
     fn focus_handle(&self, _: &App) -> FocusHandle {

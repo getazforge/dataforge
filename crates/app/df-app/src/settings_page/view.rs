@@ -3,11 +3,13 @@
 use df_core::settings::{CODE_STYLE, CSV_FORMATS};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
-use gpui_kit::component::input::Input;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex};
+use gpui_kit::component::input::{Escape, Input, InputState};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::{AI_ACCESS, CloseRequested, PASSWORDS, SettingsPanel, StorageChanged, found_on};
+use super::{
+    AI_ACCESS, CloseRequested, PASSWORDS, SHORTCUTS, SettingsPanel, StorageChanged, found_on,
+};
 use crate::editor_area::{TabTitle, tab_list};
 use crate::form_layout::{PAGE_WIDTH, group, list_pane, list_row};
 
@@ -16,22 +18,7 @@ pub const PANEL_NAME: &str = "SettingsPanel";
 
 impl SettingsPanel {
     fn pages(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let search = div()
-            .id("settings-search")
-            .test_support()
-            .w_full()
-            .capture_action(cx.listener(Self::clear_search))
-            .child(
-                Input::new(&self.search)
-                    .small()
-                    .aria_label("Search")
-                    .cleanable(true)
-                    .prefix(
-                        Icon::new(IconName::Search)
-                            .small()
-                            .text_color(cx.theme().muted_foreground),
-                    ),
-            );
+        let search = search_field("settings-search", &self.search, cx);
         let rows: Vec<_> = self
             .found(cx)
             .into_iter()
@@ -54,16 +41,26 @@ impl SettingsPanel {
             CSV_FORMATS => self.csv_page(cx),
             PASSWORDS => self.passwords_page(cx),
             AI_ACCESS => self.ai_access_page(cx),
+            SHORTCUTS => self.shortcuts_page(cx),
             page => {
                 let query = self.search.read(cx).value();
-                let fields: Vec<_> = found_on(page, &query)
-                    .map(|setting| self.field(setting, cx))
-                    .collect();
-                let preview = (page == CODE_STYLE).then(|| self.preview.render(cx));
-                group(page, cx)
+                let mut groups: Vec<(&str, Vec<AnyElement>)> = Vec::new();
+                for setting in found_on(page, &query) {
+                    let field = self.field(setting, cx);
+                    match groups.last_mut() {
+                        Some((title, fields)) if *title == setting.group => fields.push(field),
+                        _ => groups.push((setting.group, vec![field])),
+                    }
+                }
+                let groups = groups.into_iter().map(|(title, fields)| {
+                    let title = if title.is_empty() { page } else { title };
+                    group(title, cx).children(fields)
+                });
+                v_flex()
                     .p_3()
-                    .children(fields)
-                    .children(preview)
+                    .gap_4()
+                    .children(groups.collect::<Vec<_>>())
+                    .children((page == CODE_STYLE).then(|| self.preview.render(cx)))
                     .into_any_element()
             }
         };
@@ -75,6 +72,34 @@ impl SettingsPanel {
             .overflow_y_scroll()
             .child(div().max_w(PAGE_WIDTH).child(page))
     }
+}
+
+/// A search field, which Escape empties.
+pub(super) fn search_field(
+    id: &'static str,
+    state: &Entity<InputState>,
+    cx: &mut Context<SettingsPanel>,
+) -> impl IntoElement + use<> {
+    let searched = state.clone();
+    div()
+        .id(id)
+        .test_support()
+        .w_full()
+        .capture_action(cx.listener(move |_, _: &Escape, window, cx| {
+            searched.update(cx, |search, cx| search.set_value("", window, cx));
+            cx.notify();
+        }))
+        .child(
+            Input::new(state)
+                .small()
+                .aria_label("Search")
+                .cleanable(true)
+                .prefix(
+                    Icon::new(IconName::Search)
+                        .small()
+                        .text_color(cx.theme().muted_foreground),
+                ),
+        )
 }
 
 impl EventEmitter<PanelEvent> for SettingsPanel {}

@@ -8,7 +8,6 @@ use df_core::workspace::{OpenTab, QueryHistory, SavedLayout, WorkspaceError, Wor
 use gpui_kit::component::dock::{DockArea, DockEvent};
 use gpui_kit::*;
 
-use super::docks;
 use crate::editor_area::{EditorArea, FilesChanged, TextEdited};
 
 /// How long the changes pause before they are saved.
@@ -25,7 +24,6 @@ struct Open {
 
 pub(super) struct Keeper {
     editors: WeakEntity<EditorArea>,
-    dock_area: WeakEntity<DockArea>,
     file: Arc<File>,
     /// How many times the project was read to be saved.
     taken: u64,
@@ -64,11 +62,10 @@ impl Keeper {
         ];
         let open = Open {
             tabs: editors.read(cx).open_tabs(cx),
-            docks: docks::read(dock_area.read(cx)),
+            docks: editors.read(cx).docks(cx),
         };
         Self {
             editors: editors.downgrade(),
-            dock_area: dock_area.downgrade(),
             file: Arc::new(File {
                 store,
                 project,
@@ -136,11 +133,11 @@ impl Keeper {
 
     /// What is open now; `None` when the project is gone.
     fn read(&mut self, cx: &App) -> Option<Open> {
-        let (editors, dock_area) = (self.editors.upgrade()?, self.dock_area.upgrade()?);
+        let editors = self.editors.upgrade()?;
         self.taken += 1;
         Some(Open {
             tabs: editors.read(cx).open_tabs(cx),
-            docks: docks::read(dock_area.read(cx)),
+            docks: editors.read(cx).docks(cx),
         })
     }
 }

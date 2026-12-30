@@ -184,7 +184,7 @@ impl Workspace {
             },
         );
 
-        let events = events::watch(&setup, &explorer, window, cx);
+        let events = events::watch(&setup, &explorer, &output, &dock_area, window, cx);
 
         window.set_window_title(&project);
         let focus_lost = cx.on_focus_lost(window, Self::keep_focus);
