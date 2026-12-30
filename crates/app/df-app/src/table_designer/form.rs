@@ -141,9 +141,6 @@ impl TableDesigner {
                     }
                     // The columns picked belong to the table left.
                     key.ref_columns.clear();
-                    let schema = key.ref_schema.clone();
-                    self.load_tables(&schema, window, cx);
-                    self.load_columns(window, cx, at);
                     self.offer(window, cx);
                 }
             }
@@ -181,18 +178,19 @@ impl TableDesigner {
             form.inputs.push((slot, input));
         }
         self.form = form;
+        self.offer(window, cx);
+    }
+
+    /// Gives each input what can be typed in it, and reads what a foreign key on screen
+    /// needs for that.
+    pub(super) fn offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Node::Item(Part::ForeignKey, at) = self.selected
             && let Some(key) = self.draft.foreign_keys.get(at)
         {
             let schema = key.ref_schema.clone();
             self.load_tables(&schema, window, cx);
-            self.load_columns(window, cx, at);
+            self.load_columns(at, window, cx);
         }
-        self.offer(window, cx);
-    }
-
-    /// Gives each input what can be typed in it.
-    pub(super) fn offer(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         for (slot, input) in &self.form.inputs {
             let offers = match slot {
                 Slot::Type => self.catalog.types.clone(),

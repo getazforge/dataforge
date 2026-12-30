@@ -94,9 +94,7 @@ impl EditorArea {
         }
         false
     }
-}
 
-impl EditorArea {
     /// Asks before `then` discards something.
     pub(super) fn ask_to_discard(
         &mut self,

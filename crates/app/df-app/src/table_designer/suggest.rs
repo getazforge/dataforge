@@ -223,7 +223,8 @@ impl Render for SuggestInput {
         };
         let list = self.open.map(|(highlighted, all)| {
             let list = self.list(highlighted, all, cx);
-            deferred(anchored().snap_to_window().child(list)).with_priority(1)
+            // The list hangs from a line of its own, which is below the input.
+            div().child(deferred(anchored().snap_to_window().child(list)).with_priority(1))
         });
         v_flex()
             .capture_action(cx.listener(Self::accept))

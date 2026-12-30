@@ -55,14 +55,14 @@ impl EditorArea {
             self.close(number, window, cx);
             return true;
         }
-        let area = self.dock_area.read(cx);
-        let Some(view) = area.panel(id).map(|panel| panel.view()) else {
-            return false;
-        };
         if let Some(panel) = self.designer(id) {
             panel.update(cx, |_, cx| cx.emit(DesignerEvent::CloseRequested));
             return true;
         }
+        let area = self.dock_area.read(cx);
+        let Some(view) = area.panel(id).map(|panel| panel.view()) else {
+            return false;
+        };
         match view.downcast::<settings_page::SettingsPanel>() {
             Ok(panel) => panel.update(cx, |_, cx| cx.emit(settings_page::CloseRequested)),
             Err(view) => {

@@ -52,7 +52,10 @@ impl TableDesigner {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if schema.is_empty() || self.catalog.tables.contains_key(schema) {
+        // Not every prefix of a name being typed: only a schema that there is.
+        let listed =
+            schema == self.draft.schema || self.catalog.schemas.iter().any(|name| *name == schema);
+        if !listed || self.catalog.tables.contains_key(schema) {
             return;
         }
         let schema = schema.to_owned();
@@ -66,8 +69,8 @@ impl TableDesigner {
         });
     }
 
-    /// The columns of a table that is listed in its schema.
-    pub(super) fn load_columns(&mut self, window: &mut Window, cx: &mut Context<Self>, at: usize) {
+    /// The columns of the table the foreign key `at` points to, once it is listed.
+    pub(super) fn load_columns(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.draft.foreign_keys.get(at) else {
             return;
         };

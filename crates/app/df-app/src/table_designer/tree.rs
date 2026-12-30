@@ -225,12 +225,12 @@ impl TableDesigner {
         let theme = cx.theme();
         let (muted, danger) = (theme.muted_foreground, theme.danger);
         let (depth, icon) = match node {
-            Node::Table => (0., IconName::Grid2x2),
+            Node::Table => (0., IconName::Table2),
             Node::Folder(_) => (1., IconName::Folder),
             Node::Item(Part::Column, _) => (2., IconName::Columns3),
             Node::Item(Part::Key, _) => (2., IconName::KeyRound),
             Node::Item(Part::ForeignKey, _) => (2., IconName::Link2),
-            Node::Item(Part::Index, _) => (2., IconName::ListTree),
+            Node::Item(Part::Index, _) => (2., IconName::ListOrdered),
             Node::Item(Part::Check, _) => (2., IconName::Check),
         };
         let label = format!("{name} {detail}").trim().to_owned();
@@ -247,10 +247,7 @@ impl TableDesigner {
             .child(div().text_color(muted).child(detail));
         let item = list_row(("designer-row", row), node == self.selected, cx)
             .child(content)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.select(node, window, cx);
-                this.tree_focus.focus(window, cx);
-            }));
+            .on_click(cx.listener(move |this, _, window, cx| this.select(node, window, cx)));
         div().child(item)
     }
 

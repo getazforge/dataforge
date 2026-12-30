@@ -109,7 +109,7 @@ impl TableDesigner {
         }
     }
 
-    /// The keyboard goes to the form, where the last key was typed.
+    /// The keyboard goes to the form's first field, or to the tree without one.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         match self.form.inputs.first() {
             Some((_, input)) => input.read(cx).focus_handle(cx).focus(window, cx),
@@ -117,15 +117,12 @@ impl TableDesigner {
         }
     }
 
+    /// Shows the form of `node`. The keyboard goes to the tree: the input that may have
+    /// had it is gone with its form.
     fn select(&mut self, node: Node, window: &mut Window, cx: &mut Context<Self>) {
-        // The same position may hold another part after a removal or a move.
-        let in_tree = self.tree_focus.contains_focused(window, cx);
         self.selected = node;
         self.open_form(window, cx);
-        // The input that had the keyboard is gone with its form.
-        if !in_tree {
-            self.tree_focus.focus(window, cx);
-        }
+        self.tree_focus.focus(window, cx);
         cx.notify();
     }
 
