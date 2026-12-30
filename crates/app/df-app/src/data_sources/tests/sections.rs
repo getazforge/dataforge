@@ -36,6 +36,7 @@ fn each_engine_has_the_sections_it_can_use(cx: &mut TestAppContext) {
             let offered = Section::of(engine).contains(&section);
             assert_eq!(shows(section.id(), cx), offered, "{engine} {section:?}");
         }
+        click("source-apply", cx);
     }
     assert!(!Section::of(Engine::Sqlite).contains(&Section::Ssh));
 }
@@ -45,7 +46,9 @@ fn a_section_the_next_source_lacks_gives_way_to_general(cx: &mut TestAppContext)
     let folder = Folder::new("sections-kept");
     let (_, cx) = open(&folder, cx);
     add("lite", cx);
+    click("source-apply", cx);
     add("postg", cx);
+    click("source-apply", cx);
 
     click(Section::Ssh.id(), cx);
     assert!(shows("source-use-ssh", cx));

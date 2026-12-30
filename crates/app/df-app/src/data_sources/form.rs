@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use df_core::SshConfig;
-use df_core::connection::ConnectionProfile;
+use df_core::connection::{ConnectionProfile, PasswordStorage, SavedProfile};
 use df_core::connection_form::{ConnectionFields, ConnectionForm};
 use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use gpui_kit::component::input::InputState;
@@ -12,7 +12,7 @@ use gpui_kit::*;
 
 const SSH_PORT: u16 = 22;
 
-/// What the password field shows of a source that has one, whatever its length.
+/// What the password field shows of a source whose password is kept, whatever its length.
 const HIDDEN: &str = "••••••••";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,10 +33,12 @@ pub enum Field {
     ApplicationName,
     /// The schema a DDL data source is mapped to.
     DdlSchema,
+    /// Says the same as the host, port, user and database.
+    Url,
 }
 
 impl Field {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Name,
         Self::Host,
         Self::Port,
@@ -50,6 +52,7 @@ impl Field {
         Self::RootCert,
         Self::ApplicationName,
         Self::DdlSchema,
+        Self::Url,
     ];
 
     pub fn id(self) -> &'static str {
@@ -67,6 +70,7 @@ impl Field {
             Self::RootCert => "source-root-cert",
             Self::ApplicationName => "source-application-name",
             Self::DdlSchema => "source-ddl-schema",
+            Self::Url => "source-url",
         }
     }
 
@@ -84,6 +88,7 @@ impl Field {
             Self::RootCert => "CA file",
             Self::ApplicationName => "Application name",
             Self::DdlSchema => "Schema",
+            Self::Url => "URL",
         }
     }
 
@@ -121,6 +126,7 @@ impl Field {
                 .and_then(|ddl| ddl.mappings.first())
                 .map(|mapping| mapping.schema.clone())
                 .unwrap_or_default(),
+            Self::Url => address(config).url().to_owned(),
         }
     }
 }
@@ -174,7 +180,8 @@ impl Inputs {
 
     /// Fills every input from `profile`, or empties them. This is no typing: the
     /// inputs report no change.
-    pub fn show(&self, profile: Option<&ConnectionProfile>, window: &mut Window, cx: &mut App) {
+    pub fn show(&self, saved: Option<&SavedProfile>, window: &mut Window, cx: &mut App) {
+        let profile = saved.map(|saved| &saved.profile);
         for field in Field::ALL {
             let text = profile
                 .map(|profile| field.text(profile))
@@ -182,9 +189,28 @@ impl Inputs {
             self.get(field)
                 .update(cx, |input, cx| input.set_value(text, window, cx));
         }
-        let kept = profile.is_some_and(|profile| profile.password.is_some());
+        self.show_kept_password(saved, window, cx);
+    }
+
+    /// Hints at the password that is kept, unless each connection asks for it.
+    pub fn show_kept_password(
+        &self,
+        saved: Option<&SavedProfile>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let kept = saved.is_some_and(|saved| {
+            saved.profile.password.is_some() && saved.storage != PasswordStorage::Never
+        });
         self.get(Field::Password).update(cx, |input, cx| {
             input.set_placeholder(if kept { HIDDEN } else { "" }, window, cx);
+        });
+    }
+
+    /// Fills the URL from `profile`.
+    pub fn show_url(&self, profile: &ConnectionProfile, window: &mut Window, cx: &mut App) {
+        self.get(Field::Url).update(cx, |input, cx| {
+            input.set_value(Field::Url.text(profile), window, cx);
         });
     }
 
@@ -215,11 +241,12 @@ impl Inputs {
     }
 }
 
-/// Puts `text`, as typed in `field`, into `profile`. The name and the password are not
-/// set here: the editor renames, refusing a name that is taken, and keeps passwords.
+/// Puts `text`, as typed in `field`, into `profile`. The name, the password
+/// and the URL are not set here: the editor renames, refusing a name that is taken, and
+/// keeps passwords, and a URL may not be one.
 pub fn set_field(profile: &mut ConnectionProfile, field: Field, text: &str) {
     match (field, &mut profile.ssh) {
-        (Field::Name | Field::Password, _) => {}
+        (Field::Name | Field::Password | Field::Url, _) => {}
         (Field::Host | Field::Port | Field::Database | Field::User, _) => {
             set_address(&mut profile.config, field, text);
         }
@@ -245,25 +272,44 @@ pub fn set_field(profile: &mut ConnectionProfile, field: Field, text: &str) {
     }
 }
 
-fn set_address(config: &mut ConnectionConfig, field: Field, text: &str) {
-    let mut form = ConnectionForm::from_fields(ConnectionFields {
+/// Whether the engine is one a URL names.
+pub fn has_url(config: &ConnectionConfig) -> bool {
+    !address(config).url().is_empty()
+}
+
+/// Where `config` connects, as fields and as a URL.
+pub fn address(config: &ConnectionConfig) -> ConnectionForm {
+    ConnectionForm::from_fields(ConnectionFields {
         engine: config.engine,
         host: config.host.clone(),
         port: config.port,
         database: config.database.clone(),
         user: config.user.clone(),
         path: String::new(),
-    });
+    })
+}
+
+fn set_address(config: &mut ConnectionConfig, field: Field, text: &str) {
+    let mut form = address(config);
     match field {
         Field::Host => form.set_host(text),
         Field::Port => form.set_port(port(text)),
         Field::Database => form.set_database(text),
         _ => form.set_user(text),
     }
-    let fields = form.fields();
+    take_address(config, form.fields());
+}
+
+/// Has `config` connect where `fields` say.
+pub fn take_address(config: &mut ConnectionConfig, fields: &ConnectionFields) {
+    config.engine = fields.engine;
     config.host.clone_from(&fields.host);
     config.port = fields.port;
-    config.database.clone_from(&fields.database);
+    config.database.clone_from(match fields.engine {
+        // Its file, which only a pasted URI has in `path`.
+        Engine::Sqlite if !fields.path.is_empty() => &fields.path,
+        _ => &fields.database,
+    });
     config.user.clone_from(&fields.user);
 }
 

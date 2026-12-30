@@ -21,8 +21,7 @@ impl OutputPanel {
         cx: &mut Context<Self>,
     ) {
         self.diff = Some(cx.new(|cx| DiffView::new(title, diff, window, cx)));
-        self.shown = Shown::Diff;
-        cx.notify();
+        self.opened(Shown::Diff, cx);
     }
 
     fn close_diff(&mut self, cx: &mut Context<Self>) {

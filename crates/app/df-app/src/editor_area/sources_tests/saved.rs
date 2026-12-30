@@ -258,6 +258,8 @@ fn applying_asks_before_it_drops_changes_and_the_table_loads_again(cx: &mut Test
     let sent = opened.remove(0).send(Ok(page()));
     sent.expect("the grid waits");
     assert_eq!(table(&workspace, cx), ("s.t [b]".into(), false));
+    // The form hides the output until it is asked for.
+    click("toggle-output", cx);
     assert!(shows("reload-rows", cx));
 
     // With nothing to lose it asks nothing, and OK closes the tab.
@@ -302,6 +304,7 @@ fn a_new_name_and_label_leave_the_open_table_and_its_changes_alone(cx: &mut Test
     asked(&mut b, cx);
     retype("source-name", "bb", cx);
     click(("source-color", 2_usize), cx);
+    click("source-section-options", cx);
     click(("source-environment", 2_usize), cx);
     click("source-apply", cx);
 
@@ -331,6 +334,7 @@ fn a_table_loads_again_filtered_as_it_was_unless_the_user_disconnected(cx: &mut 
         let saved = profile("b", Engine::Postgres, port, PasswordStorage::Session);
         store(&folder).save(&saved, None).expect("it is written");
     };
+    click("toggle-output", cx);
     retype("grid-where", "id = 1", cx);
     retype("grid-order", "id desc", cx);
     cx.simulate_keystrokes("enter");

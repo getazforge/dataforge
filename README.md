@@ -6,6 +6,8 @@ A native, cross-platform, open-source database IDE written in Rust. Part of the 
 
 DataForge aims to cover the database workflows people use JetBrains DataGrip for (connect, browse, query, edit data, change schemas, import and export) in a single native binary that starts fast and stays small.
 
+![A query on a sample shop, with its rows below and the tables on the left](.github/assets/screenshot.png)
+
 > **Status: beta.** Do not use it on data you cannot afford to lose. [CHANGELOG.md](CHANGELOG.md) lists what each version does and its known limits.
 
 ## Install

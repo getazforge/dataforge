@@ -2,22 +2,33 @@
 
 use df_core::connection::{AiAccess, SavedProfile, SourceLabel};
 use df_core::connection_form::SourceId;
+use df_driver_api::SslMode;
 use forge_secrets::Secret;
 use gpui_kit::*;
 
 use super::DataSourcesPanel;
-use super::choices::ssl_mode;
+use super::choices::{STORAGES, ssl_mode, storage_name};
 use super::connection_test::{self, Request, Test};
-use super::form::{Field, set_field, set_root_cert};
+use super::form::{Field, address, set_field, set_root_cert, take_address};
 use crate::settings_page::StorageChanged;
 
 impl DataSourcesPanel {
-    pub(super) fn typed(&mut self, field: Field, text: &str, cx: &mut Context<Self>) {
+    pub(super) fn typed(
+        &mut self,
+        field: Field,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match field {
             Field::Name => self.typed_name(text),
             Field::Password => self.typed_password(text),
-            Field::Host => self.typed_host(text),
+            Field::Host => self.typed_host(text, window, cx),
+            Field::Url => self.typed_url(text, window, cx),
             _ => self.edit(|saved| set_field(&mut saved.profile, field, text)),
+        }
+        if matches!(field, Field::Port | Field::Database | Field::User) {
+            self.show_url(window, cx);
         }
         cx.notify();
     }
@@ -42,11 +53,52 @@ impl DataSourcesPanel {
     }
 
     /// A URI is refused, as it may hold a password and the host is saved in a file.
-    fn typed_host(&mut self, text: &str) {
+    fn typed_host(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let is_uri = text.contains("://");
         self.host_error = is_uri.then(|| "Not a host name".into());
         if !is_uri {
             self.edit(|saved| set_field(&mut saved.profile, Field::Host, text));
+            self.show_url(window, cx);
+        }
+    }
+
+    /// The other fields follow a URL that can be read.
+    fn typed_url(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(saved) = self.shown_source() else {
+            return;
+        };
+        let engine = saved.profile.config.engine;
+        let mut form = address(&saved.profile.config);
+        if let Err(error) = form.set_url(text) {
+            self.url_error = Some(error.to_string().into());
+            return self.forget_outcome();
+        }
+        self.url_error = None;
+        self.edit(|saved| {
+            let config = &mut saved.profile.config;
+            take_address(config, form.fields());
+            if config.engine != engine {
+                // Each engine has modes of its own.
+                config.ssl_mode = SslMode::default();
+            }
+        });
+        self.show_address(window, cx);
+    }
+
+    /// Fills the fields that say where the data source connects, but its URL.
+    pub(super) fn show_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.host_error = None;
+        if let Some(saved) = self.shown_source().cloned() {
+            self.inputs.show_address(&saved.profile, window, cx);
+            self.show_choices(&saved, window, cx);
+        }
+    }
+
+    /// Writes the URL again, over one that could not be read.
+    pub(super) fn show_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.url_error = None;
+        if let Some(saved) = self.shown_source() {
+            self.inputs.show_url(&saved.profile, window, cx);
         }
     }
 
@@ -94,11 +146,39 @@ impl DataSourcesPanel {
         cx.notify();
     }
 
+    pub(super) fn choose_storage(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let storage = STORAGES.into_iter().find(|of| storage_name(*of) == name);
+        if let (Ok(session), Some(shown), Some(storage)) =
+            (&mut self.session, self.selected, storage)
+        {
+            // The data source is in the list, so it is not refused.
+            let _ = session.editor.set_storage(shown, storage);
+            self.inputs
+                .show_kept_password(session.editor.get(shown), window, cx);
+            self.forget_outcome();
+            cx.notify();
+        }
+    }
+
     /// Takes a storage mode the settings tab has written.
-    pub fn storage_changed(&mut self, changed: &StorageChanged) {
+    pub fn storage_changed(
+        &mut self,
+        changed: &StorageChanged,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Ok(session) = &mut self.session {
             let storage = changed.storage;
             session.editor.storage_written(&changed.source, storage);
+        }
+        if let Some(saved) = self.shown_source().cloned() {
+            self.show_choices(&saved, window, cx);
+            self.inputs.show_kept_password(Some(&saved), window, cx);
         }
     }
 
@@ -163,7 +243,7 @@ impl DataSourcesPanel {
                 self.inputs.get(field).update(cx, |input, cx| {
                     input.set_value(path.clone(), window, cx);
                 });
-                self.typed(field, &path, cx);
+                self.typed(field, &path, window, cx);
             }
             Err(error) => {
                 self.failure = Some(error.into());

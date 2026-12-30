@@ -117,6 +117,7 @@ fn a_tile_keeps_what_the_open_tab_has_unsaved(cx: &mut TestAppContext) {
     click("new-console", cx);
 
     click(tile_of(Engine::MySql), cx);
+    click("close-sources-apply", cx);
 
     let names = listed(cx);
     assert_eq!(names.len(), 2);
