@@ -33,6 +33,8 @@ mod filter;
 mod gutter;
 mod layout;
 #[cfg(test)]
+mod layout_moved_tests;
+#[cfg(test)]
 mod layout_saved_tests;
 #[cfg(test)]
 mod layout_tests;
