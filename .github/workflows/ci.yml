@@ -78,9 +78,6 @@ jobs:
       # dependencies optimised they take a quarter of the time. Only here, where those come
       # from the cache, because building them takes longer.
       - run: cargo test --workspace --config 'profile.dev.package."*".opt-level=1'
-        env:
-          # Links faster than the system's.
-          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
 
   app-performance:
     name: App start-up, idle memory and CPU
