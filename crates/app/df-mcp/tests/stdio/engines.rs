@@ -2,7 +2,7 @@
 
 use df_core::connection::{AiAccess, PasswordStorage};
 use df_driver_api::Engine;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::checks::checks;
 use crate::client::Client;
@@ -189,7 +189,7 @@ async fn slow_read_stops(client: &mut Client, source: &str, sql: &str) {
 #[cfg(target_os = "linux")]
 async fn sources_the_assistant_adds(client: &mut Client, home: &std::path::Path, file: &str) {
     const SECRET: &str = "Audit_pass1!";
-    let server = |more: Value| {
+    let server = |more: serde_json::Value| {
         let mut arguments = json!({"engine": "postgres", "host": "db.example", "database": "shop"});
         for (key, value) in more.as_object().unwrap() {
             arguments[key] = value.clone();
