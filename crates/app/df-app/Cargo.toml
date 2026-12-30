@@ -56,6 +56,11 @@ depends = [
 [package.metadata.packager.deb.files]
 "../../../LICENSE-MIT" = "usr/share/doc/dataforge/copyright"
 
+# The pictures of the installer's pages, which `df-icon` draws from the icon.
+[package.metadata.packager.wix]
+banner-path = "../../../target/package-icons/banner.bmp"
+dialog-image-path = "../../../target/package-icons/dialog.bmp"
+
 # No certificate: an ad hoc signature, without which macOS calls a downloaded app damaged.
 [package.metadata.packager.macos]
 signing-identity = "-"
