@@ -73,11 +73,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libfontconfig1-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
-      # Driver tests that need a server skip themselves here; they run in the jobs below.
+      # Driver tests that need a server skip themselves here; they run in the job below.
       # df-app's tests draw windows, and spend most of their time in the UI toolkit: with the
       # dependencies optimised they take a quarter of the time. Only here, where those come
       # from the cache, because building them takes longer.
       - run: cargo test --workspace --config 'profile.dev.package."*".opt-level=1'
+        env:
+          # Links faster than the system's.
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
 
   app-performance:
     name: App start-up, idle memory and CPU
@@ -103,8 +106,9 @@ jobs:
           | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
 
-  postgres:
-    name: PostgreSQL driver against a live server
+  # One job for every engine: each takes seconds to test, and minutes to set up.
+  drivers:
+    name: Drivers against live servers
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -117,28 +121,6 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
-    env:
-      DF_TEST_PG_PORT: "5432"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.100
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Most TLS tests skip themselves: this job's server has no certificate.
-      - run: "cargo test -p df-driver-postgres --test it -- postgres::"
-      # Some `df-core` tests read the `sales` schema of the conformance seed.
-      - run: >-
-          docker exec -i ${{ job.services.postgres.id }}
-          psql -U postgres -q -v ON_ERROR_STOP=1
-          < tests/conformance/env/seed/pg_shop.sql
-      # The tunnel tests skip themselves: this job has no SSH bastion.
-      - run: "cargo test -p df-core --test it -- postgres:: failed_commit::after_postgres"
-
-  mysql:
-    name: MySQL driver against a live server
-    runs-on: ubuntu-latest
-    services:
       mysql:
         image: mysql:8.4
         # The database and the account the tests connect to unless told otherwise.
@@ -154,40 +136,6 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 60
-    env:
-      DF_TEST_MYSQL_PORT: "3306"
-      # The account may create databases of its own, granted below.
-      DF_TEST_MYSQL_CREATE_DATABASE: "1"
-      # And stored functions, trusted below.
-      DF_TEST_MYSQL_CREATE_FUNCTION: "1"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.100
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: >-
-          docker exec ${{ job.services.mysql.id }} mysql -uroot -pmysql
-          -e 'grant all on `df\_it\_%`.* to audit'
-      # The server logs to a binary log, where only a trusted account creates functions.
-      - run: >-
-          docker exec ${{ job.services.mysql.id }} mysql -uroot -pmysql
-          -e 'set global log_bin_trust_function_creators = 1'
-      - run: "cargo test -p df-driver-mysql --test it -- mysql::"
-      - run: "cargo test -p df-core --test it -- mysql:: --skip mysql::plan::"
-      # The plan tests read the seeded tables, so the seed comes after the other tests.
-      - run: >-
-          docker exec -i ${{ job.services.mysql.id }} mysql -uroot -pmysql shop
-          < tests/conformance/env/seed/mysql_shop.sql
-      - run: "cargo test -p df-core --test it -- mysql::plan::"
-        env:
-          DF_TEST_MYSQL_USER: audit
-          DF_TEST_MYSQL_PASSWORD: mysql
-
-  mariadb:
-    name: MariaDB against a live server
-    runs-on: ubuntu-latest
-    services:
       mariadb:
         image: mariadb:11.4
         # The database and the account the tests connect to unless told otherwise.
@@ -202,25 +150,6 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 60
-    env:
-      DF_TEST_MARIADB_PORT: "3307"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.100
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # One driver test describes a seeded table.
-      - run: >-
-          docker exec -i ${{ job.services.mariadb.id }} mariadb -uroot -pmysql shop
-          < tests/conformance/env/seed/mysql_shop.sql
-      - run: "cargo test -p df-driver-mysql --test it -- mariadb::"
-      - run: "cargo test -p df-core --test it -- mariadb::"
-
-  redis:
-    name: Redis driver against a live server
-    runs-on: ubuntu-latest
-    services:
       redis:
         image: redis:8-alpine
         ports: ["127.0.0.1:6379:6379"]
@@ -229,21 +158,6 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
-    env:
-      DF_TEST_REDIS_PORT: "6379"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.100
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # `df-core` has no live Redis tests.
-      - run: cargo test -p df-driver-redis --test it
-
-  mongodb:
-    name: MongoDB driver against a live server
-    runs-on: ubuntu-latest
-    services:
       mongodb:
         image: mongo:8
         env:
@@ -257,23 +171,6 @@ jobs:
           --health-interval 2s
           --health-timeout 10s
           --health-retries 60
-    env:
-      DF_TEST_MONGO_PORT: "27017"
-      DF_TEST_MONGO_USER: audit
-      DF_TEST_MONGO_PASSWORD: Audit_pass1!
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.100
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test -p df-driver-mongodb --test it
-      - run: "cargo test -p df-core --test it -- mongodb::"
-
-  mssql:
-    name: SQL Server driver against a live server
-    runs-on: ubuntu-latest
-    services:
       mssql:
         image: mcr.microsoft.com/mssql/server:2022-latest
         env:
@@ -286,23 +183,82 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 60
-    env:
-      DF_TEST_MSSQL_PORT: "1433"
-      DF_TEST_MSSQL_PASSWORD: Audit_pass1!
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The image creates no database of its own.
-      - run: >-
-          docker exec ${{ job.services.mssql.id }} /opt/mssql-tools18/bin/sqlcmd
-          -S localhost -U sa -P 'Audit_pass1!' -C -b -Q 'create database shop'
-      # Includes the cancel tests: cancelling relies on `tiberius` internals, so a version
-      # bump must not break it unnoticed.
-      - run: "cargo test -p df-driver-mssql --test it -- mssql::"
-      - run: "cargo test -p df-core --test it -- mssql::"
+      # A server's variables are set in its own step only: they are what makes its tests run.
+      # Each step runs even after another failed.
+      #
+      # Most TLS tests skip themselves, as this server has no certificate, and so do the
+      # tunnel tests, without an SSH bastion. Some `df-core` tests read the `sales` schema of
+      # the conformance seed.
+      - name: PostgreSQL
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test -p df-driver-postgres --test it -- postgres::
+          docker exec -i ${{ job.services.postgres.id }} \
+            psql -U postgres -q -v ON_ERROR_STOP=1 < tests/conformance/env/seed/pg_shop.sql
+          cargo test -p df-core --test it -- postgres:: failed_commit::after_postgres
+        env:
+          DF_TEST_PG_PORT: "5432"
+      # The account may create databases of its own. The server logs to a binary log, where
+      # only a trusted account creates functions. The plan tests read the seeded tables, so
+      # the seed comes after the other tests.
+      - name: MySQL
+        if: ${{ !cancelled() }}
+        run: |
+          docker exec ${{ job.services.mysql.id }} mysql -uroot -pmysql \
+            -e 'grant all on `df\_it\_%`.* to audit; set global log_bin_trust_function_creators = 1'
+          cargo test -p df-driver-mysql --test it -- mysql::
+          cargo test -p df-core --test it -- mysql:: --skip mysql::plan::
+          docker exec -i ${{ job.services.mysql.id }} mysql -uroot -pmysql shop \
+            < tests/conformance/env/seed/mysql_shop.sql
+          DF_TEST_MYSQL_USER=audit DF_TEST_MYSQL_PASSWORD=mysql \
+            cargo test -p df-core --test it -- mysql::plan::
+        env:
+          DF_TEST_MYSQL_PORT: "3306"
+          DF_TEST_MYSQL_CREATE_DATABASE: "1"
+          DF_TEST_MYSQL_CREATE_FUNCTION: "1"
+      # One driver test describes a seeded table.
+      - name: MariaDB
+        if: ${{ !cancelled() }}
+        run: |
+          docker exec -i ${{ job.services.mariadb.id }} mariadb -uroot -pmysql shop \
+            < tests/conformance/env/seed/mysql_shop.sql
+          cargo test -p df-driver-mysql --test it -- mariadb::
+          cargo test -p df-core --test it -- mariadb::
+        env:
+          DF_TEST_MARIADB_PORT: "3307"
+      # `df-core` has no live Redis tests.
+      - name: Redis
+        if: ${{ !cancelled() }}
+        run: cargo test -p df-driver-redis --test it
+        env:
+          DF_TEST_REDIS_PORT: "6379"
+      - name: MongoDB
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test -p df-driver-mongodb --test it
+          cargo test -p df-core --test it -- mongodb::
+        env:
+          DF_TEST_MONGO_PORT: "27017"
+          DF_TEST_MONGO_USER: audit
+          DF_TEST_MONGO_PASSWORD: Audit_pass1!
+      # The image creates no database of its own. Includes the cancel tests: cancelling
+      # relies on `tiberius` internals, so a version bump must not break it unnoticed.
+      - name: SQL Server
+        if: ${{ !cancelled() }}
+        run: |
+          docker exec ${{ job.services.mssql.id }} /opt/mssql-tools18/bin/sqlcmd \
+            -S localhost -U sa -P 'Audit_pass1!' -C -b -Q 'create database shop'
+          cargo test -p df-driver-mssql --test it -- mssql::
+          cargo test -p df-core --test it -- mssql::
+        env:
+          DF_TEST_MSSQL_PORT: "1433"
+          DF_TEST_MSSQL_PASSWORD: Audit_pass1!
 
   conformance:
     name: Conformance suite
@@ -342,7 +298,13 @@ jobs:
       # pending cases do not fail the job, failures do.
       # Release build: the cases' time limits are targets for the shipped binary, and a debug
       # build runs them several times slower.
-      - run: cargo run --release -p df-conformance
+      # The servers start during the build, all at once; the run starts any it misses.
+      - run: |
+          docker compose -p dfaudit -f tests/conformance/env/docker-compose.yml up -d --quiet-pull &
+          servers=$!
+          cargo build --release -p df-conformance
+          wait "$servers"
+          cargo run --release -p df-conformance
         env:
           # The `runner` context exists only at step level.
           DFAUDIT_HOME: ${{ runner.temp }}/dfaudit
