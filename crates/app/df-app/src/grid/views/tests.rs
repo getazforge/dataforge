@@ -169,7 +169,7 @@ fn a_tree_row_expands_into_cells_that_are_edited(cx: &mut TestAppContext) {
     press("left", cx);
     assert_eq!(cells(&panel, cx), ["1 | name: amy, mood: sad", next]);
     press("enter", cx);
-    press("ctrl-alt-n", cx);
+    press("secondary-alt-n", cx);
     assert_eq!(editing(&panel, cx), None);
     assert!(commands.next().is_none());
 }
@@ -182,7 +182,7 @@ fn the_text_leaves_no_row_selected_out_of_sight(cx: &mut TestAppContext) {
     show(&panel, Mode::Text, false, cx);
 
     assert_eq!(selection(&panel, cx), TableSelection::None);
-    press("ctrl-y", cx);
+    press("secondary-y", cx);
     assert!(commands.next().is_none());
 }
 

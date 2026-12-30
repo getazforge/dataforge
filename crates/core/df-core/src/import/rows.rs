@@ -97,7 +97,6 @@ impl Target {
             self.send(session, &records, &values, on_error, report)
                 .await?;
         }
-        report.rejected.sort_by_key(|r| r.line);
         Ok(())
     }
 
@@ -111,23 +110,20 @@ impl Target {
         report: &mut ImportReport,
     ) -> Result<(), CoreError> {
         let statement = self.statement(values);
-        // Without a position in the error, only a row sent alone says which one it was.
-        if on_error == OnError::Abort && self.engine != Engine::SqlServer {
-            session.execute(&statement.sql, 0).await.map_err(|err| {
-                CoreError::ImportRejected(Box::new(self.rejected(&statement, records, err)))
-            })?;
-            report.imported += records.len() as u64;
-            return Ok(());
-        }
         match self.try_insert(session, &statement).await? {
             Attempt::Stored => {
                 report.imported += records.len() as u64;
                 return Ok(());
             }
-            Attempt::Refused(_) => {}
             Attempt::RolledBack(err) => return Err(CoreError::RolledBackByServer(Box::new(err))),
+            Attempt::Refused(err) if on_error == OnError::Abort && blames(&statement, &err) => {
+                let refused = self.rejected(&statement, records, err);
+                return Err(CoreError::ImportRejected(Box::new(refused)));
+            }
+            Attempt::Refused(_) => {}
         }
-        // The batch failed: insert its records one by one to keep the good ones.
+        // Not every error says which record it is about, such as a repeated key: one sent
+        // alone does. The good ones are kept too.
         for (record, value) in records.iter().zip(values) {
             let single = self.statement(std::slice::from_ref(value));
             let rejected = |err| self.rejected(&single, std::slice::from_ref(record), err);
@@ -210,6 +206,12 @@ impl Target {
         let named = self.columns.as_ref().and_then(|c| c.get(col).cloned());
         named.unwrap_or_else(|| format!("column{}", col + 1))
     }
+}
+
+/// Whether `error` points at one of the values.
+fn blames(statement: &Insert, error: &DriverError) -> bool {
+    let cell = error.position.and_then(|p| statement.cell_at(p));
+    cell.is_some()
 }
 
 /// What became of one INSERT.

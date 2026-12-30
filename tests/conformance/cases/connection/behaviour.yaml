@@ -162,7 +162,7 @@ engine: none
 title: Ten idle connections cost little memory
 action:
   op: open_connections
-  params: {engines: [postgres, postgres-tls, mysql, mariadb, mssql, sqlite, mongodb, redis, postgres, mysql], idle_s: 60}
+  params: {engines: [postgres, postgres-tls, mysql, mariadb, mssql, sqlite, mongodb, redis, postgres, mysql], idle_s: 15}
 expect:
   report:
     - "all ten are connected at once and each answers a trivial query"

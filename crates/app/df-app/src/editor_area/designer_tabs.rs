@@ -7,6 +7,7 @@ use gpui_kit::component::dock::PanelId;
 use gpui_kit::*;
 
 use super::EditorArea;
+use super::closing_window::ask_about_pending;
 use crate::explorer::DesignerRequested;
 use crate::table_designer::{DesignerEvent, TableDesigner, Target};
 
@@ -130,7 +131,7 @@ impl EditorArea {
             editors.update(cx, |editors, cx| editors.remove_designer(id, window, cx));
         };
         let question = self.design_question(id, cx);
-        self.ask_to_discard(question, Rc::new(discard), window, cx);
+        ask_about_pending(question, Rc::new(discard), window, cx);
     }
 
     pub(super) fn remove_designer(

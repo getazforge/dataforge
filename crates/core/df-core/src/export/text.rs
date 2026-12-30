@@ -138,7 +138,6 @@ mod tests {
 
     #[tokio::test]
     async fn matches_the_file_export() {
-        let path = std::env::temp_dir().join(format!("df-to-text-{}", std::process::id()));
         let formats = [
             Format::Csv,
             Format::Tsv,
@@ -161,14 +160,14 @@ mod tests {
                         rows,
                     };
                     let cancel = AtomicBool::new(false);
-                    write(&mut stream, None, &path, options, &cancel, &mut |_| {})
+                    let mut out = Vec::new();
+                    write(&mut stream, None, &mut out, options, &cancel, &mut |_| {})
                         .await
-                        .expect("the file is written");
-                    let written = std::fs::read_to_string(&path).expect("the file is read");
+                        .expect("it is written");
+                    let written = String::from_utf8(out).expect("it is text");
                     assert_eq!(written, expected, "{format:?}, header: {header}");
                 }
             }
         }
-        std::fs::remove_file(path).expect("the file is removed");
     }
 }

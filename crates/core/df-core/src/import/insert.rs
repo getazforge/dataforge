@@ -9,6 +9,9 @@ use super::reader::Record;
 use crate::grid::quoting::{literal, quote_for};
 use crate::transfer::Class;
 
+/// Bytes of values that close an INSERT early, well under what a server takes at once.
+pub(crate) const STATEMENT_BYTES: usize = 1 << 20;
+
 /// How the text of a column's values is written into a statement.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Written {

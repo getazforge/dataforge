@@ -63,10 +63,14 @@ async fn a_file_is_added_whole_or_not_at_all() {
     let core = core(&folder).await;
     let path = folder.0.join("rows.csv");
     let import = || Import {
-        schema: "main".into(),
-        table: "t".into(),
+        table: TableId {
+            schema: "main".into(),
+            table: "t".into(),
+        },
         path: path.clone(),
         format: Format::Csv,
+        header: true,
+        columns: vec![Some("id".into()), Some("name".into())],
         cancel: Arc::default(),
     };
 

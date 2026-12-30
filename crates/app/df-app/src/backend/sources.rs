@@ -171,6 +171,14 @@ impl Sources {
         ended
     }
 
+    /// The source `name`, if saving it as `saved` ends its sessions; `None` removes it.
+    pub fn ended_by(&self, name: &str, saved: Option<&SavedProfile>) -> Option<SourceKey> {
+        let mut listed = self.listed.iter();
+        let listed = listed.find(|listed| listed.backend.source_name() == name)?;
+        let goes_on = saved.is_some_and(|saved| listed.connects_as(saved));
+        (!goes_on).then(|| listed.backend.key())
+    }
+
     fn add(&mut self, source: ActiveSource) {
         let (commands, received) = mpsc::unbounded_channel();
         let shown = DataSource::from(&source.saved);

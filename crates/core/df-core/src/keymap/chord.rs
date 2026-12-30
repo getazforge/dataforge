@@ -9,9 +9,17 @@ pub enum Key {
     Insert,
 }
 
+/// macOS uses Command where the other systems use Ctrl.
+const CTRL: &str = if cfg!(target_os = "macos") {
+    "Cmd+"
+} else {
+    "Ctrl+"
+};
+
 /// Modifiers held with one key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Chord {
+    /// Command on macOS.
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
@@ -67,7 +75,7 @@ impl Chord {
 impl fmt::Display for Chord {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (held, name) in [
-            (self.ctrl, "Ctrl+"),
+            (self.ctrl, CTRL),
             (self.alt, "Alt+"),
             (self.shift, "Shift+"),
         ] {

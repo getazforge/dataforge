@@ -4,6 +4,10 @@
 mod compare_dialog;
 mod copy_dialog;
 mod diff_view;
+mod export;
+mod export_dialog;
+#[cfg(test)]
+mod export_tests;
 mod picker;
 #[cfg(test)]
 mod tests;
@@ -21,7 +25,7 @@ use gpui_kit::component::{Disableable, h_flex};
 use gpui_kit::*;
 
 use crate::backend::{Backend, CompareRequest, CopyRequest, SourceKey, Sources};
-use crate::dialog::open_dialog;
+use crate::dialog::{DialogBody, open_dialog};
 use crate::notifications::{Level, Notice, notify};
 use crate::output::OutputPanel;
 use crate::production::{self, Question};
@@ -30,6 +34,7 @@ use crate::transfer::{self, Transfer};
 use compare_dialog::{CompareView, Compared};
 use copy_dialog::CopyView;
 pub use diff_view::DiffView;
+pub use export::{Destination, ExportSource, Exporting, export, start_export};
 
 /// A table of a data source.
 #[derive(Clone)]
@@ -39,10 +44,15 @@ pub struct TableAt {
 }
 
 impl TableAt {
+    /// `schema.table`.
+    pub fn name(&self) -> String {
+        let TableId { schema, table } = &self.table;
+        format!("{schema}.{table}")
+    }
+
     /// `schema.table [source]`, as the tabs name things.
     fn label(&self) -> String {
-        let TableId { schema, table } = &self.table;
-        format!("{schema}.{table} [{}]", self.source.source_name())
+        format!("{} [{}]", self.name(), self.source.source_name())
     }
 }
 
@@ -227,27 +237,39 @@ pub fn compare_loaded(
     open_dialog("Compare results".into(), &view, window, cx);
 }
 
-/// Cancel and the button that goes ahead, which closes the dialog before it does.
-fn dialog_buttons<V: 'static>(
+/// Cancel, which asks the view as Escape does, and the button that goes ahead.
+pub fn dialog_buttons<V: DialogBody>(
     action: Button,
     ready: bool,
     run: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
-) -> impl IntoElement {
+) -> Div {
     h_flex()
         .justify_end()
         .gap_2()
         .child(
             Button::new("transfer-cancel")
                 .label("Cancel")
-                .on_click(|_, window, cx| window.close_dialog(cx)),
-        )
-        .child(
-            action
-                .disabled(!ready)
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    window.close_dialog(cx);
-                    run(view, window, cx);
+                .on_click(cx.listener(|view: &mut V, _, window, cx| {
+                    if view.allows_close(cx) {
+                        window.close_dialog(cx);
+                    }
                 })),
         )
+        .child(closing_button(action, ready, run, cx))
+}
+
+/// A button that closes the dialog before it goes ahead.
+fn closing_button<V: DialogBody>(
+    action: Button,
+    ready: bool,
+    run: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> Button {
+    action
+        .disabled(!ready)
+        .on_click(cx.listener(move |view, _, window, cx| {
+            window.close_dialog(cx);
+            run(view, window, cx);
+        }))
 }

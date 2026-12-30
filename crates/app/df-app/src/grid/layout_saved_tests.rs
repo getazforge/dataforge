@@ -1,7 +1,6 @@
 //! How long the columns stay laid out: over the rows read again, the next opening of the
 //! table, and the next result.
 
-use df_core::Format;
 use df_core::workspace::{SavedColumn, TableKey, WorkspaceStore};
 use gpui_kit::component::table::TableSelection;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, point, px};
@@ -14,6 +13,7 @@ use super::layout_tests::{
 };
 use super::tests::{click, shown};
 use crate::backend::{Backend, BrowseCommand};
+use crate::data_transfer::ExportSource;
 use crate::project_store;
 use crate::workspace::tests::Folder;
 
@@ -121,11 +121,12 @@ fn a_result_keeps_its_layout_until_the_next_one(cx: &mut TestAppContext) {
 
     select(&panel, TableSelection::Row(1), cx);
     assert_eq!(copy(cx), "c\tb\nc2\tb2\n");
-    let file = panel.read_with(cx, |panel, cx| {
-        panel.table.read(cx).delegate().result_text(Format::Tsv)
-    });
-    let (file, _) = file.expect("a result");
-    assert_eq!(file, "a\tb\tc\na1\tb1\tc1\na2\tb2\tc2\n", "a file has all");
+    let file = panel.read_with(cx, |panel, cx| panel.table.read(cx).delegate().exported());
+    let Some(ExportSource::Result(_, held)) = file else {
+        panic!("expected a result");
+    };
+    let names: Vec<_> = held.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["a", "b", "c"], "a file has all");
 
     show_result(&panel, cx);
     assert_eq!(columns(&panel, cx), "a b c");
