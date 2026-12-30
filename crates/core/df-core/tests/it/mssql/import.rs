@@ -2,9 +2,11 @@
 //! the variables of the driver's tests. Each test works in its own table.
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 
 use super::support::{DropOnExit, catalog_turn, one, rows, run, session};
 use df_core::import::{self, ImportOptions, ImportReport, OnError};
+use df_core::transfer::TableId;
 use df_core::{CoreError, Format};
 use df_driver_api::{Engine, Row};
 use df_driver_mssql::MssqlSession;
@@ -53,15 +55,19 @@ impl Table {
             format: Format::Csv,
             header,
             create_table,
+            columns: Vec::new(),
             on_error,
         };
         let result = import::to_table(
             &mut self.session,
             Engine::SqlServer,
             &self.file,
-            "dbo",
-            &self.name,
+            &TableId {
+                schema: "dbo".to_owned(),
+                table: self.name.clone(),
+            },
             options,
+            &AtomicBool::new(false),
             &mut |_| {},
         )
         .await;
@@ -197,8 +203,11 @@ async fn a_bad_row_aborts_the_import() {
 
         let error = table.import(&csv, true, false, OnError::Abort).await;
 
-        let Err(CoreError::ImportRejected(rejection)) = error else {
+        let Err(CoreError::NothingImported(cause)) = error else {
             panic!("{bad}: {error:?}");
+        };
+        let CoreError::ImportRejected(rejection) = *cause else {
+            panic!("{bad}: {cause:?}");
         };
         assert_eq!(rejection.line, 3, "{rejection}");
         assert_eq!(rejection.column.as_deref(), Some("qty"), "{rejection}");
@@ -274,9 +283,12 @@ async fn stops_when_the_server_rolls_the_import_back() {
     for on_error in [OnError::Abort, OnError::SkipAndReport] {
         let result = table.import("id\n1\n2\n3\n", true, false, on_error).await;
 
+        let Err(CoreError::NothingImported(cause)) = result else {
+            panic!("{on_error:?}: {result:?}");
+        };
         assert!(
-            matches!(result, Err(CoreError::RolledBackByServer(_))),
-            "{on_error:?}: {result:?}"
+            matches!(*cause, CoreError::RolledBackByServer(_)),
+            "{on_error:?}: {cause:?}"
         );
         assert_eq!(table.stored("id").await, Vec::<Row>::new());
     }

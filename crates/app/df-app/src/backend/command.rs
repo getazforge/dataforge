@@ -1,10 +1,13 @@
 //! What a source's core is asked for.
 
+use std::path::PathBuf;
+
 use df_core::compare::data::DataDiff;
 use df_core::grid::Dml;
 use df_core::grid::full_text::{TextFound, TextQuery};
+use df_core::import::Sample;
 use df_core::usages::Usages;
-use df_core::{Confirmation, CoreError, ObjectPath, ScriptConfirmation};
+use df_core::{Confirmation, CoreError, Format, ObjectPath, ScriptConfirmation};
 use df_driver_api::{
     Engine, HashFieldEdit, KeyPage, KeyValue, SchemaObjects, TableDefinition, TableDetails,
 };
@@ -51,6 +54,8 @@ pub enum BrowseCommand {
     CountRows(Reply<u64>),
     Export(Export, Reply<u64>),
     Import(Import, Reply<u64>),
+    /// Reads the first rows of a file; the flag says whether its first line is a header.
+    SampleFile(PathBuf, Format, bool, Reply<Sample>),
     LendSession(Reply<Lent>),
     Copy(CopyRequest, Reply<u64>),
     Compare(CompareRequest, Reply<DataDiff>),

@@ -3,8 +3,10 @@
 //!
 //! Delimited text follows what export writes: an unquoted field that holds the format's
 //! NULL text is NULL. For CSV and TSV that is an empty field, and `""` is the empty string.
+//! Blank lines are skipped, except in a file of one column: there one is a NULL.
 
 use std::collections::VecDeque;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use tokio::fs::File;
@@ -26,6 +28,8 @@ pub(super) enum Reader {
         lines: BufReader<File>,
         format: CsvFormat,
         lines_read: u64,
+        /// A blank line is a record whose only field is NULL.
+        blank_is_null: bool,
     },
     Json(VecDeque<Record>),
 }
@@ -49,6 +53,7 @@ impl Reader {
             lines: BufReader::new(File::open(path).await?),
             format,
             lines_read: 0,
+            blank_is_null: false,
         };
         let names = match header {
             true => reader.next().await?.map(|record| {
@@ -70,24 +75,43 @@ impl Reader {
                 lines,
                 format,
                 lines_read,
-            } => next_delimited(lines, format, lines_read).await,
+                blank_is_null,
+            } => {
+                let first = *lines_read == 0;
+                let record = next_delimited(lines, format, lines_read, *blank_is_null).await?;
+                if first {
+                    let one_column = record.as_ref().is_some_and(|r| r.fields.len() == 1);
+                    *blank_is_null = one_column && format.null_text.is_empty();
+                }
+                Ok(record)
+            }
         }
     }
 }
 
 /// Reads lines until the quotes balance, as a quoted field may hold line breaks.
-/// Blank lines are skipped.
 async fn next_delimited(
     lines: &mut BufReader<File>,
     format: &CsvFormat,
     lines_read: &mut u64,
+    blank_is_null: bool,
 ) -> Result<Option<Record>, CoreError> {
     let mut text = String::new();
     loop {
         let start = *lines_read + 1;
         text.clear();
+        let mut quotes = 0;
         loop {
-            if lines.read_line(&mut text).await? == 0 {
+            let checked = text.len();
+            let read = lines.read_line(&mut text).await;
+            let read = read.map_err(|err| match err.kind() {
+                ErrorKind::InvalidData => CoreError::MalformedFile {
+                    line: *lines_read + 1,
+                    reason: "the text is not UTF-8".into(),
+                },
+                _ => err.into(),
+            })?;
+            if read == 0 {
                 if text.is_empty() {
                     return Ok(None);
                 }
@@ -97,13 +121,14 @@ async fn next_delimited(
                 });
             }
             *lines_read += 1;
-            if text.chars().filter(|&c| c == format.quote).count() % 2 == 0 {
+            quotes += text[checked..].matches(format.quote).count();
+            if quotes % 2 == 0 {
                 break;
             }
         }
         let record = text.strip_suffix('\n').unwrap_or(&text);
         let record = record.strip_suffix('\r').unwrap_or(record);
-        if !record.is_empty() {
+        if !record.is_empty() || blank_is_null {
             return Ok(Some(Record {
                 line: start,
                 fields: fields(record, format),
