@@ -10,7 +10,8 @@ use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinSet;
 
 use super::{
-    ActiveSource, BrowseCommand, Command, Reply, default_page_size, password::Passwords, query,
+    ActiveSource, BrowseCommand, Command, Reply, default_page_size, import::sample_file,
+    password::Passwords, query,
 };
 
 pub(super) async fn serve(core: Core, mut commands: mpsc::UnboundedReceiver<Command>) {
@@ -138,6 +139,9 @@ impl Core {
             BrowseCommand::CountRows(reply) => answer(reply, self.count_rows().await),
             BrowseCommand::Export(export, reply) => answer(reply, self.export_table(export).await),
             BrowseCommand::Import(import, reply) => answer(reply, self.import_table(import).await),
+            BrowseCommand::SampleFile(path, format, header, reply) => {
+                answer(reply, sample_file(path, format, header).await)
+            }
             BrowseCommand::LendSession(reply) => answer(reply, self.lend_session().await),
             BrowseCommand::Copy(request, reply) => answer(reply, self.copy_table(request).await),
             BrowseCommand::Compare(request, reply) => {

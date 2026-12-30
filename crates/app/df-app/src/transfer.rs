@@ -36,8 +36,8 @@ impl Transfer {
     }
 }
 
-/// The formats an export offers, by name.
-pub fn formats(engine: Engine, cx: &App) -> Vec<(SharedString, Format)> {
+/// The formats an import offers, by name.
+pub fn readable_formats(cx: &App) -> Vec<(SharedString, Format)> {
     let described = preferences::get(cx).csv_formats.iter();
     let described = described.map(|format| {
         (
@@ -45,14 +45,19 @@ pub fn formats(engine: Engine, cx: &App) -> Vec<(SharedString, Format)> {
             Format::Delimited(format.clone()),
         )
     });
-    let insert = (engine != Engine::MongoDb).then(|| ("SQL INSERT".into(), Format::Insert(engine)));
     [("CSV".into(), Format::Csv), ("TSV".into(), Format::Tsv)]
         .into_iter()
         .chain(described)
-        .chain([
-            ("JSON".into(), Format::Json),
-            ("Markdown".into(), Format::Markdown),
-        ])
+        .chain([("JSON".into(), Format::Json)])
+        .collect()
+}
+
+/// The formats an export offers, by name.
+pub fn formats(engine: Engine, cx: &App) -> Vec<(SharedString, Format)> {
+    let insert = (engine != Engine::MongoDb).then(|| ("SQL INSERT".into(), Format::Insert(engine)));
+    readable_formats(cx)
+        .into_iter()
+        .chain([("Markdown".into(), Format::Markdown)])
         .chain(insert)
         .collect()
 }
@@ -128,14 +133,18 @@ pub fn follow(
             Ok(rows) => {
                 Notice::new(Level::Success, format!("{done} {file}")).detail(row_count(rows))
             }
-            // A copy says what became of the target, only when the core knows: a commit
-            // that failed while stopping is told as the failure it is.
-            Err(error) if error == CoreError::CopyCancelled.to_string() => {
-                Notice::new(Level::Success, format!("Copy of {file} cancelled"))
+            // What became of the target is said only when the core knows: a commit that
+            // failed while stopping is told as the failure it is.
+            Err(error)
+                if [CoreError::CopyCancelled, CoreError::ImportCancelled]
+                    .iter()
+                    .any(|cancelled| cancelled.to_string() == error) =>
+            {
+                Notice::new(Level::Success, format!("{running} of {file} cancelled"))
                     .detail(row_count(0))
             }
             // The user asked for it to end.
-            Err(_) if cancel.load(Ordering::Relaxed) && transfer != Transfer::Copy => return,
+            Err(_) if cancel.load(Ordering::Relaxed) && transfer == Transfer::Export => return,
             Err(error) => transfer.failed(error),
         };
         cx.update(|cx| notify(notice, cx));

@@ -175,7 +175,7 @@ impl ExplorerPanel {
             Run::EditTable => self.edit_table(node, backend, window, cx),
             // The menu offers the other formats.
             Run::Export => transfer::export(node, backend, Format::Csv, cx),
-            Run::Import => transfer::import(node, backend, window, cx),
+            Run::Import => transfer::import(table_at(node, backend), window, cx),
             Run::CopyTable => self.copy_table(node, backend, window, cx),
             Run::CompareData => {
                 let left = table_at(node, backend);

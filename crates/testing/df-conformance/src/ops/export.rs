@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use df_core::export::ExportOptions;
 use df_core::import::{ImportOptions, OnError};
+use df_core::transfer::TableId;
 use df_core::{CoreError, Format, TableGrid};
 
 use super::{
@@ -306,15 +307,19 @@ async fn round_trip(
             format: format.clone(),
             header,
             create_table: false,
+            columns: Vec::new(),
             on_error: OnError::Abort,
         };
         let imported = df_core::import::to_table(
             session.as_mut(),
             env.default_profile().config.engine,
             file,
-            schema,
-            &copy_name,
+            &TableId {
+                schema: schema.to_owned(),
+                table: copy_name.clone(),
+            },
             options,
+            &AtomicBool::new(false),
             &mut |_| {},
         )
         .await;

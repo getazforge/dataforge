@@ -10,6 +10,7 @@ use df_driver_api::{ExecOutcome, TableDetails};
 
 use super::*;
 use crate::data_sources::tests::type_text;
+use crate::explorer::tests::{describe, sample};
 
 /// A window with two sources that import, the second with `s.t` selected in the explorer.
 fn open_on_south(
@@ -101,6 +102,8 @@ fn a_table_is_exported_from_and_imported_into_its_own_source(cx: &mut TestAppCon
 
     run_on_table("import", &workspace, cx);
     cx.simulate_path_prompt_response(|_| Some(vec![PathBuf::from("t.csv")]));
+    describe(sample(&["id", "name"]), &mut south, cx);
+    click("import-run", cx);
     let sent = asked(&mut south, cx);
     assert!(matches!(
         sent.as_slice(),

@@ -5,26 +5,30 @@
 
 mod infer;
 mod insert;
+mod mapping;
 mod mssql;
 mod reader;
 mod rows;
 
 use std::fmt;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use df_driver_api::{DriverError, Engine, Session};
+use df_driver_api::{DriverError, Engine, ErrorKind, Session};
 
 pub use infer::SqlType;
 use insert::ident;
-pub(crate) use insert::{Insert, Written};
+pub(crate) use insert::{Insert, STATEMENT_BYTES, Written};
+use mapping::Mapping;
 use reader::Reader;
 pub(crate) use reader::Record;
 use rows::Target;
 
 use crate::query::{begin_statement, rollback_statement};
+use crate::transfer::TableId;
 use crate::{CoreError, Format};
 
-/// Rows per INSERT.
+/// Rows per INSERT, at most.
 const BATCH_ROWS: usize = 500;
 /// Records read to propose column types.
 const SAMPLE_ROWS: usize = 1_000;
@@ -37,6 +41,9 @@ pub struct ImportOptions {
     pub header: bool,
     /// Create the table, with the proposed column types, before inserting.
     pub create_table: bool,
+    /// The column of an existing table that takes each field, by position; `None` leaves
+    /// the field out. Empty for the columns the header names, or the table's order.
+    pub columns: Vec<Option<String>>,
     pub on_error: OnError,
 }
 
@@ -97,6 +104,29 @@ impl fmt::Display for Rejection {
     }
 }
 
+/// The start of a file, as it is imported.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sample {
+    /// Named by the header, or `column1`, ...
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Option<String>>>,
+}
+
+/// The first `rows` rows of `path`; `header` as in [`ImportOptions`].
+pub async fn sample(
+    path: &Path,
+    format: &Format,
+    header: bool,
+    rows: usize,
+) -> Result<Sample, CoreError> {
+    let (mut reader, names) = Reader::open(path, format, header).await?;
+    let records = read_up_to(&mut reader, rows, usize::MAX).await?;
+    Ok(Sample {
+        columns: column_names(names, &records),
+        rows: records.into_iter().map(|record| record.fields).collect(),
+    })
+}
+
 /// The columns a new table would get: names from the header (or `column1`, ...) and
 /// types of `engine` from the first records.
 pub async fn preview(
@@ -106,19 +136,21 @@ pub async fn preview(
     header: bool,
 ) -> Result<Vec<ProposedColumn>, CoreError> {
     let (mut reader, names) = Reader::open(path, &format, header).await?;
-    let sample = read_up_to(&mut reader, SAMPLE_ROWS).await?;
+    let sample = read_up_to(&mut reader, SAMPLE_ROWS, usize::MAX).await?;
     Ok(propose(engine, names, &sample))
 }
 
-/// Imports `path` into `schema.table` and returns what was stored and rejected.
-/// `progress` hears the running total of imported rows after each batch.
+/// Imports `path` into `table` and returns what was stored and rejected. `progress` hears
+/// the running total of imported rows after each batch. Setting `cancel` stops it. Once it
+/// started, [`CoreError::NothingImported`] and [`CoreError::ImportCancelled`] leave the
+/// table as it was.
 pub async fn to_table(
     session: &mut dyn Session,
     engine: Engine,
     path: &Path,
-    schema: &str,
-    table: &str,
+    table: &TableId,
     options: ImportOptions,
+    cancel: &AtomicBool,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<ImportReport, CoreError> {
     if engine.speaks_mysql() {
@@ -126,72 +158,119 @@ pub async fn to_table(
     }
     let (reader, names) = Reader::open(path, &options.format, options.header).await?;
     session.execute(begin_statement(engine), 0).await?;
-    let target = Target::new(engine, schema, table);
-    match load(session, reader, names, target, options, progress).await {
-        Ok(report) => {
-            session.execute("commit", 0).await?;
-            Ok(report)
-        }
-        Err(err) => {
-            // Best effort: the import error matters more than a failed rollback.
-            let _ = session.execute(rollback_statement(engine), 0).await;
-            Err(err)
-        }
-    }
+    let target = Target::new(engine, &table.schema, &table.table);
+    let loaded = load(session, (reader, names), target, options, cancel, progress).await;
+    let failure = match loaded {
+        Ok(report) if !cancel.load(Ordering::Relaxed) => match session.execute("commit", 0).await {
+            Ok(_) => return Ok(report),
+            Err(err) if err.kind == ErrorKind::Server => err.into(),
+            Err(err) => return Err(CoreError::ImportUnconfirmed(Box::new(err))),
+        },
+        Ok(_) => CoreError::ImportCancelled,
+        Err(err) => err,
+    };
+    // Best effort: the import error matters more than a failed rollback.
+    let _ = session.execute(rollback_statement(engine), 0).await;
+    // A cancelled statement fails in whatever words the server has for it.
+    Err(if cancel.load(Ordering::Relaxed) {
+        CoreError::ImportCancelled
+    } else {
+        CoreError::NothingImported(Box::new(failure))
+    })
 }
 
 async fn load(
     session: &mut dyn Session,
-    mut reader: Reader,
-    names: Option<Vec<String>>,
+    (mut reader, names): (Reader, Option<Vec<String>>),
     mut target: Target,
     options: ImportOptions,
+    cancel: &AtomicBool,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<ImportReport, CoreError> {
     let mut batch = Vec::new();
+    let mapping;
     if options.create_table {
-        batch = read_up_to(&mut reader, SAMPLE_ROWS).await?;
+        batch = read_up_to(&mut reader, SAMPLE_ROWS, usize::MAX).await?;
         let proposed = propose(target.engine, names, &batch);
+        mapping = Mapping::all(Some(proposed.len()));
         session
             .execute(&create_table(&target, &proposed), 0)
             .await?;
         target.created(proposed);
-    } else {
+    } else if options.columns.is_empty() {
+        mapping = Mapping::all(names.as_ref().map(Vec::len));
         target.existing(session, names).await?;
+    } else {
+        mapping = Mapping::chosen(&options.columns);
+        let names = options.columns.into_iter().flatten().collect();
+        target.existing(session, Some(names)).await?;
     }
     let mut report = ImportReport::default();
     loop {
-        batch.extend(read_up_to(&mut reader, BATCH_ROWS.saturating_sub(batch.len())).await?);
         if batch.is_empty() {
+            batch = read_up_to(&mut reader, BATCH_ROWS, STATEMENT_BYTES).await?;
+        }
+        if batch.is_empty() {
+            report.rejected.sort_by_key(|rejection| rejection.line);
             return Ok(report);
         }
-        for chunk in batch.chunks(BATCH_ROWS) {
+        let mut records = Vec::with_capacity(batch.len());
+        for record in batch.drain(..) {
+            match mapping.place(record) {
+                Ok(record) => records.push(record),
+                Err(refused) if options.on_error == OnError::SkipAndReport => {
+                    report.rejected.push(*refused);
+                }
+                Err(refused) => return Err(CoreError::ImportRejected(refused)),
+            }
+        }
+        for chunk in records.chunks(BATCH_ROWS) {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CoreError::ImportCancelled);
+            }
             target
                 .insert(session, chunk, options.on_error, &mut report)
                 .await?;
+            // A session keeps what it sends until asked: here, every row of the file.
+            session.take_sent();
             progress(report.imported);
         }
-        batch.clear();
     }
 }
 
-async fn read_up_to(reader: &mut Reader, max: usize) -> Result<Vec<Record>, CoreError> {
+/// The next records: no more than `rows`, and none after their values reach `bytes`.
+async fn read_up_to(
+    reader: &mut Reader,
+    rows: usize,
+    bytes: usize,
+) -> Result<Vec<Record>, CoreError> {
     let mut records = Vec::new();
-    while records.len() < max {
-        match reader.next().await? {
-            Some(record) => records.push(record),
-            None => break,
-        }
+    let mut read = 0;
+    while records.len() < rows && read < bytes {
+        let Some(record) = reader.next().await? else {
+            break;
+        };
+        read += record
+            .fields
+            .iter()
+            .flatten()
+            .map(String::len)
+            .sum::<usize>();
+        records.push(record);
     }
     Ok(records)
 }
 
-fn propose(engine: Engine, names: Option<Vec<String>>, sample: &[Record]) -> Vec<ProposedColumn> {
-    let names = names.unwrap_or_else(|| {
-        let width = sample.iter().map(|r| r.fields.len()).max().unwrap_or(0);
+/// Those the file gives, or `column1`, ... for its widest record.
+fn column_names(names: Option<Vec<String>>, records: &[Record]) -> Vec<String> {
+    names.unwrap_or_else(|| {
+        let width = records.iter().map(|r| r.fields.len()).max().unwrap_or(0);
         (1..=width).map(|ix| format!("column{ix}")).collect()
-    });
-    names
+    })
+}
+
+fn propose(engine: Engine, names: Option<Vec<String>>, sample: &[Record]) -> Vec<ProposedColumn> {
+    column_names(names, sample)
         .into_iter()
         .enumerate()
         .map(|(ix, name)| ProposedColumn {
@@ -227,6 +306,13 @@ mod tests {
     use super::*;
     use crate::test_session::Scripted;
 
+    fn table() -> TableId {
+        TableId {
+            schema: "s".into(),
+            table: "t".into(),
+        }
+    }
+
     #[tokio::test]
     async fn refuses_mysql_and_mariadb_before_sending_anything() {
         for engine in [Engine::MySql, Engine::MariaDb] {
@@ -235,11 +321,21 @@ mod tests {
                 format: Format::Csv,
                 header: true,
                 create_table: false,
+                columns: Vec::new(),
                 on_error: OnError::Abort,
             };
             let path = Path::new("no-such-file.csv");
 
-            let result = to_table(&mut session, engine, path, "s", "t", options, &mut |_| {}).await;
+            let result = to_table(
+                &mut session,
+                engine,
+                path,
+                &table(),
+                options,
+                &AtomicBool::new(false),
+                &mut |_| {},
+            )
+            .await;
 
             assert!(matches!(result, Err(CoreError::UnsupportedImport(_))));
             assert!(session.sent.is_empty());
@@ -259,6 +355,7 @@ mod tests {
                 format: format.clone(),
                 header: true,
                 create_table: false,
+                columns: Vec::new(),
                 on_error: OnError::Abort,
             };
             let path = Path::new("no-such-file");
@@ -267,9 +364,9 @@ mod tests {
                 &mut session,
                 Engine::Postgres,
                 path,
-                "s",
-                "t",
+                &table(),
                 options,
+                &AtomicBool::new(false),
                 &mut |_| {},
             )
             .await;

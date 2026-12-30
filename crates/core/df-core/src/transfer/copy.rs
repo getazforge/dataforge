@@ -9,15 +9,13 @@ use df_sql::ddl::{Column, TableDesign};
 
 use super::{Class, read_columns, select, types, use_utc};
 use crate::grid::quoting::qualified;
-use crate::import::{Insert, Record, Written};
+use crate::import::{Insert, Record, STATEMENT_BYTES, Written};
 use crate::query::{begin_statement, rollback_statement};
 use crate::schema::dialect;
 use crate::{CoreError, ScriptConfirmation};
 
 /// Rows per read and per INSERT, at most.
 const BATCH_ROWS: usize = 500;
-/// Bytes of values that close an INSERT early, well under what a server takes at once.
-const STATEMENT_BYTES: usize = 1 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableId {

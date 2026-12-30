@@ -1,17 +1,22 @@
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 
-use df_core::Format;
 use df_core::commands::commands;
-use df_driver_api::Engine;
-use gpui_kit::{TestAppContext, VisualTestContext};
+use df_core::import::Sample;
+use df_core::transfer::TableId;
+use df_core::{CoreError, Format};
+use df_driver_api::{ColumnInfo, Engine, TableDetails};
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
-use super::{Node, export_to, import_from};
+use super::import_dialog::ImportView;
+use super::{Node, TableAt, export_to, open_import};
 use crate::backend::{Backend, BrowseCommand, SourceKey};
 use crate::data_sources::tests::label;
 use crate::explorer::actions::can_run;
-use crate::explorer::tests::{Commands, browse, objects, open_listing, press};
+use crate::explorer::tests::{Commands, browse, dialog_open, objects, open_listing, press};
 use crate::notifications;
 use crate::workspace::event_tests::{PRODUCTION, label_source};
+use crate::{tasks, transfer};
 
 fn table() -> Node {
     Node {
@@ -32,11 +37,68 @@ fn open(cx: &mut TestAppContext) -> (Backend, Commands, &mut VisualTestContext) 
     (source, commands, cx)
 }
 
-fn import(file: &str, source: &Backend, cx: &mut VisualTestContext) {
-    cx.update(|window, cx| {
-        import_from(PathBuf::from(file), &table(), source.clone(), window, cx);
-    });
+/// Opens the dialog for `file` into `s.t (id, name)`, and answers with these first rows.
+fn choose(
+    file: &str,
+    sample: Sample,
+    source: &Backend,
+    commands: &mut Commands,
+    cx: &mut VisualTestContext,
+) -> Entity<ImportView> {
+    let into = TableAt {
+        source: source.clone(),
+        table: TableId {
+            schema: "s".into(),
+            table: "t".into(),
+        },
+    };
+    let view = cx.update(|window, cx| open_import(PathBuf::from(file), into, window, cx));
+    describe(sample, commands, cx);
+    view
+}
+
+/// Answers what the dialog reads when it opens: the table's columns, `id` and `name`, and
+/// these first rows of the file.
+pub(crate) fn describe(sample: Sample, commands: &mut Commands, cx: &mut VisualTestContext) {
     cx.run_until_parked();
+    let BrowseCommand::TableDetails(_, _, reply) = browse(commands) else {
+        panic!("expected the table's columns");
+    };
+    let column = |name: &str| ColumnInfo {
+        name: name.into(),
+        type_name: "text".into(),
+        nullable: true,
+        enum_labels: Vec::new(),
+    };
+    let details = TableDetails {
+        columns: vec![column("id"), column("name")],
+        ..TableDetails::default()
+    };
+    reply.send(Ok(details)).expect("the dialog waits");
+    show(sample, commands, cx);
+}
+
+/// Answers the first rows the dialog asks for, and returns how it reads the file.
+fn show(sample: Sample, commands: &mut Commands, cx: &mut VisualTestContext) -> (Format, bool) {
+    cx.run_until_parked();
+    let BrowseCommand::SampleFile(_, format, header, reply) = browse(commands) else {
+        panic!("expected the file's first rows");
+    };
+    reply.send(Ok(sample)).expect("the dialog waits");
+    cx.run_until_parked();
+    (format, header)
+}
+
+pub(crate) fn sample(columns: &[&str]) -> Sample {
+    let row = columns.iter().map(|name| Some(format!("a {name}\nb")));
+    Sample {
+        rows: vec![row.collect(), vec![None; columns.len()]],
+        columns: columns.iter().map(|&name| name.to_owned()).collect(),
+    }
+}
+
+fn targets(columns: &[Option<&str>]) -> Vec<Option<String>> {
+    columns.iter().map(|c| c.map(str::to_owned)).collect()
 }
 
 /// The title and detail of the last notice.
@@ -89,28 +151,118 @@ fn an_export_writes_the_whole_table_and_says_how_many_rows(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
-fn an_import_reads_the_format_from_the_file_s_name(cx: &mut TestAppContext) {
+fn an_import_pairs_the_columns_by_name_and_says_how_many_rows(cx: &mut TestAppContext) {
     let (source, mut commands, cx) = open(cx);
-    import("rows.TSV", &source, cx);
+    let first = sample(&["NAME", "other", "id"]);
+    let view = choose("rows.TSV", first, &source, &mut commands, cx);
+    let columns = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.reading().map(|reading| reading.columns))
+    };
+    assert_eq!(
+        columns(cx),
+        Some(targets(&[Some("name"), None, Some("id")]))
+    );
+
+    // A column of the table takes one of the file's.
+    view.update(cx, |view, cx| view.choose_target(1, Some("id".into()), cx));
+    assert_eq!(
+        columns(cx),
+        Some(targets(&[Some("name"), Some("id"), None]))
+    );
+
+    press("import-run", cx);
+    assert!(!dialog_open(cx));
     let BrowseCommand::Import(sent, reply) = browse(&mut commands) else {
         panic!("expected an import");
     };
-    assert_eq!((sent.schema.as_str(), sent.table.as_str()), ("s", "t"));
-    assert_eq!(sent.format, Format::Tsv);
+    assert_eq!(
+        (sent.table.schema.as_str(), sent.table.table.as_str()),
+        ("s", "t")
+    );
+    assert_eq!((sent.format, sent.header), (Format::Tsv, true));
+    assert_eq!(sent.columns, targets(&[Some("name"), Some("id"), None]));
     reply.send(Ok(1)).expect("it is waited for");
     assert_eq!(told(cx), Some(("Imported rows.TSV".into(), "1 row".into())));
+}
 
-    import("rows.pdf", &source, cx);
+#[gpui_kit::test]
+fn the_file_is_read_again_for_another_format_or_header(cx: &mut TestAppContext) {
+    let (source, mut commands, cx) = open(cx);
+    let view = choose("rows.txt", sample(&["id;name"]), &source, &mut commands, cx);
+    let columns = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.reading().map(|reading| reading.columns))
+    };
+    // Nothing to import yet.
+    assert_eq!(columns(cx), None);
+    press("import-run", cx);
+    assert!(dialog_open(cx) && commands.try_recv().is_err());
+
+    press("import-header", cx);
+    let read = show(sample(&["column1"]), &mut commands, cx);
+    assert_eq!(read, (Format::Csv, false));
+    // By position, as nothing is named.
+    assert_eq!(columns(cx), Some(targets(&[Some("id")])));
+
+    let formats = cx.update(|_, cx| transfer::readable_formats(cx));
+    let semicolon = formats
+        .into_iter()
+        .find(|(name, _)| name == "Semicolon-separated");
+    let (_, semicolon) = semicolon.expect("the settings have it");
+    let chosen = semicolon.clone();
+    view.update(cx, |view, cx| view.choose_format(chosen, cx));
+    let (read, _) = show(sample(&["id", "name"]), &mut commands, cx);
+    assert_eq!(read, semicolon);
+    assert_eq!(columns(cx), Some(targets(&[Some("id"), Some("name")])));
+}
+
+#[gpui_kit::test]
+fn a_file_that_cannot_be_read_says_so_in_the_dialog(cx: &mut TestAppContext) {
+    let (source, mut commands, cx) = open(cx);
+    let view = choose("rows.csv", sample(&["id"]), &source, &mut commands, cx);
+    view.update(cx, |view, cx| view.choose_format(Format::Json, cx));
+    let BrowseCommand::SampleFile(.., reply) = browse(&mut commands) else {
+        panic!("expected the file's first rows");
+    };
+    let error = CoreError::MalformedFile {
+        line: 1,
+        reason: "expected value".into(),
+    };
+    assert!(reply.send(Err(error)).is_ok(), "the dialog waits");
+    assert_eq!(
+        label("import-error", cx).as_deref(),
+        Some("line 1: expected value")
+    );
+    press("import-run", cx);
     assert!(commands.try_recv().is_err());
-    let refused = ("Import failed", "rows.pdf is not CSV, TSV or JSON");
-    assert_eq!(told(cx), Some((refused.0.into(), refused.1.into())));
+}
+
+#[gpui_kit::test]
+fn a_cancelled_import_says_that_nothing_was_stored(cx: &mut TestAppContext) {
+    let (source, mut commands, cx) = open(cx);
+    choose("rows.csv", sample(&["id"]), &source, &mut commands, cx);
+    press("import-run", cx);
+    let BrowseCommand::Import(sent, reply) = browse(&mut commands) else {
+        panic!("expected an import");
+    };
+    cx.update(|_, cx| {
+        let running = tasks::tasks(cx).read(cx).running().next().cloned();
+        let running = running.expect("it is listed");
+        assert_eq!(running.title, "Import rows.csv");
+        running.stop(cx);
+    });
+    assert!(sent.cancel.load(Ordering::Relaxed));
+    let cancelled = reply.send(Err(CoreError::ImportCancelled));
+    assert!(cancelled.is_ok(), "it is waited for");
+    let title = "Import of rows.csv cancelled";
+    assert_eq!(told(cx), Some((title.into(), "0 rows".into())));
 }
 
 #[gpui_kit::test]
 fn production_is_asked_about_before_an_import(cx: &mut TestAppContext) {
     let (source, mut commands, cx) = open(cx);
     label_source(PRODUCTION, cx);
-    import("rows.csv", &source, cx);
+    choose("rows.csv", sample(&["id"]), &source, &mut commands, cx);
+    press("import-run", cx);
     assert!(commands.try_recv().is_err());
     assert_eq!(
         label("production-statement", cx).as_deref(),
