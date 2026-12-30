@@ -269,6 +269,7 @@ fn a_label_is_a_change_like_any_other() {
     let label = SourceLabel {
         color: Some(SourceColor::Red),
         environment: Some(Environment::Production),
+        no_history: true,
     };
     editor.set_label(a, label).unwrap();
     assert_eq!(changes(&editor), [(ChangeKind::Changed, "a".into())]);

@@ -7,14 +7,36 @@ mod keychain;
 
 use std::collections::HashMap;
 use std::fmt;
+use std::ops::Deref;
 use std::sync::{Mutex, PoisonError};
 
 use zeroize::Zeroizing;
 
 pub use keychain::KeychainStore;
 
-/// A secret value; the memory is wiped when dropped.
-pub type Secret = Zeroizing<String>;
+/// A secret value: the memory is wiped when dropped, and `Debug` never prints it.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Secret(Zeroizing<String>);
+
+impl Secret {
+    pub fn new(value: String) -> Self {
+        Self(Zeroizing::new(value))
+    }
+}
+
+impl Deref for Secret {
+    type Target = String;
+
+    fn deref(&self) -> &String {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
 
 /// Identifies a secret without revealing it. Safe to persist and to log.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -104,10 +126,10 @@ mod tests {
 
     #[test]
     fn debug_output_hides_values() {
+        let secret = Secret::new("hunter2".into());
+        assert_eq!(format!("{:?}", Some(&secret)), "Some(<redacted>)");
         let store = MemoryStore::default();
-        store
-            .set(&SecretRef::new("k"), Secret::new("hunter2".into()))
-            .unwrap();
+        store.set(&SecretRef::new("k"), secret).unwrap();
         assert!(!format!("{store:?}").contains("hunter2"));
     }
 }

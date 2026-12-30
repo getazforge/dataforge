@@ -28,8 +28,8 @@ fn an_unguarded_delete_is_asked_about_on_any_source(cx: &mut TestAppContext) {
     let (backend, mut commands) = Backend::fake();
     let (workspace, cx) = open_with(backend, cx);
     let development = SourceLabel {
-        color: None,
         environment: Some(Environment::Development),
+        ..SourceLabel::default()
     };
     label_source(development, cx);
 
@@ -124,12 +124,19 @@ fn production_asks_once_and_wants_a_dropped_name_typed(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn a_drop_off_production_just_runs(cx: &mut TestAppContext) {
+fn a_drop_off_production_is_confirmed_without_typing_the_name(cx: &mut TestAppContext) {
     let (backend, mut commands) = Backend::fake();
     let (workspace, cx) = open_with(backend, cx);
 
-    write(&workspace, "drop table person", cx);
-    click("run", cx);
-
-    assert!(sent_sql(&mut commands, cx).is_some());
+    for (sql, effect) in [
+        ("drop table person", "Drop table person"),
+        ("drop view v", "Drop view v"),
+    ] {
+        write(&workspace, sql, cx);
+        click("run", cx);
+        assert_eq!(sent_sql(&mut commands, cx), None);
+        assert_eq!(effects(cx).as_deref(), Some(effect));
+        click("production-run", cx);
+        assert_eq!(sent_sql(&mut commands, cx).as_deref(), Some(sql));
+    }
 }

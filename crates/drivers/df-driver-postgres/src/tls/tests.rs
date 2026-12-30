@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use df_driver_api::{ErrorKind, SslMode};
 use rustls::CertificateError;
-use rustls::client::danger::ServerCertVerifier;
 use rustls::crypto::aws_lc_rs;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -42,7 +41,7 @@ fn verify_names(
     let verifier = CaFileVerifier::from_file(&fixture(ca), names, provider).expect("a fixture CA");
     let host = ServerName::try_from(host.to_owned()).expect("a host name");
     verifier
-        .verify_server_cert(&certificate(server), &[], &host, &[], now)
+        .check(&certificate(server), &[], &host, &[], now)
         .map(|_| ())
 }
 
@@ -176,4 +175,15 @@ fn reads_the_common_name_and_survives_truncation() {
     for end in 0..der.len() {
         assert_eq!(common_name(&der[..end]), None, "{end}");
     }
+}
+
+#[test]
+fn a_refusal_carries_the_fingerprint_openssl_prints() {
+    let fingerprint = super::error::fingerprint(&certificate("self-signed.crt"));
+    assert_eq!(
+        fingerprint.as_deref(),
+        Some(
+            "26:0C:2C:2B:1D:08:C4:DA:E3:D3:FD:9B:9C:AC:0A:62:93:57:2E:70:31:BA:17:45:69:A4:A1:81:58:9A:11:0A"
+        )
+    );
 }

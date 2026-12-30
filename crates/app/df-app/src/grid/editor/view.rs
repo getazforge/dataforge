@@ -18,6 +18,7 @@ use crate::grid::delegate::{GridDelegate, Source};
 use crate::grid::gutter::TINT;
 use crate::grid::look::in_cell_font;
 use crate::grid::shown::Shown;
+use crate::visible::visible;
 
 const LIST_WIDTH: Pixels = px(220.);
 const NESTED_WIDTH: Pixels = px(480.);
@@ -175,7 +176,7 @@ impl Editor {
                     .child(list);
                 in_cell_font(div(), cx)
                     .size_full()
-                    .child(shown.text())
+                    .child(SharedString::from(visible(&shown.text()).into_owned()))
                     .child(deferred(anchored().snap_to_window().child(popup)).with_priority(1))
                     .into_any_element()
             }

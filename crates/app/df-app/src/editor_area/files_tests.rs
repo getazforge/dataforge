@@ -8,7 +8,7 @@ use df_sql::Dialect;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Command};
 use crate::explorer::tests::{dialog_open, press};
 use crate::files::tests::{double_click, file};
 use crate::notifications;
@@ -95,6 +95,28 @@ pub(crate) fn tabs(
         let text = active.editor().read(cx).value().to_string();
         (names.collect(), text)
     })
+}
+
+#[gpui_kit::test]
+fn opening_a_file_sends_nothing_to_the_server(cx: &mut TestAppContext) {
+    let folder = Folder::new("file-not-run");
+    folder.query(SOURCE, NAME, "drop table t;");
+    let (backend, mut commands) = Backend::fake();
+    let (workspace, visual) = open_in(backend, Some(folder.0.clone()), cx);
+    while commands.try_recv().is_ok() {}
+    press("stripe-files", visual);
+    double_click(file(SOURCE, NAME), visual);
+    assert_eq!(tabs(&workspace, visual).1, "drop table t;");
+    assert!(commands.try_recv().is_err());
+    assert!(visual.simulate_close());
+
+    // Nor does the tab restored by the next start.
+    let (backend, mut commands) = Backend::fake();
+    let (workspace, visual) = open_in(backend, Some(folder.0.clone()), cx);
+    assert_eq!(tabs(&workspace, visual).0.len(), 2);
+    while let Ok(command) = commands.try_recv() {
+        assert!(!matches!(command, Command::Query(_)));
+    }
 }
 
 #[gpui_kit::test]
