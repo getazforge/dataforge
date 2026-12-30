@@ -1,8 +1,11 @@
 //! Statements that change the columns and constraints of an existing table, one change
 //! each. Column types and check expressions pass through unchanged, as in `create`.
 
-use super::create::{Column, Constraint, column_definition, constraint_definition};
-use crate::quote::{Quote, ident, qualified_with};
+use super::create::{
+    Column, Constraint, ForeignKey, column_definition, constraint_definition, foreign_key_element,
+    primary_key_element, unique_element,
+};
+use crate::quote::{Quote, ident, qualified, qualified_with};
 
 pub fn rename_column(schema: &str, table: &str, name: &str, new_name: &str) -> String {
     rename_column_with(ident, schema, table, name, new_name)
@@ -78,6 +81,34 @@ pub(super) fn add_constraint_with(
 ) -> String {
     let change = format!("add {}", constraint_definition(constraint, quote));
     alter_table(quote, schema, table, &change)
+}
+
+pub fn add_primary_key(schema: &str, table: &str, columns: &[String]) -> String {
+    add_element_with(ident, schema, table, &primary_key_element(columns, ident))
+}
+
+pub fn add_unique(schema: &str, table: &str, columns: &[String]) -> String {
+    add_element_with(ident, schema, table, &unique_element(columns, ident))
+}
+
+pub fn add_foreign_key(schema: &str, table: &str, key: &ForeignKey) -> String {
+    let referenced = qualified(&key.ref_schema, &key.ref_table);
+    let element = foreign_key_element(key, &referenced, ident);
+    add_element_with(ident, schema, table, &element)
+}
+
+/// Drops a key, a foreign key or a check by its name.
+pub fn drop_constraint(schema: &str, table: &str, name: &str) -> String {
+    drop_constraint_with(ident, schema, table, name)
+}
+
+pub(super) fn drop_constraint_with(quote: Quote, schema: &str, table: &str, name: &str) -> String {
+    let change = format!("drop constraint {}", quote(name));
+    alter_table(quote, schema, table, &change)
+}
+
+pub(super) fn add_element_with(quote: Quote, schema: &str, table: &str, element: &str) -> String {
+    alter_table(quote, schema, table, &format!("add {element}"))
 }
 
 fn alter_column(schema: &str, table: &str, name: &str, change: &str) -> String {

@@ -33,6 +33,10 @@ pub fn create_design_index(schema: &str, table: &str, index: &Index) -> String {
     )
 }
 
+pub fn drop_index(schema: &str, name: &str) -> String {
+    format!("drop index {}", qualified_with(quote, schema, name))
+}
+
 pub fn rename_column(schema: &str, table: &str, name: &str, new_name: &str) -> String {
     rename_column_with(quote, schema, table, name, new_name)
 }
