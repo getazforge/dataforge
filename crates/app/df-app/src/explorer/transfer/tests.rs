@@ -53,6 +53,13 @@ fn choose(
         },
     };
     let view = cx.update(|window, cx| open_import(PathBuf::from(file), into, window, cx));
+    describe(sample, commands, cx);
+    view
+}
+
+/// Answers what the dialog reads when it opens: the table's columns, `id` and `name`, and
+/// these first rows of the file.
+pub(crate) fn describe(sample: Sample, commands: &mut Commands, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     let BrowseCommand::TableDetails(_, _, reply) = browse(commands) else {
         panic!("expected the table's columns");
@@ -69,7 +76,6 @@ fn choose(
     };
     reply.send(Ok(details)).expect("the dialog waits");
     show(sample, commands, cx);
-    view
 }
 
 /// Answers the first rows the dialog asks for, and returns how it reads the file.
@@ -83,7 +89,7 @@ fn show(sample: Sample, commands: &mut Commands, cx: &mut VisualTestContext) -> 
     (format, header)
 }
 
-fn sample(columns: &[&str]) -> Sample {
+pub(crate) fn sample(columns: &[&str]) -> Sample {
     let row = columns.iter().map(|name| Some(format!("a {name}\nb")));
     Sample {
         rows: vec![row.collect(), vec![None; columns.len()]],

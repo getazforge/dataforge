@@ -119,4 +119,4 @@ fn start_import(path: PathBuf, into: &TableAt, reading: Reading, cx: &mut App) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
