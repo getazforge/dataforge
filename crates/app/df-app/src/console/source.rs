@@ -41,7 +41,11 @@ pub(super) fn set_language(
         highlight(state, dialect, cx);
         let lsp = state.lsp_mut();
         lsp.completion_provider = completes.then(|| {
-            Rc::new(ConsoleCompletions::new(backend, dialect, explorer.downgrade())) as Rc<_>
+            Rc::new(ConsoleCompletions::new(
+                backend,
+                dialect,
+                explorer.downgrade(),
+            )) as Rc<_>
         });
         // A join with its `on` condition is longer than a name.
         lsp.completion_menu.max_width = px(640.);
