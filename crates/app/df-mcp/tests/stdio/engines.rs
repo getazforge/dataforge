@@ -1,7 +1,7 @@
 //! What is checked on each engine.
 
 use df_core::connection::{AiAccess, PasswordStorage};
-use df_driver_api::{Engine, SslMode};
+use df_driver_api::Engine;
 use serde_json::json;
 
 use crate::checks::checks;
@@ -239,7 +239,7 @@ async fn sources_the_assistant_adds(client: &mut Client, home: &std::path::Path,
     let added = crate::sources::saved(home, "shop@db.example");
     assert_eq!(added.ai_access, AiAccess::Off);
     assert_eq!(added.profile.password, None);
-    let verified = SslMode::VerifyFull { root_cert: None };
+    let verified = df_driver_api::SslMode::VerifyFull { root_cert: None };
     assert_eq!(added.profile.config.ssl_mode, verified);
 
     let redis = profile("cache", Engine::Redis, 6379, "0");
