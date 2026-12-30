@@ -1,0 +1,149 @@
+//! What a table has, as SQL that can be written back. SQLite's pragmas do not expose check
+//! constraints or collations, so those are not read; `alter table` changes neither.
+
+use df_driver_api::{
+    ColumnDefault, ColumnDefinition, ConstraintDefinition, DriverError, IndexDefinition,
+    TableDefinition,
+};
+use df_sql::quote::{qualified, quoted_ident};
+
+use crate::SqliteSession;
+use crate::catalog::{describe_table, query, text};
+
+const COLUMNS: &str = "\
+select name, type, \"notnull\", dflt_value, hidden from pragma_table_xinfo(?1, ?2)
+where hidden <> 1 order by cid";
+
+/// The actions of each foreign key, in the order [`describe_table`] lists them.
+const ACTIONS: &str = "\
+select on_delete, on_update from pragma_foreign_key_list(?1, ?2) where seq = 0 order by id";
+
+/// The indexes `create index` made: a key's own go with the key.
+const INDEXES: &str = "\
+select name, \"unique\", partial from pragma_index_list(?1, ?2) where origin = 'c'
+order by name";
+
+/// The indexed terms; an expression has no name.
+const INDEX_TERMS: &str = "\
+select name, \"desc\" from pragma_index_xinfo(?1, ?2) where key = 1 order by seqno";
+
+/// `None` when there is no such table.
+pub(crate) async fn table(
+    session: &mut SqliteSession,
+    schema: &str,
+    table: &str,
+) -> Result<Option<TableDefinition>, DriverError> {
+    let mut definition = TableDefinition {
+        ordinary: true,
+        ..TableDefinition::default()
+    };
+    for row in query(session, COLUMNS, &[table, schema]).await? {
+        let generated = matches!(text(&row, 4).as_str(), "2" | "3");
+        let default = match row.get(3).cloned().flatten() {
+            _ if generated => ColumnDefault::Generated {
+                expression: String::new(),
+                stored: text(&row, 4) == "3",
+            },
+            Some(expression) => ColumnDefault::Expression(expression),
+            None => ColumnDefault::None,
+        };
+        definition.columns.push(ColumnDefinition {
+            name: text(&row, 0),
+            type_name: text(&row, 1),
+            not_null: text(&row, 2) != "0",
+            default,
+            ..ColumnDefinition::default()
+        });
+    }
+    if definition.columns.is_empty() {
+        return Ok(None);
+    }
+    constraints(session, schema, table, &mut definition).await?;
+    definition.indexes = indexes(session, schema, table).await?;
+    Ok(Some(definition))
+}
+
+async fn constraints(
+    session: &mut SqliteSession,
+    schema: &str,
+    table: &str,
+    definition: &mut TableDefinition,
+) -> Result<(), DriverError> {
+    let details = describe_table(session, schema, table).await?;
+    let quoted = |names: &[String]| {
+        let names: Vec<_> = names.iter().map(|name| quoted_ident(name)).collect();
+        names.join(", ")
+    };
+    for key in details.keys {
+        let kind = if key.primary { "PRIMARY KEY" } else { "UNIQUE" };
+        definition.constraints.push(ConstraintDefinition {
+            definition: format!("{kind} ({})", quoted(&key.columns)),
+            name: key.name,
+            references: None,
+        });
+    }
+    let actions = query(session, ACTIONS, &[table, schema]).await?;
+    for (at, key) in details.foreign_keys.into_iter().enumerate() {
+        let mut written = format!(
+            "FOREIGN KEY ({}) REFERENCES {} ({})",
+            quoted(&key.columns),
+            qualified(&key.referenced_schema, &key.referenced_table),
+            quoted(&key.referenced_columns)
+        );
+        if let Some(row) = actions.get(at) {
+            for (event, column) in [("DELETE", 0), ("UPDATE", 1)] {
+                let action = text(row, column);
+                if action != "NO ACTION" {
+                    written += &format!(" ON {event} {action}");
+                }
+            }
+        }
+        definition.constraints.push(ConstraintDefinition {
+            name: key.name,
+            definition: written,
+            references: Some((key.referenced_schema, key.referenced_table)),
+        });
+    }
+    Ok(())
+}
+
+async fn indexes(
+    session: &mut SqliteSession,
+    schema: &str,
+    table: &str,
+) -> Result<Vec<IndexDefinition>, DriverError> {
+    let mut indexes = Vec::new();
+    for row in query(session, INDEXES, &[table, schema]).await? {
+        let name = text(&row, 0);
+        let terms: Vec<String> = query(session, INDEX_TERMS, &[&name, schema])
+            .await?
+            .iter()
+            .map(|term| {
+                let column = match text(term, 0) {
+                    expression if expression.is_empty() => "(expression)".to_owned(),
+                    column => quoted_ident(&column),
+                };
+                let descending = if text(term, 1) == "1" { " desc" } else { "" };
+                format!("{column}{descending}")
+            })
+            .collect();
+        let partial = if text(&row, 2) == "1" {
+            " where ..."
+        } else {
+            ""
+        };
+        indexes.push(IndexDefinition {
+            schema: schema.to_owned(),
+            name,
+            table: table.to_owned(),
+            unique: text(&row, 1) == "1",
+            method: "btree".to_owned(),
+            elements: format!("({}){partial}", terms.join(", ")),
+            comment: None,
+            tablespace: None,
+            clustered: false,
+            replica_identity: false,
+        });
+    }
+    Ok(indexes)
+}
