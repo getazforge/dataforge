@@ -205,6 +205,96 @@ async fn edits_of_a_row_merge_and_each_change_reverts_alone() {
     assert!(grid.take_sent().is_empty());
 }
 
+/// [`keyed`] with a new row, an edit of two cells of the first row and the deletion of
+/// the second one pending, in that order, after a submit that failed at the first.
+async fn refused_changes() -> TableGrid {
+    let mut grid = keyed(0).await;
+    grid.insert_row(vec![("label".into(), Some("n".into()))])
+        .unwrap();
+    grid.edit_cell(0, "label", Some("x".into())).unwrap();
+    grid.edit_cell(0, "mood", None).unwrap();
+    grid.delete_row(1).unwrap();
+    grid.submit().await.unwrap_err();
+    assert_eq!(grid.failed_change(), Some(0));
+    grid
+}
+
+fn statements(grid: &TableGrid) -> Vec<String> {
+    grid.preview().into_iter().map(|dml| dml.sql).collect()
+}
+
+#[tokio::test]
+async fn a_new_row_changes_in_its_place() {
+    let mut grid = refused_changes().await;
+    let others = grid.pending()[1..].to_vec();
+
+    grid.set_insert_value(0, "mood", Some("ok".into())).unwrap();
+    grid.set_insert_value(0, "label", None).unwrap();
+
+    let values = vec![("label".into(), None), ("mood".into(), Some("ok".into()))];
+    assert_eq!(grid.pending()[0], Change::Insert { values });
+    assert_eq!(grid.pending()[1..], others);
+    assert_eq!(grid.failed_change(), None);
+}
+
+#[tokio::test]
+async fn a_new_row_refuses_a_value_and_other_changes_are_not_new_rows() {
+    let mut grid = refused_changes().await;
+    let pending = grid.pending().to_vec();
+
+    let refused = grid.set_insert_value(0, "mood", Some("glad".into()));
+    assert!(matches!(refused, Err(CoreError::NotAnEnumLabel { .. })));
+    let refused = grid.set_insert_value(0, "nope", None);
+    assert!(matches!(refused, Err(CoreError::UnknownColumn(_))));
+    for index in [1, 2, 9] {
+        grid.set_insert_value(index, "label", None).unwrap();
+    }
+
+    assert_eq!(grid.pending(), pending);
+    assert_eq!(grid.failed_change(), Some(0));
+}
+
+#[tokio::test]
+async fn an_emptied_cell_of_a_new_document_is_a_field_it_does_not_have() {
+    let mut grid = keyed(1).await;
+    grid.engine = Engine::MongoDb;
+    grid.columns[1].type_name = "string".into();
+    grid.insert_row(vec![("label".into(), Some("n".into()))])
+        .unwrap();
+    grid.set_insert_value(0, "label", None).unwrap();
+    assert_eq!(grid.pending(), [Change::Insert { values: Vec::new() }]);
+}
+
+#[tokio::test]
+async fn a_reverted_cell_leaves_the_other_changes_in_their_place() {
+    let mut grid = refused_changes().await;
+    let insert = "insert into s.t (label) values ($1)";
+    let delete = "delete from s.t where id = $1";
+    let pending = grid.pending().to_vec();
+    // Neither an unedited cell nor a deleted row has an edit to drop.
+    grid.revert_cell(0, "id");
+    grid.revert_cell(1, "label");
+    assert_eq!(grid.pending(), pending);
+    assert_eq!(grid.failed_change(), Some(0));
+
+    grid.revert_cell(0, "label");
+    let update = "update s.t set mood = $1 where id = $2";
+    assert_eq!(statements(&grid), [insert, update, delete]);
+    assert_eq!(grid.failed_change(), None);
+
+    grid.revert_cell(0, "mood");
+    assert_eq!(statements(&grid), [insert, delete]);
+}
+
+#[tokio::test]
+async fn a_reverted_change_clears_the_failed_mark() {
+    let mut grid = refused_changes().await;
+    grid.revert(9);
+    assert_eq!(grid.failed_change(), Some(0));
+    grid.revert(1);
+    assert_eq!(grid.failed_change(), None);
+}
+
 #[tokio::test]
 async fn a_value_outside_the_enum_is_refused_before_anything_is_sent() {
     let mut grid = keyed(1).await;
