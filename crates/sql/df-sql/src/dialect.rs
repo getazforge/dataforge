@@ -14,6 +14,13 @@ pub enum Dialect {
 impl Dialect {
     pub const ALL: [Self; 4] = [Self::Postgres, Self::MySql, Self::Sqlite, Self::SqlServer];
 
+    /// The dialect that displays as `name`, as it is saved.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|dialect| dialect.to_string() == name)
+    }
+
     /// What starts a comment that runs to the end of the line.
     pub fn line_comment_marker(self) -> &'static str {
         match self {
