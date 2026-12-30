@@ -22,7 +22,8 @@ pub fn bind(action: Action, does: impl gpui_kit::Action, context: &str, cx: &mut
 /// The chord as GPUI writes a keystroke.
 pub fn keystroke(chord: Chord) -> String {
     let held = [
-        (chord.ctrl, "ctrl-"),
+        // Ctrl, or Command on macOS, where text fields keep Ctrl to move the caret.
+        (chord.ctrl, "secondary-"),
         (chord.alt, "alt-"),
         (chord.shift, "shift-"),
     ];

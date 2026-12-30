@@ -61,7 +61,7 @@ fn hit(key: &'static str, row: usize, cx: &mut VisualTestContext) {
 /// Replaces what the input `key` of the column `row` holds.
 fn retype_in(key: &'static str, row: usize, text: &str, cx: &mut VisualTestContext) {
     hit(key, row, cx);
-    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_keystrokes("secondary-a");
     cx.update(|window, cx| window.input(text, cx));
     cx.run_until_parked();
 }
@@ -81,7 +81,7 @@ fn script(cx: &mut VisualTestContext) -> Option<String> {
 /// What the input `key` of the column `row` holds, as a copy of all of it gives.
 fn value(key: &'static str, row: usize, cx: &mut VisualTestContext) -> Option<String> {
     hit(key, row, cx);
-    cx.simulate_keystrokes("ctrl-a ctrl-c");
+    cx.simulate_keystrokes("secondary-a secondary-c");
     cx.read_from_clipboard().and_then(|item| item.text())
 }
 
@@ -303,7 +303,7 @@ fn the_shortcut_edits_the_table_whose_data_a_click_opened(cx: &mut TestAppContex
         panic!("expected the table's data to be opened");
     };
 
-    cx.simulate_keystrokes("ctrl-f6");
+    cx.simulate_keystrokes("secondary-f6");
 
     assert!(dialog_open(cx));
     let BrowseCommand::TableDefinition(schema, table, _) = browse(&mut commands) else {

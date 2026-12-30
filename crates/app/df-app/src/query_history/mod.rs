@@ -17,7 +17,7 @@ pub const CONTEXT: &str = "Console";
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new(
-        "ctrl-alt-e",
+        "secondary-alt-e",
         ShowQueryHistory,
         Some(CONTEXT),
     )]);

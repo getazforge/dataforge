@@ -8,7 +8,7 @@ use super::row_tests::{add_row, answer, cells, open, page, select, selected, sta
 use super::tests::{label, sent, shown};
 use crate::backend::{BrowseCommand, Edited, Original, Staging};
 
-const CLONE: &str = "ctrl-d";
+const CLONE: &str = "secondary-d";
 
 fn cloned(staging: Staging) -> Original {
     let Staging::Clone(original) = staging else {
@@ -41,7 +41,7 @@ fn a_clone_comes_last_and_is_selected(cx: &mut TestAppContext) {
 fn a_deleted_row_can_be_cloned(cx: &mut TestAppContext) {
     let (panel, mut commands, cx) = open(cx);
     select(&panel, TableSelection::Row(0), cx);
-    cx.simulate_keystrokes("ctrl-y");
+    cx.simulate_keystrokes("secondary-y");
     cx.run_until_parked();
     let (_, reply) = staged(&mut commands);
     answer(reply, page(1, &[0], Vec::new()), cx);
