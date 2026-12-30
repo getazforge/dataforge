@@ -49,6 +49,7 @@ These rules apply to every change, by people and by agents.
 - A parity row or feature is done only when its conformance cases pass (`cargo run --release -p df-conformance`; the time limits are for the release build). Report which cases pass, fail and are pending, with the output.
 - `kind: improvement` cases describe DataForge's target, not DataGrip's behaviour. Respect their `expect.limits`.
 - Unimplemented operations are reported as pending, never as passed.
+- A change to a saved format keeps opening the files of the published versions; `saved_formats` in `df-core`'s integration tests proves it.
 
 ## 8. Safety and identity
 

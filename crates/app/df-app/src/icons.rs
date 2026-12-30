@@ -53,6 +53,7 @@ icon_assets!(
         ListRestart,
         ListTree,
         LocateFixed,
+        LockOpen,
         LogOut,
         MessageSquareText,
         Pencil,
