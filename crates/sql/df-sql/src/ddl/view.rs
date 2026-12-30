@@ -2,6 +2,8 @@
 
 use super::object::{comment_statement, drop_statement, rename_statement};
 use super::routine::without_terminator;
+use crate::Dialect;
+use crate::lexer::{TokenKind, tokenize_as};
 use crate::quote::{ident, qualified};
 
 pub fn drop_view(schema: &str, name: &str, if_exists: bool, cascade: bool) -> String {
@@ -64,6 +66,20 @@ fn view_statement(
         qualified(schema, name),
         without_terminator(source)
     )
+}
+
+/// A view's query, ready for what its statement adds after it: without its terminator, or
+/// with a line break when it ends in a line comment, which would swallow the addition.
+pub(super) fn view_query(dialect: Dialect, source: &str) -> String {
+    let source = source.trim();
+    let commented = tokenize_as(dialect, source)
+        .last()
+        .is_some_and(|last| last.kind == TokenKind::Comment && last.text(source).starts_with("--"));
+    if commented {
+        format!("{source}\n")
+    } else {
+        without_terminator(source).to_owned()
+    }
 }
 
 /// An empty comment removes it.
