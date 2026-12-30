@@ -52,10 +52,7 @@ impl WorkspaceFile {
                     },
                 },
                 file: shape.file,
-                dialect: shape.dialect.and_then(|name| {
-                    let mut all = Dialect::ALL.into_iter();
-                    all.find(|dialect| dialect.to_string() == name)
-                }),
+                dialect: shape.dialect.and_then(|name| Dialect::named(&name)),
             })
             .collect()
     }
