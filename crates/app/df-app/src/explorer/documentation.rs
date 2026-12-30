@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use df_core::ObjectKind;
+use df_driver_api::RoutineEntry;
 use gpui_kit::component::hover_card::HoverCard;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::spinner::Spinner;
@@ -63,6 +64,7 @@ impl ExplorerPanel {
         if !matches!(self.document(node), None | Some(Some(Err(_)))) {
             return;
         }
+        let routine = node.routine.clone().or_else(|| self.listed_routine(node));
         let Some(root) = self.root_mut(node.source) else {
             return;
         };
@@ -72,7 +74,7 @@ impl ExplorerPanel {
             schema: node.schema.clone(),
             kind: node.kind.clone(),
             name: node.name.clone(),
-            routine: node.routine.clone(),
+            routine,
         });
         let (generation, node) = (root.generation, node.clone());
         cx.spawn(async move |this, cx| {
@@ -91,6 +93,18 @@ impl ExplorerPanel {
             })
         })
         .detach();
+    }
+
+    /// The entry of a routine known by its name alone, as a bookmark and a name in a
+    /// console are: the first of its overloads.
+    fn listed_routine(&self, node: &Node) -> Option<RoutineEntry> {
+        if node.kind != ObjectKind::Routine {
+            return None;
+        }
+        let mut listed = self.listed(node.source);
+        let (_, objects) = listed.find(|(schema, _)| *schema == node.schema)?;
+        let mut routines = objects.routines.iter();
+        routines.find(|routine| routine.name == node.name).cloned()
     }
 
     /// Opens the object's documentation over the window.

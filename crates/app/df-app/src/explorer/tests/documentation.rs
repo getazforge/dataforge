@@ -93,3 +93,14 @@ fn the_dialog_reads_again_what_failed_or_was_listed_again(cx: &mut TestAppContex
     choose(routine_id(0), "quick_documentation", cx);
     asked(&mut commands);
 }
+
+#[gpui_kit::test]
+fn a_bookmarked_routine_is_read_with_its_arguments(cx: &mut TestAppContext) {
+    let (_, mut commands, cx) = open(cx);
+    choose(routine_id(0), "toggle_bookmark", cx);
+    choose(format!("bookmark{SEP}0").into(), "quick_documentation", cx);
+    let BrowseCommand::Document(request, _reply) = browse(&mut commands) else {
+        panic!("expected the documentation");
+    };
+    assert!(request.routine.is_some());
+}
