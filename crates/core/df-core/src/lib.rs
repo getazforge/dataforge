@@ -68,8 +68,9 @@ pub use query::{
     StatementResult, TxEnd, TxMode, TxState,
 };
 pub use schema::{
-    Column, ConfirmAnswer, Confirmation, Constraint, DbObject, ForeignKey, Index, ObjectAction,
-    ScriptConfirmation, TableChange, TableDesign, ViewChange,
+    Column, ColumnId, ConfirmAnswer, Confirmation, Constraint, DbObject, DraftColumn,
+    DraftForeignKey, DraftIndex, DraftKey, Field, ForeignKey, Index, ObjectAction, Part, Problem,
+    ScriptConfirmation, TableChange, TableDesign, TableDraft, ViewChange, column_types,
 };
 pub use settings::{Setting, Settings, SettingsError, SettingsStore};
 pub use value_panel::ValuePanel;

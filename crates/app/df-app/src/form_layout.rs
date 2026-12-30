@@ -1,5 +1,5 @@
-//! The layout the data sources and settings tabs share: a list beside a page, and pages
-//! of labelled rows.
+//! The layout the data sources, settings and designer tabs share: a list beside a page,
+//! pages of labelled rows, and the script a form makes.
 
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::list::ListItem;
@@ -104,4 +104,21 @@ pub fn line(
         .role(Role::Label)
         .aria_label(text.clone())
         .child(text)
+}
+
+/// The SQL a form makes, which tests can read.
+pub fn script_block(id: &'static str, script: String, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Label)
+        .aria_label(script.clone())
+        .max_h(px(200.))
+        .overflow_y_scroll()
+        .p_2()
+        .rounded_md()
+        .bg(theme.muted)
+        .font_family(theme.mono_font_family.clone())
+        .child(script)
 }
