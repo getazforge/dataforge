@@ -6,12 +6,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::{Secret, SecretRef};
 
-use super::{DataSourceEditor, SourceId};
+use super::{DataSourceEditor, Source, SourceId};
 use crate::connection::{
     AiAccess, BundledDriver, ConnectionProfile, PasswordStorage, SavedProfile, SourceLabel,
 };
-use crate::connection_form::UrlEngine;
-use crate::connection_form::draft::free_name;
+use crate::connection_form::{UrlEngine, default_ssl_mode, free_name};
 use crate::ddl_source::DdlSource;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -42,7 +41,7 @@ impl DataSourceEditor {
                     database: String::new(),
                     user: None,
                     read_only: false,
-                    ssl_mode: SslMode::default(),
+                    ssl_mode: default_ssl_mode(driver.engine, host),
                     properties: Vec::new(),
                 },
                 password: None,
@@ -53,7 +52,11 @@ impl DataSourceEditor {
             storage: PasswordStorage::Keychain,
             ai_access: AiAccess::Off,
         };
-        self.push(None, Some(saved), SourceLabel::default())
+        let id = self.push(None, Some(saved), SourceLabel::default());
+        if let Some(added) = self.sources.last_mut() {
+            added.default_ssl_mode = true;
+        }
+        id
     }
 
     /// Adds a DDL data source with no files yet. PostgreSQL's is the only dialect read.
@@ -96,6 +99,7 @@ impl DataSourceEditor {
         }
         // It is never saved, so keeping it would leave a change that applying cannot write.
         saved.profile.config.host_addr = None;
+        self.settle_ssl_mode(index, &mut saved.profile.config);
         if saved.profile.password.is_some() {
             saved.profile.password = Some(self.reference(index));
         } else {
@@ -150,18 +154,63 @@ impl DataSourceEditor {
     /// Takes back a password given and not yet applied: the saved one, if any, stays.
     pub fn unset_password(&mut self, id: SourceId) -> Result<(), EditError> {
         let index = self.index(id)?;
-        let source = &self.sources[index];
-        if source.password.is_none() {
-            return Ok(());
+        if self.sources[index].password.take().is_some() {
+            self.settle_password(index);
         }
-        let saved = source.stored.as_ref().or_else(|| self.original(source));
-        let used = saved.is_some_and(|saved| saved.profile.password.is_some());
-        let reference = used.then(|| self.reference(index));
+        Ok(())
+    }
+
+    /// Keeps the password as `storage` says once applied. One that is not kept for good is
+    /// asked for, so the data source uses one from then on.
+    pub fn set_storage(&mut self, id: SourceId, storage: PasswordStorage) -> Result<(), EditError> {
+        let index = self.index(id)?;
+        if let Some(draft) = &mut self.sources[index].draft {
+            draft.storage = storage;
+        }
+        self.settle_password(index);
+        Ok(())
+    }
+
+    /// Sets the SSL mode picked for the data source. `None` is the default for its host,
+    /// which it follows until one is picked.
+    pub fn set_ssl_mode(&mut self, id: SourceId, mode: Option<SslMode>) -> Result<(), EditError> {
+        let index = self.index(id)?;
         let source = &mut self.sources[index];
+        source.default_ssl_mode = mode.is_none();
         if let Some(draft) = &mut source.draft {
-            draft.profile.password = reference;
-            source.password = None;
+            let config = &mut draft.profile.config;
+            config.ssl_mode = mode.unwrap_or_else(|| default_ssl_mode(config.engine, &config.host));
         }
+        Ok(())
+    }
+
+    /// Whether the data source is to keep for good a password that was never given to keep.
+    pub fn lacks_password(&self, id: SourceId) -> bool {
+        let Some(source) = self.sources.iter().find(|source| source.id == id) else {
+            return false;
+        };
+        let kept = |saved: &SavedProfile| {
+            saved.profile.password.is_some() && saved.storage == PasswordStorage::Keychain
+        };
+        source.password.is_none()
+            && source.draft.as_ref().is_some_and(kept)
+            && !self.saved(source).is_some_and(kept)
+    }
+
+    /// Goes back to what the store holds of the data source, which leaves the list when
+    /// that is nothing.
+    pub fn revert(&mut self, id: SourceId) -> Result<(), EditError> {
+        let index = self.index(id)?;
+        let Some(stored) = self.sources[index].stored.clone() else {
+            return self.delete(id);
+        };
+        // Through an edit, for the mappings that follow its name.
+        self.edit(id, stored.clone())?;
+        let source = &mut self.sources[index];
+        source.draft = Some(stored);
+        source.label = source.stored_label;
+        source.password = None;
+        source.default_ssl_mode = false;
         Ok(())
     }
 
@@ -191,10 +240,12 @@ impl DataSourceEditor {
         let password = source.password.clone();
         let copy_of = source.stored.as_ref().map(|_| id).or(source.copy_of);
         let label = source.label;
+        let default_ssl_mode = source.default_ssl_mode;
 
         let copy = self.push(None, Some(copy), label);
         if let Some(added) = self.sources.last_mut() {
             added.password = password;
+            added.default_ssl_mode = default_ssl_mode;
             added.copy_of = copy_of;
         }
         Ok(copy)
@@ -247,6 +298,46 @@ impl DataSourceEditor {
             .iter()
             .position(|source| source.id == id && source.draft.is_some())
             .ok_or(EditError::UnknownSource)
+    }
+
+    /// What the store holds of `source`, or of the data source it is an unwritten copy of.
+    fn saved<'a>(&'a self, source: &'a Source) -> Option<&'a SavedProfile> {
+        source.stored.as_ref().or_else(|| self.original(source))
+    }
+
+    /// Has the mode of an edited data source follow its host, unless the edit or the user
+    /// picked one. Another engine has modes of its own, so it starts from its default.
+    fn settle_ssl_mode(&mut self, index: usize, edited: &mut ConnectionConfig) {
+        let source = &mut self.sources[index];
+        if let Some(draft) = &source.draft {
+            let before = &draft.profile.config;
+            if edited.ssl_mode != before.ssl_mode {
+                source.default_ssl_mode = false;
+            } else if edited.engine != before.engine {
+                source.default_ssl_mode = true;
+            }
+        }
+        if source.default_ssl_mode {
+            edited.ssl_mode = default_ssl_mode(edited.engine, &edited.host);
+        }
+    }
+
+    /// Says whether the data source at `index` uses a password: one was given or saved, or
+    /// it is to be asked for.
+    fn settle_password(&mut self, index: usize) {
+        let source = &self.sources[index];
+        let saved = self.saved(source);
+        let asks = source
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.storage != PasswordStorage::Keychain);
+        let used = asks
+            || source.password.is_some()
+            || saved.is_some_and(|saved| saved.profile.password.is_some());
+        let reference = used.then(|| self.reference(index));
+        if let Some(draft) = &mut self.sources[index].draft {
+            draft.profile.password = reference;
+        }
     }
 
     /// The reference the data source at `index` has, or had when saved, or a new one.

@@ -8,7 +8,7 @@ use df_driver_api::{Engine, SslMode};
 use forge_secrets::Secret;
 
 use super::{UrlError, decode, parse_database, parse_host_port, strip_jdbc};
-use crate::connection_form::{ConnectionFields, UrlEngine};
+use crate::connection_form::{ConnectionFields, UrlEngine, default_ssl_mode};
 
 /// What a pasted connection URI says.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,7 +16,8 @@ pub struct PastedUrl {
     /// SQLite's file is in `path`.
     pub fields: ConnectionFields,
     pub password: Option<Secret>,
-    pub ssl_mode: SslMode,
+    /// `None` when the URI leaves it to the default of its host.
+    pub ssl_mode: Option<SslMode>,
 }
 
 impl PastedUrl {
@@ -51,7 +52,7 @@ fn sqlite(rest: &str) -> Result<PastedUrl, UrlError> {
             path: path.ok_or(UrlError::InvalidDatabase)?,
         },
         password: None,
-        ssl_mode: SslMode::default(),
+        ssl_mode: None,
     })
 }
 
@@ -84,7 +85,7 @@ fn server(scheme: &str, rest: &str) -> Result<PastedUrl, UrlError> {
     for (name, value) in parameters {
         found.read(&name, value)?;
     }
-    let ssl_mode = found.ssl_mode(engine);
+    let ssl_mode = found.ssl_mode(engine, &host);
     Ok(PastedUrl {
         fields: ConnectionFields {
             engine,
@@ -164,9 +165,9 @@ impl Parameters {
         Ok(())
     }
 
-    fn ssl_mode(&mut self, engine: Engine) -> SslMode {
+    fn ssl_mode(&mut self, engine: Engine, host: &str) -> Option<SslMode> {
         let root_cert = self.root_cert.take();
-        match (self.ssl_mode.take(), self.encrypted) {
+        let mode = match (self.ssl_mode.take(), self.encrypted) {
             // As libpq does: a CA file is there to be checked against.
             (Some(SslMode::Require), _) if root_cert.is_some() => SslMode::VerifyCa { root_cert },
             (Some(SslMode::VerifyCa { .. }), _) => SslMode::VerifyCa { root_cert },
@@ -176,9 +177,16 @@ impl Parameters {
             (None, Some(true)) if engine == Engine::MongoDb && !self.any_certificate => {
                 SslMode::VerifyFull { root_cert }
             }
-            (None, Some(true)) => SslMode::Require,
-            (None, _) => SslMode::Disable,
-        }
+            (None, Some(false)) => SslMode::Disable,
+            (None, encrypted) => match default_ssl_mode(engine, host) {
+                // What the URI asks for makes the default no weaker.
+                SslMode::VerifyFull { .. } if encrypted.is_some() || root_cert.is_some() => {
+                    SslMode::VerifyFull { root_cert }
+                }
+                _ => return encrypted.map(|_| SslMode::Require),
+            },
+        };
+        Some(mode)
     }
 }
 

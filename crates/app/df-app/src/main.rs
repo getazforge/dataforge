@@ -39,6 +39,7 @@ mod source_label;
 mod start_window;
 mod status_bar;
 mod stripe;
+mod table_designer;
 mod tasks;
 mod theme;
 mod title_bar;

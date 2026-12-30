@@ -7,6 +7,7 @@ use std::collections::hash_map::Entry;
 
 use df_driver_api::{IndexDefinition, SchemaObjects, Session, TableDetails, ViewDefinition};
 use df_sql::ddl;
+use df_sql::quote::qualified;
 
 use crate::CoreError;
 
@@ -100,6 +101,16 @@ impl Explorer {
     pub async fn routine_source(&mut self, signature: &str) -> Result<String, CoreError> {
         let source = self.session.routine_source(signature).await?;
         Ok(ddl::lowercase_keywords(&source))
+    }
+
+    /// The types `schema` declares, as a column of another schema names them. Read each
+    /// time: nothing else lists them.
+    pub async fn types(&mut self, schema: &str) -> Result<Vec<String>, CoreError> {
+        let types = self.session.type_definitions(schema).await?;
+        Ok(types
+            .into_iter()
+            .map(|found| qualified(schema, &found.name))
+            .collect())
     }
 
     /// Drops everything cached for the schema and lists it again, picking up changes

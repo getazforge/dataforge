@@ -1,0 +1,277 @@
+//! The inputs of the form on screen: which texts of the draft each node has, what is
+//! typed in them, which goes into the draft at once, and what they offer.
+
+use df_core::{Field, Part};
+use df_driver_api::Engine;
+use gpui_kit::*;
+
+use super::suggest::{SuggestEvent, SuggestInput};
+use super::{Node, TableDesigner};
+
+/// A text of the draft that a form edits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Slot {
+    Name,
+    Type,
+    Default,
+    Comment,
+    RefSchema,
+    RefTable,
+    Expression,
+}
+
+impl Slot {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Name => "designer-name",
+            Self::Type => "designer-type",
+            Self::Default => "designer-default",
+            Self::Comment => "designer-comment",
+            Self::RefSchema => "designer-ref-schema",
+            Self::RefTable => "designer-ref-table",
+            Self::Expression => "designer-expression",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::Type => "Type",
+            Self::Default => "Default",
+            Self::Comment => "Comment",
+            Self::RefSchema => "Schema",
+            Self::RefTable => "Table",
+            Self::Expression => "Expression",
+        }
+    }
+
+    /// What the draft marks when this text keeps the table from being created.
+    pub fn field(self) -> Option<Field> {
+        match self {
+            Self::Name => Some(Field::Name),
+            Self::Type => Some(Field::Type),
+            Self::RefTable => Some(Field::Target),
+            Self::Expression => Some(Field::Expression),
+            Self::Default | Self::Comment | Self::RefSchema => None,
+        }
+    }
+}
+
+/// The inputs of the form on screen.
+#[derive(Default)]
+pub(super) struct Form {
+    pub inputs: Vec<(Slot, Entity<SuggestInput>)>,
+    _events: Vec<Subscription>,
+}
+
+impl TableDesigner {
+    /// The engine has no comments to give.
+    fn has_comments(&self) -> bool {
+        self.engine != Engine::Sqlite
+    }
+
+    fn slots(&self) -> Vec<Slot> {
+        let comment = self.has_comments().then_some(Slot::Comment);
+        match self.selected {
+            Node::Table => [Some(Slot::Name), comment].into_iter().flatten().collect(),
+            Node::Item(Part::Column, _) => [
+                Some(Slot::Name),
+                Some(Slot::Type),
+                Some(Slot::Default),
+                comment,
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            Node::Item(Part::ForeignKey, _) => {
+                let schema = (self.engine != Engine::Sqlite).then_some(Slot::RefSchema);
+                schema.into_iter().chain([Slot::RefTable]).collect()
+            }
+            Node::Item(Part::Index, _) => vec![Slot::Name],
+            Node::Item(Part::Check, _) => vec![Slot::Expression],
+            Node::Item(Part::Key, _) | Node::Folder(_) | Node::Removed(..) => Vec::new(),
+        }
+    }
+
+    fn value(&self, slot: Slot) -> String {
+        let value = match (self.selected, slot) {
+            (Node::Table, Slot::Name) => Some(&self.draft.name),
+            (Node::Table, Slot::Comment) => Some(&self.draft.comment),
+            (Node::Item(Part::Column, at), _) => {
+                self.draft.columns.get(at).map(|column| match slot {
+                    Slot::Type => &column.data_type,
+                    Slot::Default => &column.default,
+                    Slot::Comment => &column.comment,
+                    _ => &column.name,
+                })
+            }
+            (Node::Item(Part::ForeignKey, at), _) => {
+                self.draft.foreign_keys.get(at).map(|key| match slot {
+                    Slot::RefSchema => &key.ref_schema,
+                    _ => &key.ref_table,
+                })
+            }
+            (Node::Item(Part::Index, at), _) => self.draft.indexes.get(at).map(|index| &index.name),
+            (Node::Item(Part::Check, at), _) => {
+                self.draft.checks.get(at).map(|check| &check.expression)
+            }
+            _ => None,
+        };
+        value.cloned().unwrap_or_default()
+    }
+
+    fn write(&mut self, slot: Slot, value: String, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = &mut self.draft;
+        match (self.selected, slot) {
+            (Node::Table, Slot::Name) => draft.name = value,
+            (Node::Table, Slot::Comment) => draft.comment = value,
+            (Node::Item(Part::Column, at), _) => {
+                if let Some(column) = draft.columns.get_mut(at) {
+                    match slot {
+                        Slot::Type => column.data_type = value,
+                        Slot::Default => column.default = value,
+                        Slot::Comment => column.comment = value,
+                        _ => column.name = value,
+                    }
+                }
+            }
+            (Node::Item(Part::ForeignKey, at), _) => {
+                if let Some(key) = draft.foreign_keys.get_mut(at) {
+                    match slot {
+                        Slot::RefSchema => key.ref_schema = value,
+                        _ => key.ref_table = value,
+                    }
+                    // The columns picked belong to the table left.
+                    key.ref_columns.clear();
+                    self.offer(window, cx);
+                }
+            }
+            (Node::Item(Part::Index, at), _) => {
+                if let Some(index) = draft.indexes.get_mut(at) {
+                    index.name = value;
+                }
+            }
+            (Node::Item(Part::Check, at), _) => {
+                if let Some(check) = draft.checks.get_mut(at) {
+                    check.expression = value;
+                }
+            }
+            _ => {}
+        }
+        self.changed(cx);
+    }
+
+    /// Makes the inputs of the selected node.
+    pub(super) fn open_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut form = Form::default();
+        for slot in self.slots() {
+            let value = self.value(slot);
+            let input = cx.new(|cx| SuggestInput::new(slot.id(), slot.label(), value, window, cx));
+            form._events.push(cx.subscribe_in(
+                &input,
+                window,
+                move |this, _, event: &SuggestEvent, window, cx| match event {
+                    SuggestEvent::Changed(value) => {
+                        this.write(slot, value.to_string(), window, cx);
+                    }
+                    SuggestEvent::Enter => this.enter(window, cx),
+                },
+            ));
+            form.inputs.push((slot, input));
+        }
+        self.form = form;
+        self.lock_inputs(cx);
+        self.offer(window, cx);
+    }
+
+    /// What the server has of the selected node that the designer cannot write again.
+    pub(super) fn locked(&self) -> Option<&str> {
+        let server = match self.selected {
+            Node::Item(Part::Key, at) => &self.draft.keys.get(at)?.server,
+            Node::Item(Part::ForeignKey, at) => &self.draft.foreign_keys.get(at)?.server,
+            Node::Item(Part::Index, at) => &self.draft.indexes.get(at)?.server,
+            Node::Item(Part::Check, at) => &self.draft.checks.get(at)?.server,
+            _ => return None,
+        };
+        server.as_ref()?.locked.as_deref()
+    }
+
+    /// Whether this text cannot be changed. Of a table of the server, neither its name
+    /// nor comments are among the changes a script makes.
+    fn read_only(&self, slot: Slot) -> bool {
+        if self.locked().is_some() {
+            return true;
+        }
+        if !self.draft.is_existing() {
+            return false;
+        }
+        match (self.selected, slot) {
+            (Node::Table, _) | (_, Slot::Comment) => true,
+            (Node::Item(Part::Column, at), Slot::Default) => {
+                let column = self.draft.columns.get(at);
+                column.is_some_and(|column| column.fixed_default)
+            }
+            _ => false,
+        }
+    }
+
+    /// Disables the inputs that cannot be typed in: all of them while the script runs.
+    pub(super) fn lock_inputs(&mut self, cx: &mut Context<Self>) {
+        for (slot, input) in &self.form.inputs {
+            let disabled = self.running || self.read_only(*slot);
+            input.update(cx, |input, cx| {
+                input.disabled = disabled;
+                cx.notify();
+            });
+        }
+    }
+
+    /// Gives each input what can be typed in it, and reads what a foreign key on screen
+    /// needs for that.
+    pub(super) fn offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Node::Item(Part::ForeignKey, at) = self.selected
+            && let Some(key) = self.draft.foreign_keys.get(at)
+        {
+            let schema = key.ref_schema.clone();
+            self.load_tables(&schema, window, cx);
+            self.load_columns(at, window, cx);
+        }
+        for (slot, input) in &self.form.inputs {
+            let offers = match slot {
+                Slot::Type => self.catalog.types.clone(),
+                Slot::RefSchema => self.catalog.schemas.clone(),
+                Slot::RefTable => {
+                    let schema = self.value(Slot::RefSchema);
+                    let schema = match self.engine {
+                        Engine::Sqlite => self.draft.schema.clone(),
+                        _ => schema,
+                    };
+                    let mut tables = self
+                        .catalog
+                        .tables
+                        .get(&schema)
+                        .cloned()
+                        .unwrap_or_default();
+                    // A table may point at itself.
+                    if schema == self.draft.schema && !self.draft.name.is_empty() {
+                        tables.push(self.draft.name.clone().into());
+                    }
+                    tables
+                }
+                _ => continue,
+            };
+            input.update(cx, |input, cx| input.set_offers(offers, cx));
+        }
+    }
+
+    pub(super) fn input(&self, slot: Slot) -> Option<&Entity<SuggestInput>> {
+        let found = self.form.inputs.iter().find(|(of, _)| *of == slot);
+        found.map(|(_, input)| input)
+    }
+
+    pub(super) fn focus_slot(&self, slot: Slot, window: &mut Window, cx: &mut App) {
+        if let Some(input) = self.input(slot) {
+            input.read(cx).focus_handle(cx).focus(window, cx);
+        }
+    }
+}

@@ -46,6 +46,8 @@ struct Source {
     label: SourceLabel,
     /// Given and not yet applied. Never written anywhere but to the store.
     password: Option<Secret>,
+    /// Its SSL mode is the default for its host, as nobody has picked one.
+    default_ssl_mode: bool,
     /// The saved data source whose password this unwritten copy takes.
     copy_of: Option<SourceId>,
 }
@@ -156,6 +158,7 @@ impl DataSourceEditor {
             source.draft = source.stored.clone();
             source.label = source.stored_label;
             source.password = None;
+            source.default_ssl_mode = false;
             source.copy_of = None;
         }
         let order = &self.stored_order;
@@ -180,6 +183,7 @@ impl DataSourceEditor {
             stored,
             draft,
             password: None,
+            default_ssl_mode: false,
             copy_of: None,
         });
         id

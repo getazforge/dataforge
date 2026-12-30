@@ -1,17 +1,19 @@
 //! The consoles open as tabs in the editor area, the centre of the dock area, and
-//! the tab groups they are split into. The data sources and settings tabs sit among
-//! them.
+//! the tab groups they are split into. The data sources, settings and table designer
+//! tabs sit among them.
 
 mod active;
 mod batch;
 mod closing;
 mod closing_window;
 mod data_sources;
+mod designer_tabs;
 mod file_dialog;
 mod files;
 #[cfg(test)]
 pub(crate) mod files_tests;
 mod opening;
+mod output_dock;
 mod panel_tab;
 mod reopen;
 mod restore;
@@ -68,6 +70,9 @@ pub struct EditorArea {
     config_dir: Option<PathBuf>,
     data_sources: Option<data_sources::Tab>,
     settings_tab: Option<settings_tab::Tab>,
+    /// Whether the output dock was open, while the tabs on screen hide it.
+    output_before: Option<bool>,
+    designers: Vec<designer_tabs::Tab>,
     /// The tabs being closed together.
     batch: batch::Batch,
     closed: Vec<reopen::ClosedTab>,
@@ -123,6 +128,8 @@ impl EditorArea {
             config_dir,
             data_sources: None,
             settings_tab: None,
+            output_before: None,
+            designers: Vec::new(),
             batch: Default::default(),
             closed: Vec::new(),
             usages: None,
@@ -306,13 +313,7 @@ impl EditorArea {
     /// Brings the console's output on screen, opening the output dock when it is closed.
     fn reveal_output(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.output.update(cx, |panel, cx| panel.reveal_console(cx));
-        self.dock_area.update(cx, |area, cx| {
-            // A zoomed panel covers the docks.
-            area.set_zoomed_out(window, cx);
-            if !area.is_dock_open(DockPlacement::Bottom) {
-                area.toggle_dock(DockPlacement::Bottom, window, cx);
-            }
-        });
+        self.show_output_dock(window, cx);
     }
 
     fn panel_id(&self, number: u64) -> Option<PanelId> {

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use df_core::SshConfig;
 use df_driver_api::{Engine, SslMode};
-use gpui_kit::TestAppContext;
+use gpui_kit::{TestAppContext, VisualTestContext};
 
 use super::{
     add, click, dialog_open, fill, listed, names_on_disk, open, panel, save, shows, store,
@@ -36,6 +36,7 @@ fn each_engine_has_the_sections_it_can_use(cx: &mut TestAppContext) {
             let offered = Section::of(engine).contains(&section);
             assert_eq!(shows(section.id(), cx), offered, "{engine} {section:?}");
         }
+        click("source-apply", cx);
     }
     assert!(!Section::of(Engine::Sqlite).contains(&Section::Ssh));
 }
@@ -45,7 +46,9 @@ fn a_section_the_next_source_lacks_gives_way_to_general(cx: &mut TestAppContext)
     let folder = Folder::new("sections-kept");
     let (_, cx) = open(&folder, cx);
     add("lite", cx);
+    click("source-apply", cx);
     add("postg", cx);
+    click("source-apply", cx);
 
     click(Section::Ssh.id(), cx);
     assert!(shows("source-use-ssh", cx));
@@ -109,6 +112,29 @@ fn the_ssl_mode_keeps_the_ca_file_through_the_modes_that_use_one(cx: &mut TestAp
         saved.profile.config.ssl_mode,
         SslMode::VerifyFull { root_cert }
     );
+}
+
+#[gpui_kit::test]
+fn the_ssl_mode_follows_the_host_until_one_is_picked(cx: &mut TestAppContext) {
+    let folder = Folder::new("sections-ssl-default");
+    let (workspace, cx) = open(&folder, cx);
+    add("postg", cx);
+    let panel = panel(&workspace, cx);
+    let shown = |cx: &mut VisualTestContext| {
+        panel.read_with(cx, |panel, cx| {
+            panel.ssl_mode.read(cx).selected_value().copied()
+        })
+    };
+    assert_eq!(shown(cx), Some("Off"));
+    fill(Field::Host, "db.example.test", cx);
+    assert_eq!(shown(cx), Some("Verify CA and host"));
+    fill(Field::Host, "127.0.0.1", cx);
+    assert_eq!(shown(cx), Some("Off"));
+
+    panel.update(cx, |panel, cx| panel.choose_ssl_mode("Require", cx));
+    fill(Field::Host, "db.example.test", cx);
+    click("source-apply", cx);
+    assert_eq!(super::on_disk(&folder)[0].ssl_mode, SslMode::Require);
 }
 
 #[gpui_kit::test]

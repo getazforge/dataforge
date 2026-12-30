@@ -135,7 +135,7 @@ impl DataSourcesPanel {
                 list_row(("data-source-item", row), self.selected == Some(id), cx)
                     .child(content)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.select(Some(id), window, cx);
+                        this.switch_to(id, window, cx);
                     })),
             )
     }

@@ -49,7 +49,7 @@ impl ExplorerPanel {
         .detach();
     }
 
-    pub(super) fn list_schema(&mut self, key: SourceKey, schema: String, cx: &mut Context<Self>) {
+    pub fn list_schema(&mut self, key: SourceKey, schema: String, cx: &mut Context<Self>) {
         let Some(root) = self.root(key) else {
             return;
         };

@@ -3,11 +3,9 @@
 use df_driver_api::Engine;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
-use super::{
-    Commands, browse, click, dialog_open, list_in_background, open, press, schema_id, table_id,
-};
+use super::{Commands, browse, click, list_in_background, open, press, schema_id, table_id};
 use crate::backend::{Backend, BrowseCommand, Sources};
-use crate::data_sources::tests::{click as click_in, label, offered, type_text};
+use crate::data_sources::tests::{label, offered, type_text};
 use crate::palette::tests::{command_enabled, run_command};
 use crate::workspace::Workspace;
 use crate::workspace::tests::{Folder, open_in, open_with, shown};
@@ -91,11 +89,14 @@ fn a_template_opens_in_a_console_on_the_selected_table_and_runs_nothing(cx: &mut
     cx.simulate_keystrokes("alt-insert");
     assert_eq!(offered(cx)[..2], ["Query console", "Column"]);
     cx.simulate_keystrokes("escape");
-    create("column", cx);
+    create("check", cx);
 
     let (name, text) = console(&workspace, cx);
-    assert_eq!(name, "new_column.sql");
-    assert_eq!(text, "alter table s.t add column new_column varchar(100);");
+    assert_eq!(name, "new_check.sql");
+    assert_eq!(
+        text,
+        "alter table s.t\n    add constraint new_check check (1 = 1);"
+    );
     assert!(commands.try_recv().is_err());
 }
 
@@ -111,39 +112,32 @@ fn escape_gives_the_focus_back_to_the_tree(cx: &mut TestAppContext) {
     assert!(before.is_some() && before == cx.update(|window, cx| window.focused(cx)));
 }
 
-#[gpui_kit::test]
-fn a_table_opens_its_dialog_in_the_engines_own_schema(cx: &mut TestAppContext) {
-    let (_, mut commands, cx) = open_on(Engine::Postgres, &["audit", "public"], cx);
-
+/// Runs the palette's "New" for a table `u`, and returns the designer's script.
+fn new_table_script(cx: &mut VisualTestContext) -> String {
     run_command("New", cx);
     type_text("table", cx);
     cx.simulate_keystrokes("enter");
 
-    assert!(dialog_open(cx));
+    // The table name has the focus.
     type_text("u", cx);
-    click_in(("column-name", 0usize), cx);
-    type_text("id", cx);
-    click_in(("column-type", 0usize), cx);
-    type_text("int", cx);
-    let script = label("new-table-script", cx).expect("the script shows");
+    label("designer-script", cx).expect("the script shows")
+}
+
+#[gpui_kit::test]
+fn a_table_is_designed_in_the_engines_own_schema(cx: &mut TestAppContext) {
+    let (_, _commands, cx) = open_on(Engine::Postgres, &["audit", "public"], cx);
+
+    let script = new_table_script(cx);
+
     assert!(script.starts_with("create table public.u"), "{script}");
-    assert!(commands.try_recv().is_err());
 }
 
 #[gpui_kit::test]
 fn without_a_selection_a_table_goes_in_the_sources_own_database(cx: &mut TestAppContext) {
     let (_, _commands, cx) = open_on(Engine::MariaDb, &["audit", "shop"], cx);
 
-    run_command("New", cx);
-    type_text("table", cx);
-    cx.simulate_keystrokes("enter");
+    let script = new_table_script(cx);
 
-    type_text("u", cx);
-    click_in(("column-name", 0usize), cx);
-    type_text("id", cx);
-    click_in(("column-type", 0usize), cx);
-    type_text("int", cx);
-    let script = label("new-table-script", cx).expect("the script shows");
     assert!(script.starts_with("create table `shop`.`u`"), "{script}");
 }
 

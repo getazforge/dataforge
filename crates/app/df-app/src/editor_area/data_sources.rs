@@ -12,11 +12,11 @@ use gpui_kit::*;
 
 use super::EditorArea;
 use super::closing_window::ask_about_pending;
-use crate::data_sources::{Applied, ApplyRequested, CloseRequested, DataSourcesPanel, PANEL_NAME};
+pub(super) use crate::data_sources::Then;
+use crate::data_sources::{
+    Applied, ApplyRequested, CloseRequested, DataSourcesPanel, LeaveRequested, PANEL_NAME,
+};
 use crate::settings_page::StorageChanged;
-
-/// What follows Discard, or an Apply once everything is written.
-pub(super) type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub(super) struct Tab {
     panel: Entity<DataSourcesPanel>,
@@ -26,7 +26,7 @@ pub(super) struct Tab {
     closing: bool,
     /// What waits for the changes to be written.
     then: Vec<Then>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl EditorArea {
@@ -48,28 +48,41 @@ impl EditorArea {
         cx: &mut Context<Self>,
     ) {
         self.open_data_sources(window, cx);
-        let Some(tab) = &mut self.data_sources else {
-            return;
-        };
-        if tab.panel.read(cx).is_applying() {
-            let editors = cx.entity();
-            tab.then.push(Rc::new(move |window, cx| {
-                editors.update(cx, |editors, cx| {
-                    editors.add_data_source(driver, window, cx);
-                });
-            }));
-            return;
-        }
-        tab.panel
-            .update(cx, |panel, cx| panel.create(driver, window, cx));
+        self.once_written(
+            move |panel, window, cx| panel.create(driver, window, cx),
+            window,
+            cx,
+        );
     }
 
     /// Shows the data sources tab with the one saved as `name` in its form.
     pub fn edit_data_source(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_data_sources(window, cx);
-        if let Some(tab) = &self.data_sources {
-            tab.panel
-                .update(cx, |panel, cx| panel.edit_saved(name, window, cx));
+        let name = name.to_owned();
+        self.once_written(
+            move |panel, window, cx| panel.edit_saved(&name, window, cx),
+            window,
+            cx,
+        );
+    }
+
+    /// Does `act` on the tab, after the changes being written, if any.
+    fn once_written(
+        &mut self,
+        act: impl Fn(&mut DataSourcesPanel, &mut Window, &mut Context<DataSourcesPanel>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = &mut self.data_sources else {
+            return;
+        };
+        if tab.panel.read(cx).is_applying() {
+            let panel = tab.panel.clone();
+            tab.then.push(Rc::new(move |window, cx| {
+                panel.update(cx, |panel, cx| act(panel, window, cx));
+            }));
+        } else {
+            tab.panel.update(cx, |panel, cx| act(panel, window, cx));
         }
     }
 
@@ -120,6 +133,14 @@ impl EditorArea {
             }),
             cx.subscribe_in(&panel, window, Self::apply_requested),
             cx.subscribe_in(&panel, window, Self::sources_applied),
+            cx.subscribe_in(
+                &panel,
+                window,
+                |this, _, leave: &LeaveRequested, window, cx| {
+                    let LeaveRequested { discard, then } = leave;
+                    this.ask_about_unsaved_sources(discard.clone(), then.clone(), window, cx);
+                },
+            ),
         ];
         self.data_sources = Some(Tab {
             panel: panel.clone(),
@@ -150,7 +171,8 @@ impl EditorArea {
         let remove = move |window: &mut Window, cx: &mut App| {
             editors.update(cx, |editors, cx| editors.remove_data_sources(window, cx));
         };
-        self.ask_about_unsaved_sources(Rc::new(remove), window, cx);
+        let remove: Then = Rc::new(remove);
+        self.ask_about_unsaved_sources(remove.clone(), remove, window, cx);
     }
 
     /// Whether the window may close as far as the data sources go. With unsaved changes it
@@ -170,15 +192,20 @@ impl EditorArea {
         if !self.has_unsaved_sources(cx) {
             return true;
         }
-        self.ask_about_unsaved_sources(then, window, cx);
+        self.ask_about_unsaved_sources(then.clone(), then, window, cx);
         false
     }
 
     /// Keeps the tab from writing the storage mode it was loaded with over the new one.
-    pub(super) fn storage_changed(&mut self, changed: &StorageChanged, cx: &mut Context<Self>) {
+    pub(super) fn storage_changed(
+        &mut self,
+        changed: &StorageChanged,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(tab) = &self.data_sources {
             tab.panel
-                .update(cx, |panel, _| panel.storage_changed(changed));
+                .update(cx, |panel, cx| panel.storage_changed(changed, window, cx));
         }
     }
 
@@ -188,10 +215,11 @@ impl EditorArea {
             .is_some_and(|tab| tab.panel.read(cx).has_unsaved_changes())
     }
 
-    /// Asks whether to drop or write the unsaved changes, then goes on with `then`;
-    /// Cancel leaves everything as it is.
+    /// Asks whether to drop or write the unsaved changes, which leads to `discard`, or to
+    /// `then` once they are written; Cancel leaves everything as it is.
     fn ask_about_unsaved_sources(
         &mut self,
+        discard: Then,
         then: Then,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -212,7 +240,12 @@ impl EditorArea {
                 .overlay_closable(false)
                 // Enter writes nothing: the answer takes a click.
                 .on_ok(|_, _, _| false)
-                .child(answers(&editors, panel.read(cx).can_apply(), then.clone()))
+                .child(answers(
+                    &editors,
+                    panel.read(cx).can_apply(),
+                    discard.clone(),
+                    then.clone(),
+                ))
         }));
     }
 
@@ -308,9 +341,14 @@ impl EditorArea {
 }
 
 /// The buttons of the dialog about unsaved changes. Each closes it.
-fn answers(editors: &Entity<EditorArea>, can_apply: bool, then: Then) -> impl IntoElement {
+fn answers(
+    editors: &Entity<EditorArea>,
+    can_apply: bool,
+    discard: Then,
+    then: Then,
+) -> impl IntoElement {
     let button = |id: &'static str, label: &'static str| Button::new(id).label(label);
-    let (editors, discard) = (editors.clone(), then.clone());
+    let editors = editors.clone();
     h_flex()
         .justify_end()
         .gap_2()
@@ -324,7 +362,6 @@ fn answers(editors: &Entity<EditorArea>, can_apply: bool, then: Then) -> impl In
                 .on_click(move |_, window, cx| {
                     // The focus the dialog gives back comes first, then `then` moves it.
                     window.close_dialog(cx);
-                    // What is not applied goes with the tab, or with the window.
                     discard(window, cx);
                 }),
         )

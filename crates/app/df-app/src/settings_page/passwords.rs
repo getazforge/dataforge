@@ -1,5 +1,5 @@
-//! The page of the passwords: whether each data source's is kept in the OS keychain or
-//! not at all.
+//! The page of the passwords: whether each data source's is kept in the OS keychain, in
+//! memory until the app closes, or not at all.
 
 use std::sync::Arc;
 
@@ -10,6 +10,7 @@ use gpui_kit::component::{ActiveTheme, WindowExt, h_flex};
 use gpui_kit::*;
 
 use super::{PASSWORDS, SettingsPanel, StorageChanged};
+use crate::data_sources::{STORAGES, storage_name};
 use crate::dialog::{DialogBody, open_dialog};
 use crate::engine_icon::engine_icon;
 use crate::form_layout::{group, line, row};
@@ -73,22 +74,37 @@ impl SettingsPanel {
         set
     }
 
-    /// Stops storing the password, once the user agrees to lose the one stored.
-    fn stop_storing(&mut self, source: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// [`Self::set_storage`], showing on the page why it failed.
+    fn try_storage(
+        &mut self,
+        source: &str,
+        storage: PasswordStorage,
+        password: Option<Secret>,
+        cx: &mut Context<Self>,
+    ) {
+        let set = self.set_storage(source, storage, password, cx);
+        self.error = set.err().map(|error| (PASSWORDS, error.to_string().into()));
+    }
+
+    /// Stops storing the password, for `storage` from then on, once the user agrees to lose the one stored.
+    fn stop_storing(
+        &mut self,
+        source: String,
+        storage: PasswordStorage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let question = format!("The stored password of {source} will be removed.");
         let view = cx.new(|_| PromptView::confirm(question, "Remove"));
-        let dialog = open_dialog("Do not store password".into(), &view, window, cx);
+        let dialog = open_dialog("Remove stored password".into(), &view, window, cx);
         self.passwords.confirming = Some(cx.subscribe_in(
             &view,
             window,
-            move |this, view, _: &Submitted, window, cx| match this.set_storage(
-                &source,
-                PasswordStorage::Never,
-                None,
-                cx,
-            ) {
-                Ok(()) => window.close_dialog_by_id(dialog, cx),
-                Err(error) => view.update(cx, |view, cx| view.failed(error.to_string(), cx)),
+            move |this, view, _: &Submitted, window, cx| {
+                match this.set_storage(&source, storage, None, cx) {
+                    Ok(()) => window.close_dialog_by_id(dialog, cx),
+                    Err(error) => view.update(cx, |view, cx| view.failed(error.to_string(), cx)),
+                }
             },
         ));
     }
@@ -103,11 +119,7 @@ impl SettingsPanel {
             };
             // The tab may be closed by now.
             let _ = this.update(cx, |this, cx| {
-                let stored =
-                    this.set_storage(&source, PasswordStorage::Keychain, Some(password), cx);
-                this.error = stored
-                    .err()
-                    .map(|error| (PASSWORDS, error.to_string().into()));
+                this.try_storage(&source, PasswordStorage::Keychain, Some(password), cx);
             });
         };
         password_prompt::ask(name, "Save", answer, window, cx);
@@ -146,36 +158,31 @@ impl SettingsPanel {
     ) -> impl IntoElement + use<> {
         let config = &saved.profile.config;
         let storage = saved.storage;
-        let choice = |id: &'static str, label: &'static str, of: PasswordStorage| {
+        let choices = STORAGES.map(|of| {
+            let id = match of {
+                PasswordStorage::Keychain => "password-keychain",
+                PasswordStorage::Session => "password-session",
+                PasswordStorage::Never => "password-never",
+            };
+            let source = config.name.clone();
             Radio::new((id, position))
-                .label(label)
+                .label(storage_name(of))
                 .checked(storage == of)
-        };
-        let (keep, stop) = (config.name.clone(), config.name.clone());
+                .on_change(cx.listener(move |this, _, window, cx| {
+                    let source = source.clone();
+                    match (storage, of) {
+                        _ if storage == of => {}
+                        (_, PasswordStorage::Keychain) => this.start_storing(source, window, cx),
+                        (PasswordStorage::Keychain, _) => {
+                            this.stop_storing(source, of, window, cx);
+                        }
+                        _ => this.try_storage(&source, of, None, cx),
+                    }
+                }))
+        });
         h_flex()
             .gap_1p5()
             .child(engine_icon(config.engine, cx))
-            .child(
-                row(config.name.clone()).child(
-                    h_flex()
-                        .gap_4()
-                        .child(
-                            choice("password-keychain", "Keychain", PasswordStorage::Keychain)
-                                .on_change(cx.listener(move |this, _, window, cx| {
-                                    if storage != PasswordStorage::Keychain {
-                                        this.start_storing(keep.clone(), window, cx);
-                                    }
-                                })),
-                        )
-                        .child(
-                            choice("password-never", "Do not store", PasswordStorage::Never)
-                                .on_change(cx.listener(move |this, _, window, cx| {
-                                    if storage != PasswordStorage::Never {
-                                        this.stop_storing(stop.clone(), window, cx);
-                                    }
-                                })),
-                        ),
-                ),
-            )
+            .child(row(config.name.clone()).child(h_flex().gap_4().children(choices)))
     }
 }

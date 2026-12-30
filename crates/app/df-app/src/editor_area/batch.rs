@@ -8,6 +8,7 @@ use gpui_kit::component::dock::PanelId;
 use gpui_kit::*;
 
 use super::EditorArea;
+use crate::table_designer::DesignerEvent;
 use crate::{data_sources, settings_page};
 
 #[derive(Default)]
@@ -52,6 +53,10 @@ impl EditorArea {
     fn request_close(&mut self, id: PanelId, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some(number) = self.number_of(id) {
             self.close(number, window, cx);
+            return true;
+        }
+        if let Some(panel) = self.designer(id) {
+            panel.update(cx, |_, cx| cx.emit(DesignerEvent::CloseRequested));
             return true;
         }
         let area = self.dock_area.read(cx);

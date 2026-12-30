@@ -1,31 +1,38 @@
 //! What happens around the panels: notices to show, passwords to ask for, and what the
 //! explorer wants of the other panels.
 
+use gpui_kit::component::dock::{DockArea, DockEvent};
 use gpui_kit::*;
 use tokio::sync::oneshot;
 
 use super::{Setup, Workspace};
 use crate::backend::{PasswordRequest, Sources};
 use crate::explorer::{
-    DataSourcesRequested, DisconnectRequested, ExplorerPanel, NewQueryFileRequested,
-    UsagesRequested,
+    DataSourcesRequested, DesignerRequested, DisconnectRequested, ExplorerPanel,
+    NewQueryFileRequested, UsagesRequested,
 };
 use crate::notifications::{self, Notice};
+use crate::output::{Opened, OutputPanel};
 use crate::{password_prompt, source_label};
 
 /// Stop with the workspace.
 pub(super) struct Events {
     _usages: Subscription,
+    /// The output dock hides and comes back with the tabs, and shows what is opened in it.
+    _output: [Subscription; 2],
     _notices: Subscription,
     _data_sources: Subscription,
     _disconnect: Subscription,
     _new_file: Subscription,
+    _designer: Subscription,
     _passwords: Task<()>,
 }
 
 pub(super) fn watch(
     setup: &Setup,
     explorer: &Entity<ExplorerPanel>,
+    output: &Entity<OutputPanel>,
+    dock_area: &Entity<DockArea>,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Events {
@@ -62,6 +69,15 @@ pub(super) fn watch(
                 .update(cx, |editors, cx| editors.new_query_file(window, cx));
         },
     );
+    let designer = cx.subscribe_in(
+        explorer,
+        window,
+        |this, _, requested: &DesignerRequested, window, cx| {
+            this.editors.update(cx, |editors, cx| {
+                editors.open_designer(requested, window, cx)
+            });
+        },
+    );
     let usages = cx.subscribe_in(
         explorer,
         window,
@@ -71,11 +87,25 @@ pub(super) fn watch(
             });
         },
     );
+    let output = [
+        cx.subscribe_in(dock_area, window, |this, _, event, window, cx| {
+            if matches!(event, DockEvent::LayoutChanged) {
+                this.editors
+                    .update(cx, |editors, cx| editors.fit_output(window, cx));
+            }
+        }),
+        cx.subscribe_in(output, window, |this, _, _: &Opened, window, cx| {
+            this.editors
+                .update(cx, |editors, cx| editors.show_output_dock(window, cx));
+        }),
+    ];
     Events {
+        _output: output,
         _usages: usages,
         _notices: notices,
         _data_sources: data_sources,
         _new_file: new_file,
+        _designer: designer,
         _disconnect: disconnect,
         _passwords: ask_passwords(&setup.sources, window, cx),
     }

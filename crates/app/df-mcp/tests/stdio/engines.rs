@@ -239,6 +239,8 @@ async fn sources_the_assistant_adds(client: &mut Client, home: &std::path::Path,
     let added = crate::sources::saved(home, "shop@db.example");
     assert_eq!(added.ai_access, AiAccess::Off);
     assert_eq!(added.profile.password, None);
+    let verified = df_driver_api::SslMode::VerifyFull { root_cert: None };
+    assert_eq!(added.profile.config.ssl_mode, verified);
 
     let redis = profile("cache", Engine::Redis, 6379, "0");
     save(home, redis, PasswordStorage::Keychain, AiAccess::ReadOnly);

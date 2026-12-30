@@ -2,6 +2,8 @@
 //! keywords are not PostgreSQL's.
 
 mod column;
+mod comment;
+mod constraint;
 mod default;
 mod object;
 mod table;
@@ -11,6 +13,11 @@ use std::borrow::Cow;
 
 pub use column::{
     add_check, add_column, drop_column, rename_column, retype_column, retype_column_keeping_default,
+};
+pub use comment::add_comment;
+pub use constraint::{
+    add_default, add_foreign_key, add_primary_key, add_unique, drop_constraint, drop_default,
+    drop_index,
 };
 pub use object::{drop_routine, drop_schema, drop_table, drop_view, rename_object, truncate_table};
 pub use table::{create_design_index, create_table};

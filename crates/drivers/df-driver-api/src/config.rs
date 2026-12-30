@@ -79,8 +79,8 @@ pub enum SslMode {
     },
     /// [`SslMode::VerifyCa`], and the certificate names the host that was asked for.
     VerifyFull {
-        /// PEM file of the only certificates to trust. `None` asks for the system's
-        /// roots, which drivers do not support yet and refuse.
+        /// PEM file of the only certificates to trust. `None` trusts the operating
+        /// system's roots; a driver that cannot refuses to connect.
         root_cert: Option<PathBuf>,
     },
 }
