@@ -9,7 +9,7 @@ use crate::{CoreError, Explorer};
 /// The first of `items` that `written` names. PostgreSQL's names are already as its catalog
 /// has them. On the others the server's settings say whether case matters: where it does,
 /// what runs is written exactly, so the exact name wins; else one that differs only in case.
-pub(super) fn named<'i, T>(
+pub(crate) fn named<'i, T>(
     dialect: Dialect,
     items: &'i [T],
     name: impl Fn(&T) -> Option<&str>,

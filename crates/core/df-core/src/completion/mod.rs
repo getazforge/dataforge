@@ -13,7 +13,8 @@ use df_driver_api::Engine;
 use df_sql::references::{TableReference, from_site, join_site, qualifier_at, table_references_as};
 use df_sql::{Dialect, statement_at_as};
 
-use self::resolve::{CurrentSchema, alias, is_alias_or_table, listed_schema, named, schema_of};
+pub(crate) use self::resolve::named;
+use self::resolve::{CurrentSchema, alias, is_alias_or_table, listed_schema, schema_of};
 use crate::grid::quoting::quote_for;
 use crate::schema::dialect_of;
 use crate::{CoreError, Explorer};
