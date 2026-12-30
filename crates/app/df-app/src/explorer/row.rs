@@ -2,6 +2,7 @@
 //! it is, its name and, muted, how many objects it holds or what a column's type is.
 
 use df_core::ObjectKind;
+use df_core::connection::Exposure;
 use df_driver_api::Engine;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::list::ListItem;
@@ -17,6 +18,7 @@ use super::model::{Kind, PartKind};
 use super::roots::Root;
 use super::{Connection, ExplorerPanel, documentation, folders, schema_chooser};
 use crate::engine_icon::engine_icon;
+use crate::exposure_mark;
 use crate::source_label;
 use crate::theme::row_height;
 
@@ -40,6 +42,7 @@ struct OfSource {
     connection: Connection,
     /// Why the source is not connected, if it should be.
     failure: Option<SharedString>,
+    exposure: Option<Exposure>,
 }
 
 impl Shown {
@@ -95,6 +98,7 @@ impl OfSource {
             engine: root.backend.engine(),
             connection: root.connection,
             failure: root.failure().map(|why| why.to_owned().into()),
+            exposure: root.backend.exposure(),
         }
     }
 
@@ -128,6 +132,11 @@ pub(super) fn row(
     let bookmarked = explorer.bookmarked(&item.id).is_some();
     // Of a source alone.
     let state = source.as_ref().filter(|_| *kind == Kind::Source);
+    // The weaker exposure is left to the data source's form.
+    let exposed = state
+        .and_then(|source| source.exposure)
+        .filter(|exposure| *exposure == Exposure::NotEncrypted)
+        .map(|exposure| exposure_mark::mark(exposure, cx));
     let state = state.map(|source| source.state(cx));
     let guides = (0..entry.depth()).map(|_| {
         div().flex_none().w(STEP).h_full().child(
@@ -195,6 +204,7 @@ pub(super) fn row(
             }),
         )
         .child(name)
+        .children(exposed)
         .children(state)
         .children(
             schema_chooser::badge(panel, &item.id, cx)

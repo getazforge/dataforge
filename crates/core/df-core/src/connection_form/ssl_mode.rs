@@ -1,6 +1,6 @@
-use std::net::IpAddr;
-
 use df_driver_api::{Engine, SslMode};
+
+use crate::connection::is_remote;
 
 /// The mode a new data source starts with (SEC-10): verified against the system's roots
 /// for a PostgreSQL server across a network, plain text for the rest.
@@ -10,17 +10,6 @@ pub(crate) fn default_ssl_mode(engine: Engine, host: &str) -> SslMode {
     } else {
         SslMode::Disable
     }
-}
-
-/// Whether `host` names another machine: neither loopback nor the folder of a Unix socket.
-fn is_remote(host: &str) -> bool {
-    let local = host.is_empty()
-        || host.starts_with('/')
-        || host.eq_ignore_ascii_case("localhost")
-        || host
-            .parse()
-            .is_ok_and(|address: IpAddr| address.is_loopback());
-    !local
 }
 
 #[cfg(test)]

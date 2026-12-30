@@ -42,6 +42,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use df_core::connection::Exposure;
 use df_core::{Confirmation, CoreError, ScriptConfirmation};
 use df_driver_api::{Engine, ErrorKind, SchemaObjects, TableDefinition, TableDetails};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -144,6 +145,7 @@ impl Backend {
             name,
             engine: Engine::Postgres,
             database: String::new(),
+            exposure: None,
         };
         let (commands, _) = mpsc::unbounded_channel();
         let backend = Self::new(SourceKey::next(), source, commands, PageSizes::default());
@@ -203,6 +205,10 @@ impl Backend {
         self.known.borrow().source.engine
     }
 
+    pub fn exposure(&self) -> Option<Exposure> {
+        self.known.borrow().source.exposure
+    }
+
     /// A backend with no core behind it: every request fails, and nothing connects.
     #[cfg(test)]
     pub fn disconnected() -> Self {
@@ -233,6 +239,7 @@ impl Backend {
             name: name.to_owned(),
             engine,
             database: "shop".to_owned(),
+            exposure: None,
         };
         let backend = Self::new(key, source, commands, PageSizes::default());
         (backend, receiver)
