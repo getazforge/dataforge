@@ -12,7 +12,7 @@ use crate::backend::PREVIEW_ROWS;
 use crate::visible::visible;
 
 /// Room for the rows, kept while they are read so that the dialog does not jump.
-const PREVIEW_HEIGHT: Pixels = px(296.);
+pub const PREVIEW_HEIGHT: Pixels = px(296.);
 /// More than the preview has room for.
 const LINE_CHARACTERS: usize = 500;
 const LINES: usize = 1_000;
@@ -45,7 +45,12 @@ pub fn format_menu(
 }
 
 /// The frame `rows` scroll in.
-pub fn preview(id: &'static str, rows: impl IntoIterator<Item = Div>, cx: &App) -> Div {
+pub fn preview(
+    id: &'static str,
+    height: Pixels,
+    rows: impl IntoIterator<Item = Div>,
+    cx: &App,
+) -> Div {
     v_flex()
         .gap_1()
         .child(
@@ -57,7 +62,7 @@ pub fn preview(id: &'static str, rows: impl IntoIterator<Item = Div>, cx: &App) 
         .child(
             h_flex()
                 .id(id)
-                .h(PREVIEW_HEIGHT)
+                .h(height)
                 .p_2()
                 .border_1()
                 .border_color(cx.theme().border)

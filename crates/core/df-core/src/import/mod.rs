@@ -26,7 +26,7 @@ use rows::Target;
 
 use crate::query::{begin_statement, rollback_statement};
 use crate::transfer::TableId;
-use crate::{CoreError, Format};
+use crate::{CoreError, Format, TableDraft};
 
 /// Rows per INSERT, at most.
 const BATCH_ROWS: usize = 500;
@@ -39,12 +39,21 @@ pub struct ImportOptions {
     /// The first record holds the column names (CSV and TSV: a described format says
     /// so itself).
     pub header: bool,
-    /// Create the table, with the proposed column types, before inserting.
-    pub create_table: bool,
-    /// The column of an existing table that takes each field, by position; `None` leaves
-    /// the field out. Empty for the columns the header names, or the table's order.
+    /// Create the table before inserting; `None` for one that exists.
+    pub create: Option<NewTable>,
+    /// The column that takes each field, by position; `None` leaves the field out. Empty
+    /// for the columns the header names, or the table's order. Not of a proposed table.
     pub columns: Vec<Option<String>>,
     pub on_error: OnError,
+}
+
+/// The table an import creates.
+#[derive(Clone, Debug)]
+pub enum NewTable {
+    /// Every column of the file, with the proposed types.
+    Proposed,
+    /// As the user left it. The draft's names are those of the table imported into.
+    Designed(Box<TableDraft>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -107,43 +116,36 @@ impl fmt::Display for Rejection {
 /// The start of a file, as it is imported.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sample {
-    /// Named by the header, or `column1`, ...
-    pub columns: Vec<String>,
+    /// Those a new table would get: named by the header (or `column1`, ...), with types
+    /// proposed from the first records, more than are shown.
+    pub columns: Vec<ProposedColumn>,
     pub rows: Vec<Vec<Option<String>>>,
 }
 
-/// The first `rows` rows of `path`; `header` as in [`ImportOptions`].
+/// The first `rows` rows of `path` and its columns, with types of `engine`; `header` as in
+/// [`ImportOptions`].
 pub async fn sample(
+    engine: Engine,
     path: &Path,
     format: &Format,
     header: bool,
     rows: usize,
 ) -> Result<Sample, CoreError> {
     let (mut reader, names) = Reader::open(path, format, header).await?;
-    let records = read_up_to(&mut reader, rows, usize::MAX).await?;
+    let records = read_up_to(&mut reader, SAMPLE_ROWS, usize::MAX).await?;
+    let columns = propose(engine, names, &records);
+    let records = records.into_iter().take(rows);
     Ok(Sample {
-        columns: column_names(names, &records),
-        rows: records.into_iter().map(|record| record.fields).collect(),
+        columns,
+        rows: records.map(|record| record.fields).collect(),
     })
 }
 
-/// The columns a new table would get: names from the header (or `column1`, ...) and
-/// types of `engine` from the first records.
-pub async fn preview(
-    engine: Engine,
-    path: &Path,
-    format: Format,
-    header: bool,
-) -> Result<Vec<ProposedColumn>, CoreError> {
-    let (mut reader, names) = Reader::open(path, &format, header).await?;
-    let sample = read_up_to(&mut reader, SAMPLE_ROWS, usize::MAX).await?;
-    Ok(propose(engine, names, &sample))
-}
-
 /// Imports `path` into `table` and returns what was stored and rejected. `progress` hears
-/// the running total of imported rows after each batch. Setting `cancel` stops it. Once it
+/// the running total of imported rows: zero once the table is there to take them, and then
+/// after each batch. Setting `cancel` stops it. Once it
 /// started, [`CoreError::NothingImported`] and [`CoreError::ImportCancelled`] leave the
-/// table as it was.
+/// table as it was, or without it when the import was to create it.
 pub async fn to_table(
     session: &mut dyn Session,
     engine: Engine,
@@ -189,7 +191,7 @@ async fn load(
 ) -> Result<ImportReport, CoreError> {
     let mut batch = Vec::new();
     let mapping;
-    if options.create_table {
+    if let Some(NewTable::Proposed) = options.create {
         batch = read_up_to(&mut reader, SAMPLE_ROWS, usize::MAX).await?;
         let proposed = propose(target.engine, names, &batch);
         mapping = Mapping::all(Some(proposed.len()));
@@ -197,14 +199,22 @@ async fn load(
             .execute(&create_table(&target, &proposed), 0)
             .await?;
         target.created(proposed);
-    } else if options.columns.is_empty() {
-        mapping = Mapping::all(names.as_ref().map(Vec::len));
-        target.existing(session, names).await?;
     } else {
-        mapping = Mapping::chosen(&options.columns);
-        let names = options.columns.into_iter().flatten().collect();
-        target.existing(session, Some(names)).await?;
+        if let Some(NewTable::Designed(draft)) = &options.create {
+            session
+                .execute(draft.script(target.engine)?.script(), 0)
+                .await?;
+        }
+        if options.columns.is_empty() {
+            mapping = Mapping::all(names.as_ref().map(Vec::len));
+            target.existing(session, names).await?;
+        } else {
+            mapping = Mapping::chosen(&options.columns);
+            let names = options.columns.into_iter().flatten().collect();
+            target.existing(session, Some(names)).await?;
+        }
     }
+    progress(0);
     let mut report = ImportReport::default();
     loop {
         if batch.is_empty() {
@@ -320,7 +330,7 @@ mod tests {
             let options = ImportOptions {
                 format: Format::Csv,
                 header: true,
-                create_table: false,
+                create: None,
                 columns: Vec::new(),
                 on_error: OnError::Abort,
             };
@@ -354,7 +364,7 @@ mod tests {
             let options = ImportOptions {
                 format: format.clone(),
                 header: true,
-                create_table: false,
+                create: None,
                 columns: Vec::new(),
                 on_error: OnError::Abort,
             };
@@ -370,14 +380,14 @@ mod tests {
                 &mut |_| {},
             )
             .await;
-            let previewed = preview(Engine::Postgres, path, format, true).await;
+            let sampled = sample(Engine::Postgres, path, &format, true, 1).await;
 
             assert!(matches!(
                 imported,
                 Err(CoreError::UnsupportedImportFormat(_))
             ));
             assert!(matches!(
-                previewed,
+                sampled,
                 Err(CoreError::UnsupportedImportFormat(_))
             ));
             assert!(session.sent.is_empty());

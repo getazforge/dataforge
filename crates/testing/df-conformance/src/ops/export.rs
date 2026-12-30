@@ -306,7 +306,7 @@ async fn round_trip(
         let options = ImportOptions {
             format: format.clone(),
             header,
-            create_table: false,
+            create: None,
             columns: Vec::new(),
             on_error: OnError::Abort,
         };

@@ -20,7 +20,7 @@ use df_core::compare::data::compare_results;
 use df_core::transfer::{CopyPlan, TableId};
 use df_driver_api::{Engine, RowSet};
 use gpui_kit::component::WindowExt;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{Disableable, h_flex};
 use gpui_kit::*;
 
@@ -247,16 +247,40 @@ pub fn dialog_buttons<V: DialogBody>(
     h_flex()
         .justify_end()
         .gap_2()
+        .child(cancel_button(cx))
+        .child(closing_button(action, ready, run, cx))
+}
+
+pub fn cancel_button<V: DialogBody>(cx: &mut Context<V>) -> Button {
+    Button::new("transfer-cancel")
+        .label("Cancel")
+        .on_click(cx.listener(|view: &mut V, _, window, cx| {
+            if view.allows_close(cx) {
+                window.close_dialog(cx);
+            }
+        }))
+}
+
+/// Asks, in the place of a dialog's buttons, whether to lose what was changed; `keep`
+/// goes back to it.
+pub fn discard_buttons<V: DialogBody>(keep: impl Fn(&mut V) + 'static, cx: &mut Context<V>) -> Div {
+    h_flex()
+        .gap_2()
+        .child(div().flex_1().child("Discard changes?"))
         .child(
-            Button::new("transfer-cancel")
-                .label("Cancel")
-                .on_click(cx.listener(|view: &mut V, _, window, cx| {
-                    if view.allows_close(cx) {
-                        window.close_dialog(cx);
-                    }
+            Button::new("transfer-keep")
+                .label("Keep editing")
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    keep(view);
+                    cx.notify();
                 })),
         )
-        .child(closing_button(action, ready, run, cx))
+        .child(
+            Button::new("transfer-discard")
+                .label("Discard")
+                .danger()
+                .on_click(|_, window, cx| window.close_dialog(cx)),
+        )
 }
 
 /// A button that closes the dialog before it goes ahead.

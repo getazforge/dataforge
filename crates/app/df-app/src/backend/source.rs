@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use df_core::connection::{ProfileStore, SavedProfile};
+use df_core::connection::{Exposure, ProfileStore, SavedProfile};
 use df_driver_api::Engine;
 use forge_secrets::SecretStore;
 
@@ -53,6 +53,7 @@ pub struct DataSource {
     pub engine: Engine,
     /// As typed in the data source; empty when its engine has none, or for the default.
     pub database: String,
+    pub exposure: Option<Exposure>,
 }
 
 impl From<&SavedProfile> for DataSource {
@@ -62,6 +63,7 @@ impl From<&SavedProfile> for DataSource {
             name: config.name.clone(),
             engine: config.engine,
             database: config.database.clone(),
+            exposure: Exposure::of(&saved.profile),
         }
     }
 }

@@ -55,6 +55,16 @@ pub fn build(
     if let Some(node) = explorer.node(id).cloned() {
         return object_menu(menu, &node, panel, window, cx);
     }
+    let tables = explorer.located(id);
+    let tables = tables.and_then(|(root, id)| root.model.schema_of_tables(&id).cloned());
+    if let Some(schema) = tables {
+        let import = commands::commands()
+            .iter()
+            .filter(|command| Run::of(command) == Some(Run::Import));
+        return import.fold(menu.min_w(popup::MENU_WIDTH), |menu, command| {
+            menu.item(item(command, &schema, panel, cx))
+        });
+    }
     if let Some(path) = folder_path(id) {
         return folders::folder_menu(menu, path, panel, window, cx);
     }

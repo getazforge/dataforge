@@ -10,7 +10,7 @@ use gpui_kit::component::tree::TreeItem;
 use crate::backend::SourceKey;
 
 use super::{
-    DATABASE, Node, Part, SEP, SOURCE, Schema, TreeModel, details, relation_id, schema_id,
+    DATABASE, Node, Part, SEP, SOURCE, Schema, TABLES, TreeModel, details, relation_id, schema_id,
 };
 
 /// The items of one build, and what those that stand for something stand for.
@@ -186,7 +186,7 @@ impl Builder {
             })
             .collect();
         [
-            (self.tables_name.unwrap_or("tables"), tables),
+            (self.tables_name.unwrap_or(TABLES), tables),
             ("views", plain),
             ("materialized views", materialized),
             ("routines", routines),

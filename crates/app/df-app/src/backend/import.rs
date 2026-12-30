@@ -5,9 +5,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use df_core::import::{self, ImportOptions, OnError, Sample};
+use df_core::import::{self, ImportOptions, NewTable, OnError, Sample};
 use df_core::transfer::TableId;
-use df_core::{CoreError, Format};
+use df_core::{CoreError, Format, Problem, TableDraft};
+use df_driver_api::Engine;
+use tokio::sync::oneshot;
 
 use super::stop::stoppable;
 use super::{Backend, BrowseCommand, Core, PREVIEW_ROWS};
@@ -19,10 +21,15 @@ pub struct Import {
     pub format: Format,
     /// Of CSV and TSV: the first line names the columns.
     pub header: bool,
+    /// The table to create first; `None` for one that exists.
+    pub create: Option<Box<TableDraft>>,
     /// The table's column for each of the file's; `None` leaves one out.
     pub columns: Vec<Option<String>>,
     /// Set to stop it; the table is then as it was.
     pub cancel: Arc<AtomicBool>,
+    /// Told once the table is there to take the rows, or which field of a new one the
+    /// server refuses, and why. Dropped when the import ends before for another reason.
+    pub started: oneshot::Sender<Result<(), (Problem, String)>>,
 }
 
 impl Backend {
@@ -46,11 +53,12 @@ impl Backend {
 }
 
 pub(super) async fn sample_file(
+    engine: Engine,
     path: PathBuf,
     format: Format,
     header: bool,
 ) -> Result<Sample, CoreError> {
-    import::sample(&path, &format, header, PREVIEW_ROWS).await
+    import::sample(engine, &path, &format, header, PREVIEW_ROWS).await
 }
 
 impl Core {
@@ -62,11 +70,17 @@ impl Core {
         let options = ImportOptions {
             format: import.format,
             header: import.header,
-            create_table: false,
+            create: import.create.clone().map(NewTable::Designed),
             columns: import.columns,
             on_error: OnError::Abort,
         };
-        let mut progress = |_| {};
+        let mut started = Some(import.started);
+        let mut progress = |_| {
+            if let Some(started) = started.take() {
+                // The dialog may be gone.
+                let _ = started.send(Ok(()));
+            }
+        };
         let imported = import::to_table(
             &mut *session,
             engine,
@@ -77,6 +91,12 @@ impl Core {
             &mut progress,
         );
         let report = stoppable(imported, &import.cancel, &[canceller]).await;
+        if let (Err(error), Some(draft), Some(started)) = (&report, import.create, started)
+            && let Some(error) = error.driver_error()
+            && let Some(problem) = draft.refused(engine, error)
+        {
+            let _ = started.send(Err((problem, error.message.clone())));
+        }
         report.map(|report| report.imported)
     }
 }

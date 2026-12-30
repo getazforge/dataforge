@@ -10,11 +10,11 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::export::{Destination, ExportSource};
-use super::{closing_button, dialog_buttons};
+use super::{closing_button, dialog_buttons, discard_buttons};
 use crate::dialog::{DialogBody, message};
 use crate::form_layout::{check_row, line, row};
 use crate::icons::icon_button;
@@ -311,26 +311,6 @@ impl ExportView {
                 cx,
             ))
     }
-
-    fn discard_buttons(&self, cx: &mut Context<Self>) -> Div {
-        h_flex()
-            .gap_2()
-            .child(div().flex_1().child("Discard changes?"))
-            .child(
-                Button::new("export-keep")
-                    .label("Keep editing")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.discarding = false;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("export-discard")
-                    .label("Discard")
-                    .danger()
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
-            )
-    }
 }
 
 /// The format and options of the last export, or CSV.
@@ -390,10 +370,15 @@ impl Render for ExportView {
         v_flex()
             .gap_3()
             .child(self.form(cx))
-            .child(transfer::preview("export-preview", [text], cx))
+            .child(transfer::preview(
+                "export-preview",
+                transfer::PREVIEW_HEIGHT,
+                [text],
+                cx,
+            ))
             .children(error.map(|error| message("export-error", error, danger)))
             .child(match self.discarding {
-                true => self.discard_buttons(cx),
+                true => discard_buttons(|this: &mut Self| this.discarding = false, cx),
                 false => self.buttons(cx),
             })
     }

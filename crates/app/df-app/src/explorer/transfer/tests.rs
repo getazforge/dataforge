@@ -1,16 +1,17 @@
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
 use df_core::commands::commands;
-use df_core::import::Sample;
-use df_core::transfer::TableId;
+use df_core::import::{ProposedColumn, Sample, SqlType};
 use df_core::{CoreError, Format};
 use df_driver_api::{ColumnInfo, Engine, TableDetails};
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use tokio::sync::oneshot;
 
 use super::import_dialog::ImportView;
-use super::{Node, TableAt, open_import};
-use crate::backend::{Backend, BrowseCommand, SourceKey, TableRows};
+use super::{ImportInto, Node, open_import};
+use crate::backend::{Backend, BrowseCommand, Import, SourceKey, TableRows};
 use crate::data_sources::tests::label;
 use crate::data_transfer::{Destination, ExportSource, start_export};
 use crate::explorer::actions::can_run;
@@ -46,14 +47,13 @@ fn choose(
     commands: &mut Commands,
     cx: &mut VisualTestContext,
 ) -> Entity<ImportView> {
-    let into = TableAt {
+    let into = ImportInto {
         source: source.clone(),
-        table: TableId {
-            schema: "s".into(),
-            table: "t".into(),
-        },
+        schema: "s".into(),
+        table: Some("t".into()),
     };
-    let view = cx.update(|window, cx| open_import(PathBuf::from(file), into, window, cx));
+    let created = Rc::new(|_, _, _: &mut _| panic!("no table is created"));
+    let view = cx.update(|window, cx| open_import(PathBuf::from(file), into, created, window, cx));
     describe(sample, commands, cx);
     view
 }
@@ -80,7 +80,11 @@ pub(crate) fn describe(sample: Sample, commands: &mut Commands, cx: &mut VisualT
 }
 
 /// Answers the first rows the dialog asks for, and returns how it reads the file.
-fn show(sample: Sample, commands: &mut Commands, cx: &mut VisualTestContext) -> (Format, bool) {
+pub(super) fn show(
+    sample: Sample,
+    commands: &mut Commands,
+    cx: &mut VisualTestContext,
+) -> (Format, bool) {
     cx.run_until_parked();
     let BrowseCommand::SampleFile(_, format, header, reply) = browse(commands) else {
         panic!("expected the file's first rows");
@@ -94,7 +98,13 @@ pub(crate) fn sample(columns: &[&str]) -> Sample {
     let row = columns.iter().map(|name| Some(format!("a {name}\nb")));
     Sample {
         rows: vec![row.collect(), vec![None; columns.len()]],
-        columns: columns.iter().map(|&name| name.to_owned()).collect(),
+        columns: columns
+            .iter()
+            .map(|&name| ProposedColumn {
+                name: name.to_owned(),
+                sql_type: SqlType::Text,
+            })
+            .collect(),
     }
 }
 
@@ -102,8 +112,23 @@ fn targets(columns: &[Option<&str>]) -> Vec<Option<String>> {
     columns.iter().map(|c| c.map(str::to_owned)).collect()
 }
 
+/// The import sent to run, which finds its table, and the sender of its result.
+pub(super) fn begin(
+    commands: &mut Commands,
+    cx: &mut VisualTestContext,
+) -> (Import, oneshot::Sender<Result<u64, CoreError>>) {
+    let BrowseCommand::Import(mut sent, reply) = browse(commands) else {
+        panic!("expected an import");
+    };
+    assert!(dialog_open(cx), "its table may be refused yet");
+    let started = std::mem::replace(&mut sent.started, oneshot::channel().0);
+    started.send(Ok(())).expect("the dialog waits");
+    assert!(!dialog_open(cx));
+    (sent, reply)
+}
+
 /// The title and detail of the last notice.
-fn told(cx: &mut VisualTestContext) -> Option<(String, String)> {
+pub(super) fn told(cx: &mut VisualTestContext) -> Option<(String, String)> {
     cx.run_until_parked();
     cx.update(|_, cx| {
         let log = notifications::log(cx);
@@ -165,7 +190,9 @@ fn an_import_pairs_the_columns_by_name_and_says_how_many_rows(cx: &mut TestAppCo
     let first = sample(&["NAME", "other", "id"]);
     let view = choose("rows.TSV", first, &source, &mut commands, cx);
     let columns = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |view, _| view.reading().map(|reading| reading.columns))
+        view.read_with(cx, |view, cx| {
+            view.reading(cx).map(|reading| reading.columns)
+        })
     };
     assert_eq!(
         columns(cx),
@@ -180,10 +207,7 @@ fn an_import_pairs_the_columns_by_name_and_says_how_many_rows(cx: &mut TestAppCo
     );
 
     press("import-run", cx);
-    assert!(!dialog_open(cx));
-    let BrowseCommand::Import(sent, reply) = browse(&mut commands) else {
-        panic!("expected an import");
-    };
+    let (sent, reply) = begin(&mut commands, cx);
     assert_eq!(
         (sent.table.schema.as_str(), sent.table.table.as_str()),
         ("s", "t")
@@ -199,7 +223,9 @@ fn the_file_is_read_again_for_another_format_or_header(cx: &mut TestAppContext) 
     let (source, mut commands, cx) = open(cx);
     let view = choose("rows.txt", sample(&["id;name"]), &source, &mut commands, cx);
     let columns = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |view, _| view.reading().map(|reading| reading.columns))
+        view.read_with(cx, |view, cx| {
+            view.reading(cx).map(|reading| reading.columns)
+        })
     };
     // Nothing to import yet.
     assert_eq!(columns(cx), None);
@@ -218,7 +244,9 @@ fn the_file_is_read_again_for_another_format_or_header(cx: &mut TestAppContext) 
         .find(|(name, _)| name == "Semicolon-separated");
     let (_, semicolon) = semicolon.expect("the settings have it");
     let chosen = semicolon.clone();
-    view.update(cx, |view, cx| view.choose_format(chosen, cx));
+    view.update_in(cx, |view, window, cx| {
+        view.choose_format(chosen, window, cx);
+    });
     let (read, _) = show(sample(&["id", "name"]), &mut commands, cx);
     assert_eq!(read, semicolon);
     assert_eq!(columns(cx), Some(targets(&[Some("id"), Some("name")])));
@@ -228,7 +256,9 @@ fn the_file_is_read_again_for_another_format_or_header(cx: &mut TestAppContext) 
 fn a_file_that_cannot_be_read_says_so_in_the_dialog(cx: &mut TestAppContext) {
     let (source, mut commands, cx) = open(cx);
     let view = choose("rows.csv", sample(&["id"]), &source, &mut commands, cx);
-    view.update(cx, |view, cx| view.choose_format(Format::Json, cx));
+    view.update_in(cx, |view, window, cx| {
+        view.choose_format(Format::Json, window, cx);
+    });
     let BrowseCommand::SampleFile(.., reply) = browse(&mut commands) else {
         panic!("expected the file's first rows");
     };
@@ -250,9 +280,7 @@ fn a_cancelled_import_says_that_nothing_was_stored(cx: &mut TestAppContext) {
     let (source, mut commands, cx) = open(cx);
     choose("rows.csv", sample(&["id"]), &source, &mut commands, cx);
     press("import-run", cx);
-    let BrowseCommand::Import(sent, reply) = browse(&mut commands) else {
-        panic!("expected an import");
-    };
+    let (sent, reply) = begin(&mut commands, cx);
     cx.update(|_, cx| {
         let running = tasks::tasks(cx).read(cx).running().next().cloned();
         let running = running.expect("it is listed");

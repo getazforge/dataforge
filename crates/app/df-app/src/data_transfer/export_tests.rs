@@ -277,9 +277,9 @@ fn changes_are_not_lost_without_asking(cx: &mut TestAppContext) {
     press("export-header", cx);
     press("transfer-cancel", cx);
     assert!(dialog_open(cx));
-    press("export-keep", cx);
+    press("transfer-keep", cx);
     cx.simulate_keystrokes("escape");
     assert!(dialog_open(cx));
-    press("export-discard", cx);
+    press("transfer-discard", cx);
     assert!(!dialog_open(cx));
 }

@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use df_core::export::{ExportOptions, to_file};
-use df_core::import::{ImportOptions, ImportReport, OnError, sample, to_table};
+use df_core::import::{ImportOptions, ImportReport, NewTable, OnError, SqlType, sample, to_table};
 use df_core::transfer::TableId;
-use df_core::{CoreError, CsvFormat, Format};
+use df_core::{CoreError, CsvFormat, Field, Format, Part, TableDraft};
 use df_driver_api::{Engine, ExecOutcome, Row, Session};
 
 use crate::postgres::copy::{Source, peak_memory};
@@ -102,7 +102,7 @@ fn options(format: Format) -> ImportOptions {
     ImportOptions {
         format,
         header: true,
-        create_table: false,
+        create: None,
         columns: Vec::new(),
         on_error: OnError::Abort,
     }
@@ -221,8 +221,13 @@ async fn the_fields_go_to_the_columns_chosen_for_them() {
         place.run(&create).await;
         let path = place.write("remark,skipped,key\na,x,1\nb,,2\n");
 
-        let start = sample(&path, &Format::Csv, true, 1).await.unwrap();
-        assert_eq!(start.columns, ["remark", "skipped", "key"]);
+        let start = sample(place.engine, &path, &Format::Csv, true, 1)
+            .await
+            .unwrap();
+        let columns: Vec<_> = start.columns.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(columns, ["remark", "skipped", "key"]);
+        // From every row read, not only from those returned.
+        assert_eq!(start.columns[2].sql_type, SqlType::Integer);
         let value = |text: &str| Some(text.to_owned());
         assert_eq!(start.rows, [[value("a"), value("x"), value("1")]]);
 
@@ -264,7 +269,7 @@ async fn a_cancelled_import_leaves_the_table_as_it_was() {
             &table,
             options(Format::Csv),
             &cancel,
-            &mut |_| cancel.store(true, Ordering::Relaxed),
+            &mut |rows| cancel.store(rows > 0, Ordering::Relaxed),
         )
         .await;
         assert!(
@@ -273,6 +278,66 @@ async fn a_cancelled_import_leaves_the_table_as_it_was() {
         );
         let stored = place.rows(&format!("select id from {schema}.big")).await;
         assert_eq!(stored, Vec::<Row>::new());
+    }
+}
+
+/// `name (code, day)` in `schema`, with these types.
+fn draft(schema: &str, name: &str, types: [&str; 2]) -> TableDraft {
+    let mut draft = TableDraft::new(schema);
+    draft.name = name.to_owned();
+    draft.add(Part::Column);
+    for (column, (name, data_type)) in draft
+        .columns
+        .iter_mut()
+        .zip([("code", types[0]), ("day", types[1])])
+    {
+        column.name = name.to_owned();
+        column.data_type = data_type.to_owned();
+    }
+    draft
+}
+
+#[tokio::test]
+async fn a_new_table_has_the_types_chosen_and_is_gone_when_the_import_fails() {
+    for mut place in places("designed").await {
+        let schema = place.schema.clone();
+        let into = |types| ImportOptions {
+            create: Some(NewTable::Designed(Box::new(draft(&schema, "made", types)))),
+            columns: vec![Some("code".to_owned()), None, Some("day".to_owned())],
+            ..options(Format::Csv)
+        };
+        // Its second row has too few values.
+        let path = place.write("n,skipped,d\n007,x,2025-01-05\n8,x\n");
+        let error = place.import(&path, "made", into(["text", "date"])).await;
+        assert!(
+            matches!(error, Err(CoreError::NothingImported(_))),
+            "{error:?}"
+        );
+
+        let path = place.write("n,skipped,d\n007,x,2025-01-05\n");
+        // That it can be created says that the failure left none.
+        let report = place.import(&path, "made", into(["text", "date"])).await;
+        assert_eq!(report.unwrap().imported, 1);
+        // As an integer, which is what the file proposes, it would be a 7.
+        let stored = place.rows(&format!("select * from {schema}.made")).await;
+        let value = |text: &str| Some(text.to_owned());
+        assert_eq!(stored, [[value("007"), value("2025-01-05")]]);
+
+        let engine = place.engine;
+        let refused = |error: CoreError, types| {
+            let error = error.driver_error().expect("the server's").clone();
+            let problem = draft(&schema, "made", types).refused(engine, &error);
+            problem.map(|problem| (problem.part, problem.position, problem.field))
+        };
+        let types = ["text", "date"];
+        let taken = place.import(&path, "made", into(types)).await.unwrap_err();
+        assert_eq!(refused(taken, types), Some((None, 0, Field::Name)));
+        // SQLite takes any word for a type.
+        let types = ["text", "nope nope(("];
+        place.run(&format!("drop table {schema}.made")).await;
+        let unknown = place.import(&path, "made", into(types)).await.unwrap_err();
+        let of_type = Some((Some(Part::Column), 1, Field::Type));
+        assert_eq!(refused(unknown, types), of_type);
     }
 }
 
