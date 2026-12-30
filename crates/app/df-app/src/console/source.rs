@@ -131,7 +131,8 @@ impl ConsolePanel {
         self.session += 1;
         // The explorer lists the source anew when it connects again.
         self.changes.clear();
-        let was_open = std::mem::replace(&mut self.tx_state, TxState::Idle).is_open();
+        let was_open = self.tx_state.is_open();
+        self.set_tx_state(TxState::Idle);
         if self.mode == TxMode::Manual && self.backend.source().is_ok() {
             // It reaches the core before the next run does.
             self.request_transaction(TxRequest::SetMode(TxMode::Manual), cx)

@@ -13,7 +13,7 @@ use gpui_kit::{SharedString, Task};
 use tokio::runtime;
 use tokio::sync::oneshot;
 
-/// What to connect with. It has no `Debug`: a [`Secret`] prints its value.
+/// What to connect with.
 pub struct Request {
     pub saved: SavedProfile,
     /// The password typed and not yet saved.

@@ -92,7 +92,7 @@ fn the_tls_mode_is_never_weaker_than_asked() {
     let ca = || Some("/ca.pem".into());
     for (parameters, mode) in [
         ("sslmode=disable", SslMode::Disable),
-        ("sslmode=prefer", SslMode::Disable),
+        ("sslmode=prefer", SslMode::Require),
         ("sslmode=verify-ca", SslMode::VerifyCa { root_cert: None }),
         (
             "sslmode=require&sslrootcert=/ca.pem",

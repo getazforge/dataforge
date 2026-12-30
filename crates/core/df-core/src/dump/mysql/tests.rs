@@ -131,7 +131,7 @@ fn the_tools_take_no_password_from_the_environment() {
     assert!(envs.contains(&(OsStr::new("MYSQL_PWD"), None)));
     assert!(envs.contains(&(
         OsStr::new("MYSQL_TEST_LOGIN_FILE"),
-        Some(OsStr::new(NO_LOGIN_FILE))
+        Some(OsStr::new(NO_FILE))
     )));
 }
 

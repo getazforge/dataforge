@@ -43,7 +43,8 @@ pub(crate) fn replace(path: &Path, content: &impl Serialize) -> io::Result<()> {
 }
 
 /// Replaces the file whole with what `fill` writes: it is written beside the old one and
-/// renamed over it, so a crash leaves one or the other. Missing directories are created.
+/// renamed over it, so a crash leaves one or the other. Only the current user can read it and the
+/// directories created for it.
 pub(crate) fn replace_with(
     path: &Path,
     fill: impl FnOnce(&mut fs::File) -> io::Result<()>,
@@ -58,9 +59,9 @@ pub(crate) fn replace_with(
     ));
     let write = || -> io::Result<()> {
         if let Some(directory) = path.parent() {
-            fs::create_dir_all(directory)?;
+            forge_files::create_dir(directory)?;
         }
-        let mut out = fs::File::create_new(&temporary)?;
+        let mut out = forge_files::create_file(&temporary)?;
         fill(&mut out)?;
         out.sync_all()?;
         fs::rename(&temporary, path)
