@@ -7,7 +7,6 @@ mod catalog;
 mod edit_tests;
 mod form;
 mod panes;
-mod suggest;
 #[cfg(test)]
 mod tests;
 mod tree;

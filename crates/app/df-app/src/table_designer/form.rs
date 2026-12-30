@@ -5,8 +5,8 @@ use df_core::{Field, Part};
 use df_driver_api::Engine;
 use gpui_kit::*;
 
-use super::suggest::{SuggestEvent, SuggestInput};
 use super::{Node, TableDesigner};
+use crate::suggest::{SuggestEvent, SuggestInput};
 
 /// A text of the draft that a form edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -11,17 +11,17 @@ use gpui_kit::*;
 
 const LIST_HEIGHT: Pixels = px(176.);
 
-pub(super) enum SuggestEvent {
+pub enum SuggestEvent {
     /// The text is another, typed or picked.
     Changed(SharedString),
     /// Enter, with no offer to take.
     Enter,
 }
 
-pub(super) struct SuggestInput {
+pub struct SuggestInput {
     pub input: Entity<InputState>,
     /// Names the input and its offers for tests.
-    id: &'static str,
+    id: SharedString,
     label: &'static str,
     offers: Vec<SharedString>,
     /// The highlighted offer while the list is open, and whether the list has them all
@@ -36,7 +36,7 @@ impl EventEmitter<SuggestEvent> for SuggestInput {}
 
 impl SuggestInput {
     pub fn new(
-        id: &'static str,
+        id: impl Into<SharedString>,
         label: &'static str,
         value: String,
         window: &mut Window,
@@ -56,7 +56,7 @@ impl SuggestInput {
         });
         Self {
             input,
-            id,
+            id: id.into(),
             label,
             offers: Vec::new(),
             open: None,
@@ -158,7 +158,7 @@ impl SuggestInput {
         let (popover, border, chosen) = (theme.popover, theme.border, theme.accent);
         let rows = self.matches(all, cx).into_iter().enumerate();
         v_flex()
-            .id((self.id, 1_usize))
+            .id((self.id.clone(), 1_usize))
             .occlude()
             .min_w(px(240.))
             .max_h(LIST_HEIGHT)
@@ -172,7 +172,7 @@ impl SuggestInput {
             .shadow_md()
             .children(rows.map(|(at, offer)| {
                 div()
-                    .id((self.id, at + 2))
+                    .id((self.id.clone(), at + 2))
                     .test_support()
                     .role(Role::Label)
                     .aria_label(offer.clone())
@@ -197,7 +197,7 @@ impl SuggestInput {
 impl Render for SuggestInput {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let arrow = (!self.offers.is_empty()).then(|| {
-            Button::new((self.id, 0_usize))
+            Button::new((self.id.clone(), 0_usize))
                 .ghost()
                 .xsmall()
                 .icon(IconName::ChevronDown)
@@ -231,7 +231,7 @@ impl Render for SuggestInput {
             .capture_action(cx.listener(Self::dismiss))
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.step(true, cx)))
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.step(false, cx)))
-            .child(div().id(self.id).test_support().child(input))
+            .child(div().id(self.id.clone()).test_support().child(input))
             .children(list)
     }
 }
