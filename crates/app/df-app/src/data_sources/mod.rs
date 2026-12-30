@@ -26,7 +26,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::*;
 
-use crate::backend::Sources;
+use crate::backend::{SourceKey, Sources};
 use crate::source_label;
 use choices::{Section, ssl_mode_name, ssl_modes};
 use connection_test::Test;
@@ -37,6 +37,13 @@ pub use view::PANEL_NAME;
 
 /// The close button of the tab was clicked.
 pub struct CloseRequested;
+
+/// Apply or OK was clicked. Whoever has the tab calls [`DataSourcesPanel::apply`] or
+/// [`DataSourcesPanel::confirm`], once nothing is lost by it.
+pub enum ApplyRequested {
+    Apply,
+    Confirm,
+}
 
 /// How writing the changes ended.
 pub enum Applied {
@@ -219,6 +226,18 @@ impl DataSourcesPanel {
         self.applying.is_some()
     }
 
+    /// The sources whose sessions end when the changes are applied.
+    pub fn ended_by_applying(&self, cx: &App) -> Vec<SourceKey> {
+        let Ok(session) = &self.session else {
+            return Vec::new();
+        };
+        let (editor, sources) = (&session.editor, self.sources.read(cx));
+        let stored = editor.stored_names();
+        stored
+            .filter_map(|(id, name)| sources.ended_by(name, editor.get(id)))
+            .collect()
+    }
+
     /// Writes every change, out of the window's way: the keychain may take its time, or wait
     /// for the user to unlock it. [`Applied`] says how it ended.
     pub fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -272,7 +291,7 @@ impl DataSourcesPanel {
     }
 
     /// Applies and closes the tab, which comes back if something could not be written.
-    fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.has_unsaved_changes() {
             self.apply(window, cx);
         }

@@ -49,7 +49,7 @@ impl GridPanel {
 
     /// [`Self::open_table`], and only the rows that `filter` selects once it is open.
     pub fn open_filtered(&mut self, to: TableName, filter: String, cx: &mut Context<Self>) {
-        self.first_filter = Some((to.clone(), filter));
+        self.first_filter = Some((to.clone(), (filter, String::new())));
         self.switch_to(to, cx);
     }
 
@@ -66,12 +66,12 @@ impl GridPanel {
     }
 
     /// The filter the open table was asked for with, once it can be applied.
-    pub(super) fn take_first_filter(&mut self, cx: &App) -> Option<String> {
+    pub(super) fn take_first_filter(&mut self, cx: &App) -> Option<(String, String)> {
         let delegate = self.table.read(cx).delegate();
         let ready =
             |to: &TableName| delegate.table_name.as_ref() == Some(to) && delegate.can_reload();
-        let (_, filter) = self.first_filter.take_if(|(to, _)| ready(to))?;
-        Some(filter)
+        let (_, clauses) = self.first_filter.take_if(|(to, _)| ready(to))?;
+        Some(clauses)
     }
 
     pub(super) fn follow(&mut self, switch: Switch, window: &mut Window, cx: &mut Context<Self>) {
@@ -81,7 +81,7 @@ impl GridPanel {
         }
     }
 
-    fn show_table(&mut self, to: &TableName, cx: &mut Context<Self>) {
+    pub(super) fn show_table(&mut self, to: &TableName, cx: &mut Context<Self>) {
         self.table.update(cx, |state, cx| {
             state.delegate_mut().open_table(to, cx);
             state.refresh(cx);

@@ -35,9 +35,9 @@ impl FilterFields {
         (self.filter.read(cx).value(), self.order.read(cx).value())
     }
 
-    /// Shows `filter`, which may be nothing, and no order.
-    pub fn set(&self, filter: &str, window: &mut Window, cx: &mut App) {
-        for (input, text) in [(&self.filter, filter), (&self.order, "")] {
+    /// Shows `filter` and `order`, which may be nothing.
+    pub fn set(&self, filter: &str, order: &str, window: &mut Window, cx: &mut App) {
+        for (input, text) in [(&self.filter, filter), (&self.order, order)] {
             input.update(cx, |input, cx| {
                 input.set_value(text.to_owned(), window, cx);
             });

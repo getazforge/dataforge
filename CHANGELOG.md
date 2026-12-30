@@ -25,7 +25,7 @@ The first version of DataForge, a native database IDE for Linux, Windows and mac
 **Consoles**
 
 - Run a statement, a selection or a whole script, stop it, and commit by hand or automatically. An open transaction shows on its tab.
-- Completion of tables, columns and joins, and marks on unknown tables, on PostgreSQL. Other engines complete keywords.
+- Completion of tables, columns and joins, and marks on unknown tables, on PostgreSQL, MySQL, MariaDB and SQL Server. MongoDB completes collections, methods and fields; SQLite, keywords.
 - Find and replace, line edits, reformatting in your code style, query files and a searchable history.
 - Explain plans as a tree on PostgreSQL, MySQL and SQL Server, and as text on PostgreSQL and MySQL.
 

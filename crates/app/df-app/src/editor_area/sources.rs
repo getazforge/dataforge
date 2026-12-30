@@ -95,10 +95,9 @@ impl EditorArea {
         cx.notify();
     }
 
-    /// Ends every session of the source, asking first when something open on it would be
-    /// lost.
-    pub fn disconnect(&mut self, key: SourceKey, window: &mut Window, cx: &mut Context<Self>) {
-        let mut lost: Vec<String> = Vec::new();
+    /// What is open on the source and would be lost with its sessions, a sentence each.
+    pub(super) fn lost_with(&self, key: SourceKey, cx: &App) -> Vec<String> {
+        let mut lost = Vec::new();
         for console in self.consoles.values() {
             let panel = console.panel.read(cx);
             if panel.backend().key() == key && panel.tx_state().is_open() {
@@ -108,6 +107,13 @@ impl EditorArea {
         let table = self.output.read(cx).unsent_table(cx);
         let table = table.filter(|table| table.source.key() == key);
         lost.extend(table.map(|table| format!("{table} has pending changes")));
+        lost
+    }
+
+    /// Ends every session of the source, asking first when something open on it would be
+    /// lost.
+    pub fn disconnect(&mut self, key: SourceKey, window: &mut Window, cx: &mut Context<Self>) {
+        let lost = self.lost_with(key, cx);
         let sources = self.sources.clone();
         if lost.is_empty() {
             return sources.update(cx, |sources, cx| sources.disconnect(key, cx));

@@ -262,7 +262,7 @@ fn a_shortcut_sets_the_cell_to_null(cx: &mut TestAppContext) {
     let (panel, mut commands, cx) = open(cx);
     select(&panel, 1, 0, cx);
 
-    press("ctrl-alt-n", cx);
+    press("secondary-alt-n", cx);
 
     let (edit, reply) = staged(&mut commands);
     assert_eq!((edit.row, edit.value), (1, None));
@@ -350,7 +350,7 @@ fn a_consoles_result_cannot_be_edited(cx: &mut TestAppContext) {
 
     press("enter", cx);
     cx.simulate_input("x");
-    press("ctrl-alt-n", cx);
+    press("secondary-alt-n", cx);
 
     assert!(!shown("grid-editor", cx));
     assert!(commands.next().is_none());

@@ -135,7 +135,7 @@ fn a_console_item_runs_on_the_active_console(cx: &mut TestAppContext) {
     assert_eq!(editor_text(&workspace, cx), "-- select a\nfrom t");
 
     // The console took the focus, so the next key is its own.
-    keys("ctrl-z", cx);
+    keys("secondary-z", cx);
     assert_eq!(editor_text(&workspace, cx), "select a\nfrom t");
 }
 

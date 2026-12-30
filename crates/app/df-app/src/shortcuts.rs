@@ -8,12 +8,17 @@ use gpui_kit::{App, KeyBinding, KeyBindingContextPredicate};
 /// Binds `does`, in the key context `context`, to the keymap's chord for `action`,
 /// if it has one.
 pub fn bind(action: Action, does: impl gpui_kit::Action, context: &str, cx: &mut App) {
-    let Some(chord) = Keymap::base().chord(action) else {
-        return;
-    };
+    if let Some(chord) = Keymap::base().chord(action) {
+        bind_keystroke(&keystroke(chord), does, context, cx);
+    }
+}
+
+/// Binds `does`, in the key context `context`, to a keystroke that can hold `secondary-`:
+/// Command on macOS and Ctrl elsewhere. `KeyBinding::new` does not take it.
+pub fn bind_keystroke(keystroke: &str, does: impl gpui_kit::Action, context: &str, cx: &mut App) {
     let context = KeyBindingContextPredicate::parse(context).ok().map(Rc::new);
-    let binding = KeyBinding::load(&keystroke(chord), Box::new(does), context, false, None, cx);
-    // Every chord of a keymap is a keystroke GPUI can parse.
+    let binding = KeyBinding::load(keystroke, Box::new(does), context, false, None, cx);
+    // Every keystroke of the app is one GPUI can parse.
     if let Ok(binding) = binding {
         cx.bind_keys([binding]);
     }
@@ -22,7 +27,8 @@ pub fn bind(action: Action, does: impl gpui_kit::Action, context: &str, cx: &mut
 /// The chord as GPUI writes a keystroke.
 pub fn keystroke(chord: Chord) -> String {
     let held = [
-        (chord.ctrl, "ctrl-"),
+        // Command on macOS, where text fields keep Ctrl to move the caret.
+        (chord.ctrl, "secondary-"),
         (chord.alt, "alt-"),
         (chord.shift, "shift-"),
     ];

@@ -11,7 +11,8 @@ use gpui_kit::component::{Disableable, WindowExt, h_flex};
 use gpui_kit::*;
 
 use super::EditorArea;
-use crate::data_sources::{Applied, CloseRequested, DataSourcesPanel, PANEL_NAME};
+use super::closing_window::ask_about_pending;
+use crate::data_sources::{Applied, ApplyRequested, CloseRequested, DataSourcesPanel, PANEL_NAME};
 use crate::settings_page::StorageChanged;
 
 /// What follows Discard, or an Apply once everything is written.
@@ -25,7 +26,7 @@ pub(super) struct Tab {
     closing: bool,
     /// What waits for the changes to be written.
     then: Vec<Then>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl EditorArea {
@@ -117,6 +118,7 @@ impl EditorArea {
             cx.subscribe_in(&panel, window, |this, _, _: &CloseRequested, window, cx| {
                 this.close_data_sources(window, cx)
             }),
+            cx.subscribe_in(&panel, window, Self::apply_requested),
             cx.subscribe_in(&panel, window, Self::sources_applied),
         ];
         self.data_sources = Some(Tab {
@@ -214,12 +216,58 @@ impl EditorArea {
         }));
     }
 
+    fn apply_requested(
+        &mut self,
+        panel: &Entity<DataSourcesPanel>,
+        requested: &ApplyRequested,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panel = panel.clone();
+        let write = match requested {
+            ApplyRequested::Apply => DataSourcesPanel::apply,
+            ApplyRequested::Confirm => DataSourcesPanel::confirm,
+        };
+        let apply = move |_: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            panel.update(cx, |panel, cx| write(panel, window, cx));
+        };
+        self.ask_before_applying(apply, window, cx);
+    }
+
     /// Writes the changes, then goes on with `then` if that works.
     fn apply_data_sources(&mut self, then: Then, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tab) = &mut self.data_sources {
-            tab.then.push(then);
-            tab.panel.update(cx, |panel, cx| panel.apply(window, cx));
+        let apply = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if let Some(tab) = &mut this.data_sources {
+                tab.then.push(then.clone());
+                tab.panel.update(cx, |panel, cx| panel.apply(window, cx));
+            }
+        };
+        self.ask_before_applying(apply, window, cx);
+    }
+
+    /// Goes on with `apply`, asking first when the sessions it ends have work open.
+    fn ask_before_applying(
+        &mut self,
+        apply: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = &self.data_sources else {
+            return;
+        };
+        let ended = tab.panel.read(cx).ended_by_applying(cx);
+        let lost: Vec<_> = ended
+            .iter()
+            .flat_map(|key| self.lost_with(*key, cx))
+            .collect();
+        if lost.is_empty() {
+            return apply(self, window, cx);
         }
+        let editors = cx.entity();
+        let discard = move |window: &mut Window, cx: &mut App| {
+            editors.update(cx, |editors, cx| apply(editors, window, cx));
+        };
+        ask_about_pending(lost.join("\n"), Rc::new(discard), window, cx);
     }
 
     /// Goes on with what waited for the changes, or shows the tab, which says why they could

@@ -18,7 +18,4 @@ pub fn bind_keys(cx: &mut App) {
     bind(Action::FindObject, OpenObjects, CONTEXT, cx);
     bind(Action::Settings, OpenSettings, CONTEXT, cx);
     bind(Action::Quit, Quit, CONTEXT, cx);
-    // The keymap has no Command key, and there every application quits with it.
-    #[cfg(target_os = "macos")]
-    cx.bind_keys([gpui_kit::KeyBinding::new("cmd-q", Quit, Some(CONTEXT))]);
 }
