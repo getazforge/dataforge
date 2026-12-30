@@ -135,7 +135,7 @@ pub fn follow(
 }
 
 /// `1 row`, `1,234 rows`.
-fn row_count(rows: u64) -> String {
+pub fn row_count(rows: u64) -> String {
     let digits = rows.to_string();
     let mut count = String::new();
     for (position, digit) in digits.chars().enumerate() {
