@@ -20,6 +20,14 @@ use crate::{ConnectionProfile, CoreError, driver_properties};
 
 pub use run::ToolRun;
 
+/// A path no file can have, for a tool that would otherwise read one of the user's own
+/// with passwords in it.
+const NO_FILE: &str = if cfg!(windows) {
+    "NUL"
+} else {
+    "/dev/null/none"
+};
+
 /// What the dump holds, which also decides the tool that reads it back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DumpFormat {

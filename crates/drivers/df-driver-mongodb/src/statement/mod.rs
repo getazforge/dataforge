@@ -4,8 +4,10 @@
 mod arguments;
 mod collection;
 mod find;
+mod schema;
 #[cfg(test)]
 mod tests;
+mod write;
 
 use df_driver_api::{DriverError, ErrorKind, character_position};
 use df_sql::mongo::{Call, Operation};
@@ -35,6 +37,8 @@ pub(crate) enum Reply {
     Count,
     /// How many documents a write found.
     Changed,
+    /// Nothing to show: a collection or an index was made or dropped.
+    Done,
 }
 
 /// Why a call is not sent, and the byte of the statement it is about.
@@ -65,7 +69,7 @@ impl Statement {
             .map_err(|err| refused(ErrorKind::Unsupported, err.message, err.at))?;
         let (command, reply) = plan(&operation, max_rows)
             .map_err(|refusal| refused(ErrorKind::Unsupported, refusal.message, refusal.at))?;
-        if read_only && let Some(write) = write(&operation, &command, &reply) {
+        if read_only && let Some(write) = written_by(&operation, &command, &reply) {
             let message = format!("the session is read-only: `{write}` was not sent");
             let at = operation.calls.first().map_or(0, |call| call.at);
             return Err(refused(ErrorKind::Server, message, at));
@@ -91,13 +95,21 @@ fn plan(operation: &Operation, max_rows: usize) -> Result<(Document, Reply), Ref
             arguments::last(call, rest)?;
             Ok((catalog::list_command(), Reply::Names))
         }
+        None if call.name == "createCollection" => {
+            arguments::last(call, rest)?;
+            schema::create_collection(call)
+        }
         None => Err(Refusal::unknown(call, "on a database")),
     }
 }
 
 /// The method or the stage of an aggregate that writes, if any does.
-fn write<'c>(operation: &'c Operation, command: &'c Document, reply: &Reply) -> Option<&'c str> {
-    if *reply == Reply::Changed {
+fn written_by<'c>(
+    operation: &'c Operation,
+    command: &'c Document,
+    reply: &Reply,
+) -> Option<&'c str> {
+    if matches!(reply, Reply::Changed | Reply::Done) {
         return operation.calls.first().map(|call| call.name.as_str());
     }
     let stages = command.get_array("pipeline").ok()?;

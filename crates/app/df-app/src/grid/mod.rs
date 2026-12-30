@@ -19,6 +19,8 @@ mod delegate;
 #[cfg(test)]
 mod documents_tests;
 #[cfg(test)]
+mod edit_pending_tests;
+#[cfg(test)]
 mod edit_tests;
 mod editor;
 mod export;
@@ -30,6 +32,8 @@ mod failed_tests;
 mod filter;
 mod gutter;
 mod layout;
+#[cfg(test)]
+mod layout_moved_tests;
 #[cfg(test)]
 mod layout_saved_tests;
 #[cfg(test)]
@@ -60,12 +64,13 @@ mod submit_tests;
 mod switch;
 #[cfg(test)]
 mod switch_tests;
+mod table_delegate;
 #[cfg(test)]
 pub(crate) mod tests;
 mod toolbar;
 mod views;
 
-use df_driver_api::RowSet;
+use df_driver_api::{Engine, RowSet};
 use gpui_kit::component::table::TableState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
@@ -77,6 +82,7 @@ use commands::{ManageColumns, RecordView};
 use delegate::GridDelegate;
 use editor::{EditCell, SubmitChanges};
 use filter::FilterFields;
+pub(crate) use gutter::TINT;
 use look::Look;
 use navigate::reveal;
 pub use range::SelectionSummary;
@@ -168,6 +174,11 @@ impl GridPanel {
             _follow_table: [shown, moved],
             _follow_settings: cx.observe_global::<Preferences>(Self::follow_settings),
         }
+    }
+
+    /// The engine of the source the rows are read from.
+    pub fn engine(&self, cx: &App) -> Engine {
+        self.table.read(cx).delegate().engine
     }
 
     /// The open table as `schema.table`, once one was opened.

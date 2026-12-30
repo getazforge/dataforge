@@ -16,7 +16,7 @@ const PROJECT: &str = "dfaudit";
 const SSH_SERVICE: &str = "sshd";
 
 /// A new `pg-b` creates its database and loads its seeds before it listens on TCP, and a
-/// new bastion downloads its tunnelling mod before it listens at all.
+/// new bastion sets itself up before it listens at all.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Starts `service`, the TLS server that the `postgres-tls` cases connect to and the SSH

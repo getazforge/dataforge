@@ -133,8 +133,8 @@ impl QueryFileStore {
             let path = self.path(&file)?;
             let created = path
                 .parent()
-                .map_or(Ok(()), fs::create_dir_all)
-                .and_then(|()| fs::File::create_new(&path));
+                .map_or(Ok(()), forge_files::create_dir)
+                .and_then(|()| forge_files::create_file(&path));
             match created {
                 Ok(_) => {
                     // Another program may have deleted a file of this name.

@@ -27,7 +27,7 @@ use link::Link;
 use statement::{Reply, Statement};
 use value::Fields;
 
-pub use connect::{PROPERTIES, connect};
+pub use connect::{PROPERTIES, connect, database};
 
 /// The driver's name and version, as this build has them.
 pub const NAME: &str = env!("CARGO_PKG_NAME");
@@ -102,6 +102,10 @@ impl MongoSession {
                 let reply = self.link.command(database, command).await?;
                 let rows_affected = value::count(&reply)?.unsigned_abs();
                 return Ok(ExecOutcome::Command { rows_affected });
+            }
+            Reply::Done => {
+                self.link.command(database, command).await?;
+                return Ok(ExecOutcome::Command { rows_affected: 0 });
             }
         };
         Ok(ExecOutcome::Rows(rows))

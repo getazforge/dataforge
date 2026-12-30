@@ -28,8 +28,6 @@ fn a_statement_with_its_own_where_takes_nothing_away() {
             ("select * from person", ""),
             ("select 1 from t for update", ""),
             ("insert into t select * from u", ""),
-            ("drop view v", ""),
-            ("drop index i", ""),
             ("alter table t drop column c", ""),
             (
                 "create table t (a int references u (a) on delete cascade)",
@@ -92,6 +90,9 @@ fn whole_objects_are_named() {
                 "Drop table a.b; Drop table c",
             ),
             ("drop schema shop", "Drop schema shop"),
+            ("drop view if exists a.v", "Drop view a.v"),
+            ("drop index i", "Drop index i"),
+            ("drop function f(int)", "Drop function f"),
             ("drop database if exists shop", "Drop database shop"),
         ],
     );
@@ -132,6 +133,8 @@ fn postgres() {
                 "update person set a = $$ where $$",
                 "Update every row of person",
             ),
+            ("drop materialized view v", "Drop view v"),
+            ("drop index concurrently i", "Drop index i"),
             ("explain delete from person", ""),
             ("explain (costs off) delete from person", ""),
             (

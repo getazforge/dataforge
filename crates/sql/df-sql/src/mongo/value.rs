@@ -209,7 +209,7 @@ pub(super) fn double(number: f64) -> String {
 }
 
 /// `text` as a string both JSON and the shell read.
-pub(super) fn quoted(text: &str) -> String {
+pub fn quoted(text: &str) -> String {
     let mut literal = String::with_capacity(text.len() + 2);
     literal.push('"');
     for c in text.chars() {

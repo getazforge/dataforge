@@ -15,7 +15,7 @@ use crate::{CoreError, CsvFormat, Format};
 /// One record and where it starts: the line for delimited text, the object's position
 /// (from 1) for JSON.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Record {
+pub(crate) struct Record {
     pub line: u64,
     pub fields: Vec<Option<String>>,
 }

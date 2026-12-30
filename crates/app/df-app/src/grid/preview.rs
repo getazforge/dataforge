@@ -12,6 +12,7 @@ use super::GridPanel;
 use super::changes::Next;
 use super::editor::Then;
 use crate::dialog::{DialogBody, open_dialog};
+use crate::visible::visible;
 
 struct PreviewView {
     statements: Vec<SharedString>,
@@ -33,7 +34,10 @@ impl GridPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let statements = statements.iter().map(|dml| written(dml).into()).collect();
+        let statements = statements
+            .iter()
+            .map(|dml| visible(&written(dml)).into_owned().into())
+            .collect();
         let panel = cx.weak_entity();
         let view = cx.new(|_| PreviewView { statements, panel });
         open_dialog("Pending changes".into(), &view, window, cx);

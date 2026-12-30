@@ -9,7 +9,6 @@
 //! Such fields are written as `<redacted>`. Only the names are inspected: a secret put
 //! in an ordinary field or in the message is written as given.
 
-mod directory;
 mod redact;
 
 use std::io;
@@ -33,7 +32,7 @@ pub enum LogError {
 /// Writes the process's events at `info` and above to `file_name` in `directory`, which
 /// only the current user can read. Each event is written as it happens. Callable once.
 pub fn init(directory: &Path, file_name: &str) -> Result<(), LogError> {
-    directory::create_private(directory)?;
+    forge_files::make_private_dir(directory)?;
     let file = RollingFileAppender::builder()
         .rotation(Rotation::NEVER)
         .filename_prefix(file_name)

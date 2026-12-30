@@ -1,7 +1,7 @@
 use df_sql::mongo::{Call, Value};
 use mongodb::bson::{Bson, Document, doc};
 
-use super::{Refusal, Reply, arguments, find};
+use super::{Refusal, Reply, arguments, find, schema, write};
 
 /// The command and the reply of `call` on the collection `name`, with the calls after it.
 pub(super) fn plan(
@@ -23,18 +23,23 @@ pub(super) fn plan(
             (doc! {"count": name}, Reply::Count)
         }
         "distinct" => distinct(name, call)?,
-        "insertOne" => {
-            let document = arguments::one_document(call, "a document")?;
-            (
-                doc! {"insert": name, "documents": [document]},
-                Reply::Changed,
-            )
+        "insertOne" => write::insert_one(name, call)?,
+        "insertMany" => write::insert_many(name, call)?,
+        "updateOne" => write::update(name, call, false)?,
+        "updateMany" => write::update(name, call, true)?,
+        "replaceOne" => write::replace_one(name, call)?,
+        "deleteOne" => write::delete(name, call, false)?,
+        "deleteMany" => write::delete(name, call, true)?,
+        "getIndexes" => {
+            arguments::none(call)?;
+            (doc! {"listIndexes": name}, Reply::Documents)
         }
-        "updateOne" => update_one(name, call)?,
-        "deleteOne" => {
-            let filter = arguments::one_document(call, "a filter")?;
-            let delete = doc! {"q": filter, "limit": 1};
-            (doc! {"delete": name, "deletes": [delete]}, Reply::Changed)
+        "createIndex" => schema::create_index(name, call)?,
+        "dropIndex" => schema::drop_index(name, call)?,
+        "dropIndexes" => schema::drop_indexes(name, call)?,
+        "drop" => {
+            arguments::none(call)?;
+            (doc! {"drop": name}, Reply::Done)
         }
         _ => return Err(Refusal::unknown(call, "on a collection")),
     };
@@ -92,27 +97,4 @@ fn distinct(name: &str, call: &Call) -> Result<(Document, Reply), Refusal> {
     let command = doc! {"distinct": name, "key": field, "query": filter};
     let field = field.clone();
     Ok((command, Reply::Values { field }))
-}
-
-/// The server would take a document without operators as the whole new document, so, as the
-/// shell does, one is refused.
-fn update_one(name: &str, call: &Call) -> Result<(Document, Reply), Refusal> {
-    let takes = "a filter and a document of operators, such as `$set`";
-    let [filter @ Value::Object(_), update] = call.args.as_slice() else {
-        return Err(arguments::wrong(call, takes));
-    };
-    let updates = match update {
-        Value::Object(fields) => {
-            !fields.is_empty() && fields.iter().all(|(name, _)| name.starts_with('$'))
-        }
-        // An aggregation pipeline.
-        Value::Array(stages) => stages.iter().all(|stage| matches!(stage, Value::Object(_))),
-        _ => false,
-    };
-    if !updates {
-        return Err(arguments::wrong(call, takes));
-    }
-    let update = doc! {"q": arguments::bson(call, filter)?, "u": arguments::bson(call, update)?};
-    let command = doc! {"update": name, "updates": [update]};
-    Ok((command, Reply::Changed))
 }

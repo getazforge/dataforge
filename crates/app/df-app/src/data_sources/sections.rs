@@ -135,7 +135,13 @@ impl DataSourcesPanel {
             .label("Read-only")
             .checked(config.read_only)
             .on_click(cx.listener(|this, &on, _, cx| this.set_read_only(on, cx)));
-        let mut rows = vec![check_row(read_only)];
+        let history = Checkbox::new("source-history")
+            .label("Query history")
+            .checked(!self.shown_label().no_history)
+            .on_click(cx.listener(|this, &on: &bool, _, cx| {
+                this.set_label(|label| label.no_history = !on, cx);
+            }));
+        let mut rows = vec![check_row(read_only), check_row(history)];
         // The other drivers give the server no name.
         if config.engine == Engine::Postgres {
             rows.push(self.labelled(Field::ApplicationName, config.engine, false, cx));

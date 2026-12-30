@@ -2,7 +2,7 @@
 
 use super::qualified;
 use crate::Dialect;
-use crate::ddl::sqlite::view_query;
+use crate::ddl::view::view_query;
 
 /// The clauses of a view besides its query.
 #[derive(Clone, Copy, Debug, Default)]

@@ -1864,7 +1864,7 @@ dependencies = [
 
 [[package]]
 name = "df-app"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "df-core",
@@ -1872,6 +1872,7 @@ dependencies = [
  "df-icon",
  "df-sql",
  "embed-resource",
+ "forge-files",
  "forge-secrets",
  "gpui-kit",
  "image",
@@ -1883,7 +1884,7 @@ dependencies = [
 
 [[package]]
 name = "df-conformance"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "df-core",
@@ -1907,7 +1908,7 @@ dependencies = [
 
 [[package]]
 name = "df-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "df-driver-api",
@@ -1918,6 +1919,7 @@ dependencies = [
  "df-driver-redis",
  "df-driver-sqlite",
  "df-sql",
+ "forge-files",
  "forge-secrets",
  "forge-ssh",
  "mongodb",
@@ -1932,7 +1934,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-api"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "thiserror 2.0.21",
@@ -1940,7 +1942,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-mongodb"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "df-driver-api",
@@ -1953,7 +1955,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-mssql"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "df-driver-api",
@@ -1967,7 +1969,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-mysql"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "df-driver-api",
@@ -1979,7 +1981,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-postgres"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1996,7 +1998,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-redis"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "df-driver-api",
@@ -2009,7 +2011,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-sqlite"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "df-driver-api",
@@ -2020,14 +2022,14 @@ dependencies = [
 
 [[package]]
 name = "df-icon"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "image",
 ]
 
 [[package]]
 name = "df-mcp"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "df-core",
@@ -2041,7 +2043,7 @@ dependencies = [
 
 [[package]]
 name = "df-sql"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -2676,9 +2678,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
+name = "forge-files"
+version = "0.1.0"
+
+[[package]]
 name = "forge-log"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
+ "forge-files",
  "thiserror 2.0.21",
  "tracing",
  "tracing-appender",
@@ -2687,7 +2694,7 @@ dependencies = [
 
 [[package]]
 name = "forge-secrets"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "keyring",
  "thiserror 2.0.21",
@@ -2696,7 +2703,7 @@ dependencies = [
 
 [[package]]
 name = "forge-ssh"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "russh",
  "thiserror 2.0.21",

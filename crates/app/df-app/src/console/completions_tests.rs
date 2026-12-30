@@ -193,9 +193,12 @@ fn typing_goes_on_while_the_core_has_not_answered(cx: &mut TestAppContext) {
     assert!(offered(&editor, cx).is_empty());
 }
 
-#[gpui_kit::test]
-fn a_mysql_source_offers_keywords_only(cx: &mut TestAppContext) {
-    let (backend, mut commands) = Backend::fake_on(Engine::MySql);
+/// An empty console on a source of `engine`, with the focus.
+fn open_on(
+    engine: Engine,
+    cx: &mut TestAppContext,
+) -> (Entity<EditorState>, Commands, &mut VisualTestContext) {
+    let (backend, commands) = Backend::fake_on(engine);
     let (workspace, cx) = open_with(backend, cx);
     write(&workspace, "", cx);
     let editor = workspace.read_with(cx, |workspace, cx| {
@@ -203,6 +206,32 @@ fn a_mysql_source_offers_keywords_only(cx: &mut TestAppContext) {
         console.expect("a console").read(cx).editor().clone()
     });
     cx.update(|window, cx| editor.focus_handle(cx).focus(window, cx));
+    (editor, commands, cx)
+}
+
+#[gpui_kit::test]
+fn mysql_mariadb_and_sql_server_offer_names_before_keywords(cx: &mut TestAppContext) {
+    for (engine, insert) in [
+        (Engine::MySql, "`shop`.`orders`"),
+        (Engine::MariaDb, "`shop`.`orders`"),
+        (Engine::SqlServer, "[shop].[orders]"),
+    ] {
+        let (editor, mut commands, cx) = open_on(engine, cx);
+        type_text("select * from o", cx);
+        let (text, reply) = asked(&mut commands, cx);
+        assert_eq!(text, "select * from |", "{engine}");
+        answer(reply, vec![table("orders", insert)], cx);
+        assert_eq!(
+            offered(&editor, cx)[..2],
+            [&format!("{insert}: table"), "order"]
+        );
+        assert_eq!(accept(&editor, cx), format!("select * from {insert}"));
+    }
+}
+
+#[gpui_kit::test]
+fn a_sqlite_source_offers_keywords_only(cx: &mut TestAppContext) {
+    let (editor, mut commands, cx) = open_on(Engine::Sqlite, cx);
 
     // Answered at once: nothing is asked of the server.
     type_text("select * from o", cx);
@@ -213,8 +242,8 @@ fn a_mysql_source_offers_keywords_only(cx: &mut TestAppContext) {
     assert!(offered(&editor, cx).is_empty());
 
     // Only this dialect has it.
-    type_text(" by x strai", cx);
-    assert_eq!(offered(&editor, cx), ["straight_join"]);
+    type_text(" by x glo", cx);
+    assert_eq!(offered(&editor, cx), ["glob"]);
 
     type_text(" x.", cx);
     assert!(offered(&editor, cx).is_empty());

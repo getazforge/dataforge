@@ -1,11 +1,13 @@
 //! The tables to offer after `join`, those a foreign key reaches first.
 
 use df_driver_api::ForeignKey;
-use df_sql::quote;
+use df_sql::Dialect;
 use df_sql::references::{JoinSite, TableReference};
 
-use super::resolve::{CurrentSchema, schema_of};
+use super::resolve::{CurrentSchema, listed_schema, named, schema_of};
 use super::{Suggestion, SuggestionKind, outside};
+use crate::grid::quoting::{qualified, quote_for};
+use crate::schema::engine_of;
 use crate::{CoreError, Explorer};
 
 struct Table {
@@ -21,13 +23,19 @@ struct Source<'a> {
 }
 
 pub(super) async fn suggest(
-    site: &JoinSite,
+    dialect: Dialect,
+    mut site: JoinSite,
     statement: &str,
     current_schema: Option<&str>,
     explorer: &mut Explorer,
 ) -> Result<Vec<Suggestion>, CoreError> {
+    // As the catalog spells them, which is how the foreign keys do.
+    for schema in site.tables.iter_mut().filter_map(|r| r.schema.as_mut()) {
+        let written = std::mem::take(&mut schema.name);
+        schema.name = listed_schema(dialect, written, explorer).await?;
+    }
     let tables = load(&site.tables, current_schema, explorer).await?;
-    Ok(offer(site, statement, current_schema, &tables))
+    Ok(offer(dialect, &site, statement, current_schema, &tables))
 }
 
 /// Every table of the schemas the query names and of the current one. A key that points into the query belongs
@@ -63,27 +71,33 @@ async fn load(
 }
 
 fn offer(
+    dialect: Dialect,
     site: &JoinSite,
     statement: &str,
     current_schema: Option<&str>,
     tables: &[Table],
 ) -> Vec<Suggestion> {
+    let engine = engine_of(dialect);
+    let quote = quote_for(engine);
     let current = current_schema.map(|schema| {
         let names = tables.iter().filter(|t| t.schema == schema);
-        CurrentSchema::new(schema, names.map(|t| t.name.clone()), statement)
+        CurrentSchema::new(dialect, schema, names.map(|t| t.name.clone()), statement)
     });
     let sources: Vec<Source<'_>> = site
         .tables
         .iter()
         .filter_map(|reference| {
             let schema = schema_of(reference, current.as_ref())?;
-            let table = tables
-                .iter()
-                .find(|t| t.schema == schema && t.name == reference.table.name)?;
+            let table = named(
+                dialect,
+                tables,
+                |t| (t.schema == schema).then_some(t.name.as_str()),
+                &reference.table.name,
+            )?;
             let qualifier = match &reference.alias {
-                Some(alias) => quote::ident(&alias.name).into_owned(),
-                None if reference.schema.is_some() => quote::qualified(&table.schema, &table.name),
-                None => quote::ident(&table.name).into_owned(),
+                Some(alias) => quote(&alias.name).into_owned(),
+                None if reference.schema.is_some() => qualified(engine, &table.schema, &table.name),
+                None => quote(&table.name).into_owned(),
             };
             Some(Source { table, qualifier })
         })
@@ -94,7 +108,11 @@ fn offer(
         for key in &source.table.foreign_keys {
             let (schema, name) = (&key.referenced_schema, &key.referenced_table);
             let columns = key.columns.iter().zip(&key.referenced_columns);
-            joins.push((schema, name, join_text(site, source, schema, name, columns)));
+            joins.push((
+                schema,
+                name,
+                join_text(dialect, site, source, schema, name, columns),
+            ));
         }
         for other in tables {
             for key in &other.foreign_keys {
@@ -104,7 +122,7 @@ fn offer(
                     continue;
                 }
                 let columns = key.referenced_columns.iter().zip(&key.columns);
-                let text = join_text(site, source, &other.schema, &other.name, columns);
+                let text = join_text(dialect, site, source, &other.schema, &other.name, columns);
                 joins.push((&other.schema, &other.name, text));
             }
         }
@@ -132,7 +150,7 @@ fn offer(
         .map(|table| Suggestion {
             name: table.name.clone(),
             kind: SuggestionKind::Table,
-            insert: quote::qualified(&table.schema, &table.name),
+            insert: qualified(engine, &table.schema, &table.name),
         })
         .collect();
     joins
@@ -148,33 +166,36 @@ fn offer(
 
 /// `schema.table alias on source.a = alias.b and ...`, from `(source, joined)` columns.
 fn join_text<'a>(
+    dialect: Dialect,
     site: &JoinSite,
     source: &Source<'_>,
     schema: &str,
     table: &str,
     columns: impl Iterator<Item = (&'a String, &'a String)>,
 ) -> String {
-    let alias = new_alias(table, &site.names_in_use);
-    let alias = quote::ident(&alias);
+    let engine = engine_of(dialect);
+    let quote = quote_for(engine);
+    let alias = new_alias(dialect, table, &site.names_in_use);
+    let alias = quote(&alias);
     let condition: Vec<String> = columns
         .map(|(ours, theirs)| {
             format!(
                 "{}.{} = {alias}.{}",
                 source.qualifier,
-                quote::ident(ours),
-                quote::ident(theirs)
+                quote(ours),
+                quote(theirs)
             )
         })
         .collect();
     format!(
         "{} {alias} on {}",
-        quote::qualified(schema, table),
+        qualified(engine, schema, table),
         condition.join(" and ")
     )
 }
 
 /// The table's first letter, with a number when the statement already uses it.
-fn new_alias(table: &str, names_in_use: &[String]) -> String {
+fn new_alias(dialect: Dialect, table: &str, names_in_use: &[String]) -> String {
     let letter: String = table
         .chars()
         .find(|c| c.is_alphabetic())
@@ -183,7 +204,7 @@ fn new_alias(table: &str, names_in_use: &[String]) -> String {
         .collect();
     let mut alias = letter.clone();
     let mut number = 0;
-    while names_in_use.contains(&alias) {
+    while named(dialect, names_in_use, |name| Some(name), &alias).is_some() {
         number += 1;
         alias = format!("{letter}{number}");
     }

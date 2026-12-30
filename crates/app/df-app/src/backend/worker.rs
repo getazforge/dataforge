@@ -138,6 +138,11 @@ impl Core {
             BrowseCommand::CountRows(reply) => answer(reply, self.count_rows().await),
             BrowseCommand::Export(export, reply) => answer(reply, self.export_table(export).await),
             BrowseCommand::Import(import, reply) => answer(reply, self.import_table(import).await),
+            BrowseCommand::LendSession(reply) => answer(reply, self.lend_session().await),
+            BrowseCommand::Copy(request, reply) => answer(reply, self.copy_table(request).await),
+            BrowseCommand::Compare(request, reply) => {
+                answer(reply, self.compare_tables(request).await)
+            }
             BrowseCommand::StopCount => self.stop_grid(),
             BrowseCommand::RunAction(confirmation, reply) => {
                 answer(reply, self.run_action(confirmation).await)

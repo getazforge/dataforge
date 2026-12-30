@@ -1,12 +1,12 @@
-//! What exporting to and importing from a file share: the formats, the file, and what is
-//! told while they run and at their end.
+//! What moving a table's rows shares: the formats, the file, and what is told while it
+//! runs and at its end.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use df_core::Format;
+use df_core::{CoreError, Format};
 use df_driver_api::Engine;
 use gpui_kit::*;
 
@@ -17,6 +17,7 @@ use crate::{preferences, tasks};
 pub enum Transfer {
     Export,
     Import,
+    Copy,
 }
 
 impl Transfer {
@@ -25,10 +26,11 @@ impl Transfer {
         match self {
             Self::Export => ["Export", "Exported", "Export failed"],
             Self::Import => ["Import", "Imported", "Import failed"],
+            Self::Copy => ["Copy", "Copied", "Copy failed"],
         }
     }
 
-    fn failed(self, error: String) -> Notice {
+    pub fn failed(self, error: String) -> Notice {
         let [_, _, failed] = self.titles();
         Notice::new(Level::Error, failed).detail(error)
     }
@@ -104,7 +106,7 @@ pub fn file_name(path: &Path) -> String {
     name.to_string_lossy().into_owned()
 }
 
-/// Lists `rows`, the transfer of `file`, among the running tasks, whose Stop sets
+/// Lists `rows`, the transfer of the file or table `file`, among the running tasks, whose Stop sets
 /// `cancel`, and tells how it ended.
 pub fn follow(
     transfer: Transfer,
@@ -126,8 +128,14 @@ pub fn follow(
             Ok(rows) => {
                 Notice::new(Level::Success, format!("{done} {file}")).detail(row_count(rows))
             }
+            // A copy says what became of the target, only when the core knows: a commit
+            // that failed while stopping is told as the failure it is.
+            Err(error) if error == CoreError::CopyCancelled.to_string() => {
+                Notice::new(Level::Success, format!("Copy of {file} cancelled"))
+                    .detail(row_count(0))
+            }
             // The user asked for it to end.
-            Err(_) if cancel.load(Ordering::Relaxed) => return,
+            Err(_) if cancel.load(Ordering::Relaxed) && transfer != Transfer::Copy => return,
             Err(error) => transfer.failed(error),
         };
         cx.update(|cx| notify(notice, cx));

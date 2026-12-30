@@ -6,12 +6,13 @@
 pub(crate) mod support;
 
 mod actions;
+mod completion;
 mod grid;
 mod plan;
 mod retype;
 mod schema_ddl;
 mod table;
 mod table_ddl;
-mod turn;
+pub(crate) mod turn;
 mod value_panel;
 mod view_ddl;
