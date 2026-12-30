@@ -19,6 +19,8 @@ pub struct ToolRun {
     pub exit_code: Option<i32>,
     pub stdout: String,
     pub stderr: String,
+    /// The connection's properties the tool could not take.
+    pub left_out: Vec<String>,
 }
 
 impl std::fmt::Display for ToolRun {
@@ -26,6 +28,9 @@ impl std::fmt::Display for ToolRun {
         match self.exit_code {
             Some(code) => write!(f, "`{}` exited with code {code}", self.command_line)?,
             None => write!(f, "`{}` was stopped by a signal", self.command_line)?,
+        }
+        if !self.left_out.is_empty() {
+            write!(f, "\nproperties left out: {}", self.left_out.join(", "))?;
         }
         for output in [&self.stdout, &self.stderr] {
             if !output.is_empty() {
@@ -88,6 +93,7 @@ pub(super) async fn finish(
         exit_code: output.status.code(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        left_out: command.left_out.clone(),
     })
 }
 

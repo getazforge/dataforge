@@ -94,10 +94,13 @@ impl Core {
                     insert_copy(grid, values)?;
                 }
             }
-            Staging::SetNew { row, column, value } => set_new(grid, row, column, value)?,
+            Staging::SetNew { row, column, value } => {
+                if let Some(index) = new_row_index(grid, row) {
+                    grid.set_insert_value(index, &column, value)?;
+                }
+            }
             Staging::DropNew(row) => {
-                let dropped = new_rows(grid).nth(row).map(|(index, _)| index);
-                if let Some(index) = dropped {
+                if let Some(index) = new_row_index(grid, row) {
                     grid.revert(index);
                 }
             }
@@ -106,7 +109,7 @@ impl Core {
                 None => return Ok(Changed::Moved(page(grid))),
             },
             Staging::Revert { at, column } => match locate(grid, at.row, &at.shown).await? {
-                Some(index) => revert_row(grid, index, column.as_deref())?,
+                Some(index) => revert_row(grid, index, column.as_deref()),
                 None => return Ok(Changed::Moved(page(grid))),
             },
         }
@@ -128,6 +131,11 @@ pub(super) fn new_rows(grid: &TableGrid) -> impl Iterator<Item = (usize, &NewRow
     })
 }
 
+/// Where the pending changes hold the new row numbered `row`.
+fn new_row_index(grid: &TableGrid, row: usize) -> Option<usize> {
+    new_rows(grid).nth(row).map(|(index, _)| index)
+}
+
 /// What the window's row `row` shows, pending edits included.
 fn held_values(grid: &TableGrid, row: usize) -> NewRow {
     let window = grid.window();
@@ -146,55 +154,11 @@ fn insert_copy(grid: &mut TableGrid, mut values: NewRow) -> Result<(), CoreError
     grid.insert_row(values)
 }
 
-/// Sets a value of a new row. The core cannot change an insert in place, so the row and
-/// those added after it are inserted again, in their order, before the old ones go.
-fn set_new(
-    grid: &mut TableGrid,
-    row: usize,
-    column: String,
-    value: Value,
-) -> Result<(), CoreError> {
-    let (old, mut rows): (Vec<usize>, Vec<NewRow>) = new_rows(grid)
-        .skip(row)
-        .map(|(index, values)| (index, values.clone()))
-        .unzip();
-    let Some(first) = rows.first_mut() else {
-        return Ok(());
-    };
-    match first.iter_mut().find(|(name, _)| *name == column) {
-        Some(cell) => cell.1 = value,
-        None => first.push((column, value)),
-    }
-    // Only the first can be refused, and then nothing has changed yet.
-    for values in rows {
-        grid.insert_row(values)?;
-    }
-    for index in old.into_iter().rev() {
-        grid.revert(index);
-    }
-    Ok(())
-}
-
 /// Drops the change to the window's row `row`, or only its edit of `column`.
-fn revert_row(grid: &mut TableGrid, row: usize, column: Option<&str>) -> Result<(), CoreError> {
-    let Some(index) = grid.pending_index(row) else {
-        return Ok(());
-    };
-    let Some(column) = column else {
+fn revert_row(grid: &mut TableGrid, row: usize, column: Option<&str>) {
+    if let Some(column) = column {
+        grid.revert_cell(row, column);
+    } else if let Some(index) = grid.pending_index(row) {
         grid.revert(index);
-        return Ok(());
-    };
-    let edits_column = matches!(
-        &grid.pending()[index],
-        Change::Update { set, .. } if set.iter().any(|(name, _)| name == column)
-    );
-    if !edits_column {
-        return Ok(());
     }
-    if let Some(Change::Update { set, .. }) = grid.revert(index) {
-        for (name, value) in set.into_iter().filter(|(name, _)| name != column) {
-            grid.edit_cell(row, &name, value)?;
-        }
-    }
-    Ok(())
 }

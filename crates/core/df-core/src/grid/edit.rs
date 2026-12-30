@@ -101,21 +101,17 @@ impl TableGrid {
     pub fn edit_cell(&mut self, row: usize, column: &str, value: Value) -> Result<(), CoreError> {
         self.check_value(column, value.as_deref())?;
         let id = self.row_id(row)?;
-        let edit = (column.to_owned(), value);
         let existing = self.pending.iter_mut().find_map(|change| match change {
             Change::Update { row, set, .. } if *row == id => Some(set),
             _ => None,
         });
         match existing {
-            Some(set) => match set.iter_mut().find(|(c, _)| *c == edit.0) {
-                Some(cell) => *cell = edit,
-                None => set.push(edit),
-            },
+            Some(set) => set_cell(set, column, value),
             // A later edit of the row keeps what it showed at the first one.
             None => self.pending.push(Change::Update {
                 seen: self.seen(row),
                 row: id,
-                set: vec![edit],
+                set: vec![(column.to_owned(), value)],
             }),
         }
         Ok(())
@@ -134,6 +130,28 @@ impl TableGrid {
         Ok(())
     }
 
+    /// Sets a value of the new row that [`Self::pending`] holds at `index`, where it is.
+    /// Does nothing if that change is not a new row.
+    pub fn set_insert_value(
+        &mut self,
+        index: usize,
+        column: &str,
+        value: Value,
+    ) -> Result<(), CoreError> {
+        self.check_value(column, value.as_deref())?;
+        let Some(Change::Insert { values }) = self.pending.get_mut(index) else {
+            return Ok(());
+        };
+        if self.engine == Engine::MongoDb && value.is_none() {
+            // As in `insert_row`: the new document does not have the field.
+            values.retain(|(c, _)| c != column);
+        } else {
+            set_cell(values, column, value);
+        }
+        self.failed = None;
+        Ok(())
+    }
+
     /// Marks the window's row `row` (0-based) for deletion; its pending edits go.
     pub fn delete_row(&mut self, row: usize) -> Result<(), CoreError> {
         let id = self.row_id(row)?;
@@ -148,7 +166,29 @@ impl TableGrid {
 
     /// Drops the pending change at `index` without touching the others.
     pub fn revert(&mut self, index: usize) -> Option<Change> {
-        (index < self.pending.len()).then(|| self.pending.remove(index))
+        (index < self.pending.len()).then(|| {
+            self.failed = None;
+            self.pending.remove(index)
+        })
+    }
+
+    /// Drops the pending edit of `column` in the window's row `row` (0-based), and the
+    /// row's whole update when it has no other. The other changes keep their place.
+    pub fn revert_cell(&mut self, row: usize, column: &str) {
+        let Some(index) = self.pending_index(row) else {
+            return;
+        };
+        let Change::Update { set, .. } = &mut self.pending[index] else {
+            return;
+        };
+        let Some(cell) = set.iter().position(|(c, _)| c == column) else {
+            return;
+        };
+        set.remove(cell);
+        if set.is_empty() {
+            self.pending.remove(index);
+        }
+        self.failed = None;
     }
 
     /// Refuses a value the column cannot take, before anything is sent (GRD-005).
@@ -235,6 +275,14 @@ impl TableGrid {
             })
             .collect::<Result<_, _>>()
             .map(RowId)
+    }
+}
+
+/// Gives `column` its new value among `cells`, in its place if it already has one.
+fn set_cell(cells: &mut Vec<(String, Value)>, column: &str, value: Value) {
+    match cells.iter_mut().find(|(c, _)| c == column) {
+        Some(cell) => cell.1 = value,
+        None => cells.push((column.to_owned(), value)),
     }
 }
 
