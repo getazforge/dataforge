@@ -5,6 +5,7 @@ mod column;
 mod default;
 mod object;
 mod table;
+mod view;
 
 use std::borrow::Cow;
 
@@ -13,6 +14,7 @@ pub use column::{
 };
 pub use object::{drop_routine, drop_schema, drop_table, drop_view, rename_object, truncate_table};
 pub use table::{create_design_index, create_table};
+pub use view::{ViewClauses, create_view};
 
 use crate::quote::{mssql_ident, qualified_with};
 
