@@ -31,7 +31,7 @@ pub fn drop_routine(
     if_exists: bool,
     cascade: bool,
 ) -> String {
-    let signature = signature(schema, name, arguments);
+    let signature = routine_signature(schema, name, arguments);
     drop_statement(kind.keyword(), &signature, if_exists, cascade)
 }
 
@@ -43,11 +43,12 @@ pub fn rename_routine(
     arguments: &str,
     new_name: &str,
 ) -> String {
-    let signature = signature(schema, name, arguments);
+    let signature = routine_signature(schema, name, arguments);
     rename_statement(kind.keyword(), &signature, &ident(new_name))
 }
 
-fn signature(schema: &str, name: &str, arguments: &str) -> String {
+/// What tells the routine apart from its overloads.
+pub fn routine_signature(schema: &str, name: &str, arguments: &str) -> String {
     format!("{}({arguments})", qualified(schema, name))
 }
 

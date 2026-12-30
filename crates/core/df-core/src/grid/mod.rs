@@ -9,6 +9,7 @@ mod dml;
 pub mod documents;
 mod edit;
 pub mod find;
+pub mod full_text;
 pub(crate) mod quoting;
 mod related;
 mod sql;

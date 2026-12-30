@@ -53,6 +53,18 @@ pub fn list_row(id: impl Into<ElementId>, selected: bool, cx: &App) -> ListItem 
         .text_sm()
 }
 
+/// What follows the pointer while a row called `name` is dragged.
+pub fn dragged_label(name: SharedString, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .px_2()
+        .rounded_sm()
+        .bg(theme.popover)
+        .text_color(theme.popover_foreground)
+        .text_sm()
+        .child(name)
+}
+
 /// `label`, and beside it whatever is added, which starts where it does in every row.
 pub fn row(label: impl Into<SharedString>) -> Div {
     h_flex()

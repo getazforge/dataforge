@@ -8,6 +8,8 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
 use super::actions::Run;
+use super::bookmarks::Target;
+use super::folders::{self, Arranged, folder_path};
 use super::model::{Kind, Node};
 use super::{
     Connection, DataSourcesRequested, DisconnectRequested, ExplorerPanel, NewQueryRequested,
@@ -54,11 +56,37 @@ pub fn build(
     if let Some(node) = explorer.node(id).cloned() {
         return object_menu(menu, &node, panel, window, cx);
     }
-    match explorer.located(id) {
-        Some((root, id)) if root.model.kind(&id) == Kind::Source => {
-            source_menu(menu, root.backend.key(), root.connection, panel)
+    if let Some(path) = folder_path(id) {
+        return folders::folder_menu(menu, path, panel, window, cx);
+    }
+    let source = match explorer.bookmarked(id) {
+        Some(target) => Some(target.source()),
+        None => explorer.located(id).and_then(|(root, id)| {
+            (root.model.kind(&id) == Kind::Source).then(|| root.backend.key())
+        }),
+    };
+    match source.and_then(|key| explorer.root(key)) {
+        Some(root) => {
+            let target = Target::Source(root.backend.key());
+            let bookmarked = explorer.is_bookmarked(&target);
+            let menu = source_menu(menu, root.backend.key(), root.connection, panel).separator();
+            let bookmark = folders::item(
+                "source-bookmark",
+                "Bookmark",
+                IconName::Bookmark,
+                panel,
+                move |this, _, cx| this.toggle_bookmark(&target, cx),
+            );
+            let what = Arranged::Source(root.backend.key());
+            folders::move_submenu(
+                menu.item(bookmark.checked(bookmarked)),
+                what,
+                panel,
+                window,
+                cx,
+            )
         }
-        _ => menu,
+        None => menu,
     }
 }
 
@@ -195,12 +223,15 @@ fn item(
     panel: &WeakEntity<ExplorerPanel>,
     cx: &App,
 ) -> PopupMenuItem {
-    let runnable = panel
-        .upgrade()
-        .is_some_and(|panel| panel.read(cx).accepts(command, node));
+    let explorer = panel.upgrade();
+    let explorer = explorer.as_ref().map(|panel| panel.read(cx));
+    let runnable = explorer.is_some_and(|explorer| explorer.accepts(command, node));
+    let bookmarked = Run::of(command) == Some(Run::ToggleBookmark)
+        && explorer.is_some_and(|explorer| explorer.is_bookmarked(&Target::Object(node.clone())));
     let (node, panel) = (node.clone(), panel.clone());
     popup::command_item(command)
         .disabled(!runnable)
+        .checked(bookmarked)
         .on_click(move |_, window, cx| {
             // The explorer is gone only while the window closes.
             let _ = panel.update(cx, |panel, cx| {

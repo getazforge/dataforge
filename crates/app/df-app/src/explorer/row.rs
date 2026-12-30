@@ -11,8 +11,11 @@ use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use super::bookmarks::{BOOKMARKS, Target};
+use super::folders::folder_path;
 use super::model::{Kind, PartKind};
-use super::{Connection, ExplorerPanel};
+use super::roots::Root;
+use super::{Connection, ExplorerPanel, documentation, folders, schema_chooser};
 use crate::engine_icon::engine_icon;
 use crate::source_label;
 use crate::theme::row_height;
@@ -24,8 +27,15 @@ const STEP: Pixels = px(16.);
 const TINT: f32 = 0.14;
 
 /// What a row says of its node.
-pub(super) struct Shown {
-    pub kind: Kind,
+struct Shown {
+    kind: Kind,
+    /// After its name.
+    note: Option<SharedString>,
+    /// `None` for what is of no source.
+    source: Option<OfSource>,
+}
+
+struct OfSource {
     engine: Engine,
     connection: Connection,
     /// Why the source is not connected, if it should be.
@@ -33,56 +43,92 @@ pub(super) struct Shown {
 }
 
 impl Shown {
-    /// `None` for a row that is of no data source.
-    pub fn of(explorer: &Entity<ExplorerPanel>, id: &str, cx: &App) -> Option<Self> {
-        let (root, id) = explorer.read(cx).located(id)?;
-        Some(Self {
-            kind: root.model.kind(&id),
-            engine: root.backend.engine(),
-            connection: root.connection,
-            failure: root.failure().map(|why| why.to_owned().into()),
-        })
+    fn of(explorer: &ExplorerPanel, id: &str) -> Self {
+        if folder_path(id).is_some() {
+            return Self::outside(Kind::Folder);
+        }
+        if id == BOOKMARKS {
+            return Self::outside(Kind::Bookmarks);
+        }
+        if let Some(target) = explorer.bookmarked(id) {
+            let root = explorer.root(target.source());
+            let (kind, note) = match target {
+                Target::Source(_) => (Kind::Source, None),
+                Target::Object(node) => {
+                    let source = root.map(|root| root.backend.source_name());
+                    let place = format!("{} [{}]", node.schema, source.unwrap_or_default());
+                    (Kind::Object(node.kind.clone()), Some(place.into()))
+                }
+            };
+            return Self {
+                kind,
+                note,
+                source: root.map(OfSource::of),
+            };
+        }
+        let Some((root, id)) = explorer.located(id) else {
+            return Self::outside(Kind::Waiting);
+        };
+        let kind = root.model.kind(&id);
+        Self {
+            note: match &kind {
+                Kind::Part(part) if !part.note.is_empty() => Some(part.note.clone()),
+                _ => None,
+            },
+            kind,
+            source: Some(OfSource::of(root)),
+        }
     }
 
-    /// The state of the source, on its root alone.
-    fn state(&self, cx: &App) -> Option<impl IntoElement + use<>> {
-        if self.kind != Kind::Source {
-            return None;
+    fn outside(kind: Kind) -> Self {
+        Self {
+            kind,
+            note: None,
+            source: None,
         }
-        let name = SharedString::from(self.connection.name());
-        let text = self.failure.clone().unwrap_or(name);
-        let tooltip = text.clone();
-        Some(
-            div()
-                .id("source-state")
-                .test_support()
-                .role(Role::Label)
-                .aria_label(text)
-                .flex_none()
-                .p_1()
-                .child(self.connection.dot(cx))
-                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
-        )
     }
 }
 
-/// `open` runs on a click right of the chevron, in place of expanding the node. `badge`
-/// goes after the name.
+impl OfSource {
+    fn of(root: &Root) -> Self {
+        Self {
+            engine: root.backend.engine(),
+            connection: root.connection,
+            failure: root.failure().map(|why| why.to_owned().into()),
+        }
+    }
+
+    fn state(&self, cx: &App) -> impl IntoElement + use<> {
+        let name = SharedString::from(self.connection.name());
+        let text = self.failure.clone().unwrap_or(name);
+        let tooltip = text.clone();
+        div()
+            .id("source-state")
+            .test_support()
+            .role(Role::Label)
+            .aria_label(text)
+            .flex_none()
+            .p_1()
+            .child(self.connection.dot(cx))
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+    }
+}
+
 pub(super) fn row(
     ix: usize,
     entry: &TreeEntry,
-    shown: Option<Shown>,
-    open: Option<impl Fn(&mut App) + 'static>,
-    badge: Option<impl IntoElement>,
+    panel: &Entity<ExplorerPanel>,
     cx: &App,
 ) -> ListItem {
     let theme = cx.theme();
     let item = entry.item();
-    let state = shown.as_ref().and_then(|shown| shown.state(cx));
-    let (kind, engine) = match &shown {
-        Some(shown) => (&shown.kind, Some(shown.engine)),
-        None => (&Kind::Waiting, None),
-    };
+    let explorer = panel.read(cx);
+    let Shown { kind, note, source } = Shown::of(explorer, &item.id);
+    let kind = &kind;
+    let bookmarked = explorer.bookmarked(&item.id).is_some();
+    // Of a source alone.
+    let state = source.as_ref().filter(|_| *kind == Kind::Source);
+    let state = state.map(|source| source.state(cx));
     let guides = (0..entry.depth()).map(|_| {
         div().flex_none().w(STEP).h_full().child(
             div()
@@ -106,11 +152,8 @@ pub(super) fn row(
         Kind::Failed => theme.danger,
         _ => theme.foreground,
     };
-    let note = match kind {
-        Kind::Part(part) if !part.note.is_empty() => Some(part.note.clone()),
-        _ if kind.counts_children() => Some(item.children.len().to_string().into()),
-        _ => None,
-    };
+    let count = || item.children.len().to_string().into();
+    let note = note.or_else(|| kind.counts_children().then(count));
     let name = h_flex()
         .id(item.id.clone())
         .test_support()
@@ -126,6 +169,7 @@ pub(super) fn row(
                 .text_color(theme.muted_foreground)
                 .child(note)
         }));
+    let name = documentation::card(name, &item.id, explorer.node(&item.id), panel, cx);
     // Only the root is a data source.
     let (tint, environment) = match kind {
         Kind::Source => (
@@ -140,33 +184,37 @@ pub(super) fn row(
         .min_w_0()
         .h_full()
         .children(
-            engine
-                .and_then(|engine| icon(kind, engine, cx))
-                .map(|icon| {
-                    // As wide as the engine's logo, so the names of a level line up.
-                    h_flex()
-                        .flex_none()
-                        .w(STEP)
-                        .mr_1p5()
-                        .justify_center()
-                        .child(icon)
-                }),
+            icon(kind, source.map(|source| source.engine), cx).map(|icon| {
+                // As wide as the engine's logo, so the names of a level line up.
+                h_flex()
+                    .flex_none()
+                    .w(STEP)
+                    .mr_1p5()
+                    .justify_center()
+                    .child(icon)
+            }),
         )
         .child(name)
         .children(state)
-        .children(badge.map(|badge| div().flex_none().ml_1p5().child(badge)))
+        .children(
+            schema_chooser::badge(panel, &item.id, cx)
+                .map(|badge| div().flex_none().ml_1p5().child(badge)),
+        )
         .children(environment.map(|environment| {
             div()
                 .ml_1p5()
                 .child(source_label::environment_tag(environment))
         }))
-        .when_some(open, |content, open| {
-            content.on_click(move |_, _, cx| {
+        .when(kind.opens() || bookmarked, |content| {
+            let (panel, id) = (panel.downgrade(), item.id.clone());
+            content.on_click(move |_, window, cx| {
                 // The tree would expand the node too.
                 cx.stop_propagation();
-                open(cx);
+                // The explorer is gone only while the window closes.
+                let _ = panel.update(cx, |this, cx| this.open(ix, &id, window, cx));
             })
         });
+    let content = folders::drags(content, item, panel, cx);
     let height = row_height(HEIGHT, cx);
     ListItem::new(ix).h(height).p_0().text_sm().child(
         h_flex()
@@ -198,14 +246,15 @@ pub(crate) fn object_icon(kind: &ObjectKind, cx: &App) -> (IconName, Hsla) {
     }
 }
 
-fn icon(kind: &Kind, engine: Engine, cx: &App) -> Option<AnyElement> {
+fn icon(kind: &Kind, engine: Option<Engine>, cx: &App) -> Option<AnyElement> {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
     let (name, color) = match kind {
-        Kind::Source => return Some(engine_icon(engine, cx).into_any_element()),
+        Kind::Source => return Some(engine_icon(engine?, cx).into_any_element()),
         Kind::Waiting | Kind::Failed => return None,
         Kind::Database => (IconName::Database, theme.info),
         Kind::Folder => (IconName::Folder, muted),
+        Kind::Bookmarks => (IconName::Bookmark, theme.warning),
         Kind::Object(kind) => object_icon(kind, cx),
         Kind::Part(part) => match part.kind {
             PartKind::Column { primary: true } | PartKind::Key { primary: true } => {

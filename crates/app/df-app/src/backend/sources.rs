@@ -4,7 +4,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use df_core::connection::{ProfileStore, SavedProfile};
+use df_core::connection::{ProfileError, ProfileStore, SavedProfile};
 #[cfg(test)]
 use forge_secrets::SecretStore;
 use gpui_kit::{Context, EventEmitter};
@@ -186,6 +186,27 @@ impl Sources {
             self.unserved.push((backend.source_name(), received));
         }
         self.listed.push(Listed { backend, saved });
+    }
+
+    /// Lists the source where `other` is, and saves the order.
+    pub fn move_to(
+        &mut self,
+        key: SourceKey,
+        other: SourceKey,
+        cx: &mut Context<Self>,
+    ) -> Result<(), ProfileError> {
+        let position = |key| self.iter().position(|backend| backend.key() == key);
+        let (Some(from), Some(to), Some(store)) = (position(key), position(other), &self.store)
+        else {
+            return Ok(());
+        };
+        let mut names: Vec<_> = self.iter().map(Backend::source_name).collect();
+        let moved = names.remove(from);
+        names.insert(to, moved);
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        store.set_order(&names)?;
+        self.reload(&[], cx);
+        Ok(())
     }
 
     /// Ends every session of the source; the next request opens others.

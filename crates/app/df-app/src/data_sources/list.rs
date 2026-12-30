@@ -9,7 +9,7 @@ use gpui_kit::*;
 
 use super::DataSourcesPanel;
 use crate::engine_icon::engine_icon;
-use crate::form_layout::{list_pane, list_row};
+use crate::form_layout::{dragged_label, list_pane, list_row};
 use crate::icons::icon_button;
 use crate::source_label::{color_name, dot, shade};
 
@@ -22,14 +22,7 @@ struct Dragged {
 
 impl Render for Dragged {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        div()
-            .px_2()
-            .rounded_sm()
-            .bg(theme.popover)
-            .text_color(theme.popover_foreground)
-            .text_sm()
-            .child(self.name.clone())
+        dragged_label(self.name.clone(), cx)
     }
 }
 
