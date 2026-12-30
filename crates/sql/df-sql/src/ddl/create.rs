@@ -14,6 +14,8 @@ pub struct TableDesign {
     pub columns: Vec<Column>,
     /// Column names in key order; empty for no primary key.
     pub primary_key: Vec<String>,
+    /// The columns of each unique constraint.
+    pub unique_keys: Vec<Vec<String>>,
     pub foreign_keys: Vec<ForeignKey>,
     /// Boolean expressions, one per check constraint.
     pub checks: Vec<String>,
@@ -97,6 +99,10 @@ pub(super) fn table_statement(
         .map(|column| column_definition(column, quote));
     let primary_key = (!design.primary_key.is_empty())
         .then(|| format!("primary key ({})", names(&design.primary_key, quote)));
+    let unique_keys = design
+        .unique_keys
+        .iter()
+        .map(|columns| format!("unique ({})", names(columns, quote)));
     let foreign_keys = design.foreign_keys.iter().map(|key| {
         format!(
             "foreign key ({}) references {} ({})",
@@ -115,6 +121,7 @@ pub(super) fn table_statement(
         .map(|constraint| constraint_definition(constraint, quote));
     let elements: Vec<String> = columns
         .chain(primary_key)
+        .chain(unique_keys)
         .chain(foreign_keys)
         .chain(checks)
         .chain(constraints)
