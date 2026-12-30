@@ -16,6 +16,8 @@ mod find;
 mod find_tests;
 #[cfg(test)]
 mod guard_tests;
+#[cfg(test)]
+mod history_tests;
 mod line_edits;
 #[cfg(test)]
 mod line_edits_tests;
