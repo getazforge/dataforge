@@ -3,6 +3,7 @@ mod closing_window;
 mod connecting;
 mod ddl;
 mod editing;
+mod exposure;
 mod labels;
 mod leaving;
 mod order;

@@ -105,6 +105,7 @@ fn only_an_engine_with_schemas_in_a_database_has_a_node_for_it() {
             name: "source".into(),
             engine,
             database: database.into(),
+            exposure: None,
         };
         assert_eq!(source.database_node(), node, "{engine:?} {database:?}");
     }
