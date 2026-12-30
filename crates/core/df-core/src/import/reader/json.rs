@@ -13,15 +13,34 @@ use tokio::task::spawn_blocking;
 use super::Record;
 use crate::CoreError;
 
-/// Objects parsed ahead of the one asked for.
-const PARSED_AHEAD: usize = 64;
+/// Records handed over at once: one by one, waking the other thread costs more than parsing.
+const CHUNK: usize = 64;
+
+/// The records of a file, as a blocking task parses them.
+#[derive(Debug)]
+pub(in crate::import) struct Records {
+    chunks: mpsc::Receiver<Result<Vec<Record>, CoreError>>,
+    chunk: std::vec::IntoIter<Record>,
+}
+
+impl Records {
+    pub async fn next(&mut self) -> Result<Option<Record>, CoreError> {
+        loop {
+            if let Some(record) = self.chunk.next() {
+                return Ok(Some(record));
+            }
+            let Some(chunk) = self.chunks.recv().await else {
+                return Ok(None);
+            };
+            self.chunk = chunk?.into_iter();
+        }
+    }
+}
 
 /// Checks the whole file, so that a malformed one is refused before any of it is used,
 /// then parses it again as the records are asked for. Returns them and the column names:
 /// the keys of the first object.
-pub(super) async fn open(
-    path: &Path,
-) -> Result<(mpsc::Receiver<Result<Record, CoreError>>, Vec<String>), CoreError> {
+pub(super) async fn open(path: &Path) -> Result<(Records, Vec<String>), CoreError> {
     let path = path.to_owned();
     let checked = spawn_blocking(move || {
         let mut file = std::fs::File::open(path)?;
@@ -30,20 +49,23 @@ pub(super) async fn open(
         Ok::<_, CoreError>((file, names))
     });
     let (file, names) = checked.await.map_err(std::io::Error::other)??;
-    let (sender, records) = mpsc::channel(PARSED_AHEAD);
+    let (sender, chunks) = mpsc::channel(1);
     let columns = names.clone();
     spawn_blocking(move || {
         let mut line = 0;
+        let mut chunk = Vec::new();
         let parsed = each_object(&file, |object| {
             line += 1;
-            let record = json_record(line, &columns, &object);
-            sender.blocking_send(Ok(record)).is_ok()
+            chunk.push(json_record(line, &columns, &object));
+            chunk.len() < CHUNK || sender.blocking_send(Ok(std::mem::take(&mut chunk))).is_ok()
         });
-        if let Err(err) = parsed {
-            // Nobody is left to tell when the reader was dropped.
-            let _ = sender.blocking_send(Err(err));
-        }
+        // Nobody is left to tell when the reader was dropped.
+        let _ = sender.blocking_send(parsed.map(|()| chunk));
     });
+    let records = Records {
+        chunks,
+        chunk: Vec::new().into_iter(),
+    };
     Ok((records, names))
 }
 

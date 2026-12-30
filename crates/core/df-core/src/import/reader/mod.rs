@@ -11,7 +11,6 @@ use std::path::Path;
 
 use tokio::fs::File;
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::sync::mpsc;
 
 use crate::{CoreError, CsvFormat, Format};
 
@@ -32,8 +31,7 @@ pub(super) enum Reader {
         /// A blank line is a record whose only field is NULL.
         blank_is_null: bool,
     },
-    /// Fed by a blocking task that parses the file as the records are taken.
-    Json(mpsc::Receiver<Result<Record, CoreError>>),
+    Json(json::Records),
 }
 
 impl Reader {
@@ -72,7 +70,7 @@ impl Reader {
 
     pub async fn next(&mut self) -> Result<Option<Record>, CoreError> {
         match self {
-            Self::Json(records) => records.recv().await.transpose(),
+            Self::Json(records) => records.next().await,
             Self::Delimited {
                 lines,
                 format,
