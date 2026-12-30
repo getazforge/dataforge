@@ -192,7 +192,7 @@ fn content(
             .child(error)
             .into_any_element(),
         Some(Ok(document)) => {
-            let definition = SharedString::from(document.definition.clone());
+            let definition = SharedString::from(document.definition.trim_end().to_owned());
             div()
                 .id("document-definition")
                 .test_support()
