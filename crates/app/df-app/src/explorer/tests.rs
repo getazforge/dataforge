@@ -8,6 +8,7 @@ use gpui_kit::{Entity, Focusable, Role, SharedString, TestAppContext, VisualTest
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::menu::{Entry, entries};
+pub(crate) use super::transfer::tests::{describe, sample};
 use crate::backend::{Backend, BrowseCommand, Command};
 use crate::workspace::Workspace;
 use crate::workspace::tests::open_with;

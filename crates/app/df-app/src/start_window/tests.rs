@@ -157,13 +157,13 @@ fn choosing_a_project_brings_it_back_and_saves_to_it(cx: &mut TestAppContext) {
 fn closing_the_start_window_saves_nothing(cx: &mut TestAppContext) {
     let folder = saved("start-quit", &[tab("select 1")]);
     let store = WorkspaceStore::new(&folder.0);
-    let (_, cx) = open_in(Backend::disconnected(), Some(folder.0.clone()), cx);
-    close_from_the_palette(cx);
+    let (_, visual) = open_in(Backend::disconnected(), Some(folder.0.clone()), cx);
+    close_from_the_palette(visual);
     let later = [tab("select 'written since'")];
     store.save(DEFAULT_PROJECT, &later).unwrap();
 
-    assert!(cx.simulate_close(), "the window closes");
-    cx.cx.quit();
+    assert!(visual.simulate_close(), "the window closes");
+    cx.quit();
 
     assert_eq!(store.load(DEFAULT_PROJECT).unwrap(), later);
 }

@@ -1,7 +1,8 @@
 //! The statement that creates a view.
 
 use super::quote;
-use crate::ddl::without_terminator;
+use crate::Dialect;
+use crate::ddl::view::{push_clause, view_query};
 use crate::quote::qualified_with;
 
 /// The clauses of a view besides its query, in the server's words. One left out takes the
@@ -33,10 +34,10 @@ pub fn create_view(schema: &str, name: &str, clauses: ViewClauses, source: &str)
     if let Some(columns) = clauses.column_list {
         statement += &format!(" {columns}");
     }
-    statement += &format!(" as\n{}", without_terminator(source));
+    statement += &format!(" as\n{}", view_query(Dialect::MySql, source));
     if let Some(check) = clauses.check_option {
         let check = check.to_ascii_lowercase();
-        statement += &format!("\nwith {check} check option");
+        push_clause(&mut statement, &format!("with {check} check option"));
     }
     statement
 }
@@ -66,6 +67,24 @@ mod tests {
         ];
         for (statement, expected) in cases {
             assert_eq!(statement, expected);
+        }
+    }
+
+    #[test]
+    fn a_line_comment_that_ends_a_view_ends_its_line() {
+        let checked = ViewClauses {
+            check_option: Some("CASCADED"),
+            ..ViewClauses::default()
+        };
+        for query in ["select 1 -- note", "select 1 # note"] {
+            assert_eq!(
+                create_view("s", "v", ViewClauses::default(), query),
+                format!("create view `s`.`v` as\n{query}\n")
+            );
+            assert_eq!(
+                create_view("s", "v", checked, query),
+                format!("create view `s`.`v` as\n{query}\nwith cascaded check option")
+            );
         }
     }
 }

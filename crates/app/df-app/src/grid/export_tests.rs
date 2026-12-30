@@ -5,15 +5,22 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use df_core::{CoreError, Format};
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Context, Entity, TestAppContext, VisualTestContext};
 use tokio::sync::oneshot::Sender;
 
 use super::GridPanel;
 use super::copy_tests::{self, build};
 use super::tests::{Commands, click, open, sent, shown};
 use crate::backend::{Backend, BrowseCommand, Export};
+use crate::data_transfer::Destination;
 use crate::notifications::{self, Level};
 use crate::tasks::tasks;
+
+fn start(panel: &mut GridPanel, path: PathBuf, cx: &mut Context<GridPanel>) {
+    let source = panel.table.read(cx).delegate().exported();
+    let source = source.expect("there are rows");
+    panel.export_to(source, Format::Csv, Destination::File(path), cx);
+}
 
 fn export(
     panel: &Entity<GridPanel>,
@@ -21,7 +28,7 @@ fn export(
     cx: &mut VisualTestContext,
 ) -> (Export, Sender<Result<u64, CoreError>>) {
     panel.update(cx, |panel, cx| {
-        panel.export_to(PathBuf::from("orders.csv"), Format::Csv, cx);
+        start(panel, PathBuf::from("orders.csv"), cx);
     });
     let BrowseCommand::Export(export, reply) = sent(commands) else {
         panic!("expected an export");
@@ -126,7 +133,7 @@ fn result(name: &str, cx: &mut TestAppContext) -> (PathBuf, Entity<GridPanel>) {
     let (panel, cx) = build(backend, cx);
     panel.update(cx, |panel, cx| {
         panel.show_result(&copy_tests::rows(), cx);
-        panel.export_to(path.clone(), Format::Csv, cx);
+        start(panel, path.clone(), cx);
     });
     (path, panel)
 }

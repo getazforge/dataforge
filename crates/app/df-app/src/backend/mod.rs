@@ -50,7 +50,7 @@ use command::Reply;
 pub use command::{BrowseCommand, Command};
 pub use copy::{CompareRequest, CopyRequest, Lent};
 pub use ddl::DdlRequest;
-pub use export::Export;
+pub use export::{COPY_LIMIT, Export, ExportText, PREVIEW_ROWS};
 pub use grid::{CellEdit, Edited, Failure, Page, SubmitFrom, Submitted, TableRows};
 pub use import::Import;
 pub use keys::{KeyAt, KeySearch};

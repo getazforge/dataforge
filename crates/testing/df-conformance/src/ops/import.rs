@@ -2,9 +2,11 @@
 //! and the column types it proposes for a new table.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 use df_core::Format;
 use df_core::import::{self, ImportOptions, OnError};
+use df_core::transfer::TableId;
 
 use super::{
     Check, OpError, OpOutcome, OpResult, Params, open_session, report_checks, split_table,
@@ -20,6 +22,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
         format,
         header: params.bool("header", true)?,
         create_table: params.bool("create_table", false)?,
+        columns: Vec::new(),
         on_error: on_error(params)?,
     };
 
@@ -29,9 +32,12 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
         session.as_mut(),
         engine,
         &path,
-        schema,
-        table,
+        &TableId {
+            schema: schema.to_owned(),
+            table: table.to_owned(),
+        },
         options,
+        &AtomicBool::new(false),
         &mut |_| {},
     )
     .await;

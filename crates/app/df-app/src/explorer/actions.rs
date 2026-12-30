@@ -4,7 +4,7 @@ use df_core::commands::Command;
 use df_core::grid::full_text::can_search;
 use df_core::keymap::Action;
 use df_core::transfer::TableId;
-use df_core::{DbObject, Format, ObjectAction, ObjectKind};
+use df_core::{DbObject, ObjectAction, ObjectKind};
 use df_driver_api::Engine;
 use df_sql::quote;
 use gpui_kit::component::WindowExt;
@@ -173,9 +173,8 @@ impl ExplorerPanel {
             Run::Confirm => self.confirm(command, node, backend, window, cx),
             Run::NewTable => self.new_table(command, node, backend, window, cx),
             Run::EditTable => self.edit_table(node, backend, window, cx),
-            // The menu offers the other formats.
-            Run::Export => transfer::export(node, backend, Format::Csv, cx),
-            Run::Import => transfer::import(node, backend, window, cx),
+            Run::Export => transfer::export(node, backend, window, cx),
+            Run::Import => transfer::import(table_at(node, backend), window, cx),
             Run::CopyTable => self.copy_table(node, backend, window, cx),
             Run::CompareData => {
                 let left = table_at(node, backend);

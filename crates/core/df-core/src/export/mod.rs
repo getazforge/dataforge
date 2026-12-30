@@ -1,6 +1,7 @@
 //! Writes a query result to a file, or rows held in memory to a string. To a file,
 //! rows stream from the server in batches and each batch is written before the next is
-//! read, so memory holds one batch whatever the size of the result (IOX-001).
+//! read, so memory holds one batch whatever the size of the result (IOX-001). The same
+//! stream goes to a text of a limited size, for the clipboard.
 
 mod delimited;
 mod in_list;
@@ -17,12 +18,13 @@ pub use markdown::to_markdown;
 pub use text::to_text;
 pub use update::to_update;
 
+use std::io::{Cursor, ErrorKind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use df_driver_api::{Column, Row, RowStream, Session};
 use tokio::fs::File;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::{CoreError, Format};
 
@@ -34,6 +36,34 @@ pub struct ExportOptions {
     pub format: Format,
     /// First line holds the column names (CSV and TSV only: a described format says so itself).
     pub header: bool,
+}
+
+/// Where an export writes.
+pub(crate) enum Output<'a> {
+    /// Removed again when the export does not end well.
+    File(&'a Path),
+    Text(&'a mut LimitedText),
+}
+
+/// Text that takes no more bytes than it was made for.
+pub(crate) struct LimitedText(Cursor<Box<[u8]>>);
+
+impl LimitedText {
+    pub fn new(max_bytes: usize) -> Self {
+        // Zeroed memory costs nothing until it is written.
+        Self(Cursor::new(vec![0; max_bytes].into_boxed_slice()))
+    }
+
+    pub fn into_string(self) -> String {
+        let written = self.0.position() as usize;
+        // Nothing is lost: the writers only copy `str` contents and add ASCII.
+        String::from_utf8_lossy(&self.0.get_ref()[..written]).into_owned()
+    }
+
+    /// The limit as the user reads it.
+    fn error(&self) -> CoreError {
+        CoreError::TooLargeToCopy(self.0.get_ref().len() / 1_000_000)
+    }
 }
 
 /// The table an export's rows come from.
@@ -66,16 +96,17 @@ pub async fn to_file(
     cancel: &AtomicBool,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<u64, CoreError> {
-    table_to_file(session, sql, None, path, options, cancel, progress).await
+    let output = Output::File(path);
+    export_table(session, sql, None, output, options, cancel, progress).await
 }
 
 /// [`to_file`] for the rows of `table`, which INSERT statements write into and UPDATE
-/// statements change.
-pub(crate) async fn table_to_file(
+/// statements change, and to any output.
+pub(crate) async fn export_table(
     session: &mut dyn Session,
     sql: &str,
     table: Option<&Table<'_>>,
-    path: &Path,
+    mut output: Output<'_>,
     options: ExportOptions,
     cancel: &AtomicBool,
     progress: &mut (dyn FnMut(u64) + Send),
@@ -86,13 +117,33 @@ pub(crate) async fn table_to_file(
     }
     let canceller = session.canceller();
     let mut stream = session.scan(sql).await?;
-    let written = write(stream.as_mut(), table, path, options, cancel, progress).await;
-    if matches!(written, Err(CoreError::ExportCancelled)) {
+    let rows = stream.as_mut();
+    let written = match &mut output {
+        Output::File(path) => match File::create(path).await {
+            Ok(mut file) => write(rows, table, &mut file, options, cancel, progress).await,
+            Err(error) => Err(error.into()),
+        },
+        Output::Text(text) => {
+            match write(rows, table, &mut text.0, options, cancel, progress).await {
+                // There is no room left.
+                Err(CoreError::Io(error)) if error.kind() == ErrorKind::WriteZero => {
+                    Err(text.error())
+                }
+                written => written,
+            }
+        }
+    };
+    if matches!(
+        written,
+        Err(CoreError::ExportCancelled | CoreError::TooLargeToCopy(_))
+    ) {
         // Stops the server sending the rest, which the stream would otherwise drain.
         canceller.cancel().await?;
     }
     drop(stream);
-    if written.is_err() {
+    if written.is_err()
+        && let Output::File(path) = output
+    {
         // Best effort: the error being returned matters more than a failed removal.
         let _ = tokio::fs::remove_file(path).await;
     }
@@ -102,12 +153,11 @@ pub(crate) async fn table_to_file(
 async fn write(
     stream: &mut dyn RowStream,
     table: Option<&Table<'_>>,
-    path: &Path,
+    out: &mut (dyn AsyncWrite + Send + Unpin),
     options: ExportOptions,
     cancel: &AtomicBool,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<u64, CoreError> {
-    let mut file = File::create(path).await?;
     let columns = stream.columns().to_vec();
     let mut buffer = Vec::new();
     begin(&mut buffer, &options, &columns);
@@ -128,14 +178,14 @@ async fn write(
             &batch,
             total == 0,
         )?;
-        file.write_all(&buffer).await?;
+        out.write_all(&buffer).await?;
         buffer.clear();
         total += batch.len() as u64;
         progress(total);
     }
     end(&mut buffer, &options.format, total > 0);
-    file.write_all(&buffer).await?;
-    file.flush().await?;
+    out.write_all(&buffer).await?;
+    out.flush().await?;
     Ok(total)
 }
 

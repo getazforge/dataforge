@@ -2,7 +2,7 @@
 
 use super::qualified;
 use crate::Dialect;
-use crate::ddl::view::view_query;
+use crate::ddl::view::{push_clause, view_query};
 
 /// The clauses of a view besides its query.
 #[derive(Clone, Copy, Debug, Default)]
@@ -32,10 +32,7 @@ pub fn create_view(schema: &str, name: &str, clauses: ViewClauses, source: &str)
     }
     statement += &format!(" as\n{}", view_query(Dialect::SqlServer, source));
     if clauses.check_option {
-        if !statement.ends_with('\n') {
-            statement.push('\n');
-        }
-        statement += "with check option";
+        push_clause(&mut statement, "with check option");
     }
     statement
 }

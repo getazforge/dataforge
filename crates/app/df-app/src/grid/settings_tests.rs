@@ -14,6 +14,7 @@ use super::editor::Field;
 use super::layout_tests::width;
 use super::tests::table_named;
 use crate::backend::{Backend, BrowseCommand, Command, Page};
+use crate::data_transfer::Destination;
 use crate::transfer::formats;
 use crate::{preferences, theme};
 
@@ -207,7 +208,9 @@ fn a_described_format_is_offered_to_copy_and_to_export(cx: &mut TestAppContext) 
     let path = std::env::temp_dir().join(format!("df-app-described-{}.csv", std::process::id()));
     panel.update(cx, |panel, cx| {
         panel.show_result(&rows(), cx);
-        panel.export_to(path.clone(), offered[2].1.clone(), cx);
+        let source = panel.table.read(cx).delegate().exported();
+        let to = Destination::File(path.clone());
+        panel.export_to(source.expect("a result"), offered[2].1.clone(), to, cx);
     });
     cx.run_until_parked();
     let text = std::fs::read_to_string(&path).expect("the file is read");

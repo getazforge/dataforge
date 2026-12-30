@@ -33,7 +33,7 @@ async-trait = "0.1"
 bytes = "1"
 # The version GPUI already compiles for Windows.
 embed-resource = "3"
-image = { version = "0.25", default-features = false, features = ["ico", "png"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "ico", "png"] }
 jiff = "1"
 # `v1` picks each OS's own store: Keychain, Credential Manager, or the Secret Service over
 # `zbus` (no `libdbus`).
