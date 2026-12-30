@@ -1,10 +1,11 @@
 //! The test server and the collection that each live test has for itself.
 
 use std::env::var;
+use std::time::{Duration, Instant};
 
 use df_driver_api::{ConnectionConfig, DriverError, Engine, ExecOutcome, RowSet, Session, SslMode};
 use df_driver_mongodb::{MongoSession, connect};
-use mongodb::bson::{Document, doc};
+use mongodb::bson::{Bson, Document, doc};
 use mongodb::options::{ClientOptions, Credential, ServerAddress};
 use mongodb::{Client, Collection, Database};
 
@@ -137,18 +138,32 @@ impl Drop for Fixture {
     }
 }
 
-/// How many operations of any user the server is running with `name` in their command.
-pub async fn running(fixture: &Fixture) -> usize {
+/// The operations and open cursors of any user that the server still has on the test's
+/// collection. A cursor that was given up is killed in the background, so they get a moment
+/// to end.
+pub async fn running(fixture: &Fixture) -> Vec<Bson> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let listed = listed(fixture).await;
+        if listed.is_empty() || Instant::now() >= deadline {
+            return listed;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn listed(fixture: &Fixture) -> Vec<Bson> {
     let command = doc! {
         "aggregate": 1,
         "pipeline": [
-            {"$currentOp": {"allUsers": true}},
+            {"$currentOp": {"allUsers": true, "idleCursors": true}},
             {"$match": {"ns": format!("{}.{}", fixture.config.database, fixture.name)}},
+            {"$project": {"type": 1, "command": 1, "cursor": 1, "microsecs_running": 1}},
         ],
         "cursor": {},
     };
     let admin = fixture.database.client().database("admin");
     let reply = admin.run_command(command).await.expect("$currentOp");
     let cursor = reply.get_document("cursor").expect("a cursor");
-    cursor.get_array("firstBatch").expect("a batch").len()
+    cursor.get_array("firstBatch").expect("a batch").clone()
 }
