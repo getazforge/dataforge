@@ -22,6 +22,7 @@ mod mysql_tests;
 mod new_index;
 mod new_popup;
 mod new_table;
+pub use new_table::NewTableRequested;
 mod roots;
 mod row;
 mod schema_chooser;

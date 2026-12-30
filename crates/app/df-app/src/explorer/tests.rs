@@ -93,7 +93,7 @@ pub(super) fn routine_id(position: usize) -> SharedString {
     format!("0{SEP}r{SEP}s{SEP}{position}").into()
 }
 
-pub(super) fn schema_id() -> SharedString {
+pub(crate) fn schema_id() -> SharedString {
     format!("0{SEP}s{SEP}s").into()
 }
 
@@ -141,7 +141,7 @@ pub(crate) fn press(id: &'static str, cx: &mut VisualTestContext) {
 }
 
 /// Right-clicks a node and returns once its menu is drawn.
-pub(super) fn open_menu(node: SharedString, cx: &mut VisualTestContext) {
+pub(crate) fn open_menu(node: SharedString, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);

@@ -10,9 +10,9 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Disableable, WindowExt, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::super::column_form::script_block;
 use super::super::confirm::ConfirmEvent;
 use crate::dialog::{DialogBody, message};
+use crate::form_layout::script_block;
 
 pub(super) struct NewIndexView {
     schema: String,

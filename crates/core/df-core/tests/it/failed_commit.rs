@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use df_core::{CoreError, ParamValues, QueryTab, TableGrid, TxMode, TxState};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Session, SslMode};
 
-fn sqlite_config(name: &str) -> ConnectionConfig {
+pub(crate) fn sqlite_config(name: &str) -> ConnectionConfig {
     let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("failed-commit-{name}-{}.db", std::process::id()));
     fs::write(&file, []).unwrap();
@@ -27,7 +27,7 @@ fn sqlite_config(name: &str) -> ConnectionConfig {
 }
 
 /// A session that checks foreign keys, which SQLite leaves off.
-async fn sqlite(config: &ConnectionConfig) -> Box<dyn Session> {
+pub(crate) async fn sqlite(config: &ConnectionConfig) -> Box<dyn Session> {
     let mut session = df_driver_sqlite::connect(config).await.unwrap();
     session
         .execute("pragma foreign_keys = on", 0)
@@ -36,7 +36,7 @@ async fn sqlite(config: &ConnectionConfig) -> Box<dyn Session> {
     Box::new(session)
 }
 
-fn pg_config() -> Option<(ConnectionConfig, String)> {
+pub(crate) fn pg_config() -> Option<(ConnectionConfig, String)> {
     let Ok(port) = std::env::var("DF_TEST_PG_PORT") else {
         eprintln!("DF_TEST_PG_PORT is not set; skipping");
         return None;
@@ -58,7 +58,7 @@ fn pg_config() -> Option<(ConnectionConfig, String)> {
     Some((config, var("DF_TEST_PG_PASSWORD", "postgres")))
 }
 
-async fn pg(config: &ConnectionConfig, password: &str) -> Box<dyn Session> {
+pub(crate) async fn pg(config: &ConnectionConfig, password: &str) -> Box<dyn Session> {
     let session = df_driver_postgres::connect(config, Some(password)).await;
     Box::new(session.expect("connects"))
 }

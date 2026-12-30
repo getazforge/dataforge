@@ -75,6 +75,9 @@ impl EditorArea {
     fn tab_mark(&self, id: PanelId, cx: &App) -> Mark {
         let console = self.number_of(id).and_then(|n| self.consoles.get(&n));
         let Some(console) = console else {
+            if self.designer(id).is_some() {
+                return Mark::Icon(IconName::Grid2x2Plus);
+            }
             return Mark::Icon(if self.data_sources_id() == Some(id) {
                 IconName::Database
             } else {
@@ -89,6 +92,9 @@ impl EditorArea {
 
     fn tab_name(&self, id: PanelId, cx: &App) -> Option<SharedString> {
         let Some(number) = self.number_of(id) else {
+            if let Some(designer) = self.designer(id) {
+                return Some(designer.read(cx).name());
+            }
             let is_sources = self.data_sources_id() == Some(id);
             return Some(
                 if is_sources {
@@ -109,6 +115,7 @@ impl EditorArea {
         match self.number_of(id) {
             Some(number) => self.focus(number, window, cx),
             None if self.data_sources_id() == Some(id) => self.open_data_sources(window, cx),
+            None if self.designer(id).is_some() => self.show_designer(id, window, cx),
             None => self.open_settings(window, cx),
         }
     }

@@ -1,10 +1,9 @@
-//! The pieces of a dialog that edits a table's columns, shared by "New table" and
-//! "Edit table": the inputs of a column's row, the list they are in, and the script
-//! they make.
+//! The pieces of the "Edit table" dialog: the inputs of a column's row and the list
+//! they are in.
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme, Disableable, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
 /// The widths of the two column headings and of the inputs under them.
@@ -80,20 +79,4 @@ pub(super) fn add_column_button(disabled: bool) -> Button {
         .icon(IconName::Plus)
         .label("Add column")
         .disabled(disabled)
-}
-
-pub(super) fn script_block(id: &'static str, script: String, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    div()
-        .id(id)
-        .test_support()
-        .role(Role::Label)
-        .aria_label(script.clone())
-        .max_h(px(200.))
-        .overflow_y_scroll()
-        .p_2()
-        .rounded_md()
-        .bg(theme.muted)
-        .font_family(theme.mono_font_family.clone())
-        .child(script)
 }

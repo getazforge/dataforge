@@ -110,6 +110,7 @@ async fn creates_the_table_with_its_keys_index_and_check() {
             column("qty", "integer", false),
         ],
         primary_key: vec!["id".to_owned()],
+        unique_keys: Vec::new(),
         foreign_keys: vec![ForeignKey {
             columns: vec!["parent_id".to_owned()],
             ref_schema: "main".to_owned(),
@@ -254,6 +255,7 @@ async fn creates_and_alters_a_table_named_with_sqlite_keywords() {
             column("parent", "integer", false),
         ],
         primary_key: vec!["set".to_owned()],
+        unique_keys: Vec::new(),
         foreign_keys: vec![ForeignKey {
             columns: vec!["parent".to_owned()],
             ref_schema: "main".to_owned(),

@@ -1,5 +1,6 @@
 //! Closing the window, or its project. What would be lost is asked about first, one
-//! question at a time: unsaved data sources, open transactions, pending changes.
+//! question at a time: unsaved data sources, open transactions, pending changes, tables
+//! being designed.
 
 use std::rc::Rc;
 
@@ -22,7 +23,7 @@ struct PendingView {
 
 /// Says in `question` what would be lost, and goes on with `discard` if that is the answer.
 pub(super) fn ask_about_pending(
-    question: String,
+    question: impl Into<SharedString>,
     discard: Then,
     window: &mut Window,
     cx: &mut App,
@@ -78,7 +79,8 @@ impl EditorArea {
             open.then_some(*number)
         });
         let pending = self.output.read(cx).unsent_table(cx).cloned();
-        if in_transaction.is_none() && pending.is_none() {
+        let designed = self.unfinished_design(cx);
+        if in_transaction.is_none() && pending.is_none() && designed.is_none() {
             return true;
         }
         // The question on screen, perhaps this same one, is answered first.
@@ -89,7 +91,18 @@ impl EditorArea {
             self.reveal(number, window, cx);
             self.end_session(number, After::CloseWindow(close), window, cx);
         } else if let Some(table) = pending {
-            ask_about_pending(format!("{table} has pending changes"), close, window, cx);
+            let question = format!("{table} has pending changes");
+            ask_about_pending(question, close, window, cx);
+        } else if let Some(id) = designed {
+            self.show_designer(id, window, cx);
+            let editors = cx.entity();
+            let then = move |window: &mut Window, cx: &mut App| {
+                editors.update(cx, |editors, cx| {
+                    editors.remove_designer(id, window, cx);
+                    editors.close_window(close.clone(), window, cx);
+                });
+            };
+            ask_about_pending(self.design_question(id, cx), Rc::new(then), window, cx);
         }
         false
     }
