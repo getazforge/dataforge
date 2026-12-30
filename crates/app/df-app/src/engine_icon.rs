@@ -1,5 +1,5 @@
 //! Each database engine's logo, which names the engine wherever the app shows one. Where
-//! the files come from is in `assets/engines/NOTICE.md`.
+//! the files come from is in `assets/engines/ENGINE-ICONS.md`.
 
 #[cfg(test)]
 mod tests;
