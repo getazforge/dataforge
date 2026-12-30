@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use df_core::commands::{self, Command};
 use forge_secrets::MemoryStore;
 use gpui_kit::component::Root;
 use gpui_kit::component::dock::DockPlacement;
@@ -16,6 +17,7 @@ use gpui_kit::{App, AppContext, Entity, TestAppContext, VisualTestContext, px};
 use super::{EXPLORER_WIDTH, OUTPUT_HEIGHT, Setup, Workspace};
 use crate::backend::{Backend, BrowseCommand, Sources};
 use crate::explorer::tests::{browse, label};
+use crate::grid::Takes;
 use crate::saved_tabs::DEFAULT_PROJECT;
 use crate::theme;
 
@@ -117,6 +119,23 @@ pub(crate) fn open_set(
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     (workspace.expect("the window builds its view"), cx)
+}
+
+/// The titles of the commands the palette and the main menu would enable now.
+pub(crate) fn enabled_commands(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Vec<&'static str> {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let grid = Takes::of(window.focused(cx).as_ref(), window, cx);
+        let palette = workspace.read(cx).palette.read(cx);
+        commands::commands()
+            .iter()
+            .filter(|command| palette.can_run(command, grid, cx))
+            .map(Command::title)
+            .collect()
+    })
 }
 
 /// Which of the explorer, the editor area and the output dock are drawn.

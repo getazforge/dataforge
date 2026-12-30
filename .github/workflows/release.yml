@@ -66,6 +66,9 @@ jobs:
         run: |
           mkdir dist
           cargo build --release --locked -p df-app -p df-mcp
+          # The packager signs the app before the server beside it, which codesign refuses
+          # while that one has no signature. On Apple silicon the linker has given it one.
+          if [ "$RUNNER_OS" = macOS ]; then codesign --force --sign - target/release/dataforge-mcp; fi
           cargo packager --release --packages df-app --out-dir dist \
             --formats ${{ runner.os == 'Windows' && 'wix' || 'dmg' }}
       # Before the start check, so a package that fails it can still be examined.
