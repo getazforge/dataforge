@@ -32,5 +32,19 @@ async fn a_table_takes_every_change_of_its_draft() {
     };
     design.change_every_part().await;
 
+    let table = format!("create table {schema}.u (id int, name text)");
+    run(&mut catalog, &table).await;
+    let index = format!("create index by_name on {schema}.u (lower(name))");
+    run(&mut catalog, &index).await;
+    let design = Design {
+        engine: Engine::Postgres,
+        catalog: &mut catalog,
+        tab: &mut tab,
+        schema: &schema,
+        parent: "p",
+        table: "u",
+    };
+    design.remove_an_indexed_column().await;
+
     run(&mut catalog, &drop).await;
 }

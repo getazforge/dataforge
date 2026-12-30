@@ -116,6 +116,20 @@ impl Design<'_> {
         assert!(!draft.indexes.iter().any(|found| found.name == index));
         assert_eq!(draft.checks.len(), 1);
     }
+
+    /// Removes the column `name` of a table with the index `by_name` on an expression.
+    pub async fn remove_an_indexed_column(mut self) {
+        let mut draft = self.read().await;
+        let indexed = |draft: &TableDraft| draft.indexes.iter().any(|i| i.name == "by_name");
+        assert!(indexed(&draft));
+        let at = draft.columns.iter().position(|found| found.name == "name");
+        draft.remove(Part::Column, at.expect("listed"));
+        assert!(!indexed(&draft), "the draft says the index goes");
+
+        let draft = self.apply(draft).await;
+        assert!(!indexed(&draft));
+        assert!(!draft.columns.iter().any(|found| found.name == "name"));
+    }
 }
 
 fn column<'d>(draft: &'d TableDraft, name: &str) -> &'d DraftColumn {

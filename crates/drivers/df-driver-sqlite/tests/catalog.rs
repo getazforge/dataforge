@@ -334,6 +334,7 @@ async fn a_definition_writes_the_keys_defaults_and_indexes() {
            p integer references p on delete cascade)",
         "create index by_a on c (a desc) where a > 0",
         "create unique index by_p on c (p)",
+        "create index \"by (x)\" on c (lower(\"b c\"), a) -- last",
     ] {
         run(&mut session, statement).await;
     }
@@ -369,7 +370,8 @@ async fn a_definition_writes_the_keys_defaults_and_indexes() {
     assert_eq!(
         indexes,
         [
-            ("by_a", false, "(\"a\" desc) where ..."),
+            ("by (x)", false, "(lower(\"b c\"), a)"),
+            ("by_a", false, "(a desc) where a > 0"),
             ("by_p", true, "(\"p\")"),
         ]
     );

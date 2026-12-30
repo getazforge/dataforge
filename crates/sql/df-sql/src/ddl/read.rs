@@ -1,9 +1,10 @@
 //! Reads back the column lists of the keys, foreign keys and index elements a server
 //! prints. Names come out unquoted, as the catalog stores them.
 
-use crate::Dialect;
+use crate::keywords::is_plain_keyword;
 use crate::lexer::{Token, TokenKind, tokenize_as};
 use crate::quote::unquote_ident;
+use crate::{Code, Dialect};
 
 /// The columns a printed key, foreign key or index names.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -70,6 +71,51 @@ fn list<'t>(tokens: &'t [Token], sql: &str) -> Option<(Vec<String>, &'t [Token])
             TokenKind::CloseParen => return Some((names, &tokens[at + 2..])),
             TokenKind::Symbol if tokens[at + 1].text(sql) == "," => at += 2,
             _ => return None,
+        }
+    }
+}
+
+/// Whether the index elements a server prints, `(lower(a)) WHERE (b > 0)`, use `column`,
+/// in an expression too. A function, type or collation of its name is not the column.
+pub fn mentions(dialect: Dialect, elements: &str, column: &str) -> bool {
+    let (code, _) = Code::read_as(dialect, elements);
+    (0..code.len()).any(|at| {
+        let named = code.identifier(at).is_some_and(|name| match dialect {
+            Dialect::Postgres => name == column,
+            _ => name.eq_ignore_ascii_case(column),
+        });
+        named && is_column(dialect, &code, at)
+    })
+}
+
+/// Whether the name at `at` stands where a column does.
+fn is_column(dialect: Dialect, code: &Code<'_>, at: usize) -> bool {
+    // Before the first token there is none, and `code` answers so.
+    let before = |count: usize| at.wrapping_sub(count);
+    let typed = code.is_symbol(before(1), ":") && code.is_symbol(before(2), ":")
+        || code.is_any(before(1), &["as", "collate"]);
+    let qualified = code.is_symbol(before(1), ".") || code.is_symbol(at + 1, ".");
+    // MySQL writes the length of a prefix after the column: `a`(10).
+    let called = dialect != Dialect::MySql && code.kind(at + 1) == Some(TokenKind::OpenParen);
+    // `extract(year from a)`
+    let unit = code.is(before(2), "extract") && code.is(at + 1, "from");
+    if typed || qualified || called || unit {
+        return false;
+    }
+    if code.kind(at) != Some(TokenKind::Word) {
+        return true;
+    }
+    match dialect {
+        // They print every column in quotes.
+        Dialect::MySql | Dialect::SqlServer => false,
+        // `desc` or `key` can be a column without quotes, but only where a value starts.
+        Dialect::Postgres | Dialect::Sqlite => {
+            !is_plain_keyword(dialect, code.text(at))
+                || matches!(
+                    code.kind(before(1)),
+                    Some(TokenKind::OpenParen | TokenKind::Symbol)
+                )
+                || code.is_any(before(1), &["where", "and", "or", "not"])
         }
     }
 }
@@ -160,6 +206,38 @@ mod tests {
                 plain,
             };
             assert_eq!(listed(dialect, definition), expected, "{definition}");
+        }
+    }
+
+    #[test]
+    fn finds_the_columns_an_index_uses() {
+        let cases = [
+            (Dialect::Postgres, "(lower(name))", "name", true),
+            (Dialect::Postgres, "(lower(name))", "lower", false),
+            (Dialect::Postgres, "(\"left\"(name, 1))", "left", false),
+            (Dialect::Postgres, "(((a || 'name'::text)))", "name", false),
+            (Dialect::Postgres, "(((a)::text))", "text", false),
+            (Dialect::Postgres, "(a COLLATE \"C\")", "C", false),
+            (Dialect::Postgres, "(lower(\"Name\"))", "Name", true),
+            (Dialect::Postgres, "(lower(\"Name\"))", "name", false),
+            (Dialect::Postgres, "(EXTRACT(year FROM d))", "year", false),
+            (Dialect::Postgres, "(EXTRACT(year FROM d))", "d", true),
+            (Dialect::Postgres, "(lower(key) DESC)", "key", true),
+            (Dialect::Postgres, "(a) INCLUDE (b)", "b", true),
+            (Dialect::Postgres, "(a) WHERE (b > 0)", "b", true),
+            (Dialect::MySql, "((lower(`name`)))", "name", true),
+            (Dialect::MySql, "((cast(`a` as char(9))))", "char", false),
+            (Dialect::MySql, "(`a`(10), `b`)", "a", true),
+            (Dialect::SqlServer, "([a]) WHERE ([b]>(0))", "b", true),
+            (Dialect::Sqlite, "(Lower(NAME) desc)", "name", true),
+            (Dialect::Sqlite, "(lower(a) desc)", "desc", false),
+            (Dialect::Sqlite, "(lower(a), desc)", "desc", true),
+            (Dialect::Sqlite, "(a) where key is not null", "key", true),
+            (Dialect::Sqlite, "(cast(a as text))", "text", false),
+        ];
+        for (dialect, elements, column, expected) in cases {
+            let found = mentions(dialect, elements, column);
+            assert_eq!(found, expected, "{column} in {elements}");
         }
     }
 

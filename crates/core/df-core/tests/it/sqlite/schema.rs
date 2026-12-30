@@ -13,6 +13,8 @@ use df_core::{
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, Session, SslMode};
 use df_driver_sqlite::{SqliteSession, connect};
 
+use crate::design::Design;
+
 /// A new database file in the build directory, with a query tab on it and a second
 /// session that plays the oracle.
 struct Database {
@@ -396,5 +398,27 @@ async fn a_table_takes_the_changes_of_its_draft_that_sqlite_can_make() {
     draft.columns[1].not_null = true;
     let refused = draft.script(Engine::Sqlite).expect_err("refused");
     assert!(refused.to_string().contains("not null"), "{refused}");
+    db.remove();
+}
+
+#[tokio::test]
+async fn a_removed_column_takes_its_expression_index() {
+    let mut db = Database::create(
+        "design-index",
+        &[
+            "create table t (id integer primary key, name text)",
+            "create index by_name on t (lower(name))",
+        ],
+    )
+    .await;
+    let design = Design {
+        engine: Engine::Sqlite,
+        catalog: &mut db.oracle,
+        tab: &mut db.tab,
+        schema: "main",
+        parent: "t",
+        table: "t",
+    };
+    design.remove_an_indexed_column().await;
     db.remove();
 }

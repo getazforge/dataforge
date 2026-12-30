@@ -5,7 +5,9 @@ use df_driver_api::{
     ColumnDefault, ColumnDefinition, ConstraintDefinition, DriverError, IndexDefinition,
     TableDefinition,
 };
+use df_sql::lexer::TokenKind;
 use df_sql::quote::{qualified, quoted_ident};
+use df_sql::{Code, Dialect};
 
 use crate::SqliteSession;
 use crate::catalog::{describe_table, query, text};
@@ -17,11 +19,6 @@ where hidden <> 1 order by cid";
 /// The actions of each foreign key, in the order [`describe_table`] lists them.
 const ACTIONS: &str = "\
 select on_delete, on_update from pragma_foreign_key_list(?1, ?2) where seq = 0 order by id";
-
-/// The indexes `create index` made: a key's own go with the key.
-const INDEXES: &str = "\
-select name, \"unique\", partial from pragma_index_list(?1, ?2) where origin = 'c'
-order by name";
 
 /// The indexed terms; an expression has no name.
 const INDEX_TERMS: &str = "\
@@ -112,25 +109,30 @@ async fn indexes(
     schema: &str,
     table: &str,
 ) -> Result<Vec<IndexDefinition>, DriverError> {
+    // The indexes `create index` made: a key's own go with the key.
+    let created = format!(
+        "select l.name, l.\"unique\", l.partial, m.sql from pragma_index_list(?1, ?2) l \
+         join {}.sqlite_master m on m.type = 'index' and m.name = l.name \
+         where l.origin = 'c' order by l.name",
+        quoted_ident(schema)
+    );
     let mut indexes = Vec::new();
-    for row in query(session, INDEXES, &[table, schema]).await? {
+    for row in query(session, &created, &[table, schema]).await? {
         let name = text(&row, 0);
-        let terms: Vec<String> = query(session, INDEX_TERMS, &[&name, schema])
-            .await?
-            .iter()
-            .map(|term| {
-                let column = match text(term, 0) {
-                    expression if expression.is_empty() => "(expression)".to_owned(),
-                    column => quoted_ident(&column),
-                };
-                let descending = if text(term, 1) == "1" { " desc" } else { "" };
-                format!("{column}{descending}")
-            })
-            .collect();
-        let partial = if text(&row, 2) == "1" {
-            " where ..."
+        let terms = query(session, INDEX_TERMS, &[&name, schema]).await?;
+        let partial = text(&row, 2) == "1";
+        // The pragmas do not say what an expression or a condition is.
+        let elements = if partial || terms.iter().any(|term| text(term, 0).is_empty()) {
+            written_elements(&text(&row, 3))
         } else {
-            ""
+            let terms: Vec<String> = terms
+                .iter()
+                .map(|term| {
+                    let descending = if text(term, 1) == "1" { " desc" } else { "" };
+                    format!("{}{descending}", quoted_ident(&text(term, 0)))
+                })
+                .collect();
+            format!("({})", terms.join(", "))
         };
         indexes.push(IndexDefinition {
             schema: schema.to_owned(),
@@ -138,7 +140,7 @@ async fn indexes(
             table: table.to_owned(),
             unique: text(&row, 1) == "1",
             method: "btree".to_owned(),
-            elements: format!("({}){partial}", terms.join(", ")),
+            elements,
             comment: None,
             tablespace: None,
             clustered: false,
@@ -146,4 +148,13 @@ async fn indexes(
         });
     }
     Ok(indexes)
+}
+
+/// What follows the table in a `create index` statement.
+fn written_elements(statement: &str) -> String {
+    let (code, _) = Code::read_as(Dialect::Sqlite, statement);
+    let open = (0..code.len()).find(|&at| code.kind(at) == Some(TokenKind::OpenParen));
+    open.map_or_else(String::new, |open| {
+        code.slice(open, code.len() - 1).to_owned()
+    })
 }
