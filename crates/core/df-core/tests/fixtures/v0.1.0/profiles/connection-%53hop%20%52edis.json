@@ -1,0 +1,19 @@
+{
+  "config": {
+    "name": "Shop Redis",
+    "engine": "redis",
+    "host": "redis.example.test",
+    "port": 6379,
+    "database": "3",
+    "user": null,
+    "read_only": false,
+    "ssl_mode": "disable"
+  },
+  "password_storage": "keychain",
+  "password_ref": null,
+  "application_name": null,
+  "ssh": null,
+  "ai_access": "off",
+  "color": "gray",
+  "position": 6
+}
