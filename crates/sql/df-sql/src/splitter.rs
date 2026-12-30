@@ -2,7 +2,8 @@
 
 use std::ops::Range;
 
-use crate::lexer::{Token, TokenKind, tokenize};
+use crate::Dialect;
+use crate::lexer::{Token, TokenKind, tokenize, tokenize_as};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Statement<'a> {
@@ -60,14 +61,25 @@ impl Statement<'_> {
     }
 }
 
-/// Semicolons inside parentheses or inside a `CREATE ... BEGIN ATOMIC ... END` body
-/// do not end the statement.
+/// [`split_as`] for PostgreSQL.
 pub fn split(script: &str) -> Vec<Statement<'_>> {
+    split_as(Dialect::Postgres, script)
+}
+
+/// The statements of `script`, with the comments and quotes of `dialect`. Semicolons
+/// inside parentheses or inside a `CREATE ... BEGIN ATOMIC ... END` body do not end the
+/// statement.
+pub fn split_as(dialect: Dialect, script: &str) -> Vec<Statement<'_>> {
+    split_tokens(&tokenize_as(dialect, script), script)
+}
+
+/// [`split_as`] for who has read the tokens of `script` already; whitespace may be left out.
+pub fn split_tokens<'a>(tokens: &[Token], script: &'a str) -> Vec<Statement<'a>> {
     let mut statements = Vec::new();
     let mut current: Option<Range<usize>> = None;
     let mut nesting = Nesting::default();
 
-    for token in tokenize(script) {
+    for token in tokens {
         if token.kind == TokenKind::Semicolon && nesting.is_top_level() {
             push(&mut statements, script, current.take());
             nesting = Nesting::default();
@@ -76,7 +88,7 @@ pub fn split(script: &str) -> Vec<Statement<'_>> {
         if token.kind.is_trivia() {
             continue;
         }
-        nesting.track(&token, script);
+        nesting.track(token, script);
         current = Some(match current {
             Some(range) => range.start..token.span.end,
             None => token.span.clone(),
@@ -86,10 +98,15 @@ pub fn split(script: &str) -> Vec<Statement<'_>> {
     statements
 }
 
+/// [`statement_at_as`] for PostgreSQL.
+pub fn statement_at(script: &str, offset: usize) -> Option<Statement<'_>> {
+    statement_at_as(Dialect::Postgres, script, offset)
+}
+
 /// The statement a console runs for a caret at byte `offset`: the one it is in, or else
 /// the last one that starts before it, so a caret just after `;` runs that statement.
-pub fn statement_at(script: &str, offset: usize) -> Option<Statement<'_>> {
-    let statements = split(script);
+pub fn statement_at_as(dialect: Dialect, script: &str, offset: usize) -> Option<Statement<'_>> {
+    let statements = split_as(dialect, script);
     let before = statements.iter().rposition(|s| s.span.start <= offset);
     statements.into_iter().nth(before.unwrap_or(0))
 }
@@ -175,6 +192,37 @@ mod tests {
                 "create rule r as on insert to t do (select 1; select 2)"
             ]
         );
+    }
+
+    #[test]
+    fn each_dialect_has_its_own_comments_and_quotes() {
+        // A script, the dialect that reads two statements in it, and one that ends the first
+        // elsewhere.
+        for (script, two, other) in [
+            (
+                "select 1 # a; b\n; select 2",
+                Dialect::MySql,
+                Dialect::Sqlite,
+            ),
+            (
+                r"select 'a\'; b'; select 2",
+                Dialect::MySql,
+                Dialect::Postgres,
+            ),
+            ("select `a;b`; select 2", Dialect::MySql, Dialect::SqlServer),
+            ("select [a;b]; select 2", Dialect::SqlServer, Dialect::MySql),
+            (
+                "select $$a;b$$; select 2",
+                Dialect::Postgres,
+                Dialect::MySql,
+            ),
+        ] {
+            let read = split_as(two, script);
+            assert_eq!(read.len(), 2, "{two} {script}");
+            assert_ne!(split_as(other, script)[0], read[0], "{other} {script}");
+            let last = statement_at_as(two, script, script.len()).map(|s| s.text);
+            assert_eq!(last, Some("select 2"), "{two} {script}");
+        }
     }
 
     #[test]

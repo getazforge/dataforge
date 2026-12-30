@@ -46,6 +46,9 @@ pub struct SourceLabel {
     pub color: Option<SourceColor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<Environment>,
+    /// The statements run on it are not kept in the query history.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_history: bool,
 }
 
 /// What a profile's file holds that a [`SavedProfile`](super::SavedProfile) does not.
@@ -71,7 +74,7 @@ impl ProfileStore {
     }
 
     /// Lists the profiles in the order of `names` from now on, then any other.
-    pub(crate) fn set_order(&self, names: &[&str]) -> Result<(), ProfileError> {
+    pub fn set_order(&self, names: &[&str]) -> Result<(), ProfileError> {
         for (position, name) in names.iter().enumerate() {
             let path = file::path(&self.directory, name);
             let (saved, listing) = file::read(&path)?;

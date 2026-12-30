@@ -1,0 +1,13 @@
+[package]
+name = "df-icon"
+description = "Renders the raster sizes of DataForge's icon at build time"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+image.workspace = true

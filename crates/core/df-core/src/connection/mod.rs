@@ -16,7 +16,7 @@ use crate::ddl_source::{DdlSession, DdlSource};
 use drivers::Driver;
 
 pub use catalog::search_engines;
-pub use drivers::{BundledDriver, bundled_drivers};
+pub use drivers::{BundledDriver, bundled_drivers, driver_properties};
 pub use open_sessions::{OpenSessions, SessionId, SessionInfo};
 #[cfg(test)]
 pub(crate) use profiles::Fixture;

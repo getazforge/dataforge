@@ -5,6 +5,7 @@
 use super::support::{DropOnExit, run, session, var};
 use super::table::table;
 use super::turn::shared_turn;
+use crate::full_text;
 use df_core::TableGrid;
 use df_driver_api::{Engine, ExecOutcome, Row};
 use df_driver_mysql::MySqlSession;
@@ -132,4 +133,20 @@ async fn edits_and_deletes_exactly_the_row_of_a_bit_key() {
             row(&["20000000000001", "edited"]),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_text_is_found_in_any_column() {
+    let _turn = shared_turn().await;
+    let columns = "(id int, note varchar(20), raw blob)";
+    let Some((table, _cleanup, mut session)) = table("text", columns).await else {
+        return;
+    };
+    run(
+        &mut session,
+        &format!("insert into {table} {}", full_text::ROWS),
+    )
+    .await;
+    let database = var("DF_TEST_MYSQL_DB", "shop");
+    full_text::check(Engine::MySql, &mut session, &database, &table).await;
 }

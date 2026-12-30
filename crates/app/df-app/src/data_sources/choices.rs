@@ -9,6 +9,7 @@ pub enum Section {
     Ssh,
     Ssl,
     Options,
+    Properties,
 }
 
 impl Section {
@@ -16,11 +17,19 @@ impl Section {
     /// SQL Server and Redis have no read-only session.
     pub fn of(engine: Engine) -> &'static [Self] {
         match engine {
-            Engine::Sqlite => &[Self::General, Self::Options],
-            Engine::MySql | Engine::MariaDb => &[Self::General, Self::Ssh, Self::Options],
-            Engine::Redis => &[Self::General, Self::Ssh],
-            Engine::SqlServer => &[Self::General, Self::Ssh, Self::Ssl],
-            _ => &[Self::General, Self::Ssh, Self::Ssl, Self::Options],
+            Engine::Sqlite => &[Self::General, Self::Options, Self::Properties],
+            Engine::MySql | Engine::MariaDb => {
+                &[Self::General, Self::Ssh, Self::Options, Self::Properties]
+            }
+            Engine::Redis => &[Self::General, Self::Ssh, Self::Properties],
+            Engine::SqlServer => &[Self::General, Self::Ssh, Self::Ssl, Self::Properties],
+            _ => &[
+                Self::General,
+                Self::Ssh,
+                Self::Ssl,
+                Self::Options,
+                Self::Properties,
+            ],
         }
     }
 
@@ -30,6 +39,7 @@ impl Section {
             Self::Ssh => "source-section-ssh",
             Self::Ssl => "source-section-ssl",
             Self::Options => "source-section-options",
+            Self::Properties => "source-section-properties",
         }
     }
 
@@ -39,6 +49,7 @@ impl Section {
             Self::Ssh => "SSH",
             Self::Ssl => "SSL",
             Self::Options => "Options",
+            Self::Properties => "Properties",
         }
     }
 }

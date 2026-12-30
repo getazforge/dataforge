@@ -4,7 +4,7 @@ A native, cross-platform, open-source database IDE written in Rust. Part of the 
 
 DataForge aims to cover the database workflows people use JetBrains DataGrip for (connect, browse, query, edit data, change schemas, import and export) in a single native binary that starts fast and stays small.
 
-> **Status: pre-release.** The desktop app builds from source and runs. Do not use it on data you cannot afford to lose. There are no packaged downloads here; build it as described below.
+> **Status: pre-release.** The desktop app builds from source and runs. Do not use it on data you cannot afford to lose. [CHANGELOG.md](CHANGELOG.md) lists what each version does and its known limits. Installers will be on the [releases page](https://github.com/getazforge/dataforge/releases) once a version is published; until then, build it as described below.
 
 ## What works
 
@@ -15,6 +15,7 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 | Saved data sources, several connected at once, connection test, passwords in the OS keychain or not stored | all |
 | TLS | PostgreSQL, SQL Server, MongoDB. **Not MySQL, MariaDB or Redis** |
 | SSH tunnel | all server engines |
+| Data sources made from SQL files | their objects in the explorer |
 | Explorer: object tree, schema chooser, filter, find object | contents depend on the engine |
 | Consoles: run statement, selection or script, stop, auto or manual commit, history, query files | SQL engines, MongoDB and Redis; some actions are SQL only |
 | Completion of columns, tables and joins; unknown table marks | PostgreSQL (other engines get keywords) |
@@ -22,6 +23,7 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 | Redis key viewer | hash fields can be edited, the rest is read-only |
 | Create and alter tables; drop, truncate, rename; generate DDL | SQL engines |
 | Explain plan | tree: PostgreSQL, MySQL, SQL Server; raw text: PostgreSQL, MySQL |
+| Import a CSV, TSV or JSON file into a table | PostgreSQL, SQLite, SQL Server |
 | Export from the grid: CSV, TSV, custom CSV formats, JSON, Markdown, SQL `INSERT` | no `INSERT` for MongoDB |
 | Command palette, settings, light and dark themes, saved layouts | |
 | Confirmation before writes to a production data source, and before `update` or `delete` without `where` | |
@@ -30,7 +32,7 @@ Known limits of the app today:
 
 - Tab splits and console titles are not restored.
 
-The core also does CSV import, native dump and restore, schema comparison, ER diagrams and a value panel. The conformance suite covers them, but **the app has no screen for them yet**.
+The core also does native dump and restore, schema comparison, ER diagrams and a value panel. The conformance suite covers them, but **the app has no screen for them yet**.
 
 ## Build and run
 
@@ -96,6 +98,13 @@ The DataGrip column was measured. A DataForge result is a limit that the named c
 | CSV export, 100,000 rows | 3.1 s (about 32,000 rows/s) | | 500,000 rows/s or more |
 | CSV export, 5,000,000 rows | failed with default settings: the per-connection helper ran out of memory, 0 rows written | completes, memory grows at most 50 MB (`IOX-001`) | |
 
+`scripts/measure-app.py` measures start-up, idle memory and idle CPU of the release app on Linux, on a private Xvfb display with software rendering. It needs Xvfb and a Vulkan driver, and CI runs it on every pull request:
+
+```sh
+cargo build --release -p df-app
+scripts/measure-app.py
+```
+
 How the DataGrip numbers were taken:
 
 - Linux (Ubuntu 26.04), Intel i5-12600K, 62 GB RAM; DataGrip 2026.3 with default heap settings (`-Xmx2048m`), no extra plugins.
@@ -115,8 +124,8 @@ These are a baseline for our own goals, not a benchmark of DataGrip. The two col
 | Engines | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB, Redis | ClickHouse, DuckDB, Oracle and others |
 | Connections | Several data sources at once, fields or URL, keychain, TLS, SSH tunnels | TLS for MySQL and Redis |
 | Editor | Highlighting, completion, run and stop, transactions, reformat, history | Completion beyond PostgreSQL |
-| Data and schema | Grid editing, table editor, explain plans, export | Screens for import, dump and restore, schema comparison, diagrams, value panel; DDL data sources; XLSX |
-| Distribution | Build from source | Packaged releases |
+| Data and schema | Grid editing, table editor, explain plans, export | Screens for dump and restore, schema comparison, diagrams, value panel; XLSX |
+| Distribution | Unsigned installers for Linux, Windows and macOS | Signed installers |
 
 DataForge uses native Rust drivers instead of JDBC, so engines arrive one at a time; breadth is a long-term goal.
 
@@ -132,6 +141,25 @@ DataForge uses native Rust drivers instead of JDBC, so engines arrive one at a t
 ## Technology
 
 Rust, [GPUI](https://www.gpui.rs) through `gpui-kit`, Tokio, native drivers (`tokio-postgres`, `mysql_async`, `rusqlite`, `tiberius`, `mongodb`, `redis`), `russh` for tunnels and `keyring` for credentials. The layout of the workspace is described in [`CLAUDE.md`](CLAUDE.md).
+
+## Packages
+
+`.github/workflows/release.yml` builds a `.deb` and an AppImage for Linux (x64, glibc 2.35 or newer), an `.msi` for Windows (x64) and a `.dmg` for macOS (Apple silicon and Intel). A manual run keeps them as workflow artifacts; a `v*` tag also puts them in a draft release with their SHA-256 sums and the version's notes from `CHANGELOG.md`. The tag must name the version in `Cargo.toml`, which is the only place to change it.
+
+Each one holds the app, `dataforge-mcp` and the licences of what they are built with (`about.toml`, `about.hbs`).
+
+They are not signed yet, so Windows SmartScreen and macOS Gatekeeper ask before the first start. On macOS, allow the app under System Settings → Privacy & Security.
+
+To build and check the Linux ones locally:
+
+```sh
+cargo install cargo-packager --version 0.11.8 --locked
+cargo install cargo-about --version 0.9.3 --locked --features cli
+scripts/package-linux.sh dist
+scripts/smoke-linux.sh "$(realpath dist/*.AppImage)"
+```
+
+The packager reads its settings from `crates/app/df-app/Cargo.toml`. A `-beta.1` suffix goes in the tag only: an `.msi` version is all numbers.
 
 ## Contributing
 

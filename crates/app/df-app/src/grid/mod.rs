@@ -61,7 +61,7 @@ mod switch;
 #[cfg(test)]
 mod switch_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod toolbar;
 mod views;
 
@@ -95,6 +95,8 @@ pub struct GridPanel {
     /// What the fields were typed for; see `GridDelegate::opened`.
     fields_for: u64,
     fields_shown: bool,
+    /// What to filter this table by once it is open.
+    first_filter: Option<(TableName, String)>,
     summary: Summary,
     mode: Mode,
     transposed: bool,
@@ -126,7 +128,11 @@ impl GridPanel {
             let opened = table.read(cx).delegate().opened;
             if this.fields_for != opened {
                 this.fields_for = opened;
-                this.fields.clear(window, cx);
+                this.fields.set("", window, cx);
+            }
+            if let Some(filter) = this.take_first_filter(cx) {
+                this.fields.set(&filter, window, cx);
+                this.apply_filter(cx);
             }
             let (preview, switch) = table.update(cx, |state, _| {
                 let selection = state.selection();
@@ -153,6 +159,7 @@ impl GridPanel {
             fields: FilterFields::new(window, cx),
             fields_for: 0,
             fields_shown: true,
+            first_filter: None,
             summary: Summary::default(),
             mode: Mode::default(),
             transposed: false,

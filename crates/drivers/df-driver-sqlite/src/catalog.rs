@@ -194,7 +194,7 @@ async fn foreign_keys(
 }
 
 /// A catalog statement is run and recorded like any other.
-async fn query(
+pub(crate) async fn query(
     session: &mut SqliteSession,
     sql: &str,
     params: &[&str],
@@ -213,6 +213,6 @@ async fn query(
 }
 
 /// A cell of a catalog row; NULL reads as empty.
-fn text(row: &Row, index: usize) -> String {
+pub(crate) fn text(row: &Row, index: usize) -> String {
     row.get(index).cloned().flatten().unwrap_or_default()
 }

@@ -20,6 +20,7 @@ fn each_engine_has_the_sections_it_can_use(cx: &mut TestAppContext) {
         Section::Ssh,
         Section::Ssl,
         Section::Options,
+        Section::Properties,
     ];
     for (query, engine) in [
         ("postg", Engine::Postgres),

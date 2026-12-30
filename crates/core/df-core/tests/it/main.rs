@@ -6,6 +6,7 @@
 
 mod copy;
 mod failed_commit;
+mod full_text;
 mod mariadb;
 mod mongodb;
 mod mssql;

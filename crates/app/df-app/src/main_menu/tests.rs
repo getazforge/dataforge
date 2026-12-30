@@ -86,7 +86,7 @@ fn the_bar_lists_the_menus_in_order(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         window.render_frame(cx);
         let mut right = px(0.);
-        for title in ["File", "Edit", "View", "Navigate", "Run", "Object"] {
+        for title in ["File", "Edit", "View", "Navigate", "Run", "Object", "Help"] {
             let button = window.find(gpui_kit::SharedString::from(format!("menu-{title}")));
             assert!(button.visible(), "{title}");
             assert!(button.bounds().left() >= right, "{title}");

@@ -6,6 +6,7 @@ pub(crate) mod copy;
 mod ddl_tunnel;
 mod dump_tunnel;
 mod export_formats;
+mod lookups;
 mod partition_ddl;
 mod plan_tree;
 mod view_ddl;

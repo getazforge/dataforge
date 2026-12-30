@@ -22,16 +22,17 @@ fn config() -> Option<(ConnectionConfig, String)> {
         user: Some(var("DF_TEST_PG_USER", "postgres")),
         read_only: false,
         ssl_mode: SslMode::Disable,
+        properties: Vec::new(),
     };
     Some((config, var("DF_TEST_PG_PASSWORD", "postgres")))
 }
 
-async fn session() -> Option<PgSession> {
+pub(super) async fn session() -> Option<PgSession> {
     let (config, password) = config()?;
     Some(connect(&config, Some(&password)).await.expect("connects"))
 }
 
-async fn run(session: &mut PgSession, sql: &str) {
+pub(super) async fn run(session: &mut PgSession, sql: &str) {
     session
         .execute(sql, 1)
         .await

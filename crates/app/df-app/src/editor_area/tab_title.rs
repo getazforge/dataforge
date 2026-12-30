@@ -23,6 +23,8 @@ pub(crate) struct TabTitle {
     pub name: SharedString,
     /// Shown in brackets after the name.
     pub source: Option<SharedString>,
+    /// What the tab says about a session of its own.
+    pub mark: Option<AnyElement>,
     /// The tab is the one its group shows.
     pub shown: bool,
     /// The data source's colour.
@@ -71,6 +73,7 @@ impl TabTitle {
                 self.source
                     .map(|source| div().text_color(muted).child(format!("[{source}]"))),
             )
+            .children(self.mark)
             .child(
                 div()
                     .when(!shown, |this| {

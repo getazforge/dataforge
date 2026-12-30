@@ -18,14 +18,15 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     params.only(&["run", "search"])?;
     let statements = params.strings("run")?;
     let search = params.str("search")?;
-    let data_source = env.default_profile().config.name;
+    let config = env.default_profile().config;
+    let (data_source, engine) = (config.name, config.engine);
 
     let mut tab = open_query_tab(env, TxMode::Auto, false).await?;
     let mut history = QueryHistory::default();
     let before = SystemTime::now();
     for sql in &statements {
         let result = tab.run_statement(sql, &ParamValues::new()).await;
-        history.push(HistoryEntry::new(&data_source, &result));
+        history.push(HistoryEntry::new(&data_source, engine, &result));
     }
     let after = SystemTime::now();
 

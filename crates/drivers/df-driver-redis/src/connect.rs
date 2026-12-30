@@ -1,7 +1,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use df_driver_api::{ConnectionConfig, DriverError, Engine, ErrorKind, SslMode};
+use df_driver_api::{
+    ConnectionConfig, DriverError, Engine, ErrorKind, Properties, Property, SslMode,
+};
 use redis::{
     Client, ConnectionAddr, IntoConnectionInfo, ProtocolVersion, RedisConnectionInfo, cmd,
 };
@@ -10,6 +12,9 @@ use crate::link::Link;
 use crate::{RedisSession, error, unsupported};
 
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The properties [`connect`] takes.
+pub const PROPERTIES: &[Property] = &[Property::CONNECT_TIMEOUT];
 
 /// Opens a session without credentials, with a password alone, or with a user and a
 /// password.
@@ -21,6 +26,8 @@ pub async fn connect(
     config: &ConnectionConfig,
     password: Option<&str>,
 ) -> Result<RedisSession, DriverError> {
+    let properties = Properties::check(PROPERTIES, &config.properties)?;
+    let timeout = properties.connect_timeout(CONNECT_TIMEOUT);
     let database = database(config)?;
     let client = client(config, password, database)?;
     let open = async {
@@ -35,7 +42,7 @@ pub async fn connect(
         };
         Ok((connection, id))
     };
-    let (connection, id) = tokio::time::timeout(CONNECT_TIMEOUT, open)
+    let (connection, id) = tokio::time::timeout(timeout, open)
         .await
         .map_err(|_| error::timed_out())??;
     let database = database.to_string();
@@ -117,6 +124,7 @@ mod tests {
             user: None,
             read_only: false,
             ssl_mode: SslMode::Disable,
+            properties: Vec::new(),
         }
     }
 

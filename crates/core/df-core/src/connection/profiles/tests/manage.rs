@@ -238,6 +238,7 @@ fn a_label_survives_a_restart_and_what_is_done_to_its_profile() {
     let label = SourceLabel {
         color: Some(SourceColor::Red),
         environment: Some(Environment::Production),
+        no_history: true,
     };
     store
         .save_listed(&profile, None, |listing| Listing { label, ..listing })

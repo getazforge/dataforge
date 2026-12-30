@@ -18,6 +18,7 @@ fn saved(name: &str, ddl: Option<DdlSource>) -> SavedProfile {
                 user: None,
                 read_only: false,
                 ssl_mode: SslMode::Disable,
+                properties: Vec::new(),
             },
             password: None,
             application_name: None,

@@ -286,7 +286,7 @@ fn item(code: &Code<'_>, kind: ItemKind, at: usize, end: usize, lateral: bool) -
 }
 
 /// The last part of the dotted name that starts at `i`.
-fn dotted_end(code: &Code<'_>, mut i: usize) -> usize {
+pub(super) fn dotted_end(code: &Code<'_>, mut i: usize) -> usize {
     while code.is_symbol(i + 1, ".") && code.name(i + 2).is_some() {
         i += 2;
     }
