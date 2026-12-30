@@ -1,0 +1,36 @@
+//! Changing a table through its draft, on PostgreSQL.
+
+use df_core::{QueryTab, TxMode};
+use df_driver_api::Engine;
+
+use super::view_ddl::{config, run, session};
+use crate::design::{Design, setup};
+
+#[tokio::test]
+async fn a_table_takes_every_change_of_its_draft() {
+    let Some(mut catalog) = session().await else {
+        return;
+    };
+    let schema = format!("df_it_design_{}", std::process::id());
+    let drop = format!("drop schema if exists {schema} cascade");
+    run(&mut catalog, &drop).await;
+    run(&mut catalog, &format!("create schema {schema}")).await;
+    for statement in setup(&schema, "p", "t") {
+        run(&mut catalog, &statement).await;
+    }
+    let (config, _) = config().expect("the session was opened with it");
+    let other = session().await.expect("as the first");
+    let mut tab = QueryTab::new(Box::new(other), &config, TxMode::Auto);
+
+    let design = Design {
+        engine: Engine::Postgres,
+        catalog: &mut catalog,
+        tab: &mut tab,
+        schema: &schema,
+        parent: "p",
+        table: "t",
+    };
+    design.change_every_part().await;
+
+    run(&mut catalog, &drop).await;
+}

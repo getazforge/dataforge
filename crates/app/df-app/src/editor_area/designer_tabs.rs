@@ -8,8 +8,8 @@ use gpui_kit::*;
 
 use super::EditorArea;
 use super::closing_window::ask_about_pending;
-use crate::backend::Backend;
-use crate::table_designer::{DesignerEvent, TableDesigner};
+use crate::explorer::DesignerRequested;
+use crate::table_designer::{DesignerEvent, TableDesigner, Target};
 
 pub(super) struct Tab {
     panel: Entity<TableDesigner>,
@@ -21,15 +21,35 @@ fn id_of(panel: &Entity<TableDesigner>) -> PanelId {
 }
 
 impl EditorArea {
-    /// Opens a designer of a new table in `schema` as a tab of the active group.
+    /// Opens the designer asked for as a tab of the active group. A table already open
+    /// in one is shown there.
     pub fn open_designer(
         &mut self,
-        backend: Backend,
-        schema: &str,
+        requested: &DesignerRequested,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let panel = cx.new(|cx| TableDesigner::new(backend, schema, window, cx));
+        let DesignerRequested {
+            backend,
+            schema,
+            target,
+        } = requested;
+        let open = self
+            .designers
+            .iter()
+            .find(|tab| tab.panel.read(cx).edits(backend, schema, target));
+        if let Some(panel) = open.map(|tab| tab.panel.clone()) {
+            self.show_designer(id_of(&panel), window, cx);
+            if let Target::Table {
+                add: Some(part), ..
+            } = target
+            {
+                panel.update(cx, |panel, cx| panel.add_part(*part, window, cx));
+            }
+            return;
+        }
+        let panel =
+            cx.new(|cx| TableDesigner::new(backend.clone(), schema, target.clone(), window, cx));
         let focus_handle = panel.focus_handle(cx);
         let id = id_of(&panel);
         let subscriptions = [
@@ -41,7 +61,7 @@ impl EditorArea {
                 window,
                 move |this, panel, event, window, cx| match event {
                     DesignerEvent::CloseRequested => this.close_designer(id, window, cx),
-                    DesignerEvent::Created(schema) => {
+                    DesignerEvent::Applied(schema) => {
                         let source = panel.read(cx).backend().key();
                         this.explorer.update(cx, |explorer, cx| {
                             explorer.list_schema(source, schema.clone(), cx);

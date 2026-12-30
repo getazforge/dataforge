@@ -4,6 +4,7 @@
 mod catalog;
 mod connect;
 mod decode;
+mod definition;
 mod error;
 mod execute;
 mod link;
@@ -15,7 +16,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use df_driver_api::{
     Canceller, Closer, DriverError, ExecOutcome, Param, RowStream, SchemaObjects, ServerInfo,
-    Session, TableDetails, ViewDefinition,
+    Session, TableDefinition, TableDetails, ViewDefinition,
 };
 
 use link::Link;
@@ -74,6 +75,14 @@ impl Session for SqliteSession {
         table: &str,
     ) -> Result<TableDetails, DriverError> {
         catalog::describe_table(self, schema, table).await
+    }
+
+    async fn table_definition(
+        &mut self,
+        schema: &str,
+        table: &str,
+    ) -> Result<Option<TableDefinition>, DriverError> {
+        definition::table(self, schema, table).await
     }
 
     async fn describe_view(

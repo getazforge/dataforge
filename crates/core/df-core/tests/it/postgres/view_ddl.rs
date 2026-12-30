@@ -5,7 +5,7 @@ use df_core::{CoreError, QueryTab, ScriptMode, TxMode, schema_ddl, view_ddl};
 use df_driver_api::{ConnectionConfig, Engine, Session, SslMode, ViewDefinition};
 use df_driver_postgres::{PgSession, connect};
 
-fn config() -> Option<(ConnectionConfig, String)> {
+pub(super) fn config() -> Option<(ConnectionConfig, String)> {
     let Ok(port) = std::env::var("DF_TEST_PG_PORT") else {
         eprintln!("DF_TEST_PG_PORT is not set; skipping");
         return None;

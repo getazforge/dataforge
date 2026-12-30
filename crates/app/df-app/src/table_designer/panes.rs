@@ -9,7 +9,7 @@ use gpui_kit::*;
 
 use super::form::Slot;
 use super::{Node, TableDesigner};
-use crate::form_layout::{check_row, row};
+use crate::form_layout::{check_row, row, script_block};
 
 impl TableDesigner {
     /// Whether `field` of the selected node keeps the table from being created.
@@ -17,7 +17,7 @@ impl TableDesigner {
         let (part, position) = match self.selected {
             Node::Table => (None, 0),
             Node::Item(part, position) => (Some(part), position),
-            Node::Folder(_) => return false,
+            Node::Folder(_) | Node::Removed(..) => return false,
         };
         self.draft.problems().iter().any(|problem| {
             (problem.part, problem.position, problem.field) == (part, position, field)
@@ -59,7 +59,7 @@ impl TableDesigner {
         let checkbox = Checkbox::new(id)
             .label(label)
             .checked(checked)
-            .disabled(self.running)
+            .disabled(self.running || self.locked().is_some())
             .on_click(cx.listener(move |this, &checked, _, cx| {
                 set(this, checked);
                 this.changed(cx);
@@ -87,7 +87,7 @@ impl TableDesigner {
             Checkbox::new((id, at))
                 .label(label)
                 .checked(order.is_some())
-                .disabled(self.running)
+                .disabled(self.running || self.locked().is_some())
                 .on_click(cx.listener(move |this, &checked, _, cx| {
                     pick(this, column.clone(), checked);
                     this.changed(cx);
@@ -246,9 +246,12 @@ impl TableDesigner {
                 )));
             }
             Node::Item(Part::Check, _) => push(text(Slot::Expression, cx)),
-            Node::Folder(_) => {}
+            Node::Folder(_) | Node::Removed(..) => {}
         }
-        v_flex().gap_2().children(rows)
+        let locked = self.locked().map(|definition| {
+            script_block("designer-definition", definition.to_owned(), cx).into_any_element()
+        });
+        v_flex().gap_2().children(rows).children(locked)
     }
 
     /// The columns a foreign key can point at: the table's own when it points at itself.

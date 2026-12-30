@@ -7,6 +7,7 @@ pub(crate) mod support;
 
 mod actions;
 mod completion;
+mod design;
 mod grid;
 mod import;
 mod plan;

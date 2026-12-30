@@ -1,10 +1,11 @@
-//! The script that creates the table of a draft, and what the draft still lacks.
+//! The script that creates or changes the table of a draft, and what the draft still
+//! lacks.
 
 use df_driver_api::Engine;
 use df_sql::Dialect;
 use df_sql::ddl::{self, Column, ForeignKey, Index, TableDesign, mysql};
 
-use super::{DraftColumn, Part, TableDraft};
+use super::{DraftColumn, DraftForeignKey, DraftIndex, OnServer, Part, TableDraft};
 use crate::CoreError;
 use crate::schema::{ScriptConfirmation, create, dialect};
 
@@ -54,12 +55,28 @@ impl TableDraft {
                 .iter()
                 .any(|other| other.name == column.name);
             check(blank(&column.name) || taken, part, at, Field::Name);
-            check(blank(&column.data_type), part, at, Field::Type);
+            // SQLite has columns without a type.
+            let untouched = self.original_column(column.id) == Some(column);
+            check(
+                blank(&column.data_type) && !untouched,
+                part,
+                at,
+                Field::Type,
+            );
         }
+        let locked = |server: &Option<OnServer>| {
+            server
+                .as_ref()
+                .is_some_and(|server| server.locked.is_some())
+        };
         for (at, key) in self.keys.iter().enumerate() {
-            check(key.columns.is_empty(), Some(Part::Key), at, Field::Columns);
+            let empty = key.columns.is_empty() && !locked(&key.server);
+            check(empty, Some(Part::Key), at, Field::Columns);
         }
         for (at, key) in self.foreign_keys.iter().enumerate() {
+            if locked(&key.server) {
+                continue;
+            }
             let part = Some(Part::ForeignKey);
             check(key.columns.is_empty(), part, at, Field::Columns);
             check(blank(&key.ref_table), part, at, Field::Target);
@@ -73,19 +90,30 @@ impl TableDraft {
                 .iter()
                 .any(|other| self.index_name(other) == name);
             check(taken, part, at, Field::Name);
-            check(index.columns.is_empty(), part, at, Field::Columns);
+            let empty = index.columns.is_empty() && !locked(&index.server);
+            check(empty, part, at, Field::Columns);
         }
-        for (at, expression) in self.checks.iter().enumerate() {
-            check(blank(expression), Some(Part::Check), at, Field::Expression);
+        for (at, found) in self.checks.iter().enumerate() {
+            let part = Some(Part::Check);
+            check(blank(&found.expression), part, at, Field::Expression);
         }
         problems
     }
 
-    /// The script that creates the table, or why the engine takes none. What is still
-    /// blank is left blank in it: it is worth running only without
-    /// [problems](Self::problems).
+    /// The script that creates the table, or for one of the server changes it, or why
+    /// the engine takes none. What is still blank is left blank in it: it is worth
+    /// running only without [problems](Self::problems).
     pub fn script(&self, engine: Engine) -> Result<ScriptConfirmation, CoreError> {
         let dialect = dialect::of(engine)?;
+        if let Some(loaded) = &self.loaded {
+            return ScriptConfirmation::modify_table_with(
+                engine,
+                &loaded.definition,
+                &self.schema,
+                &self.name,
+                &self.changes(engine),
+            );
+        }
         let design = self.design(dialect);
         let comment = Some(self.comment.as_str()).filter(|comment| !comment.is_empty());
         let mut statements = create::table_statements(dialect, &design, comment);
@@ -114,24 +142,38 @@ impl TableDraft {
             foreign_keys: self
                 .foreign_keys
                 .iter()
-                .map(|key| ForeignKey {
-                    columns: self.column_names(&key.columns),
-                    ref_schema: key.ref_schema.clone(),
-                    ref_table: key.ref_table.clone(),
-                    ref_columns: key.ref_columns.clone(),
-                })
+                .map(|key| self.built_foreign_key(key))
                 .collect(),
-            checks: self.checks.clone(),
+            checks: self
+                .checks
+                .iter()
+                .map(|check| check.expression.clone())
+                .collect(),
             indexes: self
                 .indexes
                 .iter()
-                .map(|index| Index {
-                    name: self.index_name(index),
-                    columns: self.column_names(&index.columns),
-                    unique: index.unique,
-                })
+                .map(|index| self.built_index(index))
                 .collect(),
             constraints: Vec::new(),
+        }
+    }
+
+    /// The key as the builders take it.
+    pub(super) fn built_foreign_key(&self, key: &DraftForeignKey) -> ForeignKey {
+        ForeignKey {
+            columns: self.column_names(&key.columns),
+            ref_schema: key.ref_schema.clone(),
+            ref_table: key.ref_table.clone(),
+            ref_columns: key.ref_columns.clone(),
+        }
+    }
+
+    /// The index as the builders take it.
+    pub(super) fn built_index(&self, index: &DraftIndex) -> Index {
+        Index {
+            name: self.index_name(index),
+            columns: self.column_names(&index.columns),
+            unique: index.unique,
         }
     }
 
@@ -161,7 +203,7 @@ impl TableDraft {
 }
 
 /// The column as the builders take it, with its default, and on MySQL its comment.
-fn declared(column: &DraftColumn, dialect: Dialect) -> Column {
+pub(super) fn declared(column: &DraftColumn, dialect: Dialect) -> Column {
     let default = Some(column.default.trim()).filter(|default| !default.is_empty());
     if dialect == Dialect::MySql {
         let attributes = mysql::ColumnAttributes {

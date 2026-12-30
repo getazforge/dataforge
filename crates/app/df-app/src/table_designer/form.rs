@@ -89,7 +89,7 @@ impl TableDesigner {
             }
             Node::Item(Part::Index, _) => vec![Slot::Name],
             Node::Item(Part::Check, _) => vec![Slot::Expression],
-            Node::Item(Part::Key, _) | Node::Folder(_) => Vec::new(),
+            Node::Item(Part::Key, _) | Node::Folder(_) | Node::Removed(..) => Vec::new(),
         }
     }
 
@@ -112,7 +112,9 @@ impl TableDesigner {
                 })
             }
             (Node::Item(Part::Index, at), _) => self.draft.indexes.get(at).map(|index| &index.name),
-            (Node::Item(Part::Check, at), _) => self.draft.checks.get(at),
+            (Node::Item(Part::Check, at), _) => {
+                self.draft.checks.get(at).map(|check| &check.expression)
+            }
             _ => None,
         };
         value.cloned().unwrap_or_default()
@@ -150,8 +152,8 @@ impl TableDesigner {
                 }
             }
             (Node::Item(Part::Check, at), _) => {
-                if let Some(expression) = draft.checks.get_mut(at) {
-                    *expression = value;
+                if let Some(check) = draft.checks.get_mut(at) {
+                    check.expression = value;
                 }
             }
             _ => {}
@@ -178,7 +180,50 @@ impl TableDesigner {
             form.inputs.push((slot, input));
         }
         self.form = form;
+        self.lock_inputs(cx);
         self.offer(window, cx);
+    }
+
+    /// What the server has of the selected node that the designer cannot write again.
+    pub(super) fn locked(&self) -> Option<&str> {
+        let server = match self.selected {
+            Node::Item(Part::Key, at) => &self.draft.keys.get(at)?.server,
+            Node::Item(Part::ForeignKey, at) => &self.draft.foreign_keys.get(at)?.server,
+            Node::Item(Part::Index, at) => &self.draft.indexes.get(at)?.server,
+            Node::Item(Part::Check, at) => &self.draft.checks.get(at)?.server,
+            _ => return None,
+        };
+        server.as_ref()?.locked.as_deref()
+    }
+
+    /// Whether this text cannot be changed. Of a table of the server, neither its name
+    /// nor comments are among the changes a script makes.
+    fn read_only(&self, slot: Slot) -> bool {
+        if self.locked().is_some() {
+            return true;
+        }
+        if !self.draft.is_existing() {
+            return false;
+        }
+        match (self.selected, slot) {
+            (Node::Table, _) | (_, Slot::Comment) => true,
+            (Node::Item(Part::Column, at), Slot::Default) => {
+                let column = self.draft.columns.get(at);
+                column.is_some_and(|column| column.fixed_default)
+            }
+            _ => false,
+        }
+    }
+
+    /// Disables the inputs that cannot be typed in: all of them while the script runs.
+    pub(super) fn lock_inputs(&mut self, cx: &mut Context<Self>) {
+        for (slot, input) in &self.form.inputs {
+            let disabled = self.running || self.read_only(*slot);
+            input.update(cx, |input, cx| {
+                input.disabled = disabled;
+                cx.notify();
+            });
+        }
     }
 
     /// Gives each input what can be typed in it, and reads what a foreign key on screen

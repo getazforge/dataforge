@@ -38,7 +38,8 @@ impl Question {
         }
     }
 
-    pub(super) fn anywhere(source: &str, what: impl Into<SharedString>) -> Self {
+    /// About running `what` on a source, whatever it is marked as.
+    pub fn anywhere(source: &str, what: impl Into<SharedString>) -> Self {
         Self {
             source: source.to_owned(),
             production: false,

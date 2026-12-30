@@ -1,11 +1,10 @@
 mod actions;
 mod bookmarks;
-mod column_form;
 mod confirm;
 mod connection;
 mod ddl;
+mod designer;
 mod documentation;
-mod edit_table;
 mod engine_tiles;
 mod folders;
 mod full_text;
@@ -19,10 +18,8 @@ mod mongodb_tests;
 mod mssql_tests;
 #[cfg(test)]
 mod mysql_tests;
-mod new_index;
 mod new_popup;
-mod new_table;
-pub use new_table::NewTableRequested;
+pub use designer::DesignerRequested;
 mod roots;
 mod row;
 mod schema_chooser;
