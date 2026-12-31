@@ -9,6 +9,7 @@ mod actions;
 mod completion;
 mod design;
 mod grid;
+pub(crate) mod import;
 mod plan;
 mod retype;
 mod schema_ddl;

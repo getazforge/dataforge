@@ -199,3 +199,18 @@ pub(crate) async fn use_utc(session: &mut dyn Session, engine: Engine) -> Result
     session.execute(statement, 0).await?;
     Ok(())
 }
+
+/// Has MySQL and MariaDB refuse a value they would cut to fit its column, keep a 0 in a
+/// numbered one, and read a backslash as `literal` writes it.
+pub(crate) async fn use_exact_values(
+    session: &mut dyn Session,
+    engine: Engine,
+) -> Result<(), CoreError> {
+    if engine.speaks_mysql() {
+        let mode = "set session sql_mode = concat(\
+                    replace(@@sql_mode, 'NO_BACKSLASH_ESCAPES', ''), \
+                    ',STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO')";
+        session.execute(mode, 0).await?;
+    }
+    Ok(())
+}

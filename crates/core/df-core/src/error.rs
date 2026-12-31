@@ -93,6 +93,27 @@ pub enum CoreError {
     /// The import stopped, and the table is as it was.
     #[error("no row was imported: {0}")]
     NothingImported(Box<CoreError>),
+    /// The import stopped, and the table it had created, now empty, could not be dropped.
+    #[error(
+        "no row was imported{}, and the new table {table} is still there: {source}",
+        because(failure)
+    )]
+    NewTableLeft {
+        table: String,
+        /// `None` when it was cancelled.
+        failure: Option<Box<CoreError>>,
+        source: Box<DriverError>,
+    },
+    /// The import stopped, and the table's engine has no transaction to undo.
+    #[error(
+        "{rows} rows were imported and stay, as the table has no transactions{}",
+        because(failure)
+    )]
+    PartlyImported {
+        rows: u64,
+        /// `None` when it was cancelled.
+        failure: Option<Box<CoreError>>,
+    },
     /// The commit was sent and its answer never came.
     #[error("the rows may or may not have been imported, look at the table first: {0}")]
     ImportUnconfirmed(Box<DriverError>),
@@ -192,6 +213,11 @@ pub enum CoreError {
     RowChanged { sql: String, rows: u64 },
 }
 
+fn because(failure: &Option<Box<CoreError>>) -> String {
+    let failure = failure.as_ref();
+    failure.map_or_else(String::new, |failure| format!(" ({failure})"))
+}
+
 impl CoreError {
     /// The driver error behind this one, if any: the UI shows its code and position.
     pub fn driver_error(&self) -> Option<&DriverError> {
@@ -201,6 +227,9 @@ impl CoreError {
             Self::ImportRejected(rejection) => Some(&rejection.error),
             Self::PartlySubmitted { source, .. } | Self::NothingImported(source) => {
                 source.driver_error()
+            }
+            Self::NewTableLeft { failure, .. } | Self::PartlyImported { failure, .. } => {
+                failure.as_ref()?.driver_error()
             }
             _ => None,
         }

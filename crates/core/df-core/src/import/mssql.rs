@@ -2,12 +2,11 @@
 //! value it cannot convert costs the whole transaction. So the columns' types are read,
 //! and the values checked against them with `try_convert` before they are inserted.
 
-use df_driver_api::{
-    ColumnDefault, DriverError, Engine, ErrorKind, ExecOutcome, Session, TableDefinition,
-};
+use df_driver_api::{ColumnDefault, DriverError, Engine, ExecOutcome, Session, TableDefinition};
 use df_sql::quote::mssql_literal;
 
 use super::infer::boolean;
+use super::mapping::column_named;
 use super::reader::Record;
 use super::{ProposedColumn, Rejection};
 use crate::CoreError;
@@ -91,13 +90,7 @@ impl TypedColumns {
         };
         let columns = session.describe_table(schema, table).await?.columns;
         let find = |name: &String| {
-            let exact = columns.iter().find(|c| &c.name == name);
-            // Most collations ignore case; where one does not, the insert refuses.
-            let found = exact.or_else(|| {
-                let name = name.to_lowercase();
-                columns.iter().find(|c| c.name.to_lowercase() == name)
-            });
-            found.map(|c| Column {
+            column_named(&columns, name).map(|c| Column {
                 name: c.name.clone(),
                 type_name: c.type_name.clone(),
             })
@@ -219,19 +212,11 @@ impl TypedColumns {
 
     /// The report for `record`, whose value in column `col` does not convert.
     pub fn rejection(&self, record: &Record, col: usize) -> Rejection {
-        let column = self.column(col);
-        let value = record.fields.get(col).cloned().flatten();
-        let message = format!(
-            "invalid {} `{}`",
-            column.map_or("value", |c| &c.type_name),
-            value.as_deref().unwrap_or_default()
-        );
-        Rejection {
-            line: record.line,
-            column: column.map(|c| c.name.clone()),
-            value,
-            error: DriverError::new(ErrorKind::Server, message),
-        }
+        // Only a known column is checked.
+        let (name, type_name) = self
+            .column(col)
+            .map_or(("", "value"), |c| (&c.name, &c.type_name));
+        Rejection::of_value(record, col, name, type_name)
     }
 }
 
@@ -260,6 +245,8 @@ fn unexpected_answer() -> CoreError {
 
 #[cfg(test)]
 mod tests {
+    use df_driver_api::ErrorKind;
+
     use super::*;
 
     fn columns(types: &[&str]) -> TypedColumns {
