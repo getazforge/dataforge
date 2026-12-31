@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use df_driver_api::{ColumnInfo, Engine, ExecOutcome, Row, Session, TableDetails};
-use df_sql::ddl::{Column, TableDesign};
+use df_sql::ddl::{Column, TableDesign, TableKey};
 
 use super::{Class, read_columns, select, types, use_exact_values, use_utc};
 use crate::grid::quoting::qualified;
@@ -199,7 +199,7 @@ fn create_statement(
                 }
             })
             .collect(),
-        primary_key: primary_key.unwrap_or_default(),
+        primary_key: TableKey::unnamed(primary_key.unwrap_or_default()),
         ..TableDesign::default()
     };
     let confirmation = ScriptConfirmation::create_table(to, &design)?;

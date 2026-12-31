@@ -35,9 +35,10 @@ fn postgres(schema: &str, table: &str, change: &TableChange) -> String {
         DropNotNull { name } => ddl::drop_not_null(schema, table, name),
         SetDefault { name, expression } => ddl::set_default(schema, table, name, expression),
         DropDefault { name } => ddl::drop_default(schema, table, name),
-        AddPrimaryKey { columns } => ddl::add_primary_key(schema, table, columns),
-        AddUnique { columns } => ddl::add_unique(schema, table, columns),
+        AddPrimaryKey(key) => ddl::add_primary_key(schema, table, key),
+        AddUnique(key) => ddl::add_unique(schema, table, key),
         AddForeignKey(key) => ddl::add_foreign_key(schema, table, key),
+        RenameKey { name, new_name } => ddl::rename_constraint(schema, table, name, new_name),
         AddCheck { expression } => ddl::add_check(schema, table, expression),
         DropPrimaryKey { name }
         | DropUnique { name }
@@ -57,12 +58,13 @@ fn mysql(schema: &str, table: &str, change: &TableChange, column: Option<&Redefi
         RenameColumn { name, new_name } => mysql::rename_column(schema, table, name, new_name),
         AddColumn(column) => mysql::add_column(schema, table, column),
         DropColumn { name } => mysql::drop_column(schema, table, name),
-        AddPrimaryKey { columns } => mysql::add_primary_key(schema, table, columns),
+        AddPrimaryKey(key) => mysql::add_primary_key(schema, table, key),
         DropPrimaryKey { .. } => mysql::drop_primary_key(schema, table),
-        AddUnique { columns } => mysql::add_unique(schema, table, columns),
+        AddUnique(key) => mysql::add_unique(schema, table, key),
         DropUnique { name } | DropIndex { name } => mysql::drop_index(schema, table, name),
         AddForeignKey(key) => mysql::add_foreign_key(schema, table, key),
         DropForeignKey { name } => mysql::drop_foreign_key(schema, table, name),
+        RenameKey { name, new_name } => mysql::rename_index(schema, table, name, new_name),
         AddCheck { expression } => mysql::add_check(schema, table, expression),
         DropCheck { name } => column.map_or_else(
             || mysql::drop_constraint(schema, table, name),
@@ -99,9 +101,10 @@ fn sql_server(
         DropColumn { name } => mssql::drop_column(schema, table, name),
         SetDefault { name, expression } => mssql::add_default(schema, table, name, expression),
         DropDefault { name } => mssql::drop_default(schema, table, name),
-        AddPrimaryKey { columns } => mssql::add_primary_key(schema, table, columns),
-        AddUnique { columns } => mssql::add_unique(schema, table, columns),
+        AddPrimaryKey(key) => mssql::add_primary_key(schema, table, key),
+        AddUnique(key) => mssql::add_unique(schema, table, key),
         AddForeignKey(key) => mssql::add_foreign_key(schema, table, key),
+        RenameKey { name, new_name } => mssql::rename_object(schema, name, new_name),
         AddCheck { expression } => mssql::add_check(schema, table, expression),
         DropPrimaryKey { name }
         | DropUnique { name }
@@ -143,12 +146,13 @@ fn sqlite(schema: &str, table: &str, change: &TableChange) -> String {
         | DropNotNull { .. }
         | SetDefault { .. }
         | DropDefault { .. }
-        | AddPrimaryKey { .. }
+        | AddPrimaryKey(_)
         | DropPrimaryKey { .. }
-        | AddUnique { .. }
+        | AddUnique(_)
         | DropUnique { .. }
         | AddForeignKey(_)
         | DropForeignKey { .. }
+        | RenameKey { .. }
         | AddCheck { .. }
         | DropCheck { .. } => String::new(),
     }

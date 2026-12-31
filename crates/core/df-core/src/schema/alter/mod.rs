@@ -7,7 +7,7 @@ mod statement;
 
 use df_driver_api::{Engine, Session, TableDefinition};
 use df_sql::Dialect;
-use df_sql::ddl::{Column, ForeignKey, Index};
+use df_sql::ddl::{Column, ForeignKey, Index, TableKey};
 
 use super::ScriptConfirmation;
 use super::dialect;
@@ -17,7 +17,7 @@ use statement::statement;
 
 /// One change the user made to a table. Names are unquoted; types, defaults and check
 /// expressions are SQL the user writes. Keys, checks and indexes are dropped by the name
-/// the server gave them.
+/// the server gave them. A key to rename can be a foreign one, except on MySQL.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TableChange {
     RenameColumn { name: String, new_name: String },
@@ -28,12 +28,13 @@ pub enum TableChange {
     DropNotNull { name: String },
     SetDefault { name: String, expression: String },
     DropDefault { name: String },
-    AddPrimaryKey { columns: Vec<String> },
+    AddPrimaryKey(TableKey),
     DropPrimaryKey { name: String },
-    AddUnique { columns: Vec<String> },
+    AddUnique(TableKey),
     DropUnique { name: String },
     AddForeignKey(ForeignKey),
     DropForeignKey { name: String },
+    RenameKey { name: String, new_name: String },
     AddIndex(Index),
     DropIndex { name: String },
     AddCheck { expression: String },
@@ -61,7 +62,7 @@ impl TableChange {
             self,
             Self::RetypeColumn { .. }
                 | Self::DropColumn { .. }
-                | Self::AddPrimaryKey { .. }
+                | Self::AddPrimaryKey(_)
                 | Self::DropPrimaryKey { .. }
         )
     }
@@ -83,14 +84,15 @@ impl fmt::Display for TableChange {
             Self::DropNotNull { name } => write!(f, "let column {name} be null"),
             Self::SetDefault { name, .. } => write!(f, "set the default of column {name}"),
             Self::DropDefault { name } => write!(f, "drop the default of column {name}"),
-            Self::AddPrimaryKey { columns } => {
-                write!(f, "add primary key ({})", columns.join(", "))
+            Self::AddPrimaryKey(key) => {
+                write!(f, "add primary key ({})", key.columns.join(", "))
             }
             Self::DropPrimaryKey { name } => write!(f, "drop primary key {name}"),
-            Self::AddUnique { columns } => write!(f, "add unique ({})", columns.join(", ")),
+            Self::AddUnique(key) => write!(f, "add unique ({})", key.columns.join(", ")),
             Self::DropUnique { name } => write!(f, "drop unique constraint {name}"),
             Self::AddForeignKey(key) => write!(f, "add foreign key to {}", key.ref_table),
             Self::DropForeignKey { name } => write!(f, "drop foreign key {name}"),
+            Self::RenameKey { name, new_name } => write!(f, "rename key {name} to {new_name}"),
             Self::AddIndex(index) => write!(f, "add index {}", index.name),
             Self::DropIndex { name } => write!(f, "drop index {name}"),
             Self::AddCheck { expression } => write!(f, "add check ({expression})"),
@@ -165,7 +167,7 @@ fn accepted(engine: Engine, changes: &[TableChange]) -> Result<Dialect, CoreErro
     match changes.iter().find(|change| !change.is_native_to(dialect)) {
         Some(change) => Err(CoreError::UnsupportedChange {
             engine,
-            change: change.clone(),
+            change: Box::new(change.clone()),
         }),
         None => Ok(dialect),
     }

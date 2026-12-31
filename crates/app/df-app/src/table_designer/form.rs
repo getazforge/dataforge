@@ -1,7 +1,7 @@
 //! The inputs of the form on screen: which texts of the draft each node has, what is
 //! typed in them, which goes into the draft at once, and what they offer.
 
-use df_core::{Field, Part};
+use df_core::{DraftColumn, Field, Part};
 use df_driver_api::Engine;
 use gpui_kit::*;
 
@@ -17,12 +17,18 @@ pub(super) enum Slot {
     Comment,
     RefSchema,
     RefTable,
+    /// The table's column in a pair of a foreign key, by the pair's position.
+    Column(usize),
+    /// The column it points at.
+    TargetColumn(usize),
     Expression,
 }
 
 impl Slot {
-    fn id(self) -> &'static str {
-        match self {
+    fn id(self) -> SharedString {
+        let id = match self {
+            Self::Column(ix) => return format!("designer-column-{ix}").into(),
+            Self::TargetColumn(ix) => return format!("designer-target-column-{ix}").into(),
             Self::Name => "designer-name",
             Self::Type => "designer-type",
             Self::Default => "designer-default",
@@ -30,7 +36,8 @@ impl Slot {
             Self::RefSchema => "designer-ref-schema",
             Self::RefTable => "designer-ref-table",
             Self::Expression => "designer-expression",
-        }
+        };
+        id.into()
     }
 
     pub fn label(self) -> &'static str {
@@ -41,6 +48,8 @@ impl Slot {
             Self::Comment => "Comment",
             Self::RefSchema => "Schema",
             Self::RefTable => "Table",
+            Self::Column(_) => "Column",
+            Self::TargetColumn(_) => "Target column",
             Self::Expression => "Expression",
         }
     }
@@ -51,6 +60,8 @@ impl Slot {
             Self::Name => Some(Field::Name),
             Self::Type => Some(Field::Type),
             Self::RefTable => Some(Field::Target),
+            Self::Column(ix) => Some(Field::PairColumn(ix)),
+            Self::TargetColumn(ix) => Some(Field::PairTarget(ix)),
             Self::Expression => Some(Field::Expression),
             Self::Default | Self::Comment | Self::RefSchema => None,
         }
@@ -62,6 +73,13 @@ impl Slot {
 pub(super) struct Form {
     pub inputs: Vec<(Slot, Entity<SuggestInput>)>,
     _events: Vec<Subscription>,
+}
+
+impl Form {
+    fn input(&self, slot: Slot) -> Option<&Entity<SuggestInput>> {
+        let found = self.inputs.iter().find(|(of, _)| *of == slot);
+        found.map(|(_, input)| input)
+    }
 }
 
 impl TableDesigner {
@@ -83,13 +101,19 @@ impl TableDesigner {
             .into_iter()
             .flatten()
             .collect(),
-            Node::Item(Part::ForeignKey, _) => {
+            Node::Item(Part::ForeignKey, at) => {
                 let schema = (self.engine != Engine::Sqlite).then_some(Slot::RefSchema);
-                schema.into_iter().chain([Slot::RefTable]).collect()
+                let key = self.draft.foreign_keys.get(at);
+                let pairs = 0..key.map_or(0, |key| key.pairs.len());
+                std::iter::once(Slot::Name)
+                    .chain(schema)
+                    .chain([Slot::RefTable])
+                    .chain(pairs.flat_map(|ix| [Slot::Column(ix), Slot::TargetColumn(ix)]))
+                    .collect()
             }
-            Node::Item(Part::Index, _) => vec![Slot::Name],
+            Node::Item(Part::Key | Part::Index, _) => vec![Slot::Name],
             Node::Item(Part::Check, _) => vec![Slot::Expression],
-            Node::Item(Part::Key, _) | Node::Folder(_) | Node::Removed(..) => Vec::new(),
+            Node::Folder(_) | Node::Removed(..) => Vec::new(),
         }
     }
 
@@ -105,10 +129,17 @@ impl TableDesigner {
                     _ => &column.name,
                 })
             }
+            (Node::Item(Part::Key, at), _) => self.draft.keys.get(at).map(|key| &key.name),
             (Node::Item(Part::ForeignKey, at), _) => {
-                self.draft.foreign_keys.get(at).map(|key| match slot {
-                    Slot::RefSchema => &key.ref_schema,
-                    _ => &key.ref_table,
+                self.draft.foreign_keys.get(at).and_then(|key| match slot {
+                    Slot::RefSchema => Some(&key.ref_schema),
+                    Slot::RefTable => Some(&key.ref_table),
+                    Slot::Column(ix) => {
+                        let id = key.pairs.get(ix)?.column?;
+                        self.draft.column(id).map(|column| &column.name)
+                    }
+                    Slot::TargetColumn(ix) => key.pairs.get(ix).map(|pair| &pair.target),
+                    _ => Some(&key.name),
                 })
             }
             (Node::Item(Part::Index, at), _) => self.draft.indexes.get(at).map(|index| &index.name),
@@ -135,16 +166,13 @@ impl TableDesigner {
                     }
                 }
             }
-            (Node::Item(Part::ForeignKey, at), _) => {
-                if let Some(key) = draft.foreign_keys.get_mut(at) {
-                    match slot {
-                        Slot::RefSchema => key.ref_schema = value,
-                        _ => key.ref_table = value,
-                    }
-                    // The columns picked belong to the table left.
-                    key.ref_columns.clear();
-                    self.offer(window, cx);
+            (Node::Item(Part::Key, at), _) => {
+                if let Some(key) = draft.keys.get_mut(at) {
+                    key.name = value;
                 }
+            }
+            (Node::Item(Part::ForeignKey, at), _) => {
+                self.write_foreign_key(at, slot, value, window, cx);
             }
             (Node::Item(Part::Index, at), _) => {
                 if let Some(index) = draft.indexes.get_mut(at) {
@@ -159,6 +187,47 @@ impl TableDesigner {
             _ => {}
         }
         self.changed(cx);
+    }
+
+    fn write_foreign_key(
+        &mut self,
+        at: usize,
+        slot: Slot,
+        value: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let named = |column: &&DraftColumn| !value.is_empty() && column.name == value;
+        let column = self.draft.columns.iter().find(named).map(|of| of.id);
+        let Some(key) = self.draft.foreign_keys.get_mut(at) else {
+            return;
+        };
+        match slot {
+            Slot::RefSchema => key.ref_schema = value,
+            Slot::RefTable => key.ref_table = value,
+            Slot::Column(ix) => {
+                if let Some(pair) = key.pairs.get_mut(ix) {
+                    pair.column = column;
+                }
+            }
+            Slot::TargetColumn(ix) => {
+                if let Some(pair) = key.pairs.get_mut(ix) {
+                    pair.target = value;
+                }
+            }
+            _ => key.name = value,
+        }
+        if matches!(slot, Slot::RefSchema | Slot::RefTable) {
+            // The columns picked belong to the table left.
+            for (ix, pair) in key.pairs.iter_mut().enumerate() {
+                pair.target.clear();
+                let input = self.form.input(Slot::TargetColumn(ix));
+                if let Some(input) = input.map(|input| input.read(cx).input.clone()) {
+                    input.update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            }
+        }
+        self.offer(window, cx);
     }
 
     /// Makes the inputs of the selected node.
@@ -202,6 +271,12 @@ impl TableDesigner {
         if self.locked().is_some() {
             return true;
         }
+        // MySQL calls every primary key the same.
+        if let (Node::Item(Part::Key, at), Engine::MySql | Engine::MariaDb) =
+            (self.selected, self.engine)
+        {
+            return self.draft.keys.get(at).is_some_and(|key| key.primary);
+        }
         if !self.draft.is_existing() {
             return false;
         }
@@ -240,6 +315,7 @@ impl TableDesigner {
             let offers = match slot {
                 Slot::Type => self.catalog.types.clone(),
                 Slot::RefSchema => self.catalog.schemas.clone(),
+                Slot::Column(_) | Slot::TargetColumn(_) => self.pair_offers(*slot),
                 Slot::RefTable => {
                     let schema = self.value(Slot::RefSchema);
                     let schema = match self.engine {
@@ -265,8 +341,7 @@ impl TableDesigner {
     }
 
     pub(super) fn input(&self, slot: Slot) -> Option<&Entity<SuggestInput>> {
-        let found = self.form.inputs.iter().find(|(of, _)| *of == slot);
-        found.map(|(_, input)| input)
+        self.form.input(slot)
     }
 
     pub(super) fn focus_slot(&self, slot: Slot, window: &mut Window, cx: &mut App) {
