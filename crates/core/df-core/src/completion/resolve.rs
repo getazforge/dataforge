@@ -1,6 +1,7 @@
-//! Which table a reference of the statement stands for.
+//! Which table a reference of the statement stands for, and how one offered is written.
 
 use df_sql::Dialect;
+use df_sql::quote::ident_for;
 use df_sql::refactor::cte_names;
 use df_sql::references::TableReference;
 
@@ -63,6 +64,28 @@ impl<'a> CurrentSchema<'a> {
 
     fn has(&self, table: &str) -> bool {
         named(self.dialect, &self.tables, |name| Some(name), table).is_some()
+    }
+}
+
+/// `schema.table` as completion inserts it.
+pub(super) fn qualified(dialect: Dialect, schema: &str, table: &str) -> String {
+    let (schema, table) = (ident_for(dialect, schema), ident_for(dialect, table));
+    format!("{schema}.{table}")
+}
+
+/// The name to insert for a table the statement does not have yet. MySQL and MariaDB need
+/// no database for one of the session's own, unless the statement's `with` takes its name.
+pub(super) fn offered_name(
+    dialect: Dialect,
+    current: Option<&CurrentSchema<'_>>,
+    schema: &str,
+    table: &str,
+) -> String {
+    let bare = dialect == Dialect::MySql
+        && current.is_some_and(|c| c.name == schema && c.tables.iter().any(|t| t == table));
+    match bare {
+        true => ident_for(dialect, table).into_owned(),
+        false => qualified(dialect, schema, table),
     }
 }
 

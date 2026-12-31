@@ -51,7 +51,13 @@ impl Console {
     fn start(tab: Option<QueryTab>) -> Self {
         let (requests, received) = mpsc::unbounded_channel();
         let core = Arc::new(Core::new(container(Engine::Postgres, 55432)));
-        tokio::spawn(work(core, CancellerSlot::default(), received, tab));
+        tokio::spawn(work(
+            core,
+            CancellerSlot::default(),
+            Default::default(),
+            received,
+            tab,
+        ));
         Self(requests)
     }
 

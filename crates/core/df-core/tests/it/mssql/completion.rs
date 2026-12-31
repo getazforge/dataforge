@@ -38,7 +38,7 @@ async fn an_alias_offers_its_columns_and_join_follows_the_foreign_key() {
         .await
         .expect("completes");
     let inserts: Vec<_> = columns.iter().map(|s| s.insert.as_str()).collect();
-    assert_eq!(inserts, ["[id]", "[Full Name]"]);
+    assert_eq!(inserts, ["id", "[Full Name]"]);
 
     let text = format!("select p.[Full Name]{from} join ");
     let joins = complete(Engine::SqlServer, &text, text.len(), None, &mut explorer)
@@ -47,7 +47,7 @@ async fn an_alias_offers_its_columns_and_join_follows_the_foreign_key() {
     assert_eq!(joins[0].kind, SuggestionKind::Join);
     assert_eq!(
         joins[0].insert,
-        format!("[dbo].[{child}] [d] on [p].[id] = [d].[order]")
+        format!("dbo.{child} d on p.id = d.[order]")
     );
     // The server takes what was offered.
     run(&mut other, &(text + &joins[0].insert)).await;

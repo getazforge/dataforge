@@ -9,6 +9,10 @@ use df_sql::quote;
 
 use super::{DumpFormat, DumpOptions, RestoreOptions};
 
+/// The settings `pg_dump` and `pg_restore` set again once connected, whatever the session
+/// started with (checked in the sources of 17 and 18). `psql` sets none of its own.
+const SET_BY_THE_TOOL: [&str; 3] = ["statement_timeout", "lock_timeout", "search_path"];
+
 #[derive(Debug)]
 pub(super) struct ToolCommand {
     pub program: PathBuf,
@@ -17,6 +21,8 @@ pub(super) struct ToolCommand {
     pub input: Option<PathBuf>,
     /// The names of the connection's properties the tool has no way to take.
     pub left_out: Vec<String>,
+    /// The names of the connection's properties the tool replaces with its own settings.
+    pub overridden: Vec<String>,
 }
 
 impl ToolCommand {
@@ -26,6 +32,7 @@ impl ToolCommand {
             args: Vec::new(),
             input: None,
             left_out: Vec::new(),
+            overridden: Vec::new(),
         }
     }
 
@@ -63,6 +70,13 @@ impl ToolCommand {
         }
     }
 
+    /// Notes which of the `given` properties `pg_dump` and `pg_restore` will replace.
+    fn note_overridden(&mut self, given: &[(String, String)]) {
+        let names = given.iter().map(|(name, _)| name);
+        let replaced = names.filter(|name| SET_BY_THE_TOOL.contains(&name.as_str()));
+        self.overridden = replaced.cloned().collect();
+    }
+
     /// The command line as the user reads it, quoted as a shell would need.
     pub fn shown(&self) -> String {
         let word = |word: &OsStr| shell_word(&word.to_string_lossy());
@@ -85,6 +99,7 @@ pub(super) fn dump(config: &ConnectionConfig, options: &DumpOptions) -> ToolComm
     command.arg(format!("--schema={}", quote::ident(&options.schema)));
     command.path_arg("--file=", &options.file);
     command.arg(database_arg(&config.database, &config.properties));
+    command.note_overridden(&config.properties);
     command
 }
 
@@ -104,7 +119,10 @@ pub(super) fn restore(config: &ConnectionConfig, options: &RestoreOptions) -> To
     command.arg(database_arg(&options.database, &config.properties));
     match options.format {
         DumpFormat::Plain => command.path_arg("--file=", &options.file),
-        DumpFormat::Custom => command.arg(options.file.as_os_str()),
+        DumpFormat::Custom => {
+            command.arg(options.file.as_os_str());
+            command.note_overridden(&config.properties);
+        }
     }
     command
 }
@@ -285,7 +303,7 @@ mod tests {
     #[test]
     fn every_postgres_command_takes_the_properties() {
         let config = ConnectionConfig {
-            properties: properties(&[("connect_timeout", "3")]),
+            properties: properties(&[("connect_timeout", "3"), ("lock_timeout", "500")]),
             ..config()
         };
         let plain = RestoreOptions::new(DumpFormat::Plain, "copy", "in.sql");
@@ -294,14 +312,18 @@ mod tests {
             (
                 dump(&config, &DumpOptions::new(DumpFormat::Plain, "s", "o")),
                 "shop",
+                &["lock_timeout"][..],
             ),
-            (restore(&config, &plain), "copy"),
-            (restore(&config, &custom), "copy"),
+            (restore(&config, &plain), "copy", &[]),
+            (restore(&config, &custom), "copy", &["lock_timeout"]),
         ];
-        for (command, database) in commands {
-            let expected = format!("--dbname=dbname='{database}' connect_timeout=3");
+        for (command, database, overridden) in commands {
+            let expected = format!(
+                "--dbname=dbname='{database}' connect_timeout=3 options='-c lock_timeout=500'"
+            );
             assert!(command.args.iter().any(|arg| *arg == *expected));
             assert!(command.left_out.is_empty());
+            assert_eq!(command.overridden, overridden);
         }
     }
 

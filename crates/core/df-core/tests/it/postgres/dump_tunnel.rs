@@ -121,6 +121,7 @@ async fn pg_dump_takes_the_connections_properties() {
         "{}",
         run.command_line
     );
+    assert_eq!(run.overridden, ["search_path"]);
     let script = std::fs::read_to_string(&file).unwrap();
     assert!(script.contains("CREATE TABLE catalog.products"));
 

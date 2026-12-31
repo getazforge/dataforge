@@ -1,11 +1,18 @@
 //! The schema a tab's unqualified names resolve against (DG-EDT-010). On MySQL a schema
 //! is a database.
 
-use df_driver_api::{Engine, ExecOutcome};
+use df_driver_api::{ConnectionConfig, Engine, ExecOutcome};
 use df_sql::quote;
 
 use super::tab::QueryTab;
 use crate::CoreError;
+
+/// The schema a new session of `connection` is in, where it can be told beforehand: a
+/// MySQL session starts in the database it connects to.
+pub fn home_schema(connection: &ConnectionConfig) -> Option<String> {
+    Some(connection.database.clone())
+        .filter(|name| connection.engine.speaks_mysql() && !name.is_empty())
+}
 
 impl QueryTab {
     /// The schema the tab is known to be in; `None` while the server's default applies
