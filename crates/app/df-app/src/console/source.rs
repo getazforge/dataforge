@@ -90,14 +90,24 @@ impl ConsolePanel {
     }
 
     fn speak(&self, cx: &mut App) {
-        set_language(
-            &self.editor,
-            &self.backend,
-            self.number,
-            self.engine(),
-            &self.explorer,
-            cx,
-        );
+        for view in self.views() {
+            set_language(
+                view,
+                &self.backend,
+                self.number,
+                self.engine(),
+                &self.explorer,
+                cx,
+            );
+        }
+    }
+
+    pub(super) fn watch_tables(&mut self, cx: &mut Context<Self>) {
+        let watched = self
+            .views()
+            .filter_map(|view| unknown_tables::watch(view, &self.explorer, &self.backend, cx))
+            .collect();
+        self._unknown_tables = watched;
     }
 
     /// Goes on with another source. The session on the one before ends, and rolls back
@@ -108,15 +118,16 @@ impl ConsolePanel {
         self.backend = backend;
         self.chosen = None;
         self.speak(cx);
-        self.editor.update(cx, |editor, cx| {
-            // They were about names of the source before.
-            if let Some(marks) = editor.diagnostics_mut() {
-                marks.clear();
-            }
-            cx.notify();
-        });
-        self._unknown_tables =
-            unknown_tables::watch(&self.editor, &self.explorer, &self.backend, cx);
+        for view in self.views() {
+            view.update(cx, |view, cx| {
+                // They were about names of the source before.
+                if let Some(marks) = view.diagnostics_mut() {
+                    marks.clear();
+                }
+                cx.notify();
+            });
+        }
+        self.watch_tables(cx);
         self.output
             .update(cx, |output, cx| output.follow_source(&self.backend, cx));
         if !self.takes_sql() {

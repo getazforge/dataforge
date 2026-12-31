@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use df_core::workspace::{Caret, OpenTab, QueryFile, QueryFileError, QueryFileStore, SavedTab};
 use df_sql::Dialect;
+use gpui_kit::component::dock::PanelId;
 use gpui_kit::*;
 
 use super::EditorArea;
@@ -236,11 +237,22 @@ impl EditorArea {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(id) = self.panel_id(number) {
-            self.dock_area.update(cx, |area, cx| {
-                area.set_zoomed_out(window, cx);
-                area.select_panel(id, window, cx);
-            });
+        if let Some(id) = self.panel_id(number, cx) {
+            self.show_tab(id, window, cx);
+        }
+    }
+
+    /// [`Self::show_console`] in the view of the tab `id`.
+    pub(super) fn show_tab(&mut self, id: PanelId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(number) = self.number_of(id) else {
+            return;
+        };
+        self.dock_area.update(cx, |area, cx| {
+            area.set_zoomed_out(window, cx);
+            area.select_panel(id, window, cx);
+        });
+        if let Some(console) = self.consoles.get(&number) {
+            console.look_at(id, cx);
         }
         self.focus(number, window, cx);
     }

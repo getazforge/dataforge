@@ -48,7 +48,7 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 
 Known limits of the app today:
 
-- Tab splits and console titles are not restored.
+- Console titles are not restored.
 
 The core also does native restore, schema comparison, ER diagrams and a value panel. The conformance suite covers them, but **the app has no screen for them yet**.
 

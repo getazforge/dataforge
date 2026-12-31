@@ -10,15 +10,15 @@ use crate::workspace::tests::{click, open, shown};
 /// The editor area as it is split: the numbers of each group's consoles, and the
 /// one on screen.
 #[derive(Debug, PartialEq)]
-enum Shape {
+pub(super) enum Shape {
     Tabs(Vec<u64>, u64),
     Split(Axis, Vec<Shape>),
     Empty,
 }
 
-use Shape::{Empty, Split, Tabs};
+pub(super) use Shape::{Empty, Split, Tabs};
 
-fn shape(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Shape {
+pub(super) fn shape(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Shape {
     cx.run_until_parked();
     workspace.read_with(cx, |workspace, cx| {
         let area = workspace.dock_area().read(cx);
@@ -53,7 +53,10 @@ fn node_shape(node: &PaneNode, number: &dyn Fn(PanelId) -> u64) -> Shape {
     }
 }
 
-fn active(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<(String, String)> {
+pub(super) fn active(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Option<(String, String)> {
     cx.run_until_parked();
     let status_line = workspace.read_with(cx, |workspace, _| workspace.status_line().clone());
     status_line.read_with(cx, |line, cx| {
@@ -61,7 +64,7 @@ fn active(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<(
     })
 }
 
-fn close(number: u64, cx: &mut VisualTestContext) {
+pub(super) fn close(number: u64, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         window.render_frame(cx);
         window.click(("close-console", number), cx);
@@ -69,7 +72,7 @@ fn close(number: u64, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn press(id: &'static str, cx: &mut VisualTestContext) {
+pub(super) fn press(id: &'static str, cx: &mut VisualTestContext) {
     click(id, cx);
     cx.run_until_parked();
 }
@@ -90,7 +93,7 @@ fn move_caret(workspace: &Entity<Workspace>, line: u32, cx: &mut VisualTestConte
     });
 }
 
-fn status(console: &str, caret: &str) -> Option<(String, String)> {
+pub(super) fn status(console: &str, caret: &str) -> Option<(String, String)> {
     Some((console.to_owned(), caret.to_owned()))
 }
 
@@ -132,18 +135,21 @@ fn split_right_and_split_down_make_two_groups(cx: &mut TestAppContext) {
         ("split-down", Axis::Vertical),
     ] {
         let (workspace, cx) = open(cx);
-        // A lone console has nothing to be split from.
-        press(button, cx);
-        assert_eq!(shape(&workspace, cx), Tabs(vec![1], 1));
-
         press("new-console", cx);
         press(button, cx);
-        assert_eq!(
-            shape(&workspace, cx),
-            Split(axis, vec![Tabs(vec![1], 1), Tabs(vec![2], 2)])
-        );
+        let split = || Split(axis, vec![Tabs(vec![1, 2], 2), Tabs(vec![2], 2)]);
+        assert_eq!(shape(&workspace, cx), split());
+        // There is no third pane.
+        press(button, cx);
+        assert_eq!(shape(&workspace, cx), split());
         assert_eq!(active(&workspace, cx), status("Console 2", "1:1"));
     }
+}
+
+/// Leaves the active console alone in a pane at the right.
+fn split_off(number: u64, cx: &mut VisualTestContext) {
+    press("split-right", cx);
+    close(number, cx);
 }
 
 #[gpui_kit::test]
@@ -151,7 +157,7 @@ fn a_new_console_joins_the_active_group(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx);
     press("new-console", cx);
     press("new-console", cx);
-    press("split-right", cx);
+    split_off(3, cx);
     // The first group shows a tab that is not its last, and keeps showing it.
     click_tab(1, cx);
     click_tab(3, cx);
@@ -170,7 +176,7 @@ fn a_new_console_joins_the_active_group(cx: &mut TestAppContext) {
 fn closing_the_last_tab_of_a_group_removes_the_split(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx);
     press("new-console", cx);
-    press("split-right", cx);
+    split_off(2, cx);
 
     close(2, cx);
 
@@ -179,7 +185,7 @@ fn closing_the_last_tab_of_a_group_removes_the_split(cx: &mut TestAppContext) {
 }
 
 /// Clicks a console's tab on its name, just left of the close button.
-fn click_tab(number: u64, cx: &mut VisualTestContext) {
+pub(super) fn click_tab(number: u64, cx: &mut VisualTestContext) {
     let close_button = cx.update(|window, cx| {
         window.render_frame(cx);
         window.find(("close-console", number)).bounds()
@@ -195,7 +201,7 @@ fn the_status_bar_follows_the_console_with_focus(cx: &mut TestAppContext) {
     move_caret(&workspace, 1, cx);
     press("new-console", cx);
     press("new-console", cx);
-    press("split-right", cx);
+    split_off(3, cx);
     assert_eq!(active(&workspace, cx), status("Console 3", "1:1"));
 
     // Another group's hidden tab: it is shown, and takes the status bar with it.
@@ -251,7 +257,7 @@ fn the_tab_list_shows_the_tab_chosen_in_it(cx: &mut TestAppContext) {
 fn running_a_console_makes_it_the_active_one(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx);
     press("new-console", cx);
-    press("split-right", cx);
+    split_off(2, cx);
     assert_eq!(active(&workspace, cx), status("Console 2", "1:1"));
 
     // The leftmost Run button is the first console's.
@@ -269,7 +275,7 @@ fn a_fresh_window_restores_the_tabs_and_the_groups(cx: &mut TestAppContext) {
     let (first, cx) = open(cx);
     press("new-console", cx);
     press("new-console", cx);
-    press("split-right", cx);
+    split_off(3, cx);
     let arrangement = Split(
         Axis::Horizontal,
         vec![Tabs(vec![1, 2], 2), Tabs(vec![3], 3)],

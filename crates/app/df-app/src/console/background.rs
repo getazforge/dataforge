@@ -46,7 +46,7 @@ impl ConsolePanel {
             let away = window.update(&mut cx, |_, window, _| !window.is_window_active());
             // The console, or its window, may have closed while it ran.
             let _ = this.update(&mut cx, |this, cx| {
-                let missed = !this.shown || (away.unwrap_or(false) && sent.elapsed() >= LONG);
+                let missed = !this.is_shown() || (away.unwrap_or(false) && sent.elapsed() >= LONG);
                 if let Some(notice) = missed.then(|| this.notice(&answer, cx)).flatten() {
                     notify(notice, cx);
                 }
