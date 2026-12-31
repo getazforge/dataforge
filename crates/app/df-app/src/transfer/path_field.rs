@@ -1,5 +1,5 @@
-//! A field for the path of a file to write or to read, or of a program to run, with a button to browse
-//! for it and, beside it, why it cannot be used.
+//! A field for the path of a file to write or to read, or of a program to run, with a button
+//! to browse for it and, beside it, why it cannot be used.
 
 use std::path::{Path, PathBuf};
 

@@ -1,4 +1,4 @@
-//! What the import, export and dump dialogs share: the choice of a format and the preview.
+//! What the import, export, dump and restore dialogs share: the choice of a format and the preview.
 
 use std::rc::Rc;
 

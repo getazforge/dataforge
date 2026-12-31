@@ -290,11 +290,10 @@ impl DumpView {
     /// What only `pg_dump` takes.
     fn postgres_rows(&self, cx: &mut Context<Self>) -> [Div; 4] {
         let view = cx.entity();
-        let format = transfer::dump_format_menu("dump-format", self.format, {
-            move |format, window, cx| {
+        let format =
+            transfer::dump_format_menu("dump-format", self.format, move |format, window, cx| {
                 view.update(cx, |view, cx| view.choose_format(format, window, cx));
-            }
-        });
+            });
         let plain = self.format == DumpFormat::Plain;
         let ticked = self.ticked();
         [

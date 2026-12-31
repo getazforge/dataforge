@@ -197,11 +197,10 @@ impl RestoreView {
     /// What only the PostgreSQL tools take.
     fn postgres_rows(&self, cx: &mut Context<Self>) -> [Div; 3] {
         let view = cx.entity();
-        let format = transfer::dump_format_menu("restore-format", self.format, {
-            move |format, window, cx| {
+        let format =
+            transfer::dump_format_menu("restore-format", self.format, move |format, window, cx| {
                 view.update(cx, |view, cx| view.choose_format(format, window, cx));
-            }
-        });
+            });
         [
             row("Format").child(format),
             check_row(
