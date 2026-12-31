@@ -82,7 +82,7 @@ impl EditorArea {
 }
 
 /// The tabs of version 0.1 that are windows now.
-const WINDOWS: [&str; 2] = ["SettingsPanel", "DataSourcesPanel"];
+const WINDOWS: [&str; 3] = ["SettingsPanel", "DataSourcesPanel", "TableDesigner"];
 
 /// Takes the tabs that are windows now out of the layout. The tab shown stays so, or the
 /// one that takes its place is.

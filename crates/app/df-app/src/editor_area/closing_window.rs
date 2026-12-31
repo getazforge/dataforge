@@ -1,5 +1,5 @@
 //! Closing the window, or its project. What would be lost is asked about first, one
-//! question at a time: open transactions, pending changes, tables being designed.
+//! question at a time: open transactions and pending changes.
 
 use std::rc::Rc;
 
@@ -68,8 +68,7 @@ impl EditorArea {
             open.then_some(*number)
         });
         let pending = self.output.read(cx).unsent_table(cx).cloned();
-        let designed = self.unfinished_design(cx);
-        if in_transaction.is_none() && pending.is_none() && designed.is_none() {
+        if in_transaction.is_none() && pending.is_none() {
             return true;
         }
         // The question on screen, perhaps this same one, is answered first.
@@ -82,16 +81,6 @@ impl EditorArea {
         } else if let Some(table) = pending {
             let question = format!("{table} has pending changes");
             ask_about_pending(question, close, window, cx);
-        } else if let Some(id) = designed {
-            self.show_designer(id, window, cx);
-            let editors = cx.entity();
-            let then = move |window: &mut Window, cx: &mut App| {
-                editors.update(cx, |editors, cx| {
-                    editors.remove_designer(id, window, cx);
-                    editors.close_window(close.clone(), window, cx);
-                });
-            };
-            ask_about_pending(self.design_question(id, cx), Rc::new(then), window, cx);
         }
         false
     }

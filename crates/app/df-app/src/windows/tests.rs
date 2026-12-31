@@ -8,13 +8,23 @@ use crate::workspace::tests::{Folder, click, open, open_in};
 
 /// The open window with that title.
 pub(crate) fn window_called(title: &str, cx: &mut TestAppContext) -> Option<VisualTestContext> {
+    window_where(|shown| shown == title, cx)
+}
+
+/// The first open window whose title is `wanted`.
+pub(crate) fn window_where(
+    wanted: impl Fn(&str) -> bool,
+    cx: &mut TestAppContext,
+) -> Option<VisualTestContext> {
     cx.run_until_parked();
     let windows = cx.windows();
     let mut windows = windows
         .into_iter()
         .map(|window| VisualTestContext::from_window(window, cx));
-    windows
-        .find_map(|mut window| (window.window_title().as_deref() == Some(title)).then_some(window))
+    windows.find_map(|mut window| {
+        let title = window.window_title()?;
+        wanted(&title).then_some(window)
+    })
 }
 
 fn open_settings(main: &mut VisualTestContext) -> VisualTestContext {
@@ -82,7 +92,7 @@ fn a_layout_with_tabs_that_are_windows_now_opens_without_them(cx: &mut TestAppCo
     click("new-console", cx);
     let layout = workspace.read_with(cx, |workspace, cx| workspace.layout(cx));
     let mut old = layout.clone();
-    for name in ["SettingsPanel", "DataSourcesPanel"] {
+    for name in ["SettingsPanel", "DataSourcesPanel", "TableDesigner"] {
         assert!(add_tab(name, &mut old.center));
     }
 

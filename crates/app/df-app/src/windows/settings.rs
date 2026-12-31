@@ -14,6 +14,7 @@ impl Windows {
         let store = self.sources.read(cx).store().cloned();
         self.settings = Some(ToolWindow::open(
             |windows| windows.settings.as_mut(),
+            0,
             |window, cx| cx.new(|cx| SettingsPanel::new(store, window, cx)),
             |panel, _, cx| {
                 vec![

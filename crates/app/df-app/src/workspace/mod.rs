@@ -19,10 +19,7 @@ use gpui_kit::*;
 use crate::backend::Sources;
 use crate::console::Script;
 use crate::editor_area::EditorArea;
-use crate::explorer::{
-    self, AddDataSourceRequested, DdlAnswered, EditTable, ExplorerPanel, NewQueryRequested,
-    SearchText,
-};
+use crate::explorer::{self, DdlAnswered, EditTable, ExplorerPanel, SearchText};
 use crate::files::{self, FilesPanel};
 use crate::layouts::Layouts;
 use crate::output::OutputPanel;
@@ -72,8 +69,6 @@ pub struct Workspace {
     _focus_lost: Subscription,
     _window_activation: Subscription,
     _observe_toolbar_state: [Subscription; 2],
-    _new_query: Subscription,
-    _add_data_source: Subscription,
     _ddl: Subscription,
     _close_project: Subscription,
     _quit: [Subscription; 2],
@@ -138,23 +133,6 @@ impl Workspace {
         );
         let status_line =
             cx.new(|cx| StatusLine::new(explorer.clone(), editors.clone(), output.clone(), cx));
-        let new_query = cx.subscribe_in(
-            &explorer,
-            window,
-            |this, _, requested: &NewQueryRequested, window, cx| {
-                this.editors.update(cx, |editors, cx| {
-                    editors.open_console_on(requested.0.clone(), window, cx)
-                });
-            },
-        );
-        let add_data_source = cx.subscribe_in(
-            &explorer,
-            window,
-            |this, _, request: &AddDataSourceRequested, _, cx| {
-                this.windows
-                    .update(cx, |windows, cx| windows.add_data_source(request.0, cx));
-            },
-        );
         let ddl = cx.subscribe_in(&explorer, window, Self::show_ddl);
         // The toolbar shows which docks are open and whether the console can be split off.
         let observe_toolbar_state = [
@@ -167,6 +145,7 @@ impl Workspace {
                 window.window_handle(),
                 editors.clone(),
                 sources.clone(),
+                explorer.clone(),
                 setup.config_dir.clone(),
             )
         });
@@ -209,7 +188,7 @@ impl Workspace {
                 .unwrap_or(true)
         });
 
-        let events = events::watch(&setup, &explorer, &output, &dock_area, window, cx);
+        let events = events::watch(&setup, &explorer, &output, window, cx);
 
         window.set_window_title(&project);
         let focus_lost = cx.on_focus_lost(window, Self::keep_focus);
@@ -231,8 +210,6 @@ impl Workspace {
             files,
             status_line,
             _observe_toolbar_state: observe_toolbar_state,
-            _new_query: new_query,
-            _add_data_source: add_data_source,
             _ddl: ddl,
             _close_project: close_project,
             _quit: quit,

@@ -34,6 +34,7 @@ impl Windows {
         let (config_dir, sources) = (self.config_dir.clone(), self.sources.clone());
         let window = ToolWindow::open(
             |windows| windows.data_sources.as_mut().map(|kept| &mut kept.window),
+            0,
             move |window, cx| {
                 cx.new(|cx| DataSourcesPanel::new(config_dir.as_deref(), sources, window, cx))
             },

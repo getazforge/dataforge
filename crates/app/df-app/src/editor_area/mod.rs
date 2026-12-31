@@ -1,19 +1,16 @@
 //! The consoles open as tabs in the editor area, the centre of the dock area, and
-//! the tab groups they are split into. The table designer tabs sit among
-//! them.
+//! the tab groups they are split into.
 
 mod active;
 mod batch;
 mod closing;
 mod closing_window;
-mod designer_tabs;
 mod file_dialog;
 mod files;
 #[cfg(test)]
 pub(crate) mod files_tests;
 mod opening;
 mod output_dock;
-mod panel_tab;
 mod reopen;
 mod restore;
 mod saved;
@@ -64,9 +61,6 @@ pub struct EditorArea {
     closing: Option<Subscription>,
     /// Listens to the dialog asking whether to disconnect a source.
     disconnecting: Option<Subscription>,
-    /// Whether the output dock was open, while the tabs on screen hide it.
-    output_before: Option<bool>,
-    designers: Vec<designer_tabs::Tab>,
     /// The tabs being closed together.
     batch: batch::Batch,
     closed: Vec<reopen::ClosedConsole>,
@@ -118,8 +112,6 @@ impl EditorArea {
             next_number: 1,
             closing: None,
             disconnecting: None,
-            output_before: None,
-            designers: Vec::new(),
             batch: Default::default(),
             closed: Vec::new(),
             usages: None,
@@ -133,7 +125,7 @@ impl EditorArea {
         self
     }
 
-    /// Whether no tab of any kind is open.
+    /// Whether no tab is open.
     pub fn is_empty(&self, cx: &App) -> bool {
         self.groups(cx).iter().all(|group| group.tabs.is_empty())
     }

@@ -63,9 +63,10 @@ pub(super) struct ToolWindow<V> {
 
 impl<V: WindowView> ToolWindow<V> {
     /// Opens a window on what `build` makes, listened to by `listen`. `kept` finds this
-    /// in `Windows`, until it is closed.
+    /// in `Windows`, until it is closed, and `beside` counts the open ones of its kind.
     pub fn open(
         kept: impl Fn(&mut Windows) -> Option<&mut Self> + Copy + 'static,
+        beside: usize,
         build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
         listen: impl FnOnce(&Entity<V>, &mut Window, &mut Context<Windows>) -> Vec<Subscription>
         + 'static,
@@ -81,7 +82,7 @@ impl<V: WindowView> ToolWindow<V> {
             let saved = saved.await;
             let windows = this.clone();
             let opened = this.update(cx, |this, cx| {
-                let (bounds, display_id) = place::bounds(saved, V::SIZE, this.main, cx);
+                let (bounds, display_id) = place::bounds(saved, V::SIZE, beside, this.main, cx);
                 let options = WindowOptions {
                     display_id,
                     window_min_size: Some(place::MIN_SIZE),

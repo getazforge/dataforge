@@ -4,6 +4,8 @@ use df_core::workspace::WindowPlace;
 use gpui_kit::*;
 
 pub(super) const MIN_SIZE: Size<Pixels> = size(px(520.), px(360.));
+/// So that a window does not hide the last one under it.
+const STEP: Pixels = px(24.);
 
 pub(super) fn of(window: &Window) -> WindowPlace {
     // Without the shadow the window may draw around itself.
@@ -17,10 +19,11 @@ pub(super) fn of(window: &Window) -> WindowPlace {
 }
 
 /// Where the window goes and on which screen: where it was left, or over the main window,
-/// but always inside a screen.
+/// but always inside a screen. Each of its kind that is open moves it a step aside.
 pub(super) fn bounds(
     saved: Option<WindowPlace>,
     first: Size<Pixels>,
+    beside: usize,
     main: AnyWindowHandle,
     cx: &mut App,
 ) -> (Bounds<Pixels>, Option<DisplayId>) {
@@ -29,13 +32,15 @@ pub(super) fn bounds(
         (window.bounds(), display)
     });
     let (main, main_display) = main.unwrap_or_default();
-    let wanted = match saved {
+    let mut wanted = match saved {
         Some(place) => Bounds::new(
             point(px(place.x), px(place.y)),
             size(px(place.width), px(place.height)),
         ),
         None => Bounds::centered_at(main.center(), first),
     };
+    let step = STEP * beside as f32;
+    wanted.origin += point(step, step);
     let mut screens: Vec<_> = cx
         .displays()
         .iter()

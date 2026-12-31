@@ -7,6 +7,7 @@ use super::{Commands, browse, click, list_in_background, open, press, schema_id,
 use crate::backend::{Backend, BrowseCommand, Sources};
 use crate::data_sources::tests::{label, offered, type_text};
 use crate::palette::tests::{command_enabled, run_command};
+use crate::table_designer::tests::designer_window;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{Folder, open_in, open_with, shown};
 
@@ -119,6 +120,7 @@ fn new_table_script(cx: &mut VisualTestContext) -> String {
     cx.simulate_keystrokes("enter");
 
     // The table name has the focus.
+    let cx = designer_window("New table", cx);
     type_text("u", cx);
     label("designer-script", cx).expect("the script shows")
 }

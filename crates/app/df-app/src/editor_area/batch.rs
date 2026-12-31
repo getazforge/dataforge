@@ -8,7 +8,6 @@ use gpui_kit::component::dock::PanelId;
 use gpui_kit::*;
 
 use super::EditorArea;
-use crate::table_designer::DesignerEvent;
 
 #[derive(Default)]
 pub(super) struct Batch {
@@ -37,7 +36,6 @@ impl EditorArea {
         while let Some(id) = self.batch.queue.pop_front() {
             if self.request_close(id, window, cx) {
                 self.batch.awaiting = Some(id);
-                // Queued behind the event some tabs close on.
                 cx.defer_in(window, Self::watch_close);
                 return;
             }
@@ -50,15 +48,11 @@ impl EditorArea {
 
     /// Asks the tab to close, as its own close button does. False when it is gone.
     fn request_close(&mut self, id: PanelId, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if let Some(number) = self.number_of(id) {
+        let number = self.number_of(id);
+        if let Some(number) = number {
             self.close(number, window, cx);
-            return true;
         }
-        if let Some(panel) = self.designer(id) {
-            panel.update(cx, |_, cx| cx.emit(DesignerEvent::CloseRequested));
-            return true;
-        }
-        false
+        number.is_some()
     }
 
     /// Goes on at once, or once the dialog the tab asks with has gone.

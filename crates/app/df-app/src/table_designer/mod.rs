@@ -1,4 +1,4 @@
-//! The table designer, a tab: the table as a tree on the left, the form of the selected
+//! The table designer, a window: the table as a tree on the left, the form of the selected
 //! node on the right, and the script that creates or changes it below. It runs the script
 //! and stays as it is when the server refuses it.
 
@@ -8,26 +8,22 @@ mod edit_tests;
 mod form;
 mod panes;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod tree;
 mod view;
 
 use df_core::{CoreError, Part, ScriptConfirmation, TableChange, TableDraft};
 use df_driver_api::Engine;
-use gpui_kit::component::dock::PanelEvent;
 use gpui_kit::*;
 
 use crate::backend::Backend;
 use crate::production::{self, Question};
+use crate::windows::CloseRequested;
 use catalog::Catalog;
 use form::{Form, Slot};
 
-/// What the tab asks of the editor area.
-pub enum DesignerEvent {
-    CloseRequested,
-    /// The table is on the server as designed, in this schema.
-    Applied(String),
-}
+/// The table is on the server as designed, in this schema.
+pub struct TableApplied(pub String);
 
 /// Which table a designer is for.
 #[derive(Clone, Debug)]
@@ -74,13 +70,11 @@ pub struct TableDesigner {
     error: Option<SharedString>,
     tree_focus: FocusHandle,
     focus_handle: FocusHandle,
-    /// Its tab is the one its group shows.
-    shown: bool,
 }
 
-impl EventEmitter<PanelEvent> for TableDesigner {}
+impl EventEmitter<CloseRequested> for TableDesigner {}
 
-impl EventEmitter<DesignerEvent> for TableDesigner {}
+impl EventEmitter<TableApplied> for TableDesigner {}
 
 impl TableDesigner {
     /// The table of `target` in `schema`, on the source of `backend`.
@@ -113,7 +107,6 @@ impl TableDesigner {
             error: None,
             tree_focus: cx.focus_handle(),
             focus_handle: cx.focus_handle(),
-            shown: false,
         };
         designer.load_catalog(window, cx);
         match target {
@@ -129,7 +122,7 @@ impl TableDesigner {
         let table = table.to_owned();
         cx.spawn_in(window, async move |this, cx| {
             let definition = definition.await;
-            // Fails only once the tab is gone.
+            // Fails only once the window is gone.
             let _ = this.update_in(cx, |this, window, cx| {
                 let draft = definition.and_then(|definition| {
                     TableDraft::of_table(this.engine, &schema, &table, definition)
@@ -157,6 +150,7 @@ impl TableDesigner {
                 self.draft = draft;
                 self.reading = Reading::Done;
                 self.open_form(window, cx);
+                self.focus(window, cx);
                 if let Some(part) = add {
                     self.add_part(part, window, cx);
                     // Nothing typed yet, nothing to lose.
@@ -186,24 +180,16 @@ impl TableDesigner {
         }
     }
 
-    /// Whether this is the designer of the table of `target`, one still worth showing.
-    pub fn edits(&self, backend: &Backend, schema: &str, target: &Target) -> bool {
-        let of_a_table = match self.reading {
-            Reading::Loading(_) => true,
-            Reading::Done => self.draft.is_existing(),
-            Reading::Failed(_) => false,
-        };
-        matches!(target, Target::Table { name, .. } if of_a_table
-            && self.backend.key() == backend.key()
-            && self.draft.schema == schema
-            && self.draft.name == *name)
+    /// Whether the table could not be read.
+    pub fn is_unread(&self) -> bool {
+        matches!(self.reading, Reading::Failed(_))
     }
 
     pub fn backend(&self) -> &Backend {
         &self.backend
     }
 
-    /// Whether closing the tab would lose something.
+    /// Whether closing the window would lose something.
     pub fn has_changes(&self) -> bool {
         self.draft != self.opened
     }
@@ -212,7 +198,7 @@ impl TableDesigner {
         self.running
     }
 
-    /// What the tab is called.
+    /// What the table is called.
     pub fn name(&self) -> SharedString {
         if self.draft.name.is_empty() {
             "New table".into()
@@ -221,9 +207,13 @@ impl TableDesigner {
         }
     }
 
-    /// The keyboard goes to the form's first field, or to the tree without one.
-    pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        match self.form.inputs.first() {
+    /// The keyboard goes to the first field that can be typed in, or to the tree without one.
+    fn focus(&self, window: &mut Window, cx: &mut App) {
+        if !matches!(self.reading, Reading::Done) {
+            return self.focus_handle.focus(window, cx);
+        }
+        let mut inputs = self.form.inputs.iter();
+        match inputs.find(|(_, input)| !input.read(cx).disabled) {
             Some((_, input)) => input.read(cx).focus_handle(cx).focus(window, cx),
             None => self.tree_focus.focus(window, cx),
         }
@@ -330,13 +320,13 @@ impl TableDesigner {
         self.set_running(true, cx);
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
-            // Fails only once the tab is gone.
+            // Fails only once the window is gone.
             let _ = this.update(cx, |this, cx| {
                 this.set_running(false, cx);
                 match answer {
                     Ok(()) => {
                         this.opened = this.draft.clone();
-                        cx.emit(DesignerEvent::Applied(this.draft.schema.clone()));
+                        cx.emit(TableApplied(this.draft.schema.clone()));
                     }
                     Err(error) => this.error = Some(error.into()),
                 }
@@ -346,7 +336,7 @@ impl TableDesigner {
         .detach();
     }
 
-    /// Nothing can be edited while the script runs: a success closes the tab.
+    /// Nothing can be edited while the script runs: a success closes the window.
     fn set_running(&mut self, running: bool, cx: &mut Context<Self>) {
         self.running = running;
         self.error = None;
@@ -354,12 +344,12 @@ impl TableDesigner {
         cx.notify();
     }
 
-    /// Cancel asks the server to stop a running script, and otherwise closes the tab.
+    /// Cancel asks the server to stop a running script, and otherwise closes the window.
     fn cancel(&mut self, cx: &mut Context<Self>) {
         if self.running {
             self.backend.stop_action();
         } else {
-            cx.emit(DesignerEvent::CloseRequested);
+            cx.emit(CloseRequested);
         }
     }
 }
