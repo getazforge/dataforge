@@ -3,6 +3,7 @@
 //! beside them one for the named layouts and one for the windows, which all projects share.
 //! It is plain data, so loading it opens no session.
 
+mod attached_folders;
 mod columns;
 mod explorer_layout;
 mod export_choice;
@@ -33,7 +34,9 @@ pub use export_choice::{ExportChoice, FieldChoice};
 pub use history::{HistoryEntry, HistoryOutcome, QueryHistory};
 pub use layouts::{LayoutError, LayoutStore, ListedLayout};
 pub use local_history::{DiffLine, LocalHistory, REVISIONS_PER_CONSOLE, Revision};
-pub use query_files::{QueryFile, QueryFileError, QueryFileStore, QueryFolder};
+pub use query_files::{
+    DiskFolder, QueryFile, QueryFileError, QueryFileStore, QueryFolder, read_folder,
+};
 pub use recent::{AfterClose, RecentProject, after_close};
 pub use windows::WindowPlace;
 

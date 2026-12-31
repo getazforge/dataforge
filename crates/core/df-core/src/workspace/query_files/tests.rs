@@ -244,6 +244,7 @@ fn a_saved_reference_cannot_lead_outside() {
 
     for (folder, name) in [("..", "x.sql"), ("shop", "../x.sql"), ("a/b", "x.sql")] {
         let file = QueryFile {
+            directory: None,
             folder: folder.to_owned(),
             name: name.to_owned(),
         };
