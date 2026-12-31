@@ -12,6 +12,24 @@ pub(crate) fn default_ssl_mode(engine: Engine, host: &str) -> SslMode {
     }
 }
 
+/// The modes the engine's driver connects with, none for an engine without a server.
+pub fn ssl_modes(engine: Engine) -> &'static [SslMode] {
+    const OFF: SslMode = SslMode::Disable;
+    const VERIFY_CA: SslMode = SslMode::VerifyCa { root_cert: None };
+    const VERIFY_FULL: SslMode = SslMode::VerifyFull { root_cert: None };
+    const ALL: &[SslMode] = &[OFF, SslMode::Require, VERIFY_CA, VERIFY_FULL];
+    const NO_CA_ALONE: &[SslMode] = &[OFF, SslMode::Require, VERIFY_FULL];
+    const UNCHECKED: &[SslMode] = &[OFF, SslMode::Require];
+    const PLAIN: &[SslMode] = &[OFF];
+    match engine {
+        Engine::Postgres | Engine::Redis => ALL,
+        Engine::MongoDb => NO_CA_ALONE,
+        Engine::SqlServer => UNCHECKED,
+        Engine::MySql | Engine::MariaDb => PLAIN,
+        Engine::Sqlite => &[],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -31,7 +31,7 @@ use crate::backend::{SourceKey, Sources};
 use crate::source_label;
 use crate::windows::CloseRequested;
 pub use choices::{STORAGES, storage_name};
-use choices::{Section, ssl_mode_name, ssl_modes};
+use choices::{Section, ssl_mode_name, ssl_mode_names};
 use connection_test::Test;
 use form::{Field, Inputs};
 pub use label::ai_access_name;
@@ -326,7 +326,13 @@ impl DataSourcesPanel {
             self.section = Section::General;
         }
         let mode = ssl_mode_name(&config.ssl_mode);
-        choose(&self.ssl_mode, ssl_modes(config.engine), mode, window, cx);
+        choose(
+            &self.ssl_mode,
+            ssl_mode_names(config.engine),
+            mode,
+            window,
+            cx,
+        );
         let storages = STORAGES.map(storage_name).to_vec();
         choose(
             &self.storage,
