@@ -136,8 +136,8 @@ impl ConsolePanel {
         self.backend.stop(self.number);
     }
 
-    /// The next run opens another session, in the same mode and isolation level. Answers whether a
-    /// transaction was open on the one that ended.
+    /// The next run opens another session, in the same mode and isolation level. Answers
+    /// whether a transaction was open on the one that ended.
     pub fn session_ended(&mut self, cx: &mut Context<Self>) -> bool {
         self.session += 1;
         // The explorer lists the source anew when it connects again.

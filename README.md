@@ -34,7 +34,7 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 | SSH tunnel | all server engines |
 | Data sources made from SQL files | their objects in the explorer |
 | Explorer: object tree, schema chooser, filter, find object | contents depend on the engine |
-| Consoles: run statement, selection or script, stop, auto or manual commit, history, query files | SQL engines, MongoDB and Redis; some actions are SQL only |
+| Consoles: run statement, selection or script, stop, auto or manual commit, isolation level, history, query files | SQL engines, MongoDB and Redis; some actions are SQL only |
 | Completion of columns, tables and joins; unknown table marks | PostgreSQL, MySQL, MariaDB, SQL Server. MongoDB: collections, methods and fields. SQLite: keywords |
 | Data grid: paged results, server-side filter and sort, staged edits with preview, follow foreign keys, aggregates | SQL tables; MongoDB collections have their own editing |
 | Redis key viewer | hash fields can be edited, the rest is read-only |
