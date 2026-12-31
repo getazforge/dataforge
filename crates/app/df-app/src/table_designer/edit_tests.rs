@@ -9,7 +9,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use tokio::sync::oneshot;
 
 use super::tests::{
-    click_box, create_request, designers, keys, next_browse, press_node, script,
+    click_box, create_request, designer_window, designers, keys, next_browse, press_node, script,
     sent_nothing_to_run,
 };
 use crate::backend::BrowseCommand;
@@ -69,11 +69,11 @@ fn answer(commands: &mut Commands, cx: &mut VisualTestContext) {
 }
 
 /// "Edit table" on `s.t`, with its definition read.
-fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &mut VisualTestContext) {
+fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &'static mut VisualTestContext) {
     let (workspace, mut commands, cx) = open_listing(objects(), cx);
     choose(table_id(), "edit_table", cx);
     answer(&mut commands, cx);
-    (workspace, commands, cx)
+    (workspace, commands, designer_window("t", cx))
 }
 
 /// What the tree says at `row`.
@@ -133,11 +133,11 @@ fn the_tree_marks_what_changed_and_a_removed_node_comes_back(cx: &mut TestAppCon
 
     press_node(1, cx);
     press("designer-add", cx);
-    for text in ["at", "date"] {
-        type_text(text, cx);
-        keys("escape", cx);
-        keys("enter", cx);
-    }
+    type_text("at", cx);
+    keys("enter", cx);
+    type_text("date", cx);
+    keys("escape", cx);
+    keys("enter", cx);
     assert_eq!(node(4, cx), "at date (new)");
 }
 
@@ -149,7 +149,7 @@ fn add_primary_key_change(cx: &mut VisualTestContext) {
 }
 
 #[gpui_kit::test]
-fn a_change_of_the_primary_key_is_asked_about_and_a_success_closes_the_tab(
+fn a_change_of_the_primary_key_is_asked_about_and_a_success_closes_the_window(
     cx: &mut TestAppContext,
 ) {
     let (workspace, mut commands, cx) = open(cx);
@@ -190,6 +190,7 @@ fn a_new_index_from_the_plus_opens_on_the_table(cx: &mut TestAppContext) {
     type_text("index", cx);
     cx.simulate_keystrokes("enter");
     answer(&mut commands, cx);
+    let cx = designer_window("t", cx);
 
     // Nothing was typed, so closing it would lose nothing.
     let designer = designers(&workspace, cx).remove(0);
@@ -200,14 +201,15 @@ fn a_new_index_from_the_plus_opens_on_the_table(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_table_that_cannot_be_read_says_why(cx: &mut TestAppContext) {
-    let (_, mut commands, cx) = open_listing(objects(), cx);
+    let (workspace, mut commands, cx) = open_listing(objects(), cx);
     choose(table_id(), "edit_table", cx);
     let BrowseCommand::TableDefinition(_, _, reply) = next_browse(&mut commands) else {
         panic!("expected the table to be read");
     };
     let error = CoreError::UnexpectedResult("permission denied".into());
     reply.send(Err(error)).expect("the designer waits");
-    cx.run_until_parked();
+    let main = cx;
+    let cx = designer_window("t", main);
 
     let why = label("designer-unread", cx).expect("the reason shows");
     assert!(why.contains("permission denied"), "{why}");
@@ -215,4 +217,31 @@ fn a_table_that_cannot_be_read_says_why(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(window.try_find("designer-create").is_none());
     });
+
+    // Asked for again, it is read again.
+    choose(table_id(), "edit_table", main);
+    answer(&mut commands, main);
+    assert_eq!(node(0, designer_window("t", main)), "t s");
+    assert_eq!(designers(&workspace, main).len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_table_has_one_designer_which_comes_to_the_front(cx: &mut TestAppContext) {
+    let (workspace, mut commands, main) = open_listing(objects(), cx);
+    choose(table_id(), "edit_table", main);
+    answer(&mut commands, main);
+    let cx = designer_window("t", main);
+    // The tree has the keyboard: the table's own fields cannot be typed in.
+    keys("down down", cx);
+    press("designer-not-null", cx);
+    let changed = script(cx);
+    assert!(!changed.is_empty());
+    main.update(|window, _| window.activate_window());
+
+    choose(table_id(), "edit_table", main);
+
+    main.run_until_parked();
+    assert!(cx.update(|window, _| window.is_window_active()));
+    assert_eq!(script(cx), changed);
+    assert_eq!(designers(&workspace, main).len(), 1);
 }

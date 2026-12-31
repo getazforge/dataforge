@@ -19,16 +19,11 @@ use gpui_kit::*;
 use crate::backend::Sources;
 use crate::console::Script;
 use crate::editor_area::EditorArea;
-use crate::explorer::{
-    self, AddDataSourceRequested, DdlAnswered, EditTable, ExplorerPanel, NewQueryRequested,
-    SearchText,
-};
+use crate::explorer::{self, DdlAnswered, EditTable, ExplorerPanel, SearchText};
 use crate::files::{self, FilesPanel};
 use crate::layouts::Layouts;
 use crate::output::OutputPanel;
-use crate::palette::{
-    self, OpenCommands, OpenObjects, OpenSettings, PaletteHost, Quit, QuitRequested,
-};
+use crate::palette::{self, OpenCommands, OpenObjects, OpenSettings, PaletteHost, Quit};
 use crate::production;
 use crate::project_store;
 use crate::query_history;
@@ -38,6 +33,7 @@ use crate::status_bar::StatusLine;
 use crate::stripe::{right_stripe, stripe};
 use crate::theme;
 use crate::title_bar::title_bar;
+use crate::windows::{self, Windows};
 
 const EXPLORER_WIDTH: Pixels = px(320.);
 const OUTPUT_HEIGHT: Pixels = px(400.);
@@ -61,6 +57,7 @@ pub struct Workspace {
     _dock_skin: Rc<DockSkin>,
     explorer: Entity<ExplorerPanel>,
     editors: Entity<EditorArea>,
+    windows: Entity<Windows>,
     output: Entity<OutputPanel>,
     files: Option<Entity<FilesPanel>>,
     status_line: Entity<StatusLine>,
@@ -70,11 +67,9 @@ pub struct Workspace {
     _focus_lost: Subscription,
     _window_activation: Subscription,
     _observe_toolbar_state: [Subscription; 2],
-    _new_query: Subscription,
-    _add_data_source: Subscription,
     _ddl: Subscription,
     _close_project: Subscription,
-    _quit: Subscription,
+    _quit: [Subscription; 2],
     _events: events::Events,
     saving: Option<Saving>,
     /// What the project was opened with, to open the next one with.
@@ -119,7 +114,6 @@ impl Workspace {
                 sources.clone(),
                 output.clone(),
                 explorer.clone(),
-                config_dir.clone(),
                 history,
                 cx,
             )
@@ -137,24 +131,6 @@ impl Workspace {
         );
         let status_line =
             cx.new(|cx| StatusLine::new(explorer.clone(), editors.clone(), output.clone(), cx));
-        let new_query = cx.subscribe_in(
-            &explorer,
-            window,
-            |this, _, requested: &NewQueryRequested, window, cx| {
-                this.editors.update(cx, |editors, cx| {
-                    editors.open_console_on(requested.0.clone(), window, cx)
-                });
-            },
-        );
-        let add_data_source = cx.subscribe_in(
-            &explorer,
-            window,
-            |this, _, request: &AddDataSourceRequested, window, cx| {
-                this.editors.update(cx, |editors, cx| {
-                    editors.add_data_source(request.0, window, cx)
-                });
-            },
-        );
         let ddl = cx.subscribe_in(&explorer, window, Self::show_ddl);
         // The toolbar shows which docks are open and whether the console can be split off.
         let observe_toolbar_state = [
@@ -162,6 +138,17 @@ impl Workspace {
             cx.observe(&editors, |_, _, cx| cx.notify()),
         ];
 
+        let windows = cx.new(|_| {
+            Windows::new(
+                window.window_handle(),
+                editors.clone(),
+                sources.clone(),
+                explorer.clone(),
+                setup.config_dir.clone(),
+            )
+        });
+
+        windows::bind_keys(cx);
         palette::bind_keys(cx);
         explorer::bind_keys(cx);
         query_history::bind_keys(cx);
@@ -170,27 +157,29 @@ impl Workspace {
             PaletteHost::new(
                 explorer.clone(),
                 editors.clone(),
+                windows.clone(),
                 layouts,
                 files.clone(),
                 setup.config_dir.is_some(),
             )
         });
         let close_project = cx.subscribe_in(&palette, window, Self::close_project);
-        let quit = cx.subscribe_in(
-            &palette,
-            window,
-            |this, _, _: &QuitRequested, window, cx| {
-                this.quit(window, cx);
-            },
-        );
+        let quit = [
+            cx.subscribe_in(&palette, window, Self::quit_requested),
+            cx.subscribe_in(&windows, window, Self::quit_requested),
+        ];
+        let this = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            this.update(cx, |this, cx| this.may_close(window, cx))
+                .unwrap_or(true)
+        });
 
-        let events = events::watch(&setup, &explorer, &output, &dock_area, window, cx);
+        let events = events::watch(&setup, &explorer, &output, window, cx);
 
         window.set_window_title(&project);
         let focus_lost = cx.on_focus_lost(window, Self::keep_focus);
-        let window_activation = cx.observe_window_activation(window, |_, window, cx| {
-            theme::blink_caret(window.is_window_active(), cx);
-        });
+        let window_activation =
+            cx.observe_window_activation(window, |_, _, cx| theme::blink_caret(cx));
 
         Self {
             project: project.into(),
@@ -202,12 +191,11 @@ impl Workspace {
             _dock_skin: dock_skin,
             explorer,
             editors,
+            windows,
             output,
             files,
             status_line,
             _observe_toolbar_state: observe_toolbar_state,
-            _new_query: new_query,
-            _add_data_source: add_data_source,
             _ddl: ddl,
             _close_project: close_project,
             _quit: quit,
@@ -241,17 +229,9 @@ impl Workspace {
     }
 
     /// Takes the focus when the element that had it leaves the window, as a panel of
-    /// a closed dock does, so that the shortcuts still arrive. A closing dialog is not
-    /// inside the workspace, and gives its focus back by itself.
+    /// a closed dock does.
     fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let inside = window
-            .focus_lost_restore_target(cx)
-            .is_some_and(|target| self.focus_handle.contains(&target, window));
-        if inside {
-            window.focus(&self.focus_handle, cx);
-            // GPUI does not redraw for focus moved by a focus-lost listener.
-            window.defer(cx, |window, _| window.refresh());
-        }
+        windows::keep_focus(&self.focus_handle, window, cx);
     }
 
     #[cfg(test)]
@@ -267,6 +247,11 @@ impl Workspace {
     #[cfg(test)]
     pub fn editors(&self) -> &Entity<EditorArea> {
         &self.editors
+    }
+
+    #[cfg(test)]
+    pub fn windows(&self) -> &Entity<Windows> {
+        &self.windows
     }
 
     #[cfg(test)]
@@ -324,6 +309,11 @@ impl Render for Workspace {
         let source = self.editors.read(cx).source(cx).source_name();
         let frame = production::is_production(&source, cx)
             .then(|| source_label::color_of(&source, cx).unwrap_or(cx.theme().danger));
+        let this = cx.weak_entity();
+        let close = move |window: &mut Window, cx: &mut App| {
+            // Fails only once the window is gone.
+            let _ = this.update(cx, |this, cx| this.close(window, cx));
+        };
         v_flex()
             .size_full()
             .when_some(frame, |this, color| this.border_2().border_color(color))
@@ -337,9 +327,9 @@ impl Render for Workspace {
                 this.palette
                     .update(cx, |palette, cx| palette.open("@", window, cx));
             }))
-            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
-                this.editors
-                    .update(cx, |editors, cx| editors.open_settings(window, cx));
+            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
+                this.windows
+                    .update(cx, |windows, cx| windows.open_settings(cx));
             }))
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.quit(window, cx)))
             .on_action(cx.listener(|this, _: &EditTable, window, cx| {
@@ -355,7 +345,8 @@ impl Render for Workspace {
                 &self.palette,
                 &self.dock_area,
                 &self.editors,
-                self.saving.as_ref().map(Saving::may_close),
+                &self.windows,
+                close,
                 window,
                 cx,
             ))

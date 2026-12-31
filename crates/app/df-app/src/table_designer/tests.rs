@@ -12,8 +12,11 @@ use crate::explorer::tests::{
     Commands, choose, dialog_open, label, objects, open_listing, open_menu, press, schema_id,
     table_id,
 };
+use crate::windows::tests::window_where;
 use crate::workspace::Workspace;
 use crate::workspace::tests::open_with;
+
+const NEW: &str = "New table";
 
 pub(super) type Reply = oneshot::Sender<Result<(), CoreError>>;
 
@@ -22,15 +25,29 @@ pub(super) fn designers(
     cx: &mut VisualTestContext,
 ) -> Vec<Entity<TableDesigner>> {
     cx.run_until_parked();
-    workspace.read_with(cx, |workspace, cx| workspace.editors().read(cx).designers())
+    workspace.read_with(cx, |workspace, cx| workspace.windows().read(cx).designers())
 }
 
-/// The explorer's "New table" on the schema `s`.
-fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &mut VisualTestContext) {
+/// The window of the designer of `table`, in front.
+pub(crate) fn designer_window(
+    table: &str,
+    cx: &mut TestAppContext,
+) -> &'static mut VisualTestContext {
+    let title = format!("{table} [");
+    let window = window_where(|shown| shown.starts_with(&title), cx);
+    let window = window.expect("the window is open").into_mut();
+    // Focus listeners only run in the active window.
+    window.update(|window, _| window.activate_window());
+    window.run_until_parked();
+    window
+}
+
+/// The designer of the explorer's "New table" on the schema `s`.
+fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &'static mut VisualTestContext) {
     let (workspace, commands, cx) = open_listing(objects(), cx);
     choose(schema_id(), "new_table", cx);
     assert_eq!(designers(&workspace, cx).len(), 1);
-    (workspace, commands, cx)
+    (workspace, commands, designer_window(NEW, cx))
 }
 
 pub(super) fn keys(keys: &str, cx: &mut VisualTestContext) {
@@ -45,11 +62,14 @@ pub(super) fn script(cx: &mut VisualTestContext) -> String {
 
 /// Types `u (id int)`; the table's name has the focus.
 fn fill(cx: &mut VisualTestContext) {
-    for text in ["u", "id", "int"] {
+    for text in ["u", "id"] {
         type_text(text, cx);
-        keys("escape", cx);
         keys("enter", cx);
     }
+    type_text("int", cx);
+    // The first only closes what is offered.
+    keys("escape", cx);
+    keys("enter", cx);
 }
 
 /// The script sent to run, and the sender of its result.
@@ -181,7 +201,7 @@ fn a_foreign_key_picks_its_table_and_columns_from_the_server(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn create_sends_the_script_shown_closes_the_tab_and_lists_the_schema(cx: &mut TestAppContext) {
+fn create_sends_the_script_shown_closes_the_window_and_lists_the_schema(cx: &mut TestAppContext) {
     let (workspace, mut commands, cx) = open(cx);
     fill(cx);
     press("designer-remove", cx);
@@ -200,7 +220,7 @@ fn create_sends_the_script_shown_closes_the_tab_and_lists_the_schema(cx: &mut Te
 }
 
 #[gpui_kit::test]
-fn a_refused_script_keeps_the_tab_and_cancel_stops_a_run(cx: &mut TestAppContext) {
+fn a_refused_script_keeps_the_window_and_cancel_stops_a_run(cx: &mut TestAppContext) {
     let (workspace, mut commands, cx) = open(cx);
     fill(cx);
     press("designer-remove", cx);
@@ -228,49 +248,66 @@ fn a_refused_script_keeps_the_tab_and_cancel_stops_a_run(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn closing_a_changed_design_asks_first(cx: &mut TestAppContext) {
-    let (workspace, _commands, cx) = open(cx);
-    press("designer-cancel", cx);
-    assert!(designers(&workspace, cx).is_empty(), "nothing to lose");
+    let (workspace, _commands, main) = open_listing(objects(), cx);
+    for close in ["cancel", "escape"] {
+        choose(schema_id(), "new_table", main);
+        let cx = designer_window(NEW, main);
+        match close {
+            "cancel" => press("designer-cancel", cx),
+            _ => keys("escape", cx),
+        }
+        assert!(designers(&workspace, main).is_empty(), "nothing to lose");
+    }
 
-    choose(schema_id(), "new_table", cx);
+    choose(schema_id(), "new_table", main);
+    let cx = designer_window(NEW, main);
     type_text("u", cx);
     keys("escape", cx);
-    assert_eq!(designers(&workspace, cx).len(), 1);
-    press("designer-cancel", cx);
     assert!(dialog_open(cx));
     press("pending-cancel", cx);
-    assert_eq!(designers(&workspace, cx).len(), 1);
-
-    // Closing the window asks too, and discarding goes on to close it.
-    let closed = std::rc::Rc::new(std::cell::Cell::new(false));
-    let close = closed.clone();
-    let may_close = workspace.update_in(cx, |workspace, window, cx| {
-        workspace.editors().clone().update(cx, |editors, cx| {
-            editors.may_close_window(move |_, _| close.set(true), window, cx)
-        })
-    });
-    assert!(!may_close);
+    assert!(!cx.simulate_close());
+    press("pending-cancel", cx);
+    assert_eq!(designers(&workspace, main).len(), 1);
+    press("designer-cancel", cx);
     press("pending-discard", cx);
-    assert!(designers(&workspace, cx).is_empty());
-    assert!(closed.get());
+    assert!(designers(&workspace, main).is_empty());
+}
+
+#[gpui_kit::test]
+fn closing_the_main_window_asks_in_each_designer(cx: &mut TestAppContext) {
+    let (workspace, _commands, main) = open_listing(objects(), cx);
+    for table in ["u", "v"] {
+        choose(schema_id(), "new_table", main);
+        type_text(table, designer_window(NEW, main));
+    }
+
+    assert!(!main.simulate_close());
+    press("pending-discard", designer_window("u", main));
+    press("pending-cancel", designer_window("v", main));
+    assert_eq!(designers(&workspace, main).len(), 1, "v is kept");
+    assert_eq!(main.windows().len(), 2, "and the main window with it");
+
+    assert!(!main.simulate_close());
+    press("pending-discard", designer_window("v", main));
+    main.run_until_parked();
+    assert!(main.windows().is_empty());
 }
 
 #[gpui_kit::test]
 fn sqlite_offers_no_comment(cx: &mut TestAppContext) {
     let (backend, _commands) = Backend::fake_on(Engine::Sqlite);
     let (workspace, cx) = open_with(backend.clone(), cx);
-    workspace.update_in(cx, |workspace, window, cx| {
-        workspace.editors().clone().update(cx, |editors, cx| {
+    workspace.update(cx, |workspace, cx| {
+        workspace.windows().clone().update(cx, |windows, cx| {
             let requested = DesignerRequested {
                 backend,
                 schema: "main".into(),
                 target: Target::New,
             };
-            editors.open_designer(&requested, window, cx);
+            windows.open_designer(&requested, cx);
         });
     });
-    cx.run_until_parked();
-    cx.update(|window, cx| {
+    designer_window(NEW, cx).update(|window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("designer-name").is_some());
         assert!(window.try_find("designer-comment").is_none());

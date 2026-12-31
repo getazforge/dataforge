@@ -210,7 +210,7 @@ impl DataSourcesPanel {
                     PopupMenuItem::new(title).on_click(move |_, window, cx| {
                         let this = this.clone();
                         after_menu(window, cx, move |window, cx| {
-                            // The tab may be closed by then.
+                            // The window may be closed by then.
                             let _ = this.update(cx, |this, cx| this.add_property(name, window, cx));
                         });
                     })

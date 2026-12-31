@@ -2,13 +2,13 @@
 
 use df_sql::Dialect;
 
+use super::resolve::{CurrentSchema, offered_name};
 use super::{Suggestion, SuggestionKind, outside};
-use crate::grid::quoting::qualified;
-use crate::schema::engine_of;
 use crate::{CoreError, Explorer};
 
 pub(super) async fn suggest(
     dialect: Dialect,
+    statement: &str,
     current_schema: Option<&str>,
     explorer: &mut Explorer,
 ) -> Result<Vec<Suggestion>, CoreError> {
@@ -22,22 +22,32 @@ pub(super) async fn suggest(
                 .map(|table| (schema.clone(), table.name.clone())),
         );
     }
-    Ok(offer(dialect, current_schema, tables))
+    Ok(offer(dialect, statement, current_schema, tables))
 }
 
-/// `(schema, name)` pairs as suggestions. Names are inserted with their schema, so the
-/// statement means the same in any tab and `join` can follow its keys.
+/// `(schema, name)` pairs as suggestions. A name is inserted with its schema, so the
+/// statement means the same in any tab, except where [`offered_name`] leaves it out.
 fn offer(
     dialect: Dialect,
+    statement: &str,
     current_schema: Option<&str>,
     mut tables: Vec<(String, String)>,
 ) -> Vec<Suggestion> {
     // Stable: otherwise the order of the schemas and their tables is kept.
     tables.sort_by_key(|(schema, _)| outside(schema, current_schema));
+    let current = current_schema.map(|current| {
+        let names = tables.iter().filter(|(schema, _)| schema == current);
+        CurrentSchema::new(
+            dialect,
+            current,
+            names.map(|(_, name)| name.clone()),
+            statement,
+        )
+    });
     tables
         .into_iter()
         .map(|(schema, name)| Suggestion {
-            insert: qualified(engine_of(dialect), &schema, &name),
+            insert: offered_name(dialect, current.as_ref(), &schema, &name),
             name,
             kind: SuggestionKind::Table,
         })
@@ -78,7 +88,7 @@ mod tests {
                 .filter_map(|t| t.split_once('.'))
                 .map(|(schema, name)| (schema.to_owned(), name.to_owned()))
                 .collect();
-            let offered: Vec<String> = offer(Dialect::Postgres, current, tables)
+            let offered: Vec<String> = offer(Dialect::Postgres, "", current, tables)
                 .into_iter()
                 .map(|s| s.insert)
                 .collect();

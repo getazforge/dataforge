@@ -13,6 +13,7 @@ mod explorer_layout;
 mod export_choice;
 mod local_history;
 mod recent;
+mod windows;
 
 /// A configuration directory that removes itself.
 pub(super) struct Folder(pub(super) PathBuf);

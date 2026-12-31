@@ -10,12 +10,12 @@ mod resolve;
 mod schema;
 
 use df_driver_api::Engine;
+use df_sql::quote::ident_for;
 use df_sql::references::{TableReference, from_site, join_site, qualifier_at, table_references_as};
 use df_sql::{Dialect, statement_at_as};
 
 pub(crate) use self::resolve::named;
 use self::resolve::{CurrentSchema, alias, is_alias_or_table, listed_schema, schema_of};
-use crate::grid::quoting::quote_for;
 use crate::schema::dialect_of;
 use crate::{CoreError, Explorer};
 pub use df_driver_mongodb::database;
@@ -51,9 +51,10 @@ pub enum SuggestionKind {
 /// `current_schema`, the tab's, come first. After a dot, the columns in table order when
 /// the word before it is an alias or a table of the statement, else the tables, views and
 /// materialized views of the schema it names, or none. A table written without its schema
-/// is that of `current_schema`. Names are read and written by the rules of `engine`, and
-/// one that is not SQL has no suggestions here. All come from the explorer's cache, which
-/// loads on first use.
+/// is that of `current_schema`, and on MySQL and MariaDB a table offered from it needs no
+/// database. Names are read and written by the rules of `engine`, quoted only when they
+/// have to be, and one that is not SQL has no suggestions here. All come from the
+/// explorer's cache, which loads on first use.
 pub async fn complete(
     engine: Engine,
     text: &str,
@@ -65,11 +66,17 @@ pub async fn complete(
         return Ok(Vec::new());
     };
     let statement = statement_at_as(dialect, text, caret).map_or("", |s| s.text);
+    // As the catalog spells it: a profile can name its database in another case.
+    let listed = match current_schema {
+        Some(written) => Some(listed_schema(dialect, written.to_owned(), explorer).await?),
+        None => None,
+    };
+    let current_schema = listed.as_deref();
     if let Some(site) = join_site(dialect, text, caret) {
         return join::suggest(dialect, site, statement, current_schema, explorer).await;
     }
     if from_site(dialect, text, caret) {
-        return from::suggest(dialect, current_schema, explorer).await;
+        return from::suggest(dialect, statement, current_schema, explorer).await;
     }
     let Some(word) = qualifier_at(dialect, text, caret) else {
         return Ok(Vec::new());
@@ -93,7 +100,6 @@ pub async fn complete(
         return Ok(Vec::new());
     };
     let schema = listed_schema(dialect, schema, explorer).await?;
-    let quote = quote_for(engine);
     let details = explorer.table(&schema, &table).await?;
     Ok(details
         .columns
@@ -103,7 +109,7 @@ pub async fn complete(
             kind: SuggestionKind::Column {
                 type_name: column.type_name.clone(),
             },
-            insert: quote(&column.name).into_owned(),
+            insert: ident_for(dialect, &column.name).into_owned(),
         })
         .collect())
 }

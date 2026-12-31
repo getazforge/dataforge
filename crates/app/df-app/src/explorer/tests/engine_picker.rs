@@ -5,7 +5,7 @@ use gpui_kit::{TestAppContext, VisualTestContext};
 
 use crate::backend::Backend;
 use crate::data_sources::tests::{
-    click, label, listed, name_is_focused, offered, shows, type_text,
+    click, label, listed, name_is_focused, offered, sources_open, sources_window, type_text,
 };
 use crate::explorer::tests::bundled_engines;
 use crate::workspace::tests::{Folder, open_in};
@@ -27,7 +27,9 @@ fn the_plus_searches_the_engines_and_enter_opens_the_form_of_the_first(cx: &mut 
     type_text("lite", cx);
     assert_eq!(offered(cx), ["SQLite"]);
     cx.simulate_keystrokes("enter");
+    assert_eq!(offered(cx), [""; 0]);
 
+    let cx = sources_window(cx);
     assert_eq!(label("source-engine", cx), Some(Engine::Sqlite.to_string()));
     assert_eq!(offered(cx), [""; 0]);
     assert_eq!(listed(cx).len(), 1);
@@ -45,12 +47,13 @@ fn arrows_move_and_escape_closes_the_picker_of_the_plus(cx: &mut TestAppContext)
     cx.simulate_keystrokes("escape");
     assert_eq!(offered(cx), [""; 0]);
     assert!(before == cx.update(|window, cx| window.focused(cx)));
-    assert!(!shows("data-sources", cx));
+    assert!(!sources_open(cx));
 
     // It starts over, without the last query.
     open_picker(cx);
     let engines = offered(cx);
     assert_eq!(engines, bundled_engines());
     cx.simulate_keystrokes("down enter");
+    let cx = sources_window(cx);
     assert_eq!(label("source-engine", cx).as_ref(), engines.get(1));
 }

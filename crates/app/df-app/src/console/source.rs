@@ -31,6 +31,7 @@ impl EventEmitter<SourceChosen> for ConsolePanel {}
 pub(super) fn set_language(
     editor: &Entity<EditorState>,
     backend: &Backend,
+    console: u64,
     engine: Engine,
     explorer: &Entity<ExplorerPanel>,
     cx: &mut App,
@@ -43,6 +44,7 @@ pub(super) fn set_language(
         lsp.completion_provider = completes.then(|| {
             Rc::new(ConsoleCompletions::new(
                 backend,
+                console,
                 dialect,
                 explorer.downgrade(),
             )) as Rc<_>
@@ -91,6 +93,7 @@ impl ConsolePanel {
         set_language(
             &self.editor,
             &self.backend,
+            self.number,
             self.engine(),
             &self.explorer,
             cx,

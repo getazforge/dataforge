@@ -49,6 +49,7 @@ mod toolbar;
 mod transfer;
 mod usages;
 mod visible;
+mod windows;
 mod workspace;
 
 use std::sync::Arc;

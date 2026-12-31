@@ -134,12 +134,12 @@ async fn a_word_that_names_nothing_asks_for_no_schemas_objects() {
 
 #[tokio::test]
 async fn each_engine_reads_and_writes_names_by_its_own_rules() {
-    let mysql = ["`orders`", "`Order Lines`", "`totals`", "`daily`"];
-    let mssql = ["[orders]", "[Order Lines]", "[totals]", "[daily]"];
+    let mysql = ["orders", "`Order Lines`", "totals", "daily"];
+    let mssql = ["orders", "[Order Lines]", "totals", "daily"];
     let engines = [
-        (Engine::MySql, "`Mixed Case`", mysql, "`id`"),
-        (Engine::MariaDb, "`mixed case`", mysql, "`id`"),
-        (Engine::SqlServer, "[MIXED CASE]", mssql, "[id]"),
+        (Engine::MySql, "`Mixed Case`", mysql, "id"),
+        (Engine::MariaDb, "`mixed case`", mysql, "id"),
+        (Engine::SqlServer, "[MIXED CASE]", mssql, "id"),
     ];
     for (engine, schema, objects, column) in engines {
         let mut explorer = explorer();
@@ -168,6 +168,51 @@ async fn each_engine_reads_and_writes_names_by_its_own_rules() {
     }
     for engine in [Engine::MongoDb, Engine::Redis] {
         assert_eq!(at_on(engine, "select a.|", None, &mut explorer()).await, []);
+    }
+}
+
+#[tokio::test]
+async fn mysql_and_mariadb_leave_the_sessions_database_out() {
+    // As the profile may spell the database, in another case than the server.
+    for (engine, current) in [(Engine::MySql, "b"), (Engine::MariaDb, "B")] {
+        let mut explorer = explorer();
+        let offered = at_on(engine, "select * from |", Some(current), &mut explorer).await;
+        assert_eq!(
+            inserts(&offered),
+            [
+                "orders",
+                "`Order Lines`",
+                "a.orders",
+                "a.`Order Lines`",
+                "`Mixed Case`.orders",
+                "`Mixed Case`.`Order Lines`",
+            ],
+            "{engine}"
+        );
+        // The statement's own `with` takes the bare name.
+        let marked = "with orders as (select 1) select * from |";
+        let offered = at_on(engine, marked, Some(current), &mut explorer).await;
+        assert_eq!(inserts(&offered)[..2], ["b.orders", "`Order Lines`"]);
+
+        let offered = at_on(
+            engine,
+            "select o.| from orders o",
+            Some(current),
+            &mut explorer,
+        )
+        .await;
+        assert_eq!(inserts(&offered), ["id"], "{engine}");
+        let marked = "select * from a.orders join |";
+        let offered = at_on(engine, marked, Some(current), &mut explorer).await;
+        assert_eq!(inserts(&offered)[..2], ["orders", "`Order Lines`"]);
+    }
+    // PostgreSQL and SQL Server keep the schema.
+    for (engine, expected) in [
+        (Engine::Postgres, "b.orders"),
+        (Engine::SqlServer, "b.orders"),
+    ] {
+        let offered = at_on(engine, "select * from |", Some("b"), &mut explorer()).await;
+        assert_eq!(offered[0].insert, expected, "{engine}");
     }
 }
 

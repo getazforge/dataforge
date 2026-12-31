@@ -8,8 +8,9 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, Focusable, TestAppContext, VisualTestContext};
 use tokio::sync::oneshot;
 
+use super::tests::{press, sent};
 use super::unknown_tables_tests::open;
-use crate::backend::{Backend, BrowseCommand, Command};
+use crate::backend::{Backend, BrowseCommand, Command, QueryCommand};
 use crate::explorer::tests::Commands;
 use crate::workspace::tests::{open_with, write};
 
@@ -212,9 +213,9 @@ fn open_on(
 #[gpui_kit::test]
 fn mysql_mariadb_and_sql_server_offer_names_before_keywords(cx: &mut TestAppContext) {
     for (engine, insert) in [
-        (Engine::MySql, "`shop`.`orders`"),
-        (Engine::MariaDb, "`shop`.`orders`"),
-        (Engine::SqlServer, "[shop].[orders]"),
+        (Engine::MySql, "orders"),
+        (Engine::MariaDb, "orders"),
+        (Engine::SqlServer, "shop.orders"),
     ] {
         let (editor, mut commands, cx) = open_on(engine, cx);
         type_text("select * from o", cx);
@@ -227,6 +228,25 @@ fn mysql_mariadb_and_sql_server_offer_names_before_keywords(cx: &mut TestAppCont
         );
         assert_eq!(accept(&editor, cx), format!("select * from {insert}"));
     }
+}
+
+#[gpui_kit::test]
+fn the_core_is_asked_on_behalf_of_the_console_whose_session_runs(cx: &mut TestAppContext) {
+    let (_editor, mut commands, cx) = open_on(Engine::MySql, cx);
+    type_text("use other", cx);
+    press("run", cx);
+    let Some(QueryCommand::Run { console, .. }) = sent(&mut commands, cx) else {
+        panic!("expected a run");
+    };
+    type_text("; select * from ", cx);
+    let request = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|c| match c {
+        Command::Browse(BrowseCommand::Complete(request)) => Some(request),
+        _ => None,
+    });
+    assert_eq!(
+        request.expect("a completion was asked for").console,
+        console
+    );
 }
 
 #[gpui_kit::test]

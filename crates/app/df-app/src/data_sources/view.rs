@@ -1,22 +1,19 @@
-//! How the tab looks: the list (see `list`) on the left, the form (see `sections`) or the engine
+//! How the window looks: the list (see `list`) on the left, the form (see `sections`) or the engine
 //! picker on the right, over the buttons.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::connection_test::Test;
 use super::picker::PICKER_WIDTH;
-use super::{Applied, ApplyRequested, CloseRequested, DataSourcesPanel, LeaveRequested};
-use crate::editor_area::{TabTitle, tab_list};
+use super::{Applied, ApplyRequested, DataSourcesPanel, LeaveRequested};
 use crate::form_layout::line;
 use crate::icons::icon_button;
+use crate::windows::{CloseRequested, WindowView};
 
-/// The name the tab goes by in a captured layout.
-pub const PANEL_NAME: &str = "DataSourcesPanel";
 /// A longer error scrolls.
 const OUTCOME_HEIGHT: Pixels = px(120.);
 
@@ -133,8 +130,6 @@ impl DataSourcesPanel {
     }
 }
 
-impl EventEmitter<PanelEvent> for DataSourcesPanel {}
-
 impl EventEmitter<CloseRequested> for DataSourcesPanel {}
 
 impl EventEmitter<ApplyRequested> for DataSourcesPanel {}
@@ -149,45 +144,12 @@ impl Focusable for DataSourcesPanel {
     }
 }
 
-impl BasePanel for DataSourcesPanel {
-    fn panel_name(&self) -> &'static str {
-        PANEL_NAME
-    }
+impl WindowView for DataSourcesPanel {
+    const NAME: &'static str = "data_sources";
+    const SIZE: Size<Pixels> = size(px(980.), px(650.));
 
-    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
-        self.shown = active;
-        cx.notify();
-    }
-
-    fn dump(&self, _: &App) -> PanelState {
-        PanelState::new(PANEL_NAME)
-    }
-}
-
-impl Panel for DataSourcesPanel {
-    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = TabTitle {
-            icon: Icon::new(IconName::Database).small().into_any_element(),
-            name: "Data sources".into(),
-            source: None,
-            mark: None,
-            shown: self.shown,
-            tint: None,
-        };
-        title.render(
-            "close-data-sources".into(),
-            |cx| cx.emit(CloseRequested),
-            cx,
-        )
-    }
-
-    /// The list and its border reach the edges.
-    fn inner_padding(&self, _: &App) -> bool {
-        false
-    }
-
-    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        tab_list(cx)
+    fn title(&self) -> SharedString {
+        "Data sources".into()
     }
 }
 
@@ -218,8 +180,8 @@ impl Render for DataSourcesPanel {
                     .child(self.footer(cx)),
             )
             // What was typed or clicked now would not be kept.
-            .when(self.is_applying(), |tab| {
-                tab.capture_key_down(|_, _, cx| cx.stop_propagation())
+            .when(self.is_applying(), |this| {
+                this.capture_key_down(|_, _, cx| cx.stop_propagation())
                     .child(div().absolute().inset_0().occlude())
             })
     }
