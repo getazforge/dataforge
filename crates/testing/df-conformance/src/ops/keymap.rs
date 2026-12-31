@@ -144,7 +144,7 @@ fn listed(actions: &[Action]) -> String {
     }
 }
 
-/// `find_usages: Alt+Shift+7 on gnome, ...`
+/// `find_usages: Alt+Shift+F7 on gnome, ...`
 fn describe(schemes: &[(Desktop, Keymap)], action: Action) -> String {
     let chords: Vec<String> = schemes
         .iter()

@@ -39,7 +39,7 @@ const DEFAULT: [(Action, Chord); 31] = [
 
 /// What an action moves to where a desktop reserves its default chord.
 const ALTERNATIVES: [(Action, Chord); 2] = [
-    (Action::FindUsages, Chord::alt_shift(Key::Char('7'))),
+    (Action::FindUsages, Chord::alt_shift(Key::Function(7))),
     (Action::ReformatCode, Chord::alt_shift(Key::Char('L'))),
 ];
 
@@ -127,12 +127,12 @@ mod tests {
     use super::*;
 
     const ALT_F7: Chord = Chord::alt(Key::Function(7));
-    const ALT_SHIFT_7: Chord = Chord::alt_shift(Key::Char('7'));
+    const ALT_SHIFT_F7: Chord = Chord::alt_shift(Key::Function(7));
 
     #[test]
     fn a_colliding_binding_is_replaced_and_the_others_are_inherited() {
         let scheme = Keymap::base().avoiding(&[ALT_F7], &ALTERNATIVES);
-        assert_eq!(scheme.chord(Action::FindUsages), Some(ALT_SHIFT_7));
+        assert_eq!(scheme.chord(Action::FindUsages), Some(ALT_SHIFT_F7));
         for action in Action::ALL {
             if action != Action::FindUsages {
                 assert_eq!(scheme.chord(action), Keymap::base().chord(action));
@@ -210,7 +210,7 @@ mod tests {
     fn schemes_differ_from_the_default_as_the_desktops_require() {
         let chords = |action| Desktop::ALL.map(|d| Keymap::for_desktop(d).chord(action));
         let alt_f7 = Some(ALT_F7);
-        let moved = Some(ALT_SHIFT_7);
+        let moved = Some(ALT_SHIFT_F7);
         assert_eq!(chords(Action::FindUsages), [moved, moved, alt_f7, alt_f7]);
         let format = Some(Chord::ctrl_alt(Key::Char('L')));
         let kde = Some(Chord::alt_shift(Key::Char('L')));
