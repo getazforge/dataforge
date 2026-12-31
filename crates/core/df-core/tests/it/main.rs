@@ -14,6 +14,7 @@ mod mariadb;
 mod mongodb;
 mod mssql;
 mod mysql;
+mod parameters;
 mod postgres;
 mod saved_formats;
 mod sqlite;
