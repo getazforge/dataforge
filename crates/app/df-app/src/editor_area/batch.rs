@@ -46,13 +46,9 @@ impl EditorArea {
         }
     }
 
-    /// Asks the tab to close, as its own close button does. False when it is gone.
+    /// Asks the tab to close, as its own close button does. False when it is gone already.
     fn request_close(&mut self, id: PanelId, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let number = self.number_of(id);
-        if let Some(number) = number {
-            self.close(number, window, cx);
-        }
-        number.is_some()
+        !self.close_tab(id, window, cx)
     }
 
     /// Goes on at once, or once the dialog the tab asks with has gone.

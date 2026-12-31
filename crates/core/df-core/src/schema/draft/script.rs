@@ -3,9 +3,9 @@
 
 use df_driver_api::{DriverError, Engine};
 use df_sql::Dialect;
-use df_sql::ddl::{self, Column, ForeignKey, Index, TableDesign, mysql};
+use df_sql::ddl::{self, Column, ForeignKey, Index, TableDesign, TableKey, mysql};
 
-use super::{DraftColumn, DraftForeignKey, DraftIndex, OnServer, Part, TableDraft};
+use super::{DraftColumn, DraftForeignKey, DraftIndex, DraftKey, OnServer, Part, TableDraft};
 use crate::CoreError;
 use crate::schema::{ScriptConfirmation, create, dialect};
 
@@ -17,7 +17,9 @@ pub enum Field {
     Columns,
     /// The table a foreign key points at.
     Target,
-    TargetColumns,
+    /// The column of a foreign key's pair, by the pair's position.
+    PairColumn(usize),
+    PairTarget(usize),
     Expression,
 }
 
@@ -71,6 +73,8 @@ impl TableDraft {
         };
         for (at, key) in self.keys.iter().enumerate() {
             let empty = key.columns.is_empty() && !locked(&key.server);
+            let taken = taken(&key.name, self.keys[..at].iter().map(|key| &key.name));
+            check(taken, Some(Part::Key), at, Field::Name);
             check(empty, Some(Part::Key), at, Field::Columns);
         }
         for (at, key) in self.foreign_keys.iter().enumerate() {
@@ -78,10 +82,14 @@ impl TableDraft {
                 continue;
             }
             let part = Some(Part::ForeignKey);
-            check(key.columns.is_empty(), part, at, Field::Columns);
+            let before = self.foreign_keys[..at].iter().map(|key| &key.name);
+            check(taken(&key.name, before), part, at, Field::Name);
             check(blank(&key.ref_table), part, at, Field::Target);
-            let unpaired = key.ref_columns.is_empty() || key.ref_columns.len() != key.columns.len();
-            check(unpaired, part, at, Field::TargetColumns);
+            check(key.pairs.is_empty(), part, at, Field::Columns);
+            for (ix, pair) in key.pairs.iter().enumerate() {
+                check(pair.column.is_none(), part, at, Field::PairColumn(ix));
+                check(blank(&pair.target), part, at, Field::PairTarget(ix));
+            }
         }
         for (at, index) in self.indexes.iter().enumerate() {
             let part = Some(Part::Index);
@@ -187,11 +195,9 @@ impl TableDraft {
                 .map(|column| declared(column, dialect))
                 .collect(),
             primary_key: primary_key
-                .map(|key| self.column_names(&key.columns))
+                .map(|key| self.built_key(key))
                 .unwrap_or_default(),
-            unique_keys: unique_keys
-                .map(|key| self.column_names(&key.columns))
-                .collect(),
+            unique_keys: unique_keys.map(|key| self.built_key(key)).collect(),
             foreign_keys: self
                 .foreign_keys
                 .iter()
@@ -212,12 +218,24 @@ impl TableDraft {
     }
 
     /// The key as the builders take it.
-    pub(super) fn built_foreign_key(&self, key: &DraftForeignKey) -> ForeignKey {
-        ForeignKey {
+    pub(super) fn built_key(&self, key: &DraftKey) -> TableKey {
+        TableKey {
+            name: key.name.trim().to_owned(),
             columns: self.column_names(&key.columns),
+        }
+    }
+
+    /// The foreign key as the builders take it.
+    pub(super) fn built_foreign_key(&self, key: &DraftForeignKey) -> ForeignKey {
+        let targets = key.pairs.iter().map(|pair| pair.target.clone());
+        ForeignKey {
+            name: key.name.trim().to_owned(),
+            columns: self.column_names(&key.columns()),
             ref_schema: key.ref_schema.clone(),
             ref_table: key.ref_table.clone(),
-            ref_columns: key.ref_columns.clone(),
+            ref_columns: targets.filter(|target| !target.is_empty()).collect(),
+            on_delete: key.on_delete,
+            on_update: key.on_update,
         }
     }
 
@@ -253,6 +271,12 @@ impl TableDraft {
             })
             .collect()
     }
+}
+
+/// Whether one of `others` has the name. A blank one is no name: the server makes it up.
+fn taken<'a>(name: &str, mut others: impl Iterator<Item = &'a String>) -> bool {
+    let name = name.trim();
+    !name.is_empty() && others.any(|other| other.trim() == name)
 }
 
 /// The column as the builders take it, with its default, and on MySQL its comment.

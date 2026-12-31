@@ -3,8 +3,8 @@
 use super::{database, rows, table_name};
 use crate::mysql::support::{DropOnExit, mariadb_session, run, server_of};
 use df_core::{
-    Column, ConfirmAnswer, QueryTab, ScriptConfirmation, TableChange, TableDesign, TxMode,
-    table_ddl,
+    Column, ConfirmAnswer, QueryTab, ScriptConfirmation, TableChange, TableDesign, TableKey,
+    TxMode, table_ddl,
 };
 use df_driver_api::{Engine, Session, TableDefinition};
 use df_driver_mysql::MySqlSession;
@@ -57,7 +57,7 @@ async fn creates_a_designed_table() {
             data_type: "int".to_owned(),
             not_null: true,
         }],
-        primary_key: vec!["qty".to_owned()],
+        primary_key: TableKey::unnamed(vec!["qty".to_owned()]),
         checks: vec!["qty >= 0".to_owned()],
         ..TableDesign::default()
     };

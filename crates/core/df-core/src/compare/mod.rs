@@ -9,6 +9,7 @@
 pub mod data;
 mod ddl;
 mod diff;
+mod held;
 mod read;
 mod script;
 
@@ -113,7 +114,8 @@ pub struct Comparison {
     /// The origin's tables, then the ones only the target has.
     pub tables: Vec<ComparedTable>,
     pub differences: Vec<Difference>,
-    /// The positions in `differences` of those the script leaves as they are.
+    /// The positions in `differences` of those chosen to be left as they are; with them go
+    /// the indexes that [`Comparison::held_by`] gives.
     pub left_out: BTreeSet<usize>,
     /// Tables of either side that are not ordinary ones, so were not compared.
     pub skipped: Vec<String>,

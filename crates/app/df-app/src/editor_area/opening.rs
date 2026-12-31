@@ -1,6 +1,6 @@
 //! Making a console and what it is listened to for, and docking it in the active group.
 
-use gpui_kit::component::dock::{DockPlacement, InsertTarget, PanelId, panel_handle};
+use gpui_kit::component::dock::{DockPlacement, InsertTarget, Panel, PanelId, panel_handle};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
 
@@ -33,7 +33,27 @@ impl EditorArea {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let active_group = self.active_group(cx).map(|group| group.node);
+        let first = self.groups(cx).first().map(|group| group.node);
+        let active = self.active_group(cx).map(|group| group.node);
+        // The dock area adds to its first group.
+        let target = active
+            .filter(|node| Some(*node) != first)
+            .map(|node| InsertTarget::Tabs {
+                node,
+                ix: None,
+                activate: true,
+            });
+        self.dock(panel, target, window, cx);
+    }
+
+    /// Adds a tab to the first group, or at `target`.
+    pub(super) fn dock<P: Panel>(
+        &mut self,
+        panel: Entity<P>,
+        target: Option<InsertTarget>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let first_group = self.groups(cx).into_iter().next();
         let id = PanelId::from(panel.entity_id());
         self.offer_tab_menu(cx);
@@ -42,19 +62,11 @@ impl EditorArea {
             area.set_zoomed_out(window, cx);
             // The area only adds to its first group; a move takes it from there.
             area.add_panel_view(panel_handle(panel), DockPlacement::Center, None, window, cx);
-            let (Some(node), Some(first)) = (active_group, first_group) else {
+            let Some(target) = target else {
                 return;
-            };
-            if node == first.node {
-                return;
-            }
-            let target = InsertTarget::Tabs {
-                node,
-                ix: None,
-                activate: true,
             };
             area.move_panel(id, target, window, cx);
-            if let Some(displayed) = first.displayed {
+            if let Some(displayed) = first_group.and_then(|group| group.displayed) {
                 area.select_panel(displayed, window, cx);
             }
         });
@@ -81,12 +93,13 @@ impl EditorArea {
         });
         let editor = panel.read(cx).editor().clone();
         let focus_handle = panel.focus_handle(cx);
+        let id = PanelId::from(panel.entity_id());
         let subscriptions = [
             cx.on_focus_in(&focus_handle, window, move |this, _, cx| {
                 this.activate(Some(number), cx)
             }),
             cx.subscribe(&panel, move |this, _, _: &Displayed, cx| {
-                this.activate_uncovered(number, cx)
+                this.activate_uncovered(id, cx)
             }),
             cx.observe(&editor, |_, _, cx| cx.notify()),
             cx.subscribe(&editor, move |this, _, event: &InputEvent, cx| {
@@ -100,7 +113,9 @@ impl EditorArea {
             cx.subscribe_in(
                 &panel,
                 window,
-                move |this, _, _: &CloseRequested, window, cx| this.close(number, window, cx),
+                move |this, _, _: &CloseRequested, window, cx| {
+                    this.close_tab(id, window, cx);
+                },
             ),
             cx.subscribe_in(
                 &panel,
@@ -123,6 +138,7 @@ impl EditorArea {
         ];
         let console = Console {
             panel: panel.clone(),
+            second: None,
             file: None,
             _subscriptions: subscriptions,
         };

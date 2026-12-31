@@ -2,7 +2,10 @@
 //! read from the server, read back, then removed and read back again. Each engine's module
 //! sets the tables up and calls this.
 
-use df_core::{ConfirmAnswer, DraftCheck, DraftColumn, Part, QueryTab, TableDraft};
+use df_core::{
+    ConfirmAnswer, DraftCheck, DraftColumn, DraftPair, Part, QueryTab, ReferentialAction,
+    TableDraft, referential_actions,
+};
 use df_driver_api::{Engine, Session};
 
 /// The statements that make the two tables: `parent`, and the one changed, `table`, with
@@ -67,16 +70,21 @@ impl Design<'_> {
         draft.remove(Part::Check, 0);
         draft.set_in_primary_key(id, true);
         let unique = draft.add(Part::Key);
+        draft.keys[unique].name = format!("{}_u", self.table);
         draft.keys[unique].columns = vec![name];
         let key = draft.add(Part::ForeignKey);
-        draft.foreign_keys[key].columns = vec![parent];
+        draft.foreign_keys[key].name = format!("{}_f", self.table);
         draft.foreign_keys[key].ref_table = self.parent.to_owned();
-        draft.foreign_keys[key].ref_columns = vec!["id".to_owned()];
+        draft.foreign_keys[key].on_delete = Some(ReferentialAction::Cascade);
+        draft.foreign_keys[key].pairs = vec![DraftPair {
+            column: Some(parent),
+            target: "id".to_owned(),
+        }];
         let index = draft.add(Part::Index);
         draft.indexes[index].name = format!("{}_i", self.table);
         draft.indexes[index].columns = vec![qty, parent];
 
-        let mut draft = self.apply(draft).await;
+        let draft = self.apply(draft).await;
         assert!(column(&draft, "name").not_null);
         assert!(column(&draft, "amount").default.contains('2'));
         let keys: Vec<_> = draft
@@ -91,6 +99,7 @@ impl Design<'_> {
         assert!(draft.indexes.iter().any(|found| found.name == index));
         assert_eq!(draft.checks, []);
 
+        let mut draft = self.change_names_and_actions(draft).await;
         while !draft.keys.is_empty() {
             draft.remove(Part::Key, 0);
         }
@@ -115,6 +124,38 @@ impl Design<'_> {
         assert_eq!(draft.foreign_keys, []);
         assert!(!draft.indexes.iter().any(|found| found.name == index));
         assert_eq!(draft.checks.len(), 1);
+    }
+
+    /// Renames the unique and the foreign key, and gives the latter each action the
+    /// engine has and then none.
+    async fn change_names_and_actions(&mut self, mut draft: TableDraft) -> TableDraft {
+        let key = &draft.foreign_keys[0];
+        assert_eq!(key.name, format!("{}_f", self.table));
+        assert_eq!(key.on_delete, Some(ReferentialAction::Cascade));
+        assert_eq!(key.on_update, None);
+        assert_eq!(draft.keys[1].name, format!("{}_u", self.table));
+
+        let (unique, foreign) = (format!("{}_u2", self.table), format!("{}_f2", self.table));
+        draft.keys[1].name.clone_from(&unique);
+        draft.foreign_keys[0].name.clone_from(&foreign);
+        let mut draft = self.apply(draft).await;
+        assert_eq!(draft.keys[1].name, unique);
+        assert_eq!(draft.foreign_keys[0].name, foreign);
+
+        // Two at a time, one for each event: a server can take seconds per statement.
+        for actions in referential_actions(self.engine)[1..].chunks(2) {
+            let expected = (actions.first().copied(), actions.last().copied());
+            let key = &mut draft.foreign_keys[0];
+            (key.on_delete, key.on_update) = expected;
+            draft = self.apply(draft).await;
+            let key = &draft.foreign_keys[0];
+            assert_eq!((key.on_delete, key.on_update), expected);
+        }
+        draft.foreign_keys[0].on_delete = None;
+        draft.foreign_keys[0].on_update = None;
+        draft = self.apply(draft).await;
+        assert_eq!(draft.foreign_keys[0].on_delete, None);
+        draft
     }
 
     /// Removes the column `name` of a table with the index `by_name` on an expression.

@@ -5,6 +5,7 @@
 mod catalog;
 #[cfg(test)]
 mod edit_tests;
+mod foreign_key;
 mod form;
 mod panes;
 #[cfg(test)]

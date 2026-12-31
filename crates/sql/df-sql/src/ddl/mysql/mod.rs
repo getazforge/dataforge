@@ -20,9 +20,8 @@ use super::alter::{
     add_check_with, add_column_with, add_constraint_with, add_element_with, drop_column_with,
     drop_constraint_with, rename_column_with,
 };
-use super::create::{
-    Column, Constraint, ForeignKey, foreign_key_element, primary_key_element, unique_element,
-};
+use super::create::{Column, Constraint};
+use super::key::{ForeignKey, TableKey, foreign_key_element, primary_key_element, unique_element};
 use super::object::drop_statement;
 use super::routine::RoutineKind;
 use crate::quote::{mysql_ident, qualified_with};
@@ -47,12 +46,12 @@ pub fn add_constraint(schema: &str, table: &str, constraint: &Constraint) -> Str
     add_constraint_with(quote, schema, table, constraint)
 }
 
-pub fn add_primary_key(schema: &str, table: &str, columns: &[String]) -> String {
-    add_element_with(quote, schema, table, &primary_key_element(columns, quote))
+pub fn add_primary_key(schema: &str, table: &str, key: &TableKey) -> String {
+    add_element_with(quote, schema, table, &primary_key_element(key, quote))
 }
 
-pub fn add_unique(schema: &str, table: &str, columns: &[String]) -> String {
-    add_element_with(quote, schema, table, &unique_element(columns, quote))
+pub fn add_unique(schema: &str, table: &str, key: &TableKey) -> String {
+    add_element_with(quote, schema, table, &unique_element(key, quote))
 }
 
 pub fn add_foreign_key(schema: &str, table: &str, key: &ForeignKey) -> String {
@@ -64,6 +63,17 @@ pub fn add_foreign_key(schema: &str, table: &str, key: &ForeignKey) -> String {
 pub fn drop_primary_key(schema: &str, table: &str) -> String {
     let table = qualified_with(quote, schema, table);
     format!("alter table {table} drop primary key")
+}
+
+/// Renames an index, and with it the unique constraint it is. A foreign key cannot be
+/// renamed.
+pub fn rename_index(schema: &str, table: &str, name: &str, new_name: &str) -> String {
+    let table = qualified_with(quote, schema, table);
+    format!(
+        "alter table {table} rename index {} to {}",
+        quote(name),
+        quote(new_name)
+    )
 }
 
 /// Drops an index, and with it the unique constraint it is.
@@ -134,6 +144,7 @@ fn quote(name: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ddl::ReferentialAction;
 
     fn added(name: &str, data_type: &str, not_null: bool) -> Column {
         Column {
@@ -162,6 +173,19 @@ mod tests {
 
     #[test]
     fn changes_an_existing_table() {
+        let unique = TableKey {
+            name: "o`ne".to_owned(),
+            columns: vec!["a".to_owned()],
+        };
+        let foreign = ForeignKey {
+            name: "t_f".to_owned(),
+            columns: vec!["a".to_owned()],
+            ref_schema: "s".to_owned(),
+            ref_table: "p".to_owned(),
+            ref_columns: vec!["id".to_owned()],
+            on_delete: Some(ReferentialAction::Restrict),
+            on_update: Some(ReferentialAction::SetNull),
+        };
         let cases = [
             (
                 rename_column("shop", "t", "old_name", "new_name"),
@@ -194,6 +218,19 @@ mod tests {
                 ),
                 "alter table `shop`.`t` add constraint `to``u` \
                  FOREIGN KEY (`u`) REFERENCES `shop`.`u` (`id`)",
+            ),
+            (
+                add_unique("shop", "t", &unique),
+                "alter table `shop`.`t` add constraint `o``ne` unique (`a`)",
+            ),
+            (
+                rename_index("shop", "t", "o`ne", "two"),
+                "alter table `shop`.`t` rename index `o``ne` to `two`",
+            ),
+            (
+                add_foreign_key("shop", "t", &foreign),
+                "alter table `shop`.`t` add constraint `t_f` foreign key (`a`) \
+                 references `s`.`p` (`id`) on delete restrict on update set null",
             ),
             (
                 create_database("my shop", "latin1", "latin1_general_ci"),

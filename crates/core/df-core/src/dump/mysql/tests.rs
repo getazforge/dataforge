@@ -4,7 +4,7 @@ use forge_secrets::{MemoryStore, Secret, SecretRef};
 use forge_ssh::SshConfig;
 
 use super::*;
-use crate::dump::{command_line, dump, restore};
+use crate::dump::{command_line, dump, restore, restore_command_line};
 use crate::transfer::TableId;
 
 const PASSWORD: &str = r#"s3cret "Pass" \ # ;"#;
@@ -97,6 +97,18 @@ fn a_mariadb_server_or_tool_changes_the_options() {
 }
 
 #[test]
+fn a_script_is_restored_into_mariadb_with_either_tool() {
+    let (mut profile, _) = profile();
+    profile.config.engine = Engine::MariaDb;
+    let mut options = RestoreOptions::mysql("copy", "in.sql");
+    for (tool, tls) in [("mysql", "--ssl-mode=DISABLED"), ("mariadb", "--skip-ssl")] {
+        options.tool = Path::new("/no/such").join(tool);
+        let shown = restore_command_line(&profile, &options).expect("MariaDB is restored");
+        assert!(shown.contains(tls), "{shown}");
+    }
+}
+
+#[test]
 fn restore_command_line_reads_the_file_as_input() {
     let (profile, _) = profile();
     let options = RestoreOptions::mysql("copy", "my dumps/in.sql");
@@ -104,7 +116,7 @@ fn restore_command_line_reads_the_file_as_input() {
     assert_eq!(
         command.shown(),
         format!(
-            "mysql --defaults-file=o.cnf {CONNECTION} --binary-mode --comments \
+            "mysql --defaults-file=o.cnf {CONNECTION} --binary-mode --local-infile=0 --comments \
              --database=copy < 'my dumps/in.sql'"
         )
     );
@@ -238,10 +250,17 @@ async fn what_mysql_cannot_honour_starts_no_tool() {
         let result = dump(&profile, &secrets, &options, &mut |_| {}).await;
         assert!(matches!(result, Err(CoreError::UnsupportedOption { .. })));
     }
-    let mut options = RestoreOptions::mysql("copy", "in.sql");
-    options.single_transaction = true;
-    let result = restore(&profile, &secrets, &options).await;
-    assert!(matches!(result, Err(CoreError::UnsupportedOption { .. })));
+    let of_postgres: [fn(&mut RestoreOptions); 3] = [
+        |options| options.format = DumpFormat::Custom,
+        |options| options.drop_first = true,
+        |options| options.single_transaction = true,
+    ];
+    for ask in of_postgres {
+        let mut options = RestoreOptions::mysql("copy", "in.sql");
+        ask(&mut options);
+        let result = restore(&profile, &secrets, &options, &mut |_| {}).await;
+        assert!(matches!(result, Err(CoreError::UnsupportedOption { .. })));
+    }
 }
 
 #[tokio::test]
@@ -249,6 +268,6 @@ async fn a_read_only_connection_refuses_to_restore() {
     let (mut profile, secrets) = profile();
     profile.config.read_only = true;
     let options = RestoreOptions::mysql("copy", "in.sql");
-    let result = restore(&profile, &secrets, &options).await;
+    let result = restore(&profile, &secrets, &options, &mut |_| {}).await;
     assert!(matches!(result, Err(CoreError::ReadOnly(ref shown)) if shown.starts_with("mysql ")));
 }

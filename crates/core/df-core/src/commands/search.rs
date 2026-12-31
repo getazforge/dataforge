@@ -139,6 +139,8 @@ mod tests {
                     "join_lines",
                     "save_layout_changes",
                     "restore_layout",
+                    "split_down",
+                    "move_to_other_pane",
                     "settings",
                     "clone_row",
                     "preview_changes",

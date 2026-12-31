@@ -94,6 +94,11 @@ pub enum CoreError {
     /// An external tool ran and reported failure.
     #[error("{0}")]
     ToolFailed(Box<crate::dump::ToolRun>),
+    /// Refused before `psql` starts.
+    #[error(
+        "line {line}: `{command}` could make psql run a program or use a file, so nothing was restored"
+    )]
+    UnsafeScript { line: u64, command: String },
     #[error("line {line}: {reason}")]
     MalformedFile { line: u64, reason: String },
     #[error("{0}")]
@@ -159,7 +164,7 @@ pub enum CoreError {
     #[error("{engine} cannot {change} on an existing table")]
     UnsupportedChange {
         engine: Engine,
-        change: crate::schema::TableChange,
+        change: Box<crate::schema::TableChange>,
     },
     /// Refused before anything is sent.
     #[error("changing a column on {0} needs the table as it is on the server")]

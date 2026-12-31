@@ -1,66 +1,83 @@
-//! Dumping a source with its engine's own tool. Whoever drops the answer ends the tool.
+//! Dumping and restoring a source with its engine's own tools. Whoever drops the answer ends
+//! the tool.
 
 use std::future::Future;
 
 use df_core::CoreError;
-use df_core::dump::{self, DumpOptions, ToolRun};
+use df_core::dump::{self, DumpOptions, RestoreOptions, ToolRun};
 use tokio::sync::mpsc;
 
 use super::command::Reply;
 use super::{Backend, BrowseCommand, Core, worker::answer};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ToolJob {
+    Dump(DumpOptions),
+    Restore(RestoreOptions),
+}
+
 #[derive(Debug)]
-pub struct DumpRequest {
-    pub options: DumpOptions,
+pub struct ToolRequest {
+    pub job: ToolJob,
     /// Takes each line the tool writes.
     pub messages: mpsc::UnboundedSender<String>,
 }
 
 impl Backend {
     /// Answers with the run of the tool, also when the tool failed.
-    pub fn dump(
+    pub fn run_tool(
         &self,
-        request: DumpRequest,
+        request: ToolRequest,
     ) -> impl Future<Output = Result<ToolRun, String>> + use<> {
-        self.browse(move |reply| BrowseCommand::Dump(request, reply))
+        self.browse(move |reply| BrowseCommand::RunTool(request, reply))
     }
 
-    /// The command line of a dump, or why it is refused.
-    pub fn dump_command(
+    /// The command line of a job, or why it is refused.
+    pub fn tool_command(
         &self,
-        options: DumpOptions,
+        job: ToolJob,
     ) -> impl Future<Output = Result<String, String>> + use<> {
-        self.browse(move |reply| BrowseCommand::DumpCommand(options, reply))
+        self.browse(move |reply| BrowseCommand::ToolCommand(job, reply))
     }
 }
 
 impl Core {
-    pub(super) fn dump_command(&self, options: &DumpOptions) -> Result<String, CoreError> {
-        dump::command_line(&self.source().saved.profile, options)
+    pub(super) fn tool_command(&self, job: &ToolJob) -> Result<String, CoreError> {
+        let profile = &self.source().saved.profile;
+        match job {
+            ToolJob::Dump(options) => dump::command_line(profile, options),
+            ToolJob::Restore(options) => dump::restore_command_line(profile, options),
+        }
     }
 
-    pub(super) async fn dump(&self, request: DumpRequest, mut reply: Reply<ToolRun>) {
+    pub(super) async fn run_tool(&self, request: ToolRequest, mut reply: Reply<ToolRun>) {
         // Boxed, as a session's opening is.
-        let run = Box::pin(self.run_dump(request));
+        let run = Box::pin(self.tool_run(request));
         tokio::select! {
             run = run => answer(reply, run),
             () = reply.closed() => {}
         }
     }
 
-    async fn run_dump(&self, request: DumpRequest) -> Result<ToolRun, CoreError> {
-        let DumpRequest { options, messages } = request;
+    async fn tool_run(&self, request: ToolRequest) -> Result<ToolRun, CoreError> {
+        let ToolRequest { job, messages } = request;
         let source = self.source();
         let saved = source.current();
         let typed = self.typed_password(&source, &saved).await?;
-        let dumped = async |secrets| {
+        let ran = async |secrets| {
             let mut tell = |line: &str| {
                 // Nobody reads them once the window closes.
                 let _ = messages.send(line.to_owned());
             };
-            dump::dump(&saved.profile, &secrets, &options, &mut tell).await
+            let profile = &saved.profile;
+            match &job {
+                ToolJob::Dump(options) => dump::dump(profile, &secrets, options, &mut tell).await,
+                ToolJob::Restore(options) => {
+                    dump::restore(profile, &secrets, options, &mut tell).await
+                }
+            }
         };
-        let run = source.store.with_password(&saved, |_| typed, dumped).await;
+        let run = source.store.with_password(&saved, |_| typed, ran).await;
         match run {
             Err(CoreError::ToolFailed(run)) => Ok(*run),
             run => run,

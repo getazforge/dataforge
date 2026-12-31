@@ -14,7 +14,7 @@ use gpui_kit::*;
 
 use crate::about;
 use crate::editor_area::EditorArea;
-use crate::explorer::{DUMP, ExplorerPanel};
+use crate::explorer::{ExplorerPanel, runs_on_database};
 use crate::files::FilesPanel;
 use crate::grid::Takes;
 use crate::layouts::Layouts;
@@ -93,6 +93,7 @@ impl PaletteHost {
                 .map_or_else(Default::default, |console| console.read(cx).available(cx)),
             new: self.explorer.read(cx).offers_new(cx),
             layouts: self.layouts.read(cx).available(),
+            panes: self.editors.read(cx).panes(cx),
             project: self.can_close_project,
             files: self.files.is_some(),
             movable: self.explorer.read(cx).moves_selected(cx),
@@ -192,15 +193,18 @@ impl PaletteHost {
             Some(AppCommand::Layout(command)) => self
                 .layouts
                 .update(cx, |layouts, cx| layouts.run(command, window, cx)),
+            Some(AppCommand::Pane(command)) => self
+                .editors
+                .update(cx, |editors, cx| editors.run_in_panes(command, window, cx)),
             // The focus is back in the grid, whose handlers take it from there.
             Some(AppCommand::Grid(command)) => window.dispatch_action(command.action(), cx),
             None => self.explorer.update(cx, |explorer, cx| {
                 if let Some(node) = explorer.selected_node(cx).cloned() {
                     explorer.run_command(command, &node, window, cx);
-                } else if command.id() == DUMP
+                } else if runs_on_database(command)
                     && let Some(source) = explorer.selected_database(cx)
                 {
-                    explorer.dump(source, None, window, cx);
+                    explorer.run_on_database(command, source, window, cx);
                 }
             }),
         }

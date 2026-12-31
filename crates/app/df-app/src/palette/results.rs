@@ -9,7 +9,8 @@ use gpui_kit::component::{ActiveTheme, Disableable};
 use gpui_kit::*;
 
 use crate::console::{self, ConsoleCommand};
-use crate::explorer::{DUMP, ExplorerPanel, Node, object_icon};
+use crate::editor_area::{PaneCommand, PanesAvailable};
+use crate::explorer::{ExplorerPanel, Node, object_icon, runs_on_database};
 use crate::grid::{GridCommand, Takes};
 use crate::layouts::{self, LayoutCommand};
 use crate::popup;
@@ -36,6 +37,7 @@ pub enum AppCommand {
     FindAction,
     MoveToFolder,
     Layout(LayoutCommand),
+    Pane(PaneCommand),
     Grid(GridCommand),
 }
 
@@ -62,6 +64,7 @@ impl AppCommand {
         })
         .or_else(|| ConsoleCommand::of(command).map(Self::Console))
         .or_else(|| LayoutCommand::of(command).map(Self::Layout))
+        .or_else(|| PaneCommand::of(command).map(Self::Pane))
         .or_else(|| GridCommand::of(command).map(Self::Grid))
     }
 }
@@ -81,6 +84,8 @@ pub struct Available {
     /// The explorer has a "+" to open.
     pub new: bool,
     pub layouts: layouts::Available,
+    /// What the active tab takes.
+    pub panes: PanesAvailable,
     /// Whether the project can be saved and listed again, which closing it needs.
     pub project: bool,
     /// What the grid that had the focus takes.
@@ -100,6 +105,7 @@ impl Targets<'_> {
                 AppCommand::Console(command) => self.available.console.accepts(command),
                 AppCommand::New => self.available.new,
                 AppCommand::Layout(command) => self.available.layouts.accepts(command),
+                AppCommand::Pane(command) => self.available.panes.accepts(command),
                 AppCommand::CloseProject => self.available.project,
                 AppCommand::Grid(command) => self.available.grid.accept(command),
                 AppCommand::NewQueryFile | AppCommand::Files => self.available.files,
@@ -115,7 +121,7 @@ impl Targets<'_> {
         } else {
             self.on_node(command)
                 || self.on_name(command)
-                || (self.available.database && command.id() == DUMP)
+                || (self.available.database && runs_on_database(command))
         }
     }
 

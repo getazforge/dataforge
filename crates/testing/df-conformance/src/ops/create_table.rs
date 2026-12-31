@@ -1,6 +1,8 @@
 //! `create_table`: create a table from its design, through its confirmation.
 
-use df_core::{Column, ConfirmAnswer, ForeignKey, Index, ScriptConfirmation, TableDesign, TxMode};
+use df_core::{
+    Column, ConfirmAnswer, ForeignKey, Index, ScriptConfirmation, TableDesign, TableKey, TxMode,
+};
 use df_driver_api::ConnectionConfig;
 
 use super::{OpError, OpOutcome, OpResult, Params, first_error, open_query_tab, table_of};
@@ -37,7 +39,7 @@ fn design(config: &ConnectionConfig, params: &Params<'_>) -> Result<TableDesign,
         schema: schema.to_owned(),
         table: table.to_owned(),
         columns: items(params, "columns", column)?,
-        primary_key: names(params, "primary_key")?,
+        primary_key: TableKey::unnamed(names(params, "primary_key")?),
         unique_keys: Vec::new(),
         foreign_keys: items(params, "foreign_keys", |key| foreign_key(config, key))?,
         checks: items(params, "checks", check)?,
@@ -83,6 +85,7 @@ fn foreign_key(config: &ConnectionConfig, params: &Params<'_>) -> Result<Foreign
         ref_schema: schema.to_owned(),
         ref_table: table.to_owned(),
         ref_columns: names(params, "ref_columns")?,
+        ..ForeignKey::default()
     })
 }
 
