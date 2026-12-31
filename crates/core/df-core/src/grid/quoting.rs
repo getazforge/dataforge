@@ -15,6 +15,7 @@ pub(crate) fn quote_for(engine: Engine) -> Quote {
     match engine {
         Engine::MySql | Engine::MariaDb => mysql,
         Engine::SqlServer => mssql,
+        Engine::Sqlite => quote::sqlite_ident,
         _ => quote::ident,
     }
 }
@@ -42,6 +43,15 @@ pub(crate) fn literal(engine: Engine, text: &str) -> String {
         Engine::MySql | Engine::MariaDb => df_sql::ddl::mysql::literal(text),
         Engine::SqlServer => quote::mssql_literal(text),
         _ => quote::literal(text),
+    }
+}
+
+/// The literal to compare a column of type `type_name` with: [`literal`], or a bare number
+/// where the column holds exact ones. MySQL compares a number with a text as floating point.
+pub(crate) fn typed_literal(engine: Engine, text: &str, type_name: &str) -> String {
+    match quote::is_exact_number(text, type_name) {
+        true => text.to_owned(),
+        false => literal(engine, text),
     }
 }
 

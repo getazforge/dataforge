@@ -2,7 +2,7 @@
 //! the variables of the driver's tests. Each test works in its own table.
 
 use super::support::{DropOnExit, catalog_turn, rows, run, session};
-use crate::full_text;
+use crate::{clauses, full_text};
 use df_core::{CoreError, TableGrid, TxMode, TxState};
 use df_driver_api::{Engine, Row};
 use df_driver_mssql::MssqlSession;
@@ -269,4 +269,18 @@ async fn a_text_is_found_in_any_column() {
         run(&mut session, &sql).await;
     }
     full_text::check(Engine::SqlServer, &mut session, "dbo", &table).await;
+}
+
+#[tokio::test]
+async fn rows_are_ordered_and_filtered_from_the_grid() {
+    let _turn = catalog_turn().await;
+    let Some(mut session) = session().await else {
+        return;
+    };
+    let table = format!("df_clauses_{}", std::process::id());
+    let _cleanup = DropOnExit::new([format!("table dbo.{table}")]);
+    for sql in clauses::script(&format!("dbo.{table}"), "[Full Name]") {
+        run(&mut session, &sql).await;
+    }
+    clauses::check(Engine::SqlServer, open(&table, 10).await).await;
 }

@@ -2,7 +2,7 @@
 //! version 17, and in [`plain`] the ones of each dialect that only ever read as keywords.
 //! The formatter uses them to tell keywords from identifiers.
 //!
-//! `quote.rs` keeps its own list of the keywords that need quoting; it can later be
+//! `quote/` keeps its own list of the keywords that need quoting; it can later be
 //! derived from this one by adding each word's category.
 
 mod list;

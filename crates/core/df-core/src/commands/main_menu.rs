@@ -28,6 +28,7 @@ const APP_MENUS: [Layout; 6] = [
         &["reformat_code"],
         &["add_row", "clone_row", "delete_rows"],
         &["revert_selected", "preview_changes", "submit"],
+        &["order_by_column", "add_to_order", "clear_order"],
         &["manage_columns"],
     ]),
     ("View", &[&["files", "record_view"], &["save_layout_as", "save_layout_changes", "restore_layout", "layouts"]]),
