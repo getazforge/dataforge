@@ -12,10 +12,13 @@ mod diff;
 mod read;
 mod script;
 
+use std::collections::BTreeSet;
+
 use df_driver_api::{ColumnDefault, ColumnDefinition, IndexDefinition, TableDefinition};
 
 pub use ddl::compare_ddl;
 pub use read::compare_schemas;
+pub use script::column_clause;
 
 /// Something left out of a comparison, so never changed or dropped.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,10 +80,41 @@ pub enum Difference {
     },
 }
 
+impl Difference {
+    /// The table it is about or is in.
+    pub fn table(&self) -> &str {
+        match self {
+            Self::MissingTable { table, .. }
+            | Self::ExtraTable { table, .. }
+            | Self::MissingColumn { table, .. }
+            | Self::ExtraColumn { table, .. }
+            | Self::ColumnType { table, .. }
+            | Self::Nullability { table, .. }
+            | Self::Default { table, .. }
+            | Self::MissingIndex { table, .. }
+            | Self::ExtraIndex { table, .. }
+            | Self::ChangedIndex { table, .. } => table,
+        }
+    }
+}
+
+/// A table that was compared, as each side has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComparedTable {
+    pub name: String,
+    pub origin: Option<TableDefinition>,
+    pub target: Option<TableDefinition>,
+}
+
 #[derive(Debug)]
 pub struct Comparison {
+    origin: String,
     target: String,
+    /// The origin's tables, then the ones only the target has.
+    pub tables: Vec<ComparedTable>,
     pub differences: Vec<Difference>,
+    /// The positions in `differences` of those the script leaves as they are.
+    pub left_out: BTreeSet<usize>,
     /// Tables of either side that are not ordinary ones, so were not compared.
     pub skipped: Vec<String>,
     /// What applying DDL files leaves alone; empty between two schemas of a database.

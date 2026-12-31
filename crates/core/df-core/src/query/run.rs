@@ -1,17 +1,15 @@
 //! Running one statement in a tab: what is sent, and what it does to the transaction.
 
-use std::borrow::Cow;
 use std::time::{Instant, SystemTime};
 
-use df_driver_api::{DriverError, Engine, ExecOutcome};
+use df_driver_api::{DriverError, ExecOutcome};
 
-use super::statements::mask_secrets;
 use super::tab::{ParamValues, QueryTab, StatementResult};
 use super::transaction::{
-    TxEffect, TxMode, TxState, after_failed_commit, begin_statement, effect_of, is_commit,
+    TxEffect, TxMode, TxState, after_failed_commit, begin_statement, effect_of,
     leaves_outcome_unknown,
 };
-use super::tx_words::may_have_moved;
+use super::tx_words::{is_commit, may_have_moved};
 use crate::CoreError;
 use crate::schema::dialect;
 
@@ -112,7 +110,7 @@ impl QueryTab {
     ) -> Result<ExecOutcome, CoreError> {
         let effect = effect_of(self.engine, statement);
         let started = Instant::now();
-        let outcome = match self.begin_if_manual(effect).await {
+        let outcome = match self.ready_for(effect).await {
             Ok(()) => {
                 self.session
                     .execute_with_params(sql, params, max_rows)
@@ -122,7 +120,9 @@ impl QueryTab {
         };
         let was_open = self.state.is_open();
         self.state = match &outcome {
-            Err(_) if is_commit(statement) => after_failed_commit(self.engine, self.state),
+            Err(_) if is_commit(self.engine, statement) => {
+                after_failed_commit(self.engine, self.state)
+            }
             _ => next_state(self.state, effect, outcome.is_ok()),
         };
         let asks = may_have_moved(self.engine, statement, outcome.is_ok());
@@ -135,18 +135,19 @@ impl QueryTab {
         {
             self.read_database().await;
         }
-        // The server's error is left out: it can quote bound values and row data.
+        // Neither the text, the values nor the server's error, which can quote them and
+        // row data: any of those may hold what the user would not have in a file.
         let rows = match &outcome {
             Ok(ExecOutcome::Rows(set)) => Some(set.rows.len() as u64),
             Ok(ExecOutcome::Command { rows_affected }) => Some(*rows_affected),
             Err(_) => None,
         };
         tracing::info!(
-            statement = &*logged(self.engine, statement.text),
+            kind = statement.first_keyword().unwrap_or_default(),
             elapsed = ?started.elapsed(),
             rows,
             failed = outcome.is_err(),
-            bound.values = ?params,
+            values = params.len(),
             "statement run"
         );
         outcome.map_err(|err| match rolled_back {
@@ -155,9 +156,13 @@ impl QueryTab {
         })
     }
 
-    /// In manual mode the first statement opens the transaction the user later ends.
-    async fn begin_if_manual(&mut self, effect: TxEffect) -> Result<(), DriverError> {
-        if self.mode == TxMode::Manual && self.state == TxState::Idle && effect == TxEffect::None {
+    /// Sends what goes before a statement: a newly chosen isolation level, and in manual
+    /// mode the `begin` of the transaction the user later ends.
+    async fn ready_for(&mut self, effect: TxEffect) -> Result<(), DriverError> {
+        self.send_isolation().await?;
+        // PostgreSQL refuses `and chain` with no transaction to end.
+        let needs_one = matches!(effect, TxEffect::None | TxEffect::Chains);
+        if self.mode == TxMode::Manual && self.state == TxState::Idle && needs_one {
             self.session
                 .execute(begin_statement(self.engine), 0)
                 .await?;
@@ -167,22 +172,9 @@ impl QueryTab {
     }
 }
 
-/// What the log has of a statement. A Redis command has its values, and a password when it
-/// is `AUTH`, among its words, so only its name is written.
-fn logged(engine: Engine, statement: &str) -> Cow<'_, str> {
-    match engine {
-        Engine::Redis => statement
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .into(),
-        _ => mask_secrets(engine, statement),
-    }
-}
-
 fn next_state(state: TxState, effect: TxEffect, succeeded: bool) -> TxState {
     match (effect, succeeded) {
-        (TxEffect::Begins, true) => TxState::InTransaction,
+        (TxEffect::Begins | TxEffect::Chains, true) => TxState::InTransaction,
         (TxEffect::Ends, true) => TxState::Idle,
         (_, false) if state.is_open() => TxState::Failed,
         _ => state,
@@ -191,14 +183,58 @@ fn next_state(state: TxState, effect: TxEffect, succeeded: bool) -> TxState {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::io;
+    use std::sync::{Arc, Mutex};
 
-    #[test]
-    fn only_the_name_of_a_redis_command_is_logged() {
-        assert_eq!(logged(Engine::Redis, "AUTH ann hunter2"), "AUTH");
-        assert_eq!(logged(Engine::Postgres, "select 1"), "select 1");
-        let sql = "alter role ann password 'hunter2'";
-        assert!(!logged(Engine::Postgres, sql).contains("hunter2"));
+    use df_driver_api::Engine;
+    use tracing::subscriber::NoSubscriber;
+
+    use super::*;
+    use crate::query::scripted::scripted_tab;
+
+    /// What a subscriber that redacts nothing has of the events of a test.
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn the_log_has_neither_the_text_of_a_statement_nor_its_values() {
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        // With one subscriber in the process, `tracing` lets a test on another thread,
+        // which has none, switch this event off for all. A second one prevents that.
+        let _second = tracing::Dispatch::new(NoSubscriber::default());
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        let values = ParamValues::from([("v".to_owned(), Some("Cf_bound_9".to_owned()))]);
+        scripted_tab(Engine::Postgres, TxMode::Auto, &[])
+            .run_statement("select 'Cf_literal_7', :v", &values)
+            .await;
+        scripted_tab(Engine::Redis, TxMode::Auto, &[])
+            .run_statement("AUTH ann Cf_password_5", &ParamValues::new())
+            .await;
+
+        let written = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        for expected in [r#"kind="select""#, "values=1", r#"kind="auth""#, "values=0"] {
+            assert!(written.contains(expected), "{expected}: {written}");
+        }
+        for kept_out in ["Cf_literal_7", "Cf_bound_9", "Cf_password_5", "ann"] {
+            assert!(!written.contains(kept_out), "{kept_out}: {written}");
+        }
     }
 
     #[test]

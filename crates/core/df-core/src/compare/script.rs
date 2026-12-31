@@ -2,17 +2,44 @@
 //! dropped first, columns change before the indexes and new tables that use them, and
 //! tables and columns are dropped last.
 
-use df_driver_api::{ColumnDefault, TableDefinition};
+use df_driver_api::{ColumnDefault, ColumnDefinition, TableDefinition};
 use df_sql::ddl;
 
-use super::{Comparison, Difference};
+use super::{ComparedTable, Comparison, Difference};
 use crate::generate::order::dependency_order;
+use crate::generate::script;
 use crate::generate::table::{self, Named};
 use crate::schema::{ScriptConfirmation, create_statement};
 
+impl Difference {
+    /// Whether removing it means dropping a table, a column or an index.
+    pub fn is_destructive(&self) -> bool {
+        matches!(
+            self,
+            Self::ExtraTable { .. }
+                | Self::ExtraColumn { .. }
+                | Self::ExtraIndex { .. }
+                | Self::ChangedIndex { .. }
+        )
+    }
+
+    /// Whether the script can remove it: a change from or to a generated or identity
+    /// column is left to the user.
+    pub fn is_scripted(&self) -> bool {
+        let plain = |default: &ColumnDefault| {
+            matches!(default, ColumnDefault::None | ColumnDefault::Expression(_))
+        };
+        match self {
+            Self::Default { from, to, .. } => plain(from) && plain(to),
+            _ => true,
+        }
+    }
+}
+
 impl Comparison {
-    /// The statements that turn the target into the origin. Those that drop a table, a
-    /// column or an index, and so a changed index as a whole, only with `destructive`.
+    /// The statements that turn the target into the origin, but for what is left out. Those
+    /// that drop a table, a column or an index, and so a changed index as a whole, only
+    /// with `destructive`.
     pub fn statements(&self, destructive: bool) -> Vec<String> {
         let schema = self.target.as_str();
         let mut drop_indexes = Vec::new();
@@ -25,7 +52,11 @@ impl Comparison {
         let mut missing = Vec::new();
         let mut extra = Vec::new();
         let mut drop_columns = Vec::new();
-        for difference in &self.differences {
+        let differences = self.differences.iter().enumerate();
+        let scripted = differences.filter(|(at, difference)| {
+            !self.left_out.contains(at) && (destructive || !difference.is_destructive())
+        });
+        for (_, difference) in scripted {
             match difference {
                 Difference::MissingTable { table, definition } => missing.push(Named {
                     schema,
@@ -79,17 +110,10 @@ impl Comparison {
                     drop_indexes.push(ddl::drop_index(schema, name));
                 }
                 Difference::ChangedIndex { index, .. } => {
-                    if destructive {
-                        drop_indexes.push(ddl::drop_index(schema, &index.name));
-                        create_indexes.push(create_statement(index, schema, index.unique));
-                    }
+                    drop_indexes.push(ddl::drop_index(schema, &index.name));
+                    create_indexes.push(create_statement(index, schema, index.unique));
                 }
             }
-        }
-        if !destructive {
-            drop_indexes.clear();
-            drop_columns.clear();
-            extra.clear();
         }
         [
             drop_indexes,
@@ -111,6 +135,29 @@ impl Comparison {
         let statements = self.statements(destructive);
         (!statements.is_empty()).then(|| ScriptConfirmation::new(statements))
     }
+
+    /// The scripts that create a compared table in the origin and in the target, each as
+    /// that side has it.
+    pub fn table_scripts(&self, table: &ComparedTable) -> [Option<String>; 2] {
+        let sides = [(&self.origin, &table.origin), (&self.target, &table.target)];
+        sides.map(|(schema, definition)| {
+            let named = Named {
+                schema,
+                name: &table.name,
+                definition: definition.clone()?,
+            };
+            Some(script(&table::statements(&[named], schema)))
+        })
+    }
+}
+
+/// A column after its name, as a script writes it.
+pub fn column_clause(column: &ColumnDefinition) -> String {
+    let mut clause = table::column(column).data_type;
+    if column.not_null {
+        clause.push_str(" not null");
+    }
+    clause
 }
 
 /// A table goes before the tables its foreign keys point to.

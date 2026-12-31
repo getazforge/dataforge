@@ -77,10 +77,13 @@ fn position(sql: &str, message: &str, number: u32, keyword: bool) -> Option<u32>
 /// [`from_tiberius`] while opening a connection, where a refusal by the server (a failed
 /// login, an unknown database) means there is no connection.
 pub(crate) fn from_connect(err: Error) -> DriverError {
-    DriverError {
-        kind: ErrorKind::Connection,
-        ..from_tiberius(err)
+    let mut error = from_tiberius(err);
+    error.kind = ErrorKind::Connection;
+    // What follows a refused certificate is advice about tiberius's own API.
+    if let Some(end) = error.message.find(" To connect anyway you can:") {
+        error.message.truncate(end);
     }
+    error
 }
 
 pub(crate) fn closed() -> DriverError {
@@ -140,6 +143,17 @@ mod tests {
         assert_eq!(located("102", near("fron")), Some(8));
         assert_eq!(located("208", near("fron")), None);
         assert_eq!(located("102", "Incorrect syntax.".to_owned()), None);
+    }
+
+    #[test]
+    fn a_refused_certificate_says_nothing_of_the_library() {
+        let refusal = "certificate rejected. To connect anyway you can: (1) `Config::trust_cert()`";
+        let err = from_connect(Error::Tls(refusal.to_owned()));
+        assert!(
+            err.message.ends_with("certificate rejected."),
+            "{}",
+            err.message
+        );
     }
 
     #[test]

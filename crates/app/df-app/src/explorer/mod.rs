@@ -1,5 +1,6 @@
 mod actions;
 mod bookmarks;
+mod compare;
 mod confirm;
 mod connection;
 mod ddl;
@@ -47,6 +48,7 @@ use crate::backend::{Backend, ListedSchemas, SourceKey, Sources};
 use crate::output::OutputPanel;
 use crate::project_store;
 use actions::OpenConfirmation;
+pub use compare::CompareRequested;
 pub use connection::Connection;
 pub use ddl::DdlAnswered;
 pub use engine_tiles::AddDataSourceRequested;
@@ -99,6 +101,8 @@ pub struct ExplorerPanel {
     /// What the "+" has open.
     popup: Option<new_popup::Open>,
     chooser: Option<schema_chooser::Open>,
+    /// Two schemas selected at once.
+    pair: Option<compare::Pair>,
     /// The last dialog a command opened.
     confirmation: Option<OpenConfirmation>,
     _tree_events: Subscription,
@@ -127,7 +131,10 @@ impl ExplorerPanel {
             this.follow_sources(event, window, cx);
         });
         let targets = [
-            cx.observe(&tree, |_, _, cx| cx.notify()),
+            cx.observe(&tree, |this, _, cx| {
+                this.check_pair(cx);
+                cx.notify();
+            }),
             cx.observe(&output, |_, _, cx| cx.notify()),
         ];
         let mut this = Self {
@@ -149,6 +156,7 @@ impl ExplorerPanel {
             filter: None,
             popup: None,
             chooser: None,
+            pair: None,
             confirmation: None,
             _tree_events: tree_events,
             _source_events: source_events,

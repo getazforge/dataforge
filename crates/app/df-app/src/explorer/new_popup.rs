@@ -64,6 +64,7 @@ impl ExplorerPanel {
                 IconName::Plus,
                 "New",
                 df_core::keymap::Action::New,
+                cx,
             ))
             .open(self.popup.is_some())
             .on_open_change(cx.listener(|this, open: &bool, window, cx| {

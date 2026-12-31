@@ -3,8 +3,9 @@ use df_driver_api::{DriverError, Engine, ExecOutcome, Session};
 use super::tx_words::{opens_after_begin, words};
 
 /// Who ends transactions: the server after each statement, or the user.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TxMode {
+    #[default]
     Auto,
     Manual,
 }
@@ -121,28 +122,6 @@ pub(crate) fn after_failed_commit(engine: Engine, state: TxState) -> TxState {
     }
 }
 
-/// Whether the statement is a commit the server can run. One it cannot parse, such as
-/// `commit garbage`, ends nothing: it fails like any other statement.
-pub(super) fn is_commit(statement: &df_sql::Statement<'_>) -> bool {
-    let words = words(statement.text);
-    let words: Vec<&str> = words.iter().map(String::as_str).collect();
-    let ["commit" | "end", rest @ ..] = words.as_slice() else {
-        return false;
-    };
-    let rest = match rest {
-        ["work" | "transaction", rest @ ..] => rest,
-        _ => rest,
-    };
-    matches!(rest, [] | ["and", "chain"] | ["and", "no", "chain"])
-}
-
-/// A [`is_commit`] that opens no other transaction in place of the one it ends.
-pub(super) fn is_plain_commit(statement: &df_sql::Statement<'_>) -> bool {
-    is_commit(statement)
-        && !matches!(words(statement.text).as_slice(), [.., and, chain]
-        if and == "and" && chain == "chain")
-}
-
 /// What a statement does to the transaction, judged from its first keywords.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TxEffect {
@@ -151,6 +130,8 @@ pub(crate) enum TxEffect {
     /// A T-SQL rollback. The name it may carry is a savepoint's, which keeps the
     /// transaction, or the transaction's own, which ends it: only the server can tell.
     RollsBack,
+    /// A rollback that opens another transaction in place of the one it ends.
+    Chains,
     None,
 }
 
@@ -170,6 +151,7 @@ pub(crate) fn effect_of(engine: Engine, statement: &df_sql::Statement<'_>) -> Tx
         // T-SQL has no `and chain`: the words after `commit` never say what is left.
         Some("commit") if tsql => TxEffect::Ends,
         Some("begin" | "start") => TxEffect::Begins,
+        Some("rollback" | "abort") if chains(statement.text) => TxEffect::Chains,
         // `rollback to savepoint` and `commit ... and chain` keep the transaction open.
         Some("commit" | "end" | "rollback" | "abort") if !keeps_transaction(statement.text) => {
             TxEffect::Ends
@@ -180,6 +162,11 @@ pub(crate) fn effect_of(engine: Engine, statement: &df_sql::Statement<'_>) -> Tx
 
 fn begins_tsql_transaction(text: &str) -> bool {
     opens_after_begin(words(text).get(1))
+}
+
+/// Whether the statement says `and chain`, comments between the two words or not.
+fn chains(text: &str) -> bool {
+    words(text).windows(2).any(|w| w == ["and", "chain"])
 }
 
 fn keeps_transaction(text: &str) -> bool {
@@ -285,31 +272,6 @@ mod tests {
     }
 
     #[test]
-    fn only_a_commit_the_server_can_parse_is_one() {
-        let commits = |sql: &str| is_commit(&df_sql::split(sql)[0]);
-        for sql in [
-            "commit",
-            "COMMIT work;",
-            "end transaction",
-            "/* a */ commit -- b",
-            "commit and chain",
-            "end and no chain",
-        ] {
-            assert!(commits(sql), "{sql}");
-        }
-        for sql in [
-            "commit garbage",
-            "commit 1",
-            "commit and",
-            "commit prepared 'a'",
-            "rollback",
-            "select 1",
-        ] {
-            assert!(!commits(sql), "{sql}");
-        }
-    }
-
-    #[test]
     fn only_sqlite_keeps_a_transaction_whose_commit_failed() {
         for state in [TxState::InTransaction, TxState::Failed] {
             let after = |engine| after_failed_commit(engine, state);
@@ -347,6 +309,18 @@ mod tests {
                 "rollback transaction a".to_owned()
             )
         );
+    }
+
+    #[test]
+    fn a_chained_rollback_replaces_the_transaction() {
+        for sql in [
+            "rollback and chain",
+            "ROLLBACK WORK AND /* a */ CHAIN",
+            "abort and chain",
+        ] {
+            assert_eq!(effect(sql), TxEffect::Chains, "{sql}");
+        }
+        assert_eq!(effect("rollback and no chain"), TxEffect::Ends);
     }
 
     #[test]

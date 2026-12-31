@@ -4,18 +4,19 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use df_core::OpenSessions;
 use df_core::connection::{ProfileError, ProfileStore, SavedProfile};
 #[cfg(test)]
 use forge_secrets::SecretStore;
 use gpui_kit::{Context, EventEmitter};
 use tokio::runtime::Handle;
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, Notify, mpsc};
 
 #[cfg(test)]
 use super::Command;
 use super::password::{PasswordRequest, Passwords};
 use super::worker::{self, Core};
-use super::{ActiveSource, Backend, DataSource, PageSizes, SourceKey};
+use super::{ActiveSource, Backend, DataSource, Opener, PageSizes, SourceKey};
 
 /// What the app says where it would connect, when nothing is saved.
 pub const NO_SOURCE: &str = "No data sources";
@@ -49,6 +50,8 @@ pub struct Sources {
     /// The passwords the cores wait for; the project on screen takes them.
     asked: Rc<Mutex<mpsc::UnboundedReceiver<PasswordRequest>>>,
     pages: PageSizes,
+    /// Told of each session that any source opens or ends.
+    sessions_changed: Arc<Notify>,
     /// The requests of the sources a test has added.
     #[cfg(test)]
     unserved: Vec<(String, mpsc::UnboundedReceiver<Command>)>,
@@ -75,6 +78,7 @@ impl Sources {
             passwords,
             asked: Rc::new(Mutex::new(asked)),
             pages: PageSizes::default(),
+            sessions_changed: Arc::default(),
             #[cfg(test)]
             unserved: Vec::new(),
         }
@@ -182,18 +186,29 @@ impl Sources {
     fn add(&mut self, source: ActiveSource) {
         let (commands, received) = mpsc::unbounded_channel();
         let shown = DataSource::from(&source.saved);
-        let backend = Backend::new(SourceKey::next(), shown, commands, self.pages.clone());
+        let mut backend = Backend::new(SourceKey::next(), shown, commands, self.pages.clone());
+        backend.sessions = self.new_sessions();
         let saved = Some(source.saved.clone());
         if let Some(cores) = &self.cores {
             let mut core = Core::new(source);
             core.page_size = self.pages.size.clone();
             core.passwords = Passwords::new(self.passwords.clone());
+            core.sessions = backend.sessions.clone();
             cores.spawn(worker::serve(core, received));
         } else {
             #[cfg(test)]
             self.unserved.push((backend.source_name(), received));
         }
         self.listed.push(Listed { backend, saved });
+    }
+
+    fn new_sessions(&self) -> Arc<OpenSessions<Opener>> {
+        Arc::new(OpenSessions::telling(self.sessions_changed.clone()))
+    }
+
+    /// Told of each session that any source opens or ends, for one list at a time.
+    pub fn sessions_changed(&self) -> Arc<Notify> {
+        self.sessions_changed.clone()
     }
 
     /// Lists the source where `other` is, and saves the order.
@@ -266,14 +281,13 @@ impl Sources {
 #[cfg(test)]
 impl From<Vec<Backend>> for Sources {
     fn from(backends: Vec<Backend>) -> Self {
-        let listed = |backend| Listed {
-            backend,
-            saved: None,
-        };
-        Self {
-            listed: backends.into_iter().map(listed).collect(),
-            ..Self::empty(None)
+        let mut sources = Self::empty(None);
+        for mut backend in backends {
+            backend.sessions = sources.new_sessions();
+            let saved = None;
+            sources.listed.push(Listed { backend, saved });
         }
+        sources
     }
 }
 

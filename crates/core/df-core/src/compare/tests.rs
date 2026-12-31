@@ -62,14 +62,17 @@ type Case<'a> = (
     &'a [&'a str],
 );
 
+/// Of the schema `a` with `b`.
+fn comparison(
+    origin: Vec<(String, TableDefinition)>,
+    target: Vec<(String, TableDefinition)>,
+) -> Comparison {
+    Comparison::of(("a", origin), ("b", target), Vec::new())
+}
+
 fn check(cases: Vec<Case>) {
     for (name, origin, target, safe, destructive) in cases {
-        let comparison = Comparison {
-            not_compared: Vec::new(),
-            target: "b".to_owned(),
-            differences: differences(&origin, &target),
-            skipped: Vec::new(),
-        };
+        let comparison = comparison(origin, target);
         assert_eq!(comparison.statements(false), safe, "{name}");
         assert_eq!(
             comparison.statements(true),
@@ -82,6 +85,76 @@ fn check(cases: Vec<Case>) {
             "{name}"
         );
     }
+}
+
+#[test]
+fn what_is_left_out_keeps_the_target_as_it_is() {
+    let id = || column("id", "integer", true);
+    let price = column("price", "numeric", false);
+    let mut comparison = comparison(
+        vec![table("t", &[id(), price], &[index("t_id", "(id)")])],
+        vec![
+            table("t", &[id(), column("old", "text", false)], &[]),
+            table("u", &[id()], &[]),
+        ],
+    );
+    let drop_u = "drop table b.u";
+    assert_eq!(comparison.statements(true).len(), 4);
+
+    // The missing column, the extra one and the missing index.
+    comparison.left_out.extend([0, 1, 2]);
+    assert_eq!(comparison.statements(true), [drop_u]);
+    assert!(comparison.confirmation(false).is_none());
+    let confirmation = comparison.confirmation(true).expect("a table to drop");
+    assert_eq!(confirmation.script(), format!("{drop_u};"));
+}
+
+#[test]
+fn a_generated_column_is_never_scripted() {
+    let generated = ColumnDefault::Generated {
+        expression: "1".to_owned(),
+        stored: true,
+    };
+    for (from, to, scripted) in [
+        (ColumnDefault::None, Expression("1".to_owned()), true),
+        (generated.clone(), ColumnDefault::None, false),
+        (ColumnDefault::None, generated, false),
+    ] {
+        let side = |default| vec![table("t", &[defaulted("integer", default)], &[])];
+        let comparison = comparison(side(to), side(from));
+        let [difference] = &comparison.differences[..] else {
+            panic!("one difference: {:?}", comparison.differences);
+        };
+        assert_eq!(difference.is_scripted(), scripted);
+        assert_eq!(!comparison.statements(true).is_empty(), scripted);
+    }
+}
+
+#[test]
+fn each_side_of_a_table_is_scripted_in_its_own_schema() {
+    let id = || column("id", "integer", true);
+    let comparison = comparison(
+        vec![table("t", &[id()], &[]), table("new", &[id()], &[])],
+        vec![table("old", &[id()], &[]), table("t", &[id()], &[])],
+    );
+    let scripts: Vec<_> = comparison
+        .tables
+        .iter()
+        .map(|table| comparison.table_scripts(table))
+        .collect();
+    let of = |name: &str| {
+        Some(format!(
+            "create table {name} (\n    id integer not null\n);\n"
+        ))
+    };
+    assert_eq!(
+        scripts,
+        [
+            [of("a.t"), of("b.t")],
+            [of("a.new"), None],
+            [None, of("b.old")],
+        ]
+    );
 }
 
 #[test]

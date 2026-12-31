@@ -7,14 +7,15 @@ use std::time::SystemTime;
 
 use df_core::plan::{PlanNode, plan_tree, raw_plan};
 use df_core::{
-    CloseAnswer, CoreError, OnError, ParamValues, QueryTab, ScriptMode, ScriptRun, TxMode, TxState,
+    CloseAnswer, CoreError, Isolation, OnError, ParamValues, QueryTab, ScriptMode, ScriptRun,
+    TxMode, TxState,
 };
 use df_driver_api::Canceller;
 use df_sql::explain::ExplainOptions;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use super::{Core, Reply, answer, is_connection};
+use super::{Core, Opener, Reply, answer, is_connection};
 
 pub enum QueryCommand {
     Run {
@@ -68,6 +69,7 @@ pub struct PlanReport {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TxRequest {
     SetMode(TxMode),
+    SetIsolation(Isolation),
     Commit,
     Rollback,
     /// The answer given when a console with an open transaction is closed.
@@ -79,6 +81,14 @@ pub enum TxRequest {
 pub struct TxReport {
     pub state: TxState,
     pub error: Option<String>,
+}
+
+/// What the console chose for its transactions, kept beside the tab: it can be chosen
+/// before the first run opens the session, and a later session takes it too.
+#[derive(Clone, Copy, Debug, Default)]
+struct TxSettings {
+    mode: TxMode,
+    isolation: Isolation,
 }
 
 enum Request {
@@ -152,6 +162,7 @@ impl QuerySessions {
             let schema = SchemaSlot::default();
             let task = tokio::spawn(work(
                 self.core.clone(),
+                console,
                 canceller.clone(),
                 schema.clone(),
                 received,
@@ -211,17 +222,20 @@ pub(super) fn lock<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
 
 async fn work(
     core: Arc<Core>,
+    console: u64,
     canceller: CancellerSlot,
     schema: SchemaSlot,
     mut requests: mpsc::UnboundedReceiver<Request>,
     mut tab: Option<QueryTab>,
 ) {
-    // Kept beside the tab: it can be chosen before the first run opens the session.
-    let mut mode = TxMode::Auto;
+    let mut settings = TxSettings::default();
     while let Some(request) = requests.recv().await {
         match request {
             Request::Run(sql, values, reply) => {
-                let report = run(&core, &mut tab, mode, &canceller, &sql, &values).await;
+                let report = run(
+                    &core, console, &mut tab, settings, &canceller, &sql, &values,
+                )
+                .await;
                 // Before the answer, so that what is typed after it completes from here.
                 *lock(&schema) = tab
                     .as_ref()
@@ -231,11 +245,11 @@ async fn work(
             Request::Explain(sql, reply) => {
                 answer(
                     reply,
-                    explain(&core, &mut tab, mode, &canceller, &sql).await,
+                    explain(&core, console, &mut tab, settings, &canceller, &sql).await,
                 );
             }
             Request::Transaction(request, reply) => {
-                let report = transact(tab.as_mut(), &mut mode, request).await;
+                let report = transact(tab.as_mut(), &mut settings, request).await;
                 answer(reply, Ok(report));
             }
         }
@@ -244,13 +258,14 @@ async fn work(
 
 async fn run(
     core: &Core,
+    console: u64,
     slot: &mut Option<QueryTab>,
-    mode: TxMode,
+    settings: TxSettings,
     canceller: &CancellerSlot,
     sql: &str,
     values: &ParamValues,
 ) -> Result<RunReport, CoreError> {
-    let tab = console_tab(core, slot, mode, canceller).await?;
+    let tab = console_tab(core, console, slot, settings, canceller).await?;
     let started = SystemTime::now();
     let run = tab
         .run_script_with(sql, values, ScriptMode::PerStatement(OnError::Stop))
@@ -271,12 +286,13 @@ async fn run(
 
 async fn explain(
     core: &Core,
+    console: u64,
     slot: &mut Option<QueryTab>,
-    mode: TxMode,
+    settings: TxSettings,
     canceller: &CancellerSlot,
     sql: &str,
 ) -> Result<PlanReport, CoreError> {
-    let tab = console_tab(core, slot, mode, canceller).await?;
+    let tab = console_tab(core, console, slot, settings, canceller).await?;
     // Two explains: PostgreSQL writes one format at a time. Neither executes `sql`.
     let engine = core.config().engine;
     let plan = match raw_plan(engine, tab, sql, ExplainOptions::default()).await {
@@ -295,32 +311,40 @@ async fn explain(
 /// The console's tab, on a session opened the first time.
 async fn console_tab<'a>(
     core: &Core,
+    console: u64,
     slot: &'a mut Option<QueryTab>,
-    mode: TxMode,
+    settings: TxSettings,
     canceller: &CancellerSlot,
 ) -> Result<&'a mut QueryTab, CoreError> {
     match slot {
         Some(tab) => Ok(tab),
         None => {
-            let tab = QueryTab::new(core.session().await?, &core.config(), mode);
+            let session = core.session(Opener::Console(console)).await?;
+            let mut tab = QueryTab::new(session, &core.config(), settings.mode);
+            // A new tab has no transaction open to refuse it.
+            tab.set_isolation(settings.isolation)?;
             *lock(canceller) = Some(tab.canceller());
             Ok(slot.insert(tab))
         }
     }
 }
 
-/// Without a tab there is no transaction, and only the mode can change.
+/// Without a tab there is no transaction, and only the settings can change.
 async fn transact(
     mut tab: Option<&mut QueryTab>,
-    mode: &mut TxMode,
+    settings: &mut TxSettings,
     request: TxRequest,
 ) -> TxReport {
     let result = match tab.as_deref_mut() {
         Some(tab) => apply(tab, request).await,
         None => Ok(()),
     };
-    if let (TxRequest::SetMode(chosen), Ok(())) = (request, &result) {
-        *mode = chosen;
+    if result.is_ok() {
+        match request {
+            TxRequest::SetMode(mode) => settings.mode = mode,
+            TxRequest::SetIsolation(level) => settings.isolation = level,
+            TxRequest::Commit | TxRequest::Rollback | TxRequest::Close(_) => {}
+        }
     }
     TxReport {
         state: tab.map_or(TxState::Idle, |tab| tab.tx_state()),
@@ -333,6 +357,10 @@ async fn apply(tab: &mut QueryTab, request: TxRequest) -> Result<(), String> {
         // The core's message for this is about scripts.
         TxRequest::SetMode(mode) => tab.set_tx_mode(mode).map_err(|_| {
             "a transaction is open: commit or roll it back before switching to auto commit".into()
+        }),
+        TxRequest::SetIsolation(level) => tab.set_isolation(level).map_err(|_| {
+            "a transaction is open: commit or roll it back before changing the isolation level"
+                .into()
         }),
         TxRequest::Commit | TxRequest::Close(CloseAnswer::Commit) => {
             tab.commit().await.map_err(|err| err.to_string())

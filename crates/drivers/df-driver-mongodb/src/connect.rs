@@ -36,9 +36,9 @@ pub const PROPERTIES: &[Property] = &[
 /// Opens a session, with a login when the configuration names a user: on the
 /// `admin` database, unless a property names another.
 ///
-/// A certificate is verified only in full, against a CA file: the `mongodb` crate cannot
-/// leave out just the check of the name, nor check it against another name than the
-/// address it dials.
+/// A certificate is verified only in full, against a CA file: without one the `mongodb`
+/// crate knows only the roots it bundles, not the system's. Nor can it leave out just the
+/// check of the name, or check it against another name than the address it dials.
 pub async fn connect(
     config: &ConnectionConfig,
     password: Option<&str>,

@@ -104,10 +104,14 @@ impl EditorArea {
                 lost.push(format!("{} has an open transaction", panel.name()));
             }
         }
-        let table = self.output.read(cx).unsent_table(cx);
-        let table = table.filter(|table| table.source.key() == key);
-        lost.extend(table.map(|table| format!("{table} has pending changes")));
+        lost.extend(self.pending_on(key, cx));
         lost
+    }
+
+    /// Says that the table open on the source has changes to submit, if so.
+    pub(super) fn pending_on(&self, key: SourceKey, cx: &App) -> Option<String> {
+        let table = self.output.read(cx).unsent_table(cx)?;
+        (table.source.key() == key).then(|| format!("{table} has pending changes"))
     }
 
     /// Ends every session of the source, asking first when something open on it would be
@@ -118,13 +122,35 @@ impl EditorArea {
         if lost.is_empty() {
             return sources.update(cx, |sources, cx| sources.disconnect(key, cx));
         }
-        let view = cx.new(|_| PromptView::confirm(lost.join("\n"), "Disconnect"));
-        let dialog = open_dialog("Disconnect".into(), &view, window, cx);
+        let disconnect =
+            move |cx: &mut App| sources.update(cx, |sources, cx| sources.disconnect(key, cx));
+        self.ask_to_end(
+            "Disconnect",
+            lost.join("\n"),
+            "Disconnect",
+            disconnect,
+            window,
+            cx,
+        );
+    }
+
+    /// Says what would be lost, and does `end` if the user agrees.
+    pub(super) fn ask_to_end(
+        &mut self,
+        title: &'static str,
+        lost: String,
+        action: &'static str,
+        end: impl Fn(&mut App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.new(|_| PromptView::confirm(lost, action));
+        let dialog = open_dialog(title.into(), &view, window, cx);
         self.disconnecting =
             Some(
                 cx.subscribe_in(&view, window, move |_, _, _: &Submitted, window, cx| {
                     window.close_dialog_by_id(dialog, cx);
-                    sources.update(cx, |sources, cx| sources.disconnect(key, cx));
+                    end(cx);
                 }),
             );
     }

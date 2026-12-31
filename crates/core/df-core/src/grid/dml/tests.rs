@@ -219,6 +219,7 @@ fn keyless(engine: Engine, locator: (&str, &str), cells: &[Shown]) -> TableGrid 
         session: Box::new(Scripted::default()),
         engine,
         table: "t".into(),
+        bare_name: "t".into(),
         key: Vec::new(),
         columns: columns(&declared),
         foreign_keys: Vec::new(),

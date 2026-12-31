@@ -91,6 +91,58 @@ async fn a_script_that_ends_with_another_end_of_its_transaction_is_warned_about(
 }
 
 #[tokio::test]
+async fn a_script_that_ends_with_rollback_and_chain_is_rolled_back() {
+    for engine in [Engine::Postgres, Engine::MySql] {
+        for mode in [TxMode::Auto, TxMode::Manual] {
+            let mut tab = scripted_tab(engine, mode, &[]);
+            let run = run(&mut tab, "first; rollback and chain").await;
+
+            assert!(
+                matches!(run.transaction, Some(TxEnd::RolledBack)),
+                "{engine}: {run:?}"
+            );
+            assert!(!tab.tx_state().is_open(), "{engine}");
+            assert_eq!(
+                tab.take_sent(),
+                ["begin", "first", "rollback and chain", "rollback"],
+                "{engine}"
+            );
+        }
+    }
+}
+
+/// Before the end the rest would run in the chained transaction, and after a
+/// `commit and chain` something was stored.
+#[tokio::test]
+async fn a_rollback_and_chain_that_is_not_the_whole_story_is_warned_about() {
+    for engine in [Engine::Postgres, Engine::MySql] {
+        for (script, not_run) in [
+            ("first; rollback and chain; second", 1),
+            ("first; commit and chain; rollback and chain", 0),
+        ] {
+            let mut tab = scripted_tab(engine, TxMode::Auto, &[]);
+            let run = run(&mut tab, script).await;
+
+            assert_ended_early(&run, not_run, &format!("{engine}: {script}"));
+            assert!(!tab.tx_state().is_open(), "{engine}: {script}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_tsql_script_that_ends_with_commit_tran_is_committed_by_the_script() {
+    for end in ["commit tran", "commit transaction [the load]"] {
+        let mut tab = tab(Engine::SqlServer, &[]);
+        let run = run(&mut tab, &format!("first; {end}")).await;
+
+        assert!(
+            matches!(run.transaction, Some(TxEnd::CommittedByScript)),
+            "{end}: {run:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_script_without_transaction_control_sends_only_its_own() {
     for engine in ENGINES {
         let mut tab = tab(engine, &[]);

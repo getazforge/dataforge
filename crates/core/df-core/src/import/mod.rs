@@ -3,11 +3,13 @@
 //! import runs in one transaction: it is stored whole, or, with
 //! [`OnError::SkipAndReport`], without the rows the server rejected.
 
+mod exact;
 mod infer;
 mod insert;
 mod mapping;
 mod mssql;
 mod mysql;
+mod postgres;
 mod reader;
 mod report;
 mod rows;
@@ -24,7 +26,7 @@ pub(crate) use insert::{Insert, STATEMENT_BYTES, Written};
 use mapping::Mapping;
 use reader::Reader;
 pub(crate) use reader::Record;
-pub use report::{ImportReport, Rejection};
+pub use report::{ImportReport, REJECTIONS_KEPT, Rejection};
 use rows::Target;
 
 use crate::query::{begin_statement, rollback_statement};
@@ -221,11 +223,13 @@ async fn load(
     };
     progress(0);
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CoreError::ImportCancelled);
+        }
         if batch.is_empty() {
             batch = read_up_to(&mut reader, BATCH_ROWS, STATEMENT_BYTES).await?;
         }
         if batch.is_empty() {
-            report.rejected.sort_by_key(|rejection| rejection.line);
             return Ok(());
         }
         let mut records = Vec::with_capacity(batch.len());
@@ -234,7 +238,7 @@ async fn load(
             match mapping.place(record).and_then(|r| target.fit(r)) {
                 Ok(record) => records.push(record),
                 Err(refused) if options.on_error == OnError::SkipAndReport => {
-                    report.rejected.push(*refused);
+                    report.reject(*refused);
                 }
                 Err(refused) => {
                     stopped = Some(refused);
@@ -244,9 +248,6 @@ async fn load(
         }
         // Also those before the row that stops it: the server may refuse one first.
         for chunk in records.chunks(chunk_rows) {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(CoreError::ImportCancelled);
-            }
             target
                 .insert(session, chunk, options.on_error, report)
                 .await?;
@@ -258,6 +259,7 @@ async fn load(
         if let Some(refused) = stopped {
             return Err(CoreError::ImportRejected(refused));
         }
+        report.keep_first();
     }
 }
 
@@ -346,6 +348,7 @@ mod tests {
     #[tokio::test]
     async fn refuses_the_export_only_formats_before_sending_anything() {
         for format in [
+            Format::Xlsx(Engine::Postgres),
             Format::Markdown,
             Format::Insert(Engine::Postgres),
             Format::Update(Engine::Postgres),

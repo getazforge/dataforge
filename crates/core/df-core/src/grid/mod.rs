@@ -25,7 +25,7 @@ use std::sync::atomic::AtomicBool;
 
 use crate::export::{self, ExportOptions, LimitedText, Output};
 use crate::{CoreError, Format, TxMode, TxState};
-pub use aggregate::{Aggregate, aggregate};
+pub use aggregate::{Aggregate, Numbers, aggregate};
 use df_driver_api::{Canceller, Column, ColumnInfo, Engine, ForeignKey, Row, Session};
 pub use dml::Dml;
 pub use edit::{Change, RowId, Value};
@@ -50,6 +50,8 @@ pub struct TableGrid {
     engine: Engine,
     /// Already quoted.
     table: String,
+    /// The table's name alone, as the server has it.
+    bare_name: String,
     /// Primary-key column names.
     key: Vec<String>,
     columns: Vec<ColumnInfo>,
@@ -106,6 +108,7 @@ impl TableGrid {
             session,
             engine,
             table: qualified(engine, schema, table),
+            bare_name: table.to_owned(),
             key,
             columns: details.columns,
             foreign_keys: details.foreign_keys,
@@ -241,9 +244,12 @@ impl TableGrid {
         cancel: &AtomicBool,
         progress: &mut (dyn FnMut(u64) + Send),
     ) -> Result<u64, CoreError> {
-        // The statements name this table, so its engine also writes their values.
-        if let Format::Insert(engine) | Format::Update(engine) | Format::Where(engine) =
-            &mut options.format
+        // The statements name this table, so its engine also writes their values. A sheet
+        // types its columns by it.
+        if let Format::Insert(engine)
+        | Format::Update(engine)
+        | Format::Where(engine)
+        | Format::Xlsx(engine) = &mut options.format
         {
             *engine = self.engine;
         }
@@ -251,6 +257,7 @@ impl TableGrid {
         let session = self.session.as_mut();
         let table = export::Table {
             name: &self.table,
+            bare_name: &self.bare_name,
             key: &self.key,
             columns: self.columns.len(),
         };

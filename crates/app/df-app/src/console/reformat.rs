@@ -14,17 +14,8 @@ use crate::shortcuts;
 
 actions!(console, [Reformat]);
 
-/// Every console asks for the binding, and the first one makes it.
 pub(super) fn bind_keys(cx: &mut App) {
-    let bound = cx
-        .key_bindings()
-        .borrow()
-        .bindings_for_action(&Reformat)
-        .next()
-        .is_some();
-    if !bound {
-        shortcuts::bind(Action::ReformatCode, Reformat, CONTEXT, cx);
-    }
+    shortcuts::bind(Action::ReformatCode, Reformat, CONTEXT, cx);
 }
 
 impl ConsolePanel {

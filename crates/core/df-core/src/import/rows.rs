@@ -3,6 +3,7 @@
 
 use df_driver_api::{DriverError, Engine, ErrorKind, Session};
 
+use super::exact::Columns;
 use super::insert::{Insert, ident};
 use super::mssql::{self, TypedColumns};
 use super::mysql;
@@ -28,8 +29,8 @@ pub(super) struct Target {
     columns: Option<Vec<String>>,
     /// SQL Server only: the type of each value, to find the rows it cannot convert.
     typed: TypedColumns,
-    /// MySQL and MariaDB only: what each value has to be to be kept as it is.
-    exact: mysql::Columns,
+    /// Not on SQL Server or SQLite: what each value has to be to be kept as it is.
+    exact: Columns,
     /// Whether a rollback takes the rows back.
     pub has_transactions: bool,
     /// The import made the table, and a rollback leaves it there.
@@ -52,7 +53,7 @@ impl Target {
             table: table.to_owned(),
             columns: None,
             typed: TypedColumns::default(),
-            exact: mysql::Columns::default(),
+            exact: Columns::default(),
             has_transactions: true,
             stays: false,
         }
@@ -62,8 +63,8 @@ impl Target {
     pub fn created(&mut self, proposed: Vec<ProposedColumn>) {
         if self.engine == Engine::SqlServer {
             self.typed = TypedColumns::proposed(&proposed);
-        } else if self.engine.speaks_mysql() {
-            self.exact = mysql::Columns::proposed(self.engine, &proposed);
+        } else if Columns::checks(self.engine) {
+            self.exact = Columns::proposed(self.engine, &proposed);
         }
         self.columns = Some(proposed.into_iter().map(|c| c.name).collect());
     }
@@ -75,10 +76,9 @@ impl Target {
         session: &mut dyn Session,
         names: Option<Vec<String>>,
     ) -> Result<(), CoreError> {
-        if self.engine.speaks_mysql() {
+        if Columns::checks(self.engine) {
             let table = (self.schema.as_str(), self.table.as_str());
-            self.exact =
-                mysql::Columns::read(session, self.engine, table, names.as_deref()).await?;
+            self.exact = Columns::read(session, self.engine, table, names.as_deref()).await?;
         }
         if self.engine != Engine::SqlServer {
             self.columns = names;
@@ -125,7 +125,7 @@ impl Target {
             if on_error == OnError::Abort {
                 return Err(CoreError::ImportRejected(Box::new(refused)));
             }
-            report.rejected.push(refused);
+            report.reject(refused);
             bad[row] = true;
         }
         let good = |all: &[Record]| -> Vec<Record> {
@@ -172,7 +172,7 @@ impl Target {
             match self.try_insert(session, &single).await? {
                 Attempt::Stored => report.imported += 1,
                 Attempt::Refused(err) if on_error == OnError::SkipAndReport => {
-                    report.rejected.push(rejected(err));
+                    report.reject(rejected(err));
                 }
                 // Nothing is left to go on with, whatever the option says.
                 Attempt::Refused(err) | Attempt::RolledBack(err) => {
@@ -253,7 +253,7 @@ impl Target {
             return Cell { column, ..nothing };
         }
         if self.engine.speaks_mysql() {
-            return self.exact.blamed(error).unwrap_or(nothing);
+            return mysql::blamed(error, &self.exact).unwrap_or(nothing);
         }
         let cell = error.position.and_then(|p| statement.cell_at(p));
         cell.map_or(nothing, |(row, column)| Cell {

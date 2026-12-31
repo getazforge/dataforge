@@ -10,6 +10,7 @@ mod completion;
 mod design;
 mod grid;
 mod import;
+mod isolation;
 mod plan;
 mod schema;
 mod tx;

@@ -11,7 +11,7 @@ use gpui_kit::{Entity, Role, TestAppContext, VisualTestContext};
 
 use tokio::sync::oneshot;
 
-use super::keys::keystroke;
+use super::keys::keystrokes;
 use crate::backend::{Backend, BrowseCommand};
 use crate::explorer::tests::{Commands, SEP, browse, click};
 use crate::workspace::Workspace;
@@ -94,9 +94,9 @@ pub(crate) fn select_orders(commands: &mut Commands, cx: &mut VisualTestContext)
 }
 
 pub(crate) fn chord(action: Action) -> String {
-    keystroke(
+    keystrokes(
         Keymap::base()
-            .chord(action)
+            .shortcut(action)
             .expect("the action has a chord"),
     )
 }

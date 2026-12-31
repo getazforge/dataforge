@@ -6,7 +6,7 @@ use std::future::Future;
 use df_core::{CoreError, KeyBrowser};
 use df_driver_api::{ErrorKind, HashFieldEdit, KeyPage, KeyValue};
 
-use super::{Backend, BrowseCommand, Core, get_or_open};
+use super::{Backend, BrowseCommand, Core, Opener, get_or_open};
 
 /// A key and the database it is in.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,7 +75,7 @@ impl Core {
         work: impl AsyncFnOnce(&mut KeyBrowser) -> Result<T, CoreError>,
     ) -> Result<T, CoreError> {
         let mut slot = self.keys.lock().await;
-        let open = async { Ok(KeyBrowser::new(self.session().await?)) };
+        let open = async { Ok(KeyBrowser::new(self.session(Opener::Keys).await?)) };
         let keys = get_or_open(&mut slot, open).await?;
         let result = work(keys).await;
         // Nothing shows these commands, and a page of keys sends hundreds.

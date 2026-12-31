@@ -3,15 +3,15 @@ use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
 use df_core::commands::commands;
-use df_core::import::{ProposedColumn, Sample, SqlType};
+use df_core::import::{ImportReport, OnError, ProposedColumn, Rejection, Sample, SqlType};
 use df_core::{CoreError, Format};
-use df_driver_api::{ColumnInfo, Engine, TableDetails};
+use df_driver_api::{ColumnInfo, DriverError, Engine, ErrorKind, TableDetails};
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use tokio::sync::oneshot;
 
 use super::import_dialog::ImportView;
 use super::{ImportInto, Node, open_import};
-use crate::backend::{Backend, BrowseCommand, Import, SourceKey, TableRows};
+use crate::backend::{BrowseCommand, Import, SourceKey, TableRows};
 use crate::data_sources::tests::label;
 use crate::data_transfer::{Destination, ExportSource, start_export};
 use crate::explorer::actions::can_run;
@@ -30,28 +30,27 @@ fn table() -> Node {
     }
 }
 
-/// The source of the table, and what is asked of it.
-fn open(cx: &mut TestAppContext) -> (Backend, Commands, &mut VisualTestContext) {
+/// The table `s.t`, and what is asked of its source.
+fn open(cx: &mut TestAppContext) -> (ImportInto, Commands, &mut VisualTestContext) {
     let (workspace, commands, cx) = open_listing(objects(), cx);
-    let source = workspace.read_with(cx, |workspace, cx| {
-        workspace.explorer().read(cx).current(cx)
+    let into = workspace.read_with(cx, |workspace, cx| ImportInto {
+        source: workspace.explorer().read(cx).current(cx),
+        schema: "s".into(),
+        table: Some("t".into()),
+        output: workspace.output().clone(),
     });
-    (source, commands, cx)
+    (into, commands, cx)
 }
 
 /// Opens the dialog for `file` into `s.t (id, name)`, and answers with these first rows.
 fn choose(
     file: &str,
     sample: Sample,
-    source: &Backend,
+    into: &ImportInto,
     commands: &mut Commands,
     cx: &mut VisualTestContext,
 ) -> Entity<ImportView> {
-    let into = ImportInto {
-        source: source.clone(),
-        schema: "s".into(),
-        table: Some("t".into()),
-    };
+    let into = into.clone();
     let created = Rc::new(|_, _, _: &mut _| panic!("no table is created"));
     let view = cx.update(|window, cx| open_import(PathBuf::from(file), into, created, window, cx));
     describe(sample, commands, cx);
@@ -116,7 +115,7 @@ fn targets(columns: &[Option<&str>]) -> Vec<Option<String>> {
 pub(super) fn begin(
     commands: &mut Commands,
     cx: &mut VisualTestContext,
-) -> (Import, oneshot::Sender<Result<u64, CoreError>>) {
+) -> (Import, oneshot::Sender<Result<ImportReport, CoreError>>) {
     let BrowseCommand::Import(mut sent, reply) = browse(commands) else {
         panic!("expected an import");
     };
@@ -125,6 +124,14 @@ pub(super) fn begin(
     started.send(Ok(())).expect("the dialog waits");
     assert!(!dialog_open(cx));
     (sent, reply)
+}
+
+/// What an import that refused nothing answers.
+pub(super) fn stored(rows: u64) -> ImportReport {
+    ImportReport {
+        imported: rows,
+        ..ImportReport::default()
+    }
 }
 
 /// The title and detail of the last notice.
@@ -159,7 +166,7 @@ fn a_table_is_exported_and_imported_where_the_core_can() {
 
 #[gpui_kit::test]
 fn an_export_writes_the_whole_table_and_says_how_many_rows(cx: &mut TestAppContext) {
-    let (source, mut commands, cx) = open(cx);
+    let (into, mut commands, cx) = open(cx);
     cx.update(|_, cx| {
         let rows = TableRows {
             schema: "s".into(),
@@ -167,7 +174,7 @@ fn an_export_writes_the_whole_table_and_says_how_many_rows(cx: &mut TestAppConte
             ..TableRows::default()
         };
         let to = Destination::File(PathBuf::from("t.json"));
-        start_export(ExportSource::Table(source, rows), Format::Json, to, cx)
+        start_export(ExportSource::Table(into.source, rows), Format::Json, to, cx)
             .done
             .detach();
     });
@@ -186,9 +193,9 @@ fn an_export_writes_the_whole_table_and_says_how_many_rows(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn an_import_pairs_the_columns_by_name_and_says_how_many_rows(cx: &mut TestAppContext) {
-    let (source, mut commands, cx) = open(cx);
+    let (into, mut commands, cx) = open(cx);
     let first = sample(&["NAME", "other", "id"]);
-    let view = choose("rows.TSV", first, &source, &mut commands, cx);
+    let view = choose("rows.TSV", first, &into, &mut commands, cx);
     let columns = |cx: &mut VisualTestContext| {
         view.read_with(cx, |view, cx| {
             view.reading(cx).map(|reading| reading.columns)
@@ -214,14 +221,51 @@ fn an_import_pairs_the_columns_by_name_and_says_how_many_rows(cx: &mut TestAppCo
     );
     assert_eq!((sent.format, sent.header), (Format::Tsv, true));
     assert_eq!(sent.columns, targets(&[Some("name"), Some("id"), None]));
-    reply.send(Ok(1)).expect("it is waited for");
+    assert_eq!(sent.on_error, OnError::Abort);
+    reply.send(Ok(stored(1))).expect("it is waited for");
     assert_eq!(told(cx), Some(("Imported rows.TSV".into(), "1 row".into())));
+    assert_eq!(label("refused-summary", cx), None);
+}
+
+#[gpui_kit::test]
+fn the_rows_an_import_skips_are_counted_listed_and_copied(cx: &mut TestAppContext) {
+    let (into, mut commands, cx) = open(cx);
+    choose("rows.csv", sample(&["id"]), &into, &mut commands, cx);
+    press("import-skip-refused", cx);
+    press("import-run", cx);
+    let (sent, reply) = begin(&mut commands, cx);
+    assert_eq!(sent.on_error, OnError::SkipAndReport);
+
+    let refused = |line, column: Option<&str>, value: Option<&str>, reason: &str| Rejection {
+        line,
+        column: column.map(str::to_owned),
+        value: value.map(str::to_owned),
+        error: DriverError::new(ErrorKind::Server, reason),
+    };
+    let report = ImportReport {
+        imported: 1234,
+        rejected: vec![
+            refused(3, Some("id"), Some("a\tb"), "not a number"),
+            refused(9, None, None, "duplicate key"),
+        ],
+        total_rejected: 5678,
+    };
+    reply.send(Ok(report)).expect("it is waited for");
+    let counted = "1,234 rows stored, 5,678 refused";
+    assert_eq!(told(cx), Some(("Imported rows.csv".into(), counted.into())));
+    let summary = label("refused-summary", cx);
+    assert_eq!(summary, Some(format!("{counted} · first 2 shown")));
+
+    press("refused-copy", cx);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    let list = "Line\tColumn\tValue\tReason\n3\tid\t\"a\tb\"\tnot a number\n9\t\t\tduplicate key\n";
+    assert_eq!(copied.as_deref(), Some(list));
 }
 
 #[gpui_kit::test]
 fn the_file_is_read_again_for_another_format_or_header(cx: &mut TestAppContext) {
-    let (source, mut commands, cx) = open(cx);
-    let view = choose("rows.txt", sample(&["id;name"]), &source, &mut commands, cx);
+    let (into, mut commands, cx) = open(cx);
+    let view = choose("rows.txt", sample(&["id;name"]), &into, &mut commands, cx);
     let columns = |cx: &mut VisualTestContext| {
         view.read_with(cx, |view, cx| {
             view.reading(cx).map(|reading| reading.columns)
@@ -254,8 +298,8 @@ fn the_file_is_read_again_for_another_format_or_header(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn a_file_that_cannot_be_read_says_so_in_the_dialog(cx: &mut TestAppContext) {
-    let (source, mut commands, cx) = open(cx);
-    let view = choose("rows.csv", sample(&["id"]), &source, &mut commands, cx);
+    let (into, mut commands, cx) = open(cx);
+    let view = choose("rows.csv", sample(&["id"]), &into, &mut commands, cx);
     view.update_in(cx, |view, window, cx| {
         view.choose_format(Format::Json, window, cx);
     });
@@ -277,8 +321,8 @@ fn a_file_that_cannot_be_read_says_so_in_the_dialog(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_cancelled_import_says_that_nothing_was_stored(cx: &mut TestAppContext) {
-    let (source, mut commands, cx) = open(cx);
-    choose("rows.csv", sample(&["id"]), &source, &mut commands, cx);
+    let (into, mut commands, cx) = open(cx);
+    choose("rows.csv", sample(&["id"]), &into, &mut commands, cx);
     press("import-run", cx);
     let (sent, reply) = begin(&mut commands, cx);
     cx.update(|_, cx| {
@@ -296,9 +340,9 @@ fn a_cancelled_import_says_that_nothing_was_stored(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn production_is_asked_about_before_an_import(cx: &mut TestAppContext) {
-    let (source, mut commands, cx) = open(cx);
+    let (into, mut commands, cx) = open(cx);
     label_source(PRODUCTION, cx);
-    choose("rows.csv", sample(&["id"]), &source, &mut commands, cx);
+    choose("rows.csv", sample(&["id"]), &into, &mut commands, cx);
     press("import-run", cx);
     assert!(commands.try_recv().is_err());
     assert_eq!(

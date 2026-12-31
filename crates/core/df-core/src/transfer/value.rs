@@ -67,7 +67,8 @@ impl Class {
             "integer" | "int" if engine == Engine::Sqlite => Self::BigInt,
             "integer" | "int" | "int4" | "mediumint" => Self::Int,
             "bigint" | "int8" if unsigned => Self::UnsignedBig,
-            "bigint" | "int8" => Self::BigInt,
+            // `long` is MongoDB's.
+            "bigint" | "int8" | "long" => Self::BigInt,
             "decimal" | "numeric" => Self::Decimal(match numbers[..] {
                 [precision, scale] => Some((precision, scale)),
                 [precision] => Some((precision, 0)),

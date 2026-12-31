@@ -40,6 +40,8 @@ fn changed() -> Settings {
             null_text: "\\N".into(),
         }],
         open_results_in_new_tab: true,
+        keymap_scheme: Scheme::Desktop,
+        shortcuts: [("execute".into(), None)].into(),
     }
 }
 

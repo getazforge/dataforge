@@ -70,7 +70,7 @@ mod tests {
             ),
             (
                 ObjectKind::Schema,
-                "new_query new_table | copy_name | full_text_search toggle_bookmark | generate_ddl | import | refresh rename | drop",
+                "new_query new_table | copy_name | full_text_search toggle_bookmark | generate_ddl | import compare_structure | refresh rename | drop",
             ),
         ];
         for (kind, expected) in cases {

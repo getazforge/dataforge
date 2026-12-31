@@ -43,7 +43,10 @@ async fn core(folder: &Folder) -> Core {
         store: store.into(),
         saved,
     });
-    let mut session = core.session().await.expect("the file opens");
+    let mut session = core
+        .session(Opener::Explorer)
+        .await
+        .expect("the file opens");
     let table = "create table t (id integer primary key, name text)";
     session.execute(table, 0).await.expect("valid SQL");
     core
@@ -52,7 +55,10 @@ async fn core(folder: &Folder) -> Core {
 const NAMES: &str = "select name from t order by id";
 
 async fn read(core: &Core, sql: &str) -> Vec<Option<String>> {
-    let mut session = core.session().await.expect("the file opens");
+    let mut session = core
+        .session(Opener::Explorer)
+        .await
+        .expect("the file opens");
     let read = session.execute(sql, 9).await;
     let Ok(ExecOutcome::Rows(set)) = read else {
         panic!("expected rows, got {read:?}");
@@ -61,11 +67,11 @@ async fn read(core: &Core, sql: &str) -> Vec<Option<String>> {
 }
 
 #[tokio::test]
-async fn a_file_is_added_whole_or_not_at_all() {
+async fn a_file_is_added_whole_or_not_at_all_unless_refused_rows_are_skipped() {
     let folder = Folder::new("import-rows");
     let core = core(&folder).await;
     let path = folder.0.join("rows.csv");
-    let import = || Import {
+    let import = |on_error| Import {
         table: TableId {
             schema: "main".into(),
             table: "t".into(),
@@ -75,19 +81,28 @@ async fn a_file_is_added_whole_or_not_at_all() {
         header: true,
         columns: vec![Some("id".into()), Some("name".into())],
         create: None,
+        on_error,
         cancel: Arc::default(),
         started: oneshot::channel().0,
     };
 
     std::fs::write(&path, "id,name\n1,ann\n2,bob\n").expect("the file is written");
-    assert_eq!(core.import_table(import()).await.expect("imported"), 2);
+    let report = core.import_table(import(OnError::Abort)).await;
+    assert_eq!(report.expect("imported").imported, 2);
     let two = [Some("ann".to_owned()), Some("bob".to_owned())];
     assert_eq!(read(&core, NAMES).await, two);
 
     std::fs::write(&path, "id,name\n3,cat\n2,dan\n").expect("the file is written");
-    let refused = core.import_table(import()).await.expect_err("2 is taken");
+    let refused = core.import_table(import(OnError::Abort)).await;
+    let refused = refused.expect_err("2 is taken");
     assert!(refused.to_string().contains("UNIQUE"), "{refused}");
     assert_eq!(read(&core, NAMES).await, two);
+
+    let report = core.import_table(import(OnError::SkipAndReport)).await;
+    let report = report.expect("the other row is imported");
+    assert_eq!((report.imported, report.rejected[0].line), (1, 3));
+    let three = ["ann", "bob", "cat"].map(|name| Some(name.to_owned()));
+    assert_eq!(read(&core, NAMES).await, three);
 }
 
 #[tokio::test]
@@ -111,6 +126,7 @@ async fn a_refused_table_says_which_field_and_a_failed_import_leaves_none() {
             header: true,
             create: Some(Box::new(draft)),
             columns: vec![Some("code".into())],
+            on_error: OnError::Abort,
             cancel: Arc::default(),
             started,
         };
@@ -137,7 +153,8 @@ async fn a_refused_table_says_which_field_and_a_failed_import_leaves_none() {
 
     std::fs::write(&path, "code\n007\n").expect("the file is written");
     let (sent, _) = import("made", "text");
-    assert_eq!(core.import_table(sent).await.expect("imported"), 1);
+    let report = core.import_table(sent).await.expect("imported");
+    assert_eq!(report.imported, 1);
     let codes = read(&core, "select code from made").await;
     assert_eq!(codes, [Some("007".to_owned())]);
 }

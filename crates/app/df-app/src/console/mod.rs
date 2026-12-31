@@ -56,7 +56,7 @@ use gpui_kit::component::{Icon, Sizable, v_flex};
 use gpui_kit::*;
 
 use df_core::workspace::QueryHistory;
-use df_core::{ParamValues, TxMode, TxState};
+use df_core::{Isolation, ParamValues, TxMode, TxState};
 use df_sql::Dialect;
 use df_sql::affected::Affected;
 
@@ -72,6 +72,7 @@ pub use find::{Find, Replace};
 pub use line_edits::{DuplicateLine, JoinLines, ToggleCase, ToggleLineComment};
 pub use source::SourceChosen;
 pub(crate) use toolbar::divider;
+pub(crate) use transaction::tx_tag;
 
 /// The name the console goes by in a captured layout. Its number, saved next to it,
 /// tells the consoles apart.
@@ -90,6 +91,7 @@ pub struct Reveal;
 pub struct Displayed;
 
 /// What a console opened for a script starts with.
+#[derive(Clone)]
 pub struct Script {
     /// `None` names the console after its number.
     pub title: Option<SharedString>,
@@ -114,11 +116,14 @@ pub struct ConsolePanel {
     chosen: Option<Dialect>,
     /// Bumped when its session ends, so that what is still to be heard of it is dropped.
     session: u64,
+    /// The user closed its session, and nothing has run since.
+    disconnected: bool,
     output: Entity<ConsoleOutput>,
     /// As the output last said.
     running: bool,
     /// As the console's session last reported them.
     mode: TxMode,
+    isolation: Isolation,
     tx_state: TxState,
     /// When the open transaction was first seen.
     tx_since: Option<SystemTime>,
@@ -194,9 +199,11 @@ impl ConsolePanel {
             backend,
             chosen: None,
             session: 0,
+            disconnected: false,
             output,
             running: false,
             mode: TxMode::Auto,
+            isolation: Isolation::default(),
             tx_state: TxState::Idle,
             tx_since: None,
             changes: Vec::new(),
@@ -231,6 +238,10 @@ impl ConsolePanel {
     /// comments or layout, and no transaction the console could end.
     fn takes_sql(&self) -> bool {
         self.dialect().is_some()
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running
     }
 
     pub fn output(&self) -> &Entity<ConsoleOutput> {

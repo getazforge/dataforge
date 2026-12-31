@@ -20,8 +20,11 @@ pub const PROPERTIES: &[Property] = &[Property::CONNECT_TIMEOUT, Property::APPLI
 ///
 /// [`SslMode::Disable`] encrypts the login only, which SQL Server always does;
 /// [`SslMode::Require`] encrypts the whole connection. Neither checks the certificate.
-/// The verifying modes are refused. A read-only configuration is refused too: SQL Server
-/// has no read-only session, so the server could not be made to hold to it.
+/// [`SslMode::VerifyFull`] also checks it, and that it names the host, against the
+/// system's roots and the CA file when there is one; a server that declines to encrypt is
+/// refused. [`SslMode::VerifyCa`] is refused: the name cannot be left out. A read-only
+/// configuration is refused too: SQL Server has no read-only session, so the server could
+/// not be made to hold to it.
 pub async fn connect(
     config: &ConnectionConfig,
     password: Option<&str>,
@@ -57,16 +60,12 @@ fn options(
     if config.read_only {
         return unsupported("the SQL Server driver does not support read-only sessions".to_owned());
     }
-    let encryption = match config.ssl_mode {
-        SslMode::Disable => EncryptionLevel::Off,
-        SslMode::Require => EncryptionLevel::Required,
-        SslMode::VerifyCa { .. } | SslMode::VerifyFull { .. } => {
-            return unsupported(format!(
-                "the SQL Server driver does not support SSL mode `{}` yet",
-                config.ssl_mode
-            ));
-        }
-    };
+    if matches!(config.ssl_mode, SslMode::VerifyCa { .. }) {
+        return unsupported(
+            "the SQL Server driver cannot verify a certificate without its name; use verify-full"
+                .to_owned(),
+        );
+    }
     let mut options = Config::new();
     // The TLS server name; what is dialled is chosen by the caller.
     options.host(&config.host);
@@ -83,8 +82,19 @@ fn options(
         config.user.as_deref().unwrap_or_default(),
         password.unwrap_or_default(),
     ));
-    options.encryption(encryption);
-    options.trust_cert();
+    options.encryption(match config.ssl_mode {
+        SslMode::Disable => EncryptionLevel::Off,
+        _ => EncryptionLevel::Required,
+    });
+    match &config.ssl_mode {
+        // Not calling `trust_cert` leaves tiberius checking the chain and the name.
+        SslMode::VerifyFull { root_cert } => {
+            if let Some(path) = root_cert {
+                options.trust_cert_ca(path.display());
+            }
+        }
+        _ => options.trust_cert(),
+    }
     // Statements run as long as they need; the user cancels them.
     options.command_timeout(None);
     Ok(options)
@@ -137,10 +147,6 @@ mod tests {
                 ..config(port)
             },
             ConnectionConfig {
-                ssl_mode: SslMode::VerifyFull { root_cert: None },
-                ..config(port)
-            },
-            ConnectionConfig {
                 read_only: true,
                 ..config(port)
             },
@@ -160,6 +166,41 @@ mod tests {
             let accepted = listener.accept().map_err(|err| err.kind());
             assert!(matches!(accepted, Err(io::ErrorKind::WouldBlock)));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn only_verify_full_has_the_certificate_checked() -> Result<(), DriverError> {
+        let described = |ssl_mode: SslMode| {
+            let config = ConnectionConfig {
+                ssl_mode,
+                ..config(1433)
+            };
+            let properties = Properties::check(PROPERTIES, &[])?;
+            // tiberius shows its settings only through `Debug`.
+            options(&config, &properties, None).map(|options| format!("{options:?}"))
+        };
+        for (mode, encryption) in [(SslMode::Disable, "Off"), (SslMode::Require, "Required")] {
+            let options = described(mode)?;
+            assert!(
+                options.contains(&format!("encryption: {encryption},")),
+                "{options}"
+            );
+            assert!(options.contains("bypass: true"), "{options}");
+        }
+        let system = described(SslMode::VerifyFull { root_cert: None })?;
+        assert!(system.contains("encryption: Required,"), "{system}");
+        assert!(
+            system.contains("source: Native, extra_cas: [], bypass: false"),
+            "{system}"
+        );
+        let file = described(SslMode::VerifyFull {
+            root_cert: Some("ca.pem".into()),
+        })?;
+        assert!(
+            file.contains(r#"extra_cas: [File("ca.pem")], bypass: false"#),
+            "{file}"
+        );
         Ok(())
     }
 

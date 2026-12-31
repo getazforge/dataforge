@@ -4,6 +4,7 @@
 mod actions;
 mod connections;
 mod saved;
+mod sessions;
 
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
@@ -38,6 +39,11 @@ type Commands = UnboundedReceiver<Command>;
 
 /// It names its rows, so it runs without being asked about.
 const CHANGE: &str = "delete from s.t where id = 1";
+
+const ENDED: TxReport = TxReport {
+    state: TxState::Idle,
+    error: None,
+};
 
 const NORTH: &str = "1";
 const SOUTH: &str = "2";
@@ -131,6 +137,24 @@ fn begin(commands: &mut Commands, cx: &mut VisualTestContext) {
     let sent = run.expect("it runs there").send(Ok(report));
     sent.expect("the console waits");
     cx.run_until_parked();
+}
+
+/// What the answer to the end of a console's transaction is sent to.
+fn ending(
+    commands: &mut Commands,
+    cx: &mut VisualTestContext,
+) -> oneshot::Sender<Result<TxReport, CoreError>> {
+    let ended = asked(commands, cx)
+        .into_iter()
+        .find_map(|command| match command {
+            Command::Query(QueryCommand::Transaction {
+                request: TxRequest::Close(_),
+                reply,
+                ..
+            }) => Some(reply),
+            _ => None,
+        });
+    ended.expect("the transaction is ended")
 }
 
 /// Chooses the source at `position` in the console's toolbar.
@@ -259,27 +283,13 @@ fn an_open_transaction_is_asked_about_before_the_source_changes(cx: &mut TestApp
 
     choose_source(1, cx);
     click("close-rollback", cx);
-    let ended = asked(&mut north, cx)
-        .into_iter()
-        .find_map(|command| match command {
-            Command::Query(QueryCommand::Transaction {
-                request: TxRequest::Close(_),
-                reply,
-                ..
-            }) => Some(reply),
-            _ => None,
-        });
+    let ended = ending(&mut north, cx);
     assert_eq!(
         console_source(&workspace, cx),
         "north",
         "not before it ends"
     );
-    let report = TxReport {
-        state: TxState::Idle,
-        error: None,
-    };
-    let sent = ended.expect("it is rolled back").send(Ok(report));
-    sent.expect("the console waits");
+    ended.send(Ok(ENDED)).expect("the console waits");
     assert_eq!(console_source(&workspace, cx), "south");
     assert!(runs(&mut south, cx).is_empty());
 }

@@ -8,6 +8,7 @@ use gpui_kit::*;
 
 use super::results::{Available, OBJECTS_PREFIX, Results, Targets};
 use crate::explorer::{ExplorerPanel, Node};
+use crate::preferences;
 
 const LIST_HEIGHT: Pixels = px(400.);
 
@@ -82,7 +83,8 @@ impl Palette {
             explorer,
             available: self.available,
         };
-        self.results = Results::search(&self.query, &self.recent, &targets);
+        self.results =
+            Results::search(&self.query, &self.recent, &targets, preferences::keymap(cx));
         cx.notify();
     }
 

@@ -1,10 +1,13 @@
 mod dialect;
 mod running;
+mod selection;
 #[cfg(test)]
 mod tests;
 
 use gpui_kit::component::status_bar::StatusBar;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable, h_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use gpui_kit::assets::IconName;
@@ -116,15 +119,16 @@ impl StatusLine {
     /// The cells selected in the output dock's grid, when they are several.
     fn selection(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let summary = self.output.read(cx).selection_summary(cx)?;
-        let sum = summary.sum.map(|sum| format!("Sum {sum}"));
-        let parts = [Some(format!("Count {}", summary.count)), sum];
-        let text = SharedString::from(parts.into_iter().flatten().collect::<Vec<_>>().join(" · "));
+        let (line, rest) = selection::text(summary);
         let view = div()
             .id("selection-summary")
             .test_support()
             .role(Role::Label)
-            .aria_label(text.clone())
-            .child(text);
+            .aria_label(line.clone())
+            .child(line)
+            .when_some(rest, |view, rest| {
+                view.tooltip(move |window, cx| Tooltip::new(rest.clone()).build(window, cx))
+            });
         Some(view)
     }
 

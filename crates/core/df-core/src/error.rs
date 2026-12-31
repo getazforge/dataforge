@@ -55,6 +55,14 @@ pub enum CoreError {
     /// The limit, in megabytes.
     #[error("over {0} MB is too large to copy: export it to a file")]
     TooLargeToCopy(usize),
+    /// The row counts from 1.
+    #[error("row {row}, column {column}: a cell of an XLSX file holds up to 32,767 characters")]
+    CellTooLong { row: u64, column: String },
+    /// The row counts from 1.
+    #[error("row {row}: a sheet of an XLSX file holds up to 1,048,576 rows, with its header")]
+    SheetFull { row: u64 },
+    #[error("could not write the XLSX file: {0}")]
+    Xlsx(#[from] rust_xlsxwriter::XlsxError),
     #[error("the compare was cancelled")]
     CompareCancelled,
     #[error("choose the columns that identify a row")]

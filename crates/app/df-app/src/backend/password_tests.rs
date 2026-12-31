@@ -11,7 +11,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::password::{PasswordRequest, Passwords};
 use super::tests::profile;
-use super::{ActiveSource, Core, profile_store};
+use super::{ActiveSource, Core, Opener, profile_store};
 use crate::workspace::tests::Folder;
 
 /// Nothing listens there, so a session that has its password is refused at once.
@@ -47,7 +47,9 @@ fn is_missing(error: &CoreError) -> bool {
 }
 
 async fn error_of(core: &Core) -> CoreError {
-    core.session().await.expect_err("no session can open")
+    core.session(Opener::Explorer)
+        .await
+        .expect_err("no session can open")
 }
 
 #[tokio::test]
@@ -110,7 +112,7 @@ async fn sessions_opened_together_ask_one_after_the_other() {
 async fn work_nobody_asked_for_fails_without_a_question() {
     let (core, mut requests) = asking(source(PasswordStorage::Never, NO_SERVER));
 
-    let error = core.session_without_asking().await;
+    let error = core.session_without_asking(Opener::Explorer).await;
 
     assert!(is_missing(&error.expect_err("no password is known")));
     assert!(requests.try_recv().is_err());
@@ -160,7 +162,7 @@ async fn a_live_server_takes_the_typed_password_and_refuses_a_wrong_one() {
 
     // The wrong one was not kept, so it asks again.
     let (session, ()) = tokio::join!(
-        core.session(),
+        core.session(Opener::Explorer),
         answer(&mut requests, secret("Audit_pass1!"))
     );
     let mut session = session.expect("it connects");

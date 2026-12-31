@@ -4,13 +4,13 @@ use std::future::Future;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use df_core::{CoreError, Explorer, KeyBrowser, QueryTab, TableGrid, ValuePanel};
+use df_core::{CoreError, Explorer, KeyBrowser, OpenSessions, QueryTab, TableGrid, ValuePanel};
 use df_driver_api::{ConnectionConfig, SchemaObjects, Session, TableDetails};
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinSet;
 
 use super::{
-    ActiveSource, BrowseCommand, Command, Reply, default_page_size, import::sample_file,
+    ActiveSource, BrowseCommand, Command, Opener, Reply, default_page_size, import::sample_file,
     password::Passwords, query,
 };
 
@@ -52,6 +52,8 @@ pub(super) async fn serve(core: Core, mut commands: mpsc::UnboundedReceiver<Comm
 pub(super) struct Core {
     source: RwLock<ActiveSource>,
     pub(super) passwords: Passwords,
+    /// Those open now, as the source's [`Backend`](super::Backend) lists them.
+    pub(super) sessions: Arc<OpenSessions<Opener>>,
     pub(super) explorer: Mutex<Option<Explorer>>,
     pub(super) grid: Mutex<Option<TableGrid>>,
     /// Rows the grid reads per page.
@@ -77,6 +79,7 @@ impl Core {
             source: RwLock::new(source),
             // Nobody to ask until the sources put their own.
             passwords: Passwords::nobody(),
+            sessions: Arc::default(),
             explorer: Mutex::default(),
             grid: Mutex::default(),
             page_size: default_page_size(),
@@ -95,6 +98,7 @@ impl Core {
     fn renewed(&self) -> Self {
         let mut core = Self::new(self.source());
         core.passwords = self.passwords.renewed();
+        core.sessions = self.sessions.clone();
         core.page_size = self.page_size.clone();
         core
     }
@@ -163,6 +167,9 @@ impl Core {
             BrowseCommand::Compare(request, reply) => {
                 answer(reply, self.compare_tables(request).await)
             }
+            BrowseCommand::CompareStructure(request, reply) => {
+                answer(reply, self.compare_structure(request).await)
+            }
             BrowseCommand::StopCount => self.stop_grid(),
             BrowseCommand::RunAction(confirmation, reply) => {
                 answer(reply, self.run_action(confirmation).await)
@@ -170,6 +177,7 @@ impl Core {
             BrowseCommand::RunScript(confirmation, reply) => {
                 answer(reply, self.run_script(confirmation).await)
             }
+            BrowseCommand::CloseSession(id, opener) => self.close_session(id, opener).await,
             BrowseCommand::Reconnect => self.drop_sessions().await,
             BrowseCommand::StopAction => query::cancel(&self.action_canceller),
             BrowseCommand::GenerateDdl(engine, request, reply) => {
@@ -196,17 +204,7 @@ impl Core {
     }
 
     pub(super) async fn explorer_session(&self) -> Result<Explorer, CoreError> {
-        Ok(Explorer::new(self.session().await?))
-    }
-
-    /// The grid keeps its own: opening a table always starts another.
-    async fn drop_sessions(&self) {
-        *self.explorer.lock().await = None;
-        *self.action_tab.lock().await = None;
-        *self.ddl_session.lock().await = None;
-        *self.search_session.lock().await = None;
-        *self.keys.lock().await = None;
-        *self.value.lock().await = None;
+        Ok(Explorer::new(self.session(Opener::Explorer).await?))
     }
 
     async fn schemas(&self) -> Result<Vec<String>, CoreError> {

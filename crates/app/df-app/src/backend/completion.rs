@@ -6,7 +6,7 @@ use df_core::completion::{Suggestion, complete, complete_documents};
 use df_core::{CoreError, Explorer, home_schema};
 use df_driver_api::Engine;
 
-use super::{Backend, BrowseCommand, Core, Reply, answer, get_or_open};
+use super::{Backend, BrowseCommand, Core, Opener, Reply, answer, get_or_open};
 
 pub struct CompletionRequest {
     /// The console that asks.
@@ -59,7 +59,11 @@ impl Core {
     ) -> Result<Vec<Suggestion>, CoreError> {
         let mut explorer = self.explorer.lock().await;
         // It comes with typing, which must not bring up a question for the password.
-        let open = async { Ok(Explorer::new(self.session_without_asking().await?)) };
+        let open = async {
+            Ok(Explorer::new(
+                self.session_without_asking(Opener::Explorer).await?,
+            ))
+        };
         let explorer = get_or_open(&mut explorer, open).await?;
         let config = self.config();
         if config.engine == Engine::MongoDb {

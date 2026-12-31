@@ -78,14 +78,15 @@ const VERIFY_FULL: &str = "Verify CA and host";
 
 /// Whether the engine's driver checks certificates, against a CA file of the user's too.
 pub fn checks_certificates(engine: Engine) -> bool {
-    matches!(engine, Engine::Postgres | Engine::Redis)
+    matches!(engine, Engine::Postgres | Engine::Redis | Engine::SqlServer)
 }
 
 /// The modes the engine's driver connects with, as the dropdown names them.
 pub fn ssl_modes(engine: Engine) -> Vec<&'static str> {
     match engine {
-        _ if checks_certificates(engine) => vec![OFF, REQUIRE, VERIFY_CA, VERIFY_FULL],
-        Engine::MongoDb => vec![OFF, REQUIRE, VERIFY_FULL],
+        Engine::Postgres | Engine::Redis => vec![OFF, REQUIRE, VERIFY_CA, VERIFY_FULL],
+        // Their drivers cannot check the certificate without its name.
+        Engine::SqlServer | Engine::MongoDb => vec![OFF, REQUIRE, VERIFY_FULL],
         _ => vec![OFF, REQUIRE],
     }
 }

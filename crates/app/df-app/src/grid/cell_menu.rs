@@ -114,7 +114,9 @@ fn fill(
         state.delegate_mut().context_menu(row, menu, window, cx)
     });
     let delegate = table.read(cx).delegate();
-    let menu = menu.separator().item(value_entry((row, position), table));
+    let menu = menu
+        .separator()
+        .item(value_entry((row, position), table, cx));
     let column = delegate.layout.source(position);
     let Some(column) = column.filter(|_| delegate.can_order()) else {
         return menu;

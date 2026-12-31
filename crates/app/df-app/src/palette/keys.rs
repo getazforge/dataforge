@@ -6,7 +6,7 @@ use gpui_kit::{App, actions};
 
 use crate::shortcuts::bind;
 #[cfg(test)]
-pub(super) use crate::shortcuts::keystroke;
+pub(super) use crate::shortcuts::keystrokes;
 
 actions!(palette, [OpenCommands, OpenObjects, OpenSettings, Quit]);
 

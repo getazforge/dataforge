@@ -2,9 +2,52 @@
 //! first one.
 
 use df_driver_api::Engine;
-use df_sql::lexer::{TokenKind, tokenize};
+use df_sql::Dialect;
+use df_sql::lexer::{TokenKind, tokenize, tokenize_as};
 
 use super::transaction::{TxEffect, effect_of};
+
+/// Whether the statement is a commit the server can run. One it cannot parse, such as
+/// `commit garbage`, ends nothing: it fails like any other statement.
+pub(super) fn is_commit(engine: Engine, statement: &df_sql::Statement<'_>) -> bool {
+    let words = words(statement.text);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    if engine == Engine::SqlServer
+        && let ["commit", "tran" | "transaction", ..] = words.as_slice()
+    {
+        return names_one_transaction_at_most(statement.text);
+    }
+    let ["commit" | "end", rest @ ..] = words.as_slice() else {
+        return false;
+    };
+    let rest = match rest {
+        ["work" | "transaction", rest @ ..] => rest,
+        _ => rest,
+    };
+    matches!(rest, [] | ["and", "chain"] | ["and", "no", "chain"])
+}
+
+/// Whether nothing but a name follows `commit transaction`: a word, a delimited
+/// identifier or a variable.
+fn names_one_transaction_at_most(text: &str) -> bool {
+    let tokens: Vec<_> = tokenize_as(Dialect::SqlServer, text)
+        .into_iter()
+        .filter(|t| !t.kind.is_trivia() && t.kind != TokenKind::Semicolon)
+        .collect();
+    match tokens.get(2..).unwrap_or_default() {
+        [] => true,
+        [name] => matches!(name.kind, TokenKind::Word | TokenKind::QuotedIdent),
+        [at, name] => at.text(text) == "@" && name.kind == TokenKind::Word,
+        _ => false,
+    }
+}
+
+/// A [`is_commit`] that opens no other transaction in place of the one it ends.
+pub(super) fn is_plain_commit(engine: Engine, statement: &df_sql::Statement<'_>) -> bool {
+    is_commit(engine, statement)
+        && !matches!(words(statement.text).as_slice(), [.., and, chain]
+        if and == "and" && chain == "chain")
+}
 
 /// Whether the server must be asked what a statement left of the transaction. A failed
 /// batch may have rolled it back or left one it opened, a rollback may only have gone
@@ -17,7 +60,7 @@ pub(super) fn may_have_moved(
 ) -> bool {
     match effect_of(engine, statement) {
         _ if !succeeded => true,
-        TxEffect::Ends | TxEffect::RollsBack => true,
+        TxEffect::Ends | TxEffect::RollsBack | TxEffect::Chains => true,
         TxEffect::Begins => goes_on_to_move(engine, statement),
         TxEffect::None => engine == Engine::SqlServer && moves_from_inside(&words(statement.text)),
     }
@@ -89,6 +132,53 @@ mod tests {
 
     fn goes_on(sql: &str) -> bool {
         goes_on_to_move(Engine::SqlServer, &df_sql::split(sql)[0])
+    }
+
+    #[test]
+    fn only_a_commit_the_server_can_parse_is_one() {
+        let commits = |sql: &str| is_commit(Engine::Postgres, &df_sql::split(sql)[0]);
+        for sql in [
+            "commit",
+            "COMMIT work;",
+            "end transaction",
+            "/* a */ commit -- b",
+            "commit and chain",
+            "end and no chain",
+        ] {
+            assert!(commits(sql), "{sql}");
+        }
+        for sql in [
+            "commit garbage",
+            "commit 1",
+            "commit and",
+            "commit prepared 'a'",
+            "rollback",
+            "select 1",
+        ] {
+            assert!(!commits(sql), "{sql}");
+        }
+    }
+
+    #[test]
+    fn only_sql_server_commits_a_named_transaction() {
+        let commits = |engine, sql: &str| is_commit(engine, &df_sql::split(sql)[0]);
+        for sql in [
+            "commit tran",
+            "COMMIT TRANSACTION t1;",
+            "commit /* a */ tran [my point]",
+            "commit tran \"my point\"",
+            "commit transaction @name",
+        ] {
+            assert!(commits(Engine::SqlServer, sql), "{sql}");
+        }
+        for sql in ["commit tran 1", "commit tran a b", "commit tran a select 1"] {
+            assert!(!commits(Engine::SqlServer, sql), "{sql}");
+        }
+        for engine in [Engine::Postgres, Engine::MySql, Engine::Sqlite] {
+            for sql in ["commit tran", "commit transaction t1"] {
+                assert!(!commits(engine, sql), "{engine}: {sql}");
+            }
+        }
     }
 
     #[test]

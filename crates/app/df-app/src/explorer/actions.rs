@@ -64,6 +64,7 @@ pub(super) enum Run {
     Import,
     CopyTable,
     CompareData,
+    CompareStructure,
 }
 
 impl Run {
@@ -98,6 +99,7 @@ impl Run {
                 "import" => Some(Self::Import),
                 "copy_table" => Some(Self::CopyTable),
                 "compare_data" => Some(Self::CompareData),
+                "compare_structure" => Some(Self::CompareStructure),
                 _ => None,
             }
         }
@@ -120,6 +122,7 @@ pub(super) fn can_run(command: &Command, node: &Node, engine: Engine) -> bool {
             Some(Run::CopyTable | Run::CompareData) => {
                 !matches!(engine, Engine::MongoDb | Engine::Redis)
             }
+            Some(Run::CompareStructure) => engine == Engine::Postgres,
             // The command is offered for every kind, the scripts only for some.
             Some(Run::GenerateDdl) => ddl::request(node).is_some(),
             Some(Run::Import) => import::supports(engine),
@@ -148,6 +151,8 @@ impl ExplorerPanel {
     pub fn accepts(&self, command: &Command, node: &Node) -> bool {
         self.backend_of(node)
             .is_some_and(|backend| can_run(command, node, backend.engine()))
+            && (Run::of(command) != Some(Run::CompareStructure)
+                || !self.other_schemas(node).is_empty())
     }
 
     /// Runs a command on an object. Does nothing unless it [accepts](Self::accepts) it.
@@ -182,6 +187,7 @@ impl ExplorerPanel {
                     source: backend,
                     schema: node.schema.clone(),
                     table: (node.kind != ObjectKind::Schema).then(|| node.name.clone()),
+                    output: self.output.clone(),
                 };
                 transfer::import(into, Rc::new(Self::relist(cx)), window, cx);
             }
@@ -191,6 +197,7 @@ impl ExplorerPanel {
                 let output = self.output.clone();
                 data_transfer::compare_with(left, &self.sources, output, window, cx);
             }
+            Run::CompareStructure => self.compare_structure(node, backend, window, cx),
         }
     }
 

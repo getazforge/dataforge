@@ -178,12 +178,9 @@ fn reached<T>(result: Result<T, DriverError>, call: &str) {
 }
 
 #[tokio::test]
-async fn every_call_reaches_the_session_behind_the_tunnel() {
+async fn every_call_reaches_the_session_behind() {
     let handle = Arc::new(Handle);
-    let mut s = TunneledSession {
-        inner: Box::new(Echo(handle.clone())),
-        _tunnel: (),
-    };
+    let mut s = HoldingSession::new(Box::new(Echo(handle.clone())), ());
 
     reached(s.execute("q", 1).await, "execute q 1");
     reached(

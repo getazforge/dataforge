@@ -9,7 +9,7 @@ use df_core::{CoreError, ValuePanel};
 use df_driver_api::DriverError;
 
 use super::command::Reply;
-use super::{Backend, BrowseCommand, Core, worker::answer};
+use super::{Backend, BrowseCommand, Core, Opener, worker::answer};
 
 /// A cell of a table.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,7 +61,7 @@ impl Core {
         let session = match open {
             Some(panel) => panel.into_session(),
             // The grid has the value too, which is no reason to ask for a password.
-            None => self.session_without_asking().await?,
+            None => self.session_without_asking(Opener::Value).await?,
         };
         let canceller = session.canceller();
         let engine = self.config().engine;

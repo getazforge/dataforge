@@ -1,14 +1,13 @@
-//! The compare tab, and the button that compares one result of a console with another.
+//! What a compare shows, and the button that compares one result of a console with another.
 
 use df_core::compare::data::DataDiff;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_kit::component::tab::Tab;
 use gpui_kit::*;
 
-use super::{ConsoleOutput, OutputPanel, Shown, View, tab};
+use super::{ConsoleOutput, OutputPanel, Shown, View};
 use crate::data_transfer::{self, DiffView, ResultSide};
 
 impl OutputPanel {
@@ -22,14 +21,6 @@ impl OutputPanel {
     ) {
         self.diff = Some(cx.new(|cx| DiffView::new(title, diff, window, cx)));
         self.opened(Shown::Diff, cx);
-    }
-
-    fn close_diff(&mut self, cx: &mut Context<Self>) {
-        self.diff = None;
-        if self.shown == Shown::Diff {
-            self.shown = Shown::Console;
-        }
-        cx.notify();
     }
 
     /// Compares the result on screen with another of the console's.
@@ -69,21 +60,6 @@ impl OutputPanel {
             })
         }))
     }
-}
-
-pub(super) fn diff_tab(diff: &Entity<DiffView>, cx: &mut Context<OutputPanel>) -> Tab {
-    let close = Button::new("close-diff")
-        .icon(IconName::Close)
-        .tooltip("Close compare")
-        .xsmall()
-        .ghost()
-        .tab_stop(false)
-        .on_click(cx.listener(|this, _, _, cx| {
-            // The click would otherwise also select the tab being closed.
-            cx.stop_propagation();
-            this.close_diff(cx);
-        }));
-    tab(IconName::Columns2, diff.read(cx).title()).suffix(close)
 }
 
 fn compare_results(

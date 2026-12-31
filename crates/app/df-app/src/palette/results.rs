@@ -3,7 +3,7 @@
 
 use df_core::ObjectKind;
 use df_core::commands::{self, Command, Group, Menu};
-use df_core::keymap::{Action, Chord, Keymap};
+use df_core::keymap::{Action, Keymap, Shortcut};
 use gpui_kit::component::command::CommandItem;
 use gpui_kit::component::{ActiveTheme, Disableable};
 use gpui_kit::*;
@@ -28,6 +28,7 @@ pub enum AppCommand {
     DataSources,
     NewQueryFile,
     Files,
+    Sessions,
     CloseProject,
     Quit,
     About,
@@ -54,6 +55,7 @@ impl AppCommand {
             "close_project" => Some(Self::CloseProject),
             "new_query_file" => Some(Self::NewQueryFile),
             "files" => Some(Self::Files),
+            "sessions" => Some(Self::Sessions),
             "data_sources" => Some(Self::DataSources),
             "about" => Some(Self::About),
             _ => None,
@@ -102,6 +104,7 @@ impl Targets<'_> {
                 AppCommand::MoveToFolder => self.available.movable,
                 AppCommand::Settings
                 | AppCommand::DataSources
+                | AppCommand::Sessions
                 | AppCommand::Quit
                 | AppCommand::About
                 | AppCommand::FindObject
@@ -126,7 +129,7 @@ impl Targets<'_> {
 
 pub struct FoundCommand {
     pub command: &'static Command,
-    chord: Option<Chord>,
+    shortcut: Option<Shortcut>,
     pub enabled: bool,
 }
 
@@ -142,7 +145,7 @@ pub enum Results {
 }
 
 impl Results {
-    pub fn search(query: &str, recent: &[&str], targets: &Targets) -> Self {
+    pub fn search(query: &str, recent: &[&str], targets: &Targets, keymap: &Keymap) -> Self {
         match query.strip_prefix(OBJECTS_PREFIX) {
             Some(name) => {
                 let explorer = targets.explorer;
@@ -156,12 +159,12 @@ impl Results {
                 Self::Objects(found.collect())
             }
             None => Self::Commands(
-                commands::search(query, recent, &Keymap::base())
+                commands::search(query, recent, keymap)
                     .into_iter()
                     .map(|found| FoundCommand {
                         enabled: targets.accept(found.command),
                         command: found.command,
-                        chord: found.chord,
+                        shortcut: found.shortcut,
                     })
                     .collect(),
             ),
@@ -183,7 +186,7 @@ impl Results {
 
 /// `menu` is the title of the main menu's that has the command.
 fn command_item(found: &FoundCommand, menu: &'static str) -> CommandItem {
-    let (command, chord) = (found.command, found.chord);
+    let (command, keys) = (found.command, found.shortcut);
     CommandItem::new()
         .label(command.title())
         .disabled(!found.enabled)
@@ -191,7 +194,7 @@ fn command_item(found: &FoundCommand, menu: &'static str) -> CommandItem {
             popup::list_row(popup::command_icon(command).map(popup::list_icon))
                 .child(command.title())
                 .child(muted(menu, cx))
-                .children(chord.map(|chord| div().ml_auto().child(popup::shortcut(chord, cx))))
+                .children(keys.map(|keys| div().ml_auto().child(popup::shortcut(keys, cx))))
         })
 }
 
