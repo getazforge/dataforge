@@ -139,7 +139,7 @@ fn comment(line: &str) -> String {
     format!("-- {}\n", line.replace(['\r', '\n'], " "))
 }
 
-fn script(statements: &[String]) -> String {
+pub(crate) fn script(statements: &[String]) -> String {
     statements
         .iter()
         .map(|statement| format!("{statement};\n"))
