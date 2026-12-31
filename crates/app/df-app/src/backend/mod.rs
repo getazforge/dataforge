@@ -51,7 +51,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 
 use command::Reply;
 pub use command::{BrowseCommand, Command};
-pub use copy::{CompareRequest, CopyRequest, Lent};
+pub use copy::{CompareRequest, CopyRequest, Lent, StructureRequest};
 pub use ddl::DdlRequest;
 pub use export::{COPY_LIMIT, Export, ExportText, PREVIEW_ROWS};
 pub use grid::{CellEdit, Edited, Failure, Page, SubmitFrom, Submitted, TableRows};

@@ -87,6 +87,7 @@ pub struct Reveal;
 pub struct Displayed;
 
 /// What a console opened for a script starts with.
+#[derive(Clone)]
 pub struct Script {
     /// `None` names the console after its number.
     pub title: Option<SharedString>,

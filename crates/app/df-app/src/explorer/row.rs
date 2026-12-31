@@ -224,12 +224,28 @@ pub(super) fn row(
                 let _ = panel.update(cx, |this, cx| this.open(ix, &id, window, cx));
             })
         });
+    let schema = explorer
+        .node(&item.id)
+        .filter(|node| node.kind == ObjectKind::Schema && !bookmarked);
+    let paired = schema.is_some_and(|node| explorer.is_paired(node));
+    let content = content.when(schema.is_some(), |content| {
+        let (panel, id) = (panel.downgrade(), item.id.clone());
+        content.on_click(move |event, _, cx| {
+            if event.modifiers().secondary(cx) {
+                // The tree would select it alone.
+                cx.stop_propagation();
+                // The explorer is gone only while the window closes.
+                let _ = panel.update(cx, |this, cx| this.select_beside(ix, &id, cx));
+            }
+        })
+    });
     let content = folders::drags(content, item, panel, cx);
     let height = row_height(HEIGHT, cx);
     ListItem::new(ix).h(height).p_0().text_sm().child(
         h_flex()
             .h(height)
             .when_some(tint, |row, tint| row.bg(tint.opacity(TINT)))
+            .when(paired, |row| row.bg(theme.list_active))
             .px_1()
             .whitespace_nowrap()
             .children(guides)

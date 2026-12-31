@@ -18,6 +18,18 @@ pub fn is_production(source: &str, cx: &App) -> bool {
     source_label::of(source, cx).environment == Some(Environment::Production)
 }
 
+/// What is asked before all of `script` runs on `source`, whatever it does.
+pub fn script_question(source: &str, engine: Engine, script: &str, cx: &App) -> Question {
+    let losing = query::losses(engine, script).into_iter();
+    let losses = losing.flat_map(|(_, losses)| losses).collect();
+    let question = if is_production(source, cx) {
+        Question::production(source, script.to_owned())
+    } else {
+        Question::anywhere(source, script.to_owned())
+    };
+    question.about(losses)
+}
+
 /// What is asked before `script` runs on `source`, if anything: on production about every
 /// write, and anywhere about a statement that updates or deletes without a `where`, or
 /// empties or drops an object.
@@ -26,8 +38,7 @@ pub fn question(source: &str, engine: Engine, script: &str, cx: &App) -> Option<
     let losing = query::losses(engine, script);
     if production {
         let asks = !losing.is_empty() || query::may_write(engine, script);
-        let losses = losing.into_iter().flat_map(|(_, losses)| losses).collect();
-        return asks.then(|| Question::production(source, script.to_owned()).about(losses));
+        return asks.then(|| script_question(source, engine, script, cx));
     }
     if losing.is_empty() {
         return None;

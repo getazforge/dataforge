@@ -2,6 +2,8 @@
 //! files define only what they hold, so nothing else of the schema is proposed for
 //! dropping: it is listed as not compared, with the reason.
 
+use std::collections::BTreeSet;
+
 use df_driver_api::{ColumnDefault, Engine, RoutineKind, Session, TableDefinition};
 
 use super::read::{begin_read, end_read};
@@ -93,8 +95,14 @@ pub async fn compare_ddl(
         }));
         compared
     });
+    let mut tables = diff::paired(origin, tables);
+    // The files say nothing of the others.
+    tables.retain(|table| table.origin.is_some());
     Ok(Comparison {
+        origin: schema.to_owned(),
         target: schema.to_owned(),
+        tables,
+        left_out: BTreeSet::new(),
         differences,
         skipped,
         not_compared,

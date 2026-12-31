@@ -1,5 +1,7 @@
 //! Reading both schemas the same way.
 
+use std::collections::BTreeSet;
+
 use df_driver_api::{ColumnDefault, Engine, Session, TableDefinition};
 use df_sql::requalify;
 
@@ -26,28 +28,42 @@ pub async fn compare_schemas(
     begin_read(engine, session, tx_state, &[origin, target]).await?;
     let read = read_both(session, origin, target).await;
     let ended = end_read(session).await;
-    let ((mut origin_tables, origin_skipped), (target_tables, target_skipped)) = read?;
+    let ((origin_tables, origin_skipped), (target_tables, target_skipped)) = read?;
     ended?;
 
-    for (_, definition) in &mut origin_tables {
-        move_to(definition, origin, target);
+    Ok(Comparison::of(
+        (origin, origin_tables),
+        (target, target_tables),
+        [origin_skipped, target_skipped].concat(),
+    ))
+}
+
+impl Comparison {
+    /// Compares the tables read from two schemas. One that is `skipped` on one side is
+    /// neither missing nor extra on the other.
+    pub fn of(
+        (origin, mut origin_tables): (&str, Tables),
+        (target, mut target_tables): (&str, Tables),
+        mut skipped: Vec<String>,
+    ) -> Self {
+        skipped.sort();
+        skipped.dedup();
+        origin_tables.retain(|(name, _)| !skipped.contains(name));
+        target_tables.retain(|(name, _)| !skipped.contains(name));
+        let mut moved = origin_tables.clone();
+        for (_, definition) in &mut moved {
+            move_to(definition, origin, target);
+        }
+        Self {
+            origin: origin.to_owned(),
+            target: target.to_owned(),
+            differences: diff::differences(&moved, &target_tables),
+            tables: diff::paired(origin_tables, target_tables),
+            left_out: BTreeSet::new(),
+            skipped,
+            not_compared: Vec::new(),
+        }
     }
-    // A table that is skipped on one side is neither missing nor extra on the other.
-    let mut skipped = [origin_skipped, target_skipped].concat();
-    skipped.sort();
-    skipped.dedup();
-    let compared = |tables: Tables| -> Tables {
-        tables
-            .into_iter()
-            .filter(|(name, _)| !skipped.contains(name))
-            .collect()
-    };
-    Ok(Comparison {
-        target: target.to_owned(),
-        differences: diff::differences(&compared(origin_tables), &compared(target_tables)),
-        skipped,
-        not_compared: Vec::new(),
-    })
 }
 
 /// Opens the read-only transaction `schemas` are read in, with an empty search path.

@@ -150,6 +150,7 @@ pub fn command_icon(command: &Command) -> Option<IconName> {
         "import" => IconName::Download,
         "copy_table" => IconName::Copy,
         "compare_data" => IconName::Columns2,
+        "compare_structure" => IconName::ArrowLeftRight,
         "refresh" => IconName::RefreshCw,
         "rename" => IconName::TextCursorInput,
         "truncate" => IconName::Eraser,

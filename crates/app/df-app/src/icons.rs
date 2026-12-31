@@ -16,6 +16,7 @@ const BADGE: Pixels = px(16.);
 icon_assets!(
     AppIcons,
     [
+        ArrowLeftRight,
         ArrowUpDown,
         Binary,
         Bookmark,
