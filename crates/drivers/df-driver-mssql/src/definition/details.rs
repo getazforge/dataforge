@@ -1,6 +1,8 @@
 //! A table as the explorer and a table tab use it, read by the queries of its definition.
 
-use df_driver_api::{DriverError, ForeignKey, IndexInfo, KeyInfo, Row, TableDetails};
+use df_driver_api::{
+    DriverError, ForeignKey, IndexInfo, KeyInfo, ReferencingKey, Row, TableDetails,
+};
 
 use super::{column, constraint, find, index};
 use crate::MssqlSession;
@@ -24,7 +26,7 @@ pub(crate) async fn describe(
     let mut keys: Vec<KeyInfo> = constraint::by_name(&key_rows).map(key).collect();
     keys.sort_by(|a, b| a.name.cmp(&b.name));
 
-    let foreign_key_rows = query(session, constraint::FOREIGN_KEYS, &object).await?;
+    let foreign_key_rows = constraint::foreign_keys(session, &object).await?;
     let foreign_keys = constraint::by_name(&foreign_key_rows)
         .map(foreign_key)
         .collect();
@@ -51,6 +53,25 @@ pub(crate) async fn describe(
         indexes,
         row_locator: ordinary.then(|| ROW_LOCATOR.to_owned()),
     })
+}
+
+pub(crate) async fn referencing_keys(
+    session: &mut MssqlSession,
+    schema: &str,
+    table: &str,
+) -> Result<Vec<ReferencingKey>, DriverError> {
+    let Some((object, _)) = find(session, schema, table).await? else {
+        return Ok(Vec::new());
+    };
+    let rows = constraint::referencing_keys(session, &object).await?;
+    // Two schemas may have a key of one name.
+    let by_key = rows.chunk_by(|a, b| [8, 9, 0].iter().all(|&at| text(a, at) == text(b, at)));
+    let keys = by_key.map(|rows| ReferencingKey {
+        schema: text(&rows[0], 8),
+        table: text(&rows[0], 9),
+        key: foreign_key(rows),
+    });
+    Ok(keys.collect())
 }
 
 /// The values of one column of a constraint's rows.

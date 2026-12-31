@@ -16,7 +16,7 @@ use df_driver_api::{DriverError, Param, TableDefinition};
 use crate::MssqlSession;
 use crate::catalog::{flag, query, text};
 
-pub(crate) use details::describe;
+pub(crate) use details::{describe, referencing_keys};
 pub(crate) use view::view;
 
 /// The object's id and whether it is an ordinary table: not a view, and not partitioned,

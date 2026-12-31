@@ -1,16 +1,19 @@
 //! Catalog queries. Listing a schema reads names only (`pg_class`, `pg_proc`); columns,
 //! keys and indexes load when a table is described.
 
+mod constraints;
+
 use std::collections::BTreeMap;
 
 use df_driver_api::{
-    ColumnInfo, DriverError, ErrorKind, ForeignKey, IndexDefinition, IndexInfo, KeyInfo,
-    RoutineEntry, RoutineKind, SchemaObjects, TableDetails, TableEntry, ViewDefinition,
+    ColumnInfo, DriverError, ErrorKind, IndexDefinition, IndexInfo, RoutineEntry, RoutineKind,
+    SchemaObjects, TableDetails, TableEntry, ViewDefinition,
 };
 use tokio_postgres::Row;
 use tokio_postgres::types::ToSql;
 
 use crate::{PgSession, error};
+pub(crate) use constraints::referencing_keys;
 
 /// `pg_toast` and the per-session `pg_temp_*` schemas start with `pg_` as well.
 const LIST_SCHEMAS: &str = "\
@@ -76,22 +79,6 @@ select a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), not a.attnotn
 from t join pg_catalog.pg_attribute a on a.attrelid = t.oid
 where a.attnum > 0 and not a.attisdropped
 order by a.attnum";
-
-/// Key columns in key order; used by keys and foreign keys alike.
-const CONSTRAINTS: &str = "\
-select con.conname, con.contype::text,
-  array(select a.attname from unnest(con.conkey) with ordinality k(num, ord)
-        join pg_catalog.pg_attribute a on a.attrelid = con.conrelid and a.attnum = k.num
-        order by k.ord)::text[],
-  coalesce(rn.nspname, ''), coalesce(rc.relname, ''),
-  array(select a.attname from unnest(con.confkey) with ordinality k(num, ord)
-        join pg_catalog.pg_attribute a on a.attrelid = con.confrelid and a.attnum = k.num
-        order by k.ord)::text[]
-from t join pg_catalog.pg_constraint con on con.conrelid = t.oid
-left join pg_catalog.pg_class rc on rc.oid = con.confrelid
-left join pg_catalog.pg_namespace rn on rn.oid = rc.relnamespace
-where con.contype in ('p', 'u', 'f')
-order by con.conname";
 
 const INDEXES: &str = "\
 select ic.relname, ix.indisunique
@@ -243,9 +230,7 @@ pub(crate) async fn describe_table(
             details.row_locator = Some("ctid".to_owned());
         }
     }
-    for row in query(session, &format!("{TABLE_OID}\n{CONSTRAINTS}"), &params).await? {
-        add_constraint(&mut details, &row)?;
-    }
+    constraints::describe(session, &params, &mut details).await?;
     for row in query(session, &format!("{TABLE_OID}\n{INDEXES}"), &params).await? {
         details.indexes.push(IndexInfo {
             name: get(&row, 0)?,
@@ -325,27 +310,6 @@ pub(crate) async fn routine_source(
         DriverError::new(ErrorKind::Server, format!("no source for `{signature}`"))
     })?;
     get(row, 0)
-}
-
-fn add_constraint(details: &mut TableDetails, row: &Row) -> Result<(), DriverError> {
-    let (name, kind, columns): (String, String, Vec<String>) =
-        (get(row, 0)?, get(row, 1)?, get(row, 2)?);
-    if kind == "f" {
-        details.foreign_keys.push(ForeignKey {
-            name,
-            columns,
-            referenced_schema: get(row, 3)?,
-            referenced_table: get(row, 4)?,
-            referenced_columns: get(row, 5)?,
-        });
-    } else {
-        details.keys.push(KeyInfo {
-            name,
-            columns,
-            primary: kind == "p",
-        });
-    }
-    Ok(())
 }
 
 pub(crate) async fn query(

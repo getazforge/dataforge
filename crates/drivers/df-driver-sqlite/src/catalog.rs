@@ -2,8 +2,8 @@
 //! are bound as parameters and never quoted into the text.
 
 use df_driver_api::{
-    ColumnInfo, DriverError, ExecOutcome, ForeignKey, IndexInfo, KeyInfo, Param, Row,
-    SchemaObjects, Session, TableDetails, TableEntry,
+    ColumnInfo, DriverError, ExecOutcome, ForeignKey, IndexInfo, KeyInfo, Param, ReferencingKey,
+    Row, SchemaObjects, Session, TableDetails, TableEntry,
 };
 
 use crate::SqliteSession;
@@ -26,6 +26,13 @@ where hidden <> 1 order by cid";
 
 const FOREIGN_KEYS: &str = "\
 select id, \"table\", \"from\", \"to\" from pragma_foreign_key_list(?1, ?2) order by id, seq";
+
+/// The tables of a schema with a foreign key to one of its tables: a key never leaves its
+/// schema.
+const REFERENCING_TABLES: &str = "\
+select distinct t.name from pragma_table_list t, pragma_foreign_key_list(t.name, t.schema) f
+where t.schema = ?1 collate nocase and t.type = 'table' and f.\"table\" = ?2 collate nocase
+order by t.name";
 
 const INDEXES: &str = "\
 select name, \"unique\", origin from pragma_index_list(?1, ?2) order by name";
@@ -191,6 +198,27 @@ async fn foreign_keys(
         }
     }
     Ok(keys)
+}
+
+pub(crate) async fn referencing_keys(
+    session: &mut SqliteSession,
+    schema: &str,
+    table: &str,
+) -> Result<Vec<ReferencingKey>, DriverError> {
+    let mut found = Vec::new();
+    for row in query(session, REFERENCING_TABLES, &[schema, table]).await? {
+        let from = text(&row, 0);
+        for key in foreign_keys(session, schema, &from).await? {
+            if key.referenced_table.eq_ignore_ascii_case(table) {
+                found.push(ReferencingKey {
+                    schema: schema.to_owned(),
+                    table: from.clone(),
+                    key,
+                });
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// A catalog statement is run and recorded like any other.

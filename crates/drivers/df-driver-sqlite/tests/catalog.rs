@@ -380,3 +380,25 @@ async fn a_definition_writes_the_keys_defaults_and_indexes() {
         None
     );
 }
+
+#[tokio::test]
+async fn finds_the_foreign_keys_that_point_to_a_table() {
+    let db = TestDb::new("referencing");
+    let mut session = db.connect().await;
+    for ddl in [
+        "create table p (a text, b text, primary key (b, a))",
+        "create table q (id integer primary key)",
+        // SQLite takes the name in any case, and no columns for the primary key.
+        "create table c (x, y, q references q, foreign key (x, y) references P)",
+    ] {
+        run(&mut session, ddl).await;
+    }
+    let found = session.referencing_keys("main", "p").await.unwrap();
+    let [found] = &found[..] else {
+        panic!("{found:?}");
+    };
+    assert_eq!((&*found.schema, &*found.table), ("main", "c"));
+    assert_eq!(found.key.columns, ["x", "y"]);
+    assert_eq!(found.key.referenced_columns, ["b", "a"]);
+    assert_eq!(session.referencing_keys("main", "c").await.unwrap(), []);
+}
