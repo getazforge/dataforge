@@ -61,7 +61,7 @@ async fn decodes_values_as_the_server_prints_them() {
             &mut s,
             "select 10849.60::numeric(14,2), -0.0012::numeric, null::int, true, 'x'::text, \
              '\\xdead'::bytea, '{\"a\": 1}'::jsonb, date '2025-01-02', \
-             timestamptz '2025-01-02 03:04:05+00'",
+             timestamptz '2025-01-02 03:04:05+00', 'infinity'::date, '-infinity'::timestamptz",
         )
         .await,
     );
@@ -78,6 +78,8 @@ async fn decodes_values_as_the_server_prints_them() {
             Some("{\"a\": 1}"),
             Some("2025-01-02"),
             Some("2025-01-02 03:04:05+00"),
+            Some("infinity"),
+            Some("-infinity"),
         ]
     );
 }
