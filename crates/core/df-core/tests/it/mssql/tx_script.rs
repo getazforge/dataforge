@@ -2,9 +2,9 @@
 //! transaction. They run when `DF_TEST_MSSQL_PORT` is set, with the variables of the
 //! driver's tests. Each test works in its own table.
 
-use super::support::{catalog_turn, run};
+use super::support::{catalog_turn, run, test_server};
 use super::tx_support::{stored, tab, table};
-use df_core::{ScriptMode, TxEnd, TxMode, TxState};
+use df_core::{ParamValues, ScriptMode, TxEnd, TxMode, TxState};
 
 #[tokio::test]
 async fn a_script_in_one_transaction_stops_where_a_block_ends_it() {
@@ -90,6 +90,54 @@ async fn a_script_in_one_transaction_stops_at_its_own_commit_or_rollback() {
         assert_eq!(tab.tx_state(), TxState::Idle, "{end}");
         assert_eq!(stored(&mut other, &table).await, kept, "{end}");
     }
+}
+
+#[tokio::test]
+async fn a_script_that_ends_with_commit_tran_is_committed_by_the_script() {
+    let _turn = catalog_turn().await;
+    let Some((table, _cleanup, mut other)) = table("own_commit").await else {
+        return;
+    };
+    let insert = format!("insert into dbo.{table} values (1, 1)");
+    for end in [
+        "commit tran",
+        "commit transaction",
+        "commit transaction [the load]",
+    ] {
+        run(&mut other, &format!("delete from dbo.{table}")).await;
+        let mut tab = tab(TxMode::Auto).await;
+
+        let script = format!("{insert};\n{end};");
+        let run = tab.run_script(&script, ScriptMode::SingleTransaction).await;
+
+        assert!(
+            matches!(run.transaction, Some(TxEnd::CommittedByScript)),
+            "{end}: {run:?}"
+        );
+        assert_eq!(tab.tx_state(), TxState::Idle, "{end}");
+        assert_eq!(stored(&mut other, &table).await, ["1:1"], "{end}");
+    }
+}
+
+/// A `commit tran` that does not compile leaves the transaction open; one with nothing to
+/// commit leaves none.
+#[tokio::test]
+async fn a_failed_commit_tran_shows_what_the_server_holds() {
+    if test_server().is_none() {
+        return;
+    }
+    let mut tab = tab(TxMode::Manual).await;
+    let params = ParamValues::new();
+    assert!(tab.run_statement("select 1", &params).await.outcome.is_ok());
+
+    let result = tab.run_statement("commit tran @undeclared", &params).await;
+    assert!(result.outcome.is_err(), "{result:?}");
+    assert_eq!(tab.tx_state(), TxState::InTransaction);
+
+    tab.rollback().await.unwrap();
+    let result = tab.run_statement("commit tran", &params).await;
+    assert!(result.outcome.is_err(), "{result:?}");
+    assert_eq!(tab.tx_state(), TxState::Idle);
 }
 
 #[tokio::test]
