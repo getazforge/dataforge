@@ -142,9 +142,6 @@ pub enum CoreError {
         engine: Engine,
         option: &'static str,
     },
-    /// Refused before anything is sent.
-    #[error("DataForge cannot follow foreign keys on {0} yet")]
-    UnsupportedNavigation(Engine),
     /// Refused while editing, before anything is sent.
     #[error("column {0} holds bytes: write them as 0x followed by pairs of hex digits")]
     InvalidHex(String),
@@ -157,6 +154,9 @@ pub enum CoreError {
     NoForeignKey(String),
     #[error("column {0} is NULL: the row references no other row")]
     NullReference(String),
+    /// Refused before anything is sent.
+    #[error("the value of column {0} cannot be looked up")]
+    UnreadableReference(String),
     /// Refused while editing, before anything is sent.
     #[error("`{value}` is not a value of {column}; choose one of: {labels}")]
     NotAnEnumLabel {

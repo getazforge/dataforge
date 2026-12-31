@@ -5,9 +5,9 @@
 use super::support::{DropOnExit, run, session, var};
 use super::table::table;
 use super::turn::shared_turn;
-use crate::{clauses, full_text};
+use crate::{clauses, full_text, related};
 use df_core::TableGrid;
-use df_driver_api::{Engine, ExecOutcome, Row};
+use df_driver_api::{Engine, ExecOutcome, Row, Session};
 use df_driver_mysql::MySqlSession;
 
 /// Keys that are not UTF-8, so that nothing can pass them on as text.
@@ -163,4 +163,20 @@ async fn rows_are_ordered_and_filtered_from_the_grid() {
         run(&mut session, &sql).await;
     }
     clauses::check(Engine::MySql, open(&table).await).await;
+}
+
+#[tokio::test]
+async fn foreign_keys_are_followed_from_both_ends() {
+    let _turn = shared_turn().await;
+    let Some(mut other) = session().await else {
+        return;
+    };
+    let [parent, child] = ["to", "from"].map(|end| format!("df_rel_{}_{end}", std::process::id()));
+    let _cleanup = DropOnExit::new([format!("table {child}"), format!("table {parent}")]);
+    for sql in related::script(&parent, &child, ("varbinary(4)", "0x00FF", "0x01")) {
+        run(&mut other, &sql).await;
+    }
+    let database = var("DF_TEST_MYSQL_DB", "shop");
+    let open = async || Box::new(session().await.unwrap()) as Box<dyn Session>;
+    related::check(Engine::MySql, &database, (&parent, &child), open).await;
 }

@@ -16,5 +16,6 @@ mod mongodb;
 mod mssql;
 mod mysql;
 mod postgres;
+mod related;
 mod saved_formats;
 mod sqlite;

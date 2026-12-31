@@ -5,6 +5,8 @@ use std::borrow::Cow;
 use df_driver_api::Engine;
 use df_sql::{mongo, quote};
 
+use super::bytes;
+
 /// SQL Server's row locator, a pseudo-column: in brackets it would name a column.
 pub(super) const PHYSLOC: &str = "%%physloc%%";
 
@@ -47,9 +49,15 @@ pub(crate) fn literal(engine: Engine, text: &str) -> String {
 }
 
 /// The literal to compare a column of type `type_name` with: [`literal`], or a bare number
-/// where the column holds exact ones. MySQL compares a number with a text as floating point.
+/// where the column holds exact ones, or the bytes a cell shows as `0x…`. MySQL compares a
+/// number with a text as floating point.
 pub(crate) fn typed_literal(engine: Engine, text: &str, type_name: &str) -> String {
-    match quote::is_exact_number(text, type_name) {
+    let is_bytes = || {
+        let shown = bytes::from_shown(text).filter(|_| bytes::is_bytes(engine, type_name));
+        // MySQL has no `0x` without digits.
+        shown.is_some_and(|bytes| !bytes.is_empty())
+    };
+    match quote::is_exact_number(text, type_name) || is_bytes() {
         true => text.to_owned(),
         false => literal(engine, text),
     }

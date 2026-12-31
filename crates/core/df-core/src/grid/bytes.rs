@@ -24,14 +24,22 @@ pub(crate) fn byte_type(
     columns: &[ColumnInfo],
     name: &str,
 ) -> Option<&'static str> {
+    byte_type_of(engine, &columns.iter().find(|c| c.name == name)?.type_name)
+}
+
+/// Whether a column of type `type_name`, declared or as results name it, holds bytes.
+pub(super) fn is_bytes(engine: Engine, type_name: &str) -> bool {
+    byte_type_of(engine, type_name).is_some()
+}
+
+fn byte_type_of(engine: Engine, type_name: &str) -> Option<&'static str> {
     let byte_types: &'static [&str] = match engine {
         Engine::MySql | Engine::MariaDb => &MYSQL_BYTE_TYPES,
         Engine::SqlServer => &MSSQL_BYTE_TYPES,
         _ => return None,
     };
-    let declared = &columns.iter().find(|c| c.name == name)?.type_name;
     // The declared type may end in a length, as in `varbinary(16)`.
-    let base = declared.split('(').next()?;
+    let base = type_name.split('(').next()?;
     byte_types.iter().copied().find(|t| *t == base)
 }
 
