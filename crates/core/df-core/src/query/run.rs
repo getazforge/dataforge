@@ -181,6 +181,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use df_driver_api::Engine;
+    use tracing::subscriber::NoSubscriber;
 
     use super::*;
     use crate::query::scripted::scripted_tab;
@@ -208,6 +209,9 @@ mod tests {
             .with_ansi(false)
             .with_writer(move || writer.clone())
             .finish();
+        // With one subscriber in the process, `tracing` lets a test on another thread,
+        // which has none, switch this event off for all. A second one prevents that.
+        let _second = tracing::Dispatch::new(NoSubscriber::default());
         let _guard = tracing::subscriber::set_default(subscriber);
 
         let values = ParamValues::from([("v".to_owned(), Some("Cf_bound_9".to_owned()))]);
