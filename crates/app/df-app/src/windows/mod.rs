@@ -1,11 +1,13 @@
-//! The windows beside the main one: one of each kind, and a designer for each table. The
-//! main window asks about what is unsaved in them before it goes, and takes them with it.
+//! The windows beside the main one: one of each kind, a designer for each table and a
+//! compare for each pair of schemas. The main window asks about what is unsaved in them
+//! before it goes, and takes them with it.
 
 mod data_sources;
 mod designer;
 mod frame;
 mod place;
 mod settings;
+mod structure;
 #[cfg(test)]
 pub(crate) mod tests;
 mod tool_window;
@@ -35,7 +37,9 @@ pub struct Windows {
     settings: Option<ToolWindow<SettingsPanel>>,
     data_sources: Option<data_sources::DataSources>,
     designers: Vec<designer::Designer>,
-    next_designer: usize,
+    structures: Vec<structure::Structure>,
+    /// Of the next designer or structure compare.
+    next_number: usize,
 }
 
 impl EventEmitter<QuitRequested> for Windows {}
@@ -57,7 +61,8 @@ impl Windows {
             settings: None,
             data_sources: None,
             designers: Vec::new(),
-            next_designer: 0,
+            structures: Vec::new(),
+            next_number: 0,
         }
     }
 
@@ -78,6 +83,9 @@ impl Windows {
         }
         for designer in self.designers.drain(..) {
             designer.window.close_with_app(directory, cx);
+        }
+        for structure in self.structures.drain(..) {
+            structure.window.close_with_app(directory, cx);
         }
     }
 }

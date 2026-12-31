@@ -7,8 +7,8 @@ use tokio::sync::oneshot;
 use super::{Setup, Workspace};
 use crate::backend::{PasswordRequest, Sources};
 use crate::explorer::{
-    AddDataSourceRequested, DataSourcesRequested, DesignerRequested, DisconnectRequested,
-    ExplorerPanel, NewQueryFileRequested, NewQueryRequested, UsagesRequested,
+    AddDataSourceRequested, CompareRequested, DataSourcesRequested, DesignerRequested,
+    DisconnectRequested, ExplorerPanel, NewQueryFileRequested, NewQueryRequested, UsagesRequested,
 };
 use crate::notifications::{self, Notice};
 use crate::output::{Opened, OutputPanel};
@@ -26,6 +26,7 @@ pub(super) struct Events {
     _add_data_source: Subscription,
     _new_file: Subscription,
     _designer: Subscription,
+    _structure: Subscription,
     _passwords: Task<()>,
 }
 
@@ -93,6 +94,14 @@ pub(super) fn watch(
                 .update(cx, |windows, cx| windows.open_designer(requested, cx));
         },
     );
+    let structure = cx.subscribe_in(
+        explorer,
+        window,
+        |this, _, requested: &CompareRequested, _, cx| {
+            this.windows
+                .update(cx, |windows, cx| windows.compare_structure(requested, cx));
+        },
+    );
     let usages = cx.subscribe_in(
         explorer,
         window,
@@ -113,6 +122,7 @@ pub(super) fn watch(
         _data_sources: data_sources,
         _new_file: new_file,
         _designer: designer,
+        _structure: structure,
         _disconnect: disconnect,
         _new_query: new_query,
         _add_data_source: add_data_source,

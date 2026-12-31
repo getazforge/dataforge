@@ -42,7 +42,9 @@ pub mod usages;
 pub mod value_panel;
 pub mod workspace;
 
-pub use compare::{Comparison, Difference, NotCompared, compare_ddl, compare_schemas};
+pub use compare::{
+    ComparedTable, Comparison, Difference, NotCompared, compare_ddl, compare_schemas,
+};
 pub use connection::{
     BundledDriver, ConnectionProfile, OpenSessions, SessionId, SessionInfo, bundled_drivers,
     driver_properties, open_session, test_connection,

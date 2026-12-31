@@ -3,7 +3,7 @@
 
 use df_driver_api::{ColumnDefinition, IndexDefinition, TableDefinition};
 
-use super::Difference;
+use super::{ComparedTable, Difference};
 
 pub(super) fn differences(
     origin: &[(String, TableDefinition)],
@@ -30,6 +30,30 @@ pub(super) fn differences(
         definition: definition.clone(),
     }));
     found
+}
+
+/// Puts the two sides of each table together.
+pub(super) fn paired(
+    origin: Vec<(String, TableDefinition)>,
+    mut target: Vec<(String, TableDefinition)>,
+) -> Vec<ComparedTable> {
+    let mut tables: Vec<_> = origin
+        .into_iter()
+        .map(|(name, definition)| {
+            let same = target.iter().position(|(other, _)| *other == name);
+            ComparedTable {
+                target: same.map(|at| target.remove(at).1),
+                origin: Some(definition),
+                name,
+            }
+        })
+        .collect();
+    tables.extend(target.into_iter().map(|(name, definition)| ComparedTable {
+        name,
+        origin: None,
+        target: Some(definition),
+    }));
+    tables
 }
 
 fn columns(

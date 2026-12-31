@@ -7,7 +7,8 @@
 //! - `bound.*`: values bound to a statement's parameters.
 //!
 //! Such fields are written as `<redacted>`. Only the names are inspected: a secret put
-//! in an ordinary field or in the message is written as given.
+//! in an ordinary field or in the message is written as given. A dependency whose events
+//! do that is left out of the log, see `QUOTES_DATA`.
 
 mod redact;
 
@@ -16,8 +17,14 @@ use std::path::Path;
 
 use tracing::{Level, Subscriber};
 use tracing_appender::rolling::{InitError, RollingFileAppender, Rotation};
+use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::fmt::MakeWriter;
+use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::{SubscriberInitExt, TryInitError};
+
+/// The modules of dependencies whose events hold data. `tiberius` writes each error of
+/// SQL Server with its message, which quotes values and pieces of the statement.
+const QUOTES_DATA: [&str; 1] = ["tiberius::tds::stream::token"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum LogError {
@@ -51,6 +58,11 @@ where
         .fmt_fields(redact::fields())
         .with_writer(writer)
         .finish()
+        .with(
+            Targets::new()
+                .with_default(Level::INFO)
+                .with_targets(QUOTES_DATA.map(|target| (target, LevelFilter::OFF))),
+        )
 }
 
 #[cfg(test)]
@@ -120,6 +132,16 @@ mod tests {
             assert!(log.contains(expected), "{name}: {log}");
             assert_eq!(log.contains("hunter2"), value_written, "{name}: {log}");
         }
+    }
+
+    #[test]
+    fn a_dependency_that_quotes_data_is_left_out() {
+        let log = written(|| {
+            tracing::error!(target: "tiberius::tds::stream::token", "duplicate key (hunter2)");
+            tracing::warn!(target: "tiberius::client::connection", "TLS is off");
+        });
+        assert!(!log.contains("hunter2"), "{log}");
+        assert!(log.contains("TLS is off"), "{log}");
     }
 
     #[test]

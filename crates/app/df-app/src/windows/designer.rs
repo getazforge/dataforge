@@ -68,8 +68,8 @@ impl Windows {
             self.remove_designer(number, cx);
         }
 
-        let number = self.next_designer;
-        self.next_designer += 1;
+        let number = self.next_number;
+        self.next_number += 1;
         let (backend, schema, target) = (backend.clone(), schema.clone(), target.clone());
         let window = ToolWindow::open(
             move |windows| Some(&mut windows.designer(number)?.window),
