@@ -3,8 +3,9 @@
 
 use std::time::{Duration, Instant};
 
-use crate::support::{DropOnExit, catalog_turn, one, run, session};
-use df_driver_api::{ErrorKind, RoutineKind, Session};
+use crate::support::{DropOnExit, catalog_turn, one, run, session, test_server};
+use df_driver_api::{ConnectionConfig, ErrorKind, RoutineKind, Session, SslMode};
+use df_driver_mssql::connect;
 
 /// 2 500 rows.
 const NUMBERS: &str = "with g(n) as (select 1 union all select n + 1 from g where n < 2500) \
@@ -163,4 +164,22 @@ async fn close_stops_a_busy_session_and_refuses_later_statements() {
     assert!(s.closer().is_closed());
     let err = s.execute("select 1", 1).await.unwrap_err();
     assert_eq!(err.kind, ErrorKind::Connection);
+}
+
+/// The server signs its own certificate, so no system root vouches for it.
+#[tokio::test]
+async fn verify_full_refuses_an_untrusted_certificate() {
+    let Some((config, password)) = test_server() else {
+        return;
+    };
+    let config = ConnectionConfig {
+        ssl_mode: SslMode::VerifyFull { root_cert: None },
+        ..config
+    };
+
+    let err = connect(&config, Some(&password)).await.err().unwrap();
+
+    assert_eq!(err.kind, ErrorKind::Connection);
+    assert!(err.message.contains("certificate"), "{err}");
+    assert!(!err.message.contains("Config::"), "{err}");
 }
