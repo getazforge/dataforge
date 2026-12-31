@@ -2,7 +2,7 @@
 
 use std::time::UNIX_EPOCH;
 
-use df_core::{CloseAnswer, CoreError, ScriptRun, TxMode, TxState};
+use df_core::{CloseAnswer, CoreError, Isolation, ScriptRun, TxMode, TxState};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -160,6 +160,23 @@ fn the_toggle_changes_the_mode_unless_it_is_refused(cx: &mut TestAppContext) {
         logged(&workspace, cx),
         [line("auto commit", Outcome::Failed("still open".into()))]
     );
+}
+
+#[gpui_kit::test]
+fn a_chosen_isolation_level_is_asked_again_of_the_next_session(cx: &mut TestAppContext) {
+    let (workspace, mut commands, cx) = open(cx);
+    let panel = console(&workspace, cx);
+    let level = TxRequest::SetIsolation(Isolation::Serializable);
+
+    press("tx-mode", cx);
+    press("Serializable", cx);
+    let (asked, reply) = request(&mut commands, cx);
+    assert_eq!(asked, level);
+    answer(reply, TxState::Idle, None, cx);
+    assert!(logged(&workspace, cx).is_empty());
+
+    cx.update(|_, cx| panel.update(cx, |console, cx| console.session_ended(cx)));
+    assert_eq!(request(&mut commands, cx).0, level);
 }
 
 #[gpui_kit::test]
