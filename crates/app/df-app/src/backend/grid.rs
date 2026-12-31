@@ -4,6 +4,7 @@
 use std::future::Future;
 use std::sync::atomic::Ordering;
 
+use df_core::grid::related::Relation;
 use df_core::grid::{Change, Value, Window};
 use df_core::{CoreError, TableGrid};
 use df_driver_api::Row;
@@ -27,6 +28,8 @@ pub struct Page {
     pub allowed: Vec<Option<Vec<String>>>,
     /// The primary key's columns.
     pub key: Vec<String>,
+    /// The tables its foreign keys point to.
+    pub related: Vec<Relation>,
 }
 
 /// The rows a grid shows: a table's, with the WHERE and ORDER BY it was read with.
@@ -345,6 +348,7 @@ pub(super) fn page(grid: &TableGrid) -> Page {
         inserted,
         allowed,
         key: grid.key_columns().to_vec(),
+        related: grid.foreign_keys().iter().map(Relation::from).collect(),
     }
 }
 
@@ -359,6 +363,7 @@ impl From<Window> for Page {
             inserted: Vec::new(),
             allowed: vec![None; window.columns.len()],
             key: Vec::new(),
+            related: Vec::new(),
             window,
         }
     }

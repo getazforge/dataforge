@@ -38,6 +38,7 @@ pub(super) fn page(edits: &[(usize, usize, &str)], pending: usize) -> Page {
         inserted: Vec::new(),
         allowed: vec![None, Some(vec!["sad".into(), "ok".into()])],
         key: vec!["name".into()],
+        related: Vec::new(),
     }
 }
 
@@ -57,6 +58,7 @@ pub(super) fn open_on(
     let mut commands = Commands {
         received,
         pages: Vec::new(),
+        referencing: Vec::new(),
     };
     cx.update(gpui_kit::init);
     let mut panel = None;

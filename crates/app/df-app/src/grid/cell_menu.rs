@@ -1,4 +1,4 @@
-//! A cell's menu: copying its row, and filtering by its value. A right-click opens it, or
+//! A cell's menu: copying its row, going to the rows tied to it and filtering by its value. A right-click opens it, or
 //! the keyboard on the selected cell.
 
 use df_core::grid::clauses::{Comparison, reads_back};
@@ -15,6 +15,7 @@ use super::column_menu::Table;
 use super::delegate::GridDelegate;
 use super::editor::{Surface, focus_cells};
 use super::range::selectable;
+use super::related::related_entry;
 use super::views::{View, option};
 use crate::popup::menu_icon;
 
@@ -124,19 +125,19 @@ fn fill(
         .filter_map(|(offered, entries)| offered.then_some(entries))
         .flatten()
         .collect();
-    let table = table.clone();
     let icon = menu_icon(Some(IconName::Funnel));
-    menu.separator()
-        .submenu_with_icon(Some(icon), "Filter by", window, cx, move |menu, _, _| {
-            offered.iter().fold(menu, |menu, &(comparison, id, title)| {
-                let ask = Ask::Filter {
-                    column,
-                    comparison,
-                    value: value.clone(),
-                };
-                menu.item(asks(option(id, title), &table, ask))
-            })
+    let menu = related_entry(menu.separator(), (row, column), table, window, cx);
+    let table = table.clone();
+    menu.submenu_with_icon(Some(icon), "Filter by", window, cx, move |menu, _, _| {
+        offered.iter().fold(menu, |menu, &(comparison, id, title)| {
+            let ask = Ask::Filter {
+                column,
+                comparison,
+                value: value.clone(),
+            };
+            menu.item(asks(option(id, title), &table, ask))
         })
+    })
 }
 
 impl GridPanel {
@@ -144,9 +145,10 @@ impl GridPanel {
     pub(super) fn on_cell_menu(&self, grid: Div, cx: &mut Context<Self>) -> Div {
         match self.view {
             View::Table | View::Transposed(_) => {
-                grid.on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| {
+                let grid = grid.on_action(cx.listener(|this, _: &ShowContextMenu, window, cx| {
                     this.open_cell_menu(window, cx);
-                }))
+                }));
+                self.on_related(grid, cx)
             }
             View::Tree(_) | View::Text(_) => grid,
         }
@@ -163,6 +165,18 @@ impl GridPanel {
         let menu = PopupMenu::build(window, cx, |menu, window, cx| {
             fill(menu, at, &table, window, cx)
         });
+        self.show_at_cell(at, menu, window, cx);
+    }
+
+    /// Opens `menu` at the cell of the row and the position `at`, and gives the cells the
+    /// focus back once it closes.
+    pub(super) fn show_at_cell(
+        &mut self,
+        at: (usize, usize),
+        menu: Entity<PopupMenu>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let closed = cx.subscribe_in(&menu, window, |this, menu, _: &DismissEvent, window, cx| {
             let held = menu.focus_handle(cx).contains_focused(window, cx);
             this.table.update(cx, |state, cx| {
@@ -176,7 +190,7 @@ impl GridPanel {
             });
         });
         menu.focus_handle(cx).focus(window, cx);
-        table.update(cx, |state, cx| {
+        self.table.update(cx, |state, cx| {
             state.delegate_mut().cell_menu = Some((at, menu, closed));
             cx.notify();
         });
