@@ -7,6 +7,7 @@ use df_driver_api::{Canceller, ConnectionConfig, DriverError, Engine, ExecOutcom
 
 use super::close::{CloseAnswer, CloseOutcome, ClosePrompt};
 use super::current_schema::home_schema;
+use super::isolation::Isolation;
 use super::transaction::{
     TxMode, TxState, after_failed_commit, begin_statement, rollback_statement, state_after_failure,
 };
@@ -15,7 +16,7 @@ use crate::CoreError;
 /// Values of a statement's `:name` parameters; `None` is NULL.
 pub type ParamValues = BTreeMap<String, Option<String>>;
 
-/// A query tab: one session, its transaction mode and state.
+/// A query tab: one session, its transaction mode, isolation level and state.
 #[derive(Debug)]
 pub struct QueryTab {
     pub(super) session: Box<dyn Session>,
@@ -25,6 +26,9 @@ pub struct QueryTab {
     pub(super) read_only: bool,
     pub(super) mode: TxMode,
     pub(super) state: TxState,
+    pub(super) isolation: Isolation,
+    /// Whether the session has yet to be told of `isolation`.
+    pub(super) isolation_unsent: bool,
     /// The schema last switched to, or a MySQL connection's database; `None` while the
     /// server's default applies.
     pub(super) current_schema: Option<String>,
@@ -56,6 +60,8 @@ impl QueryTab {
             read_only: connection.read_only,
             mode,
             state: TxState::Idle,
+            isolation: Isolation::default(),
+            isolation_unsent: false,
             current_schema: home_schema(connection),
         }
     }
@@ -175,6 +181,7 @@ impl QueryTab {
         if self.state.is_open() {
             return Err(CoreError::TransactionOpen);
         }
+        self.send_isolation().await?;
         self.session
             .execute(begin_statement(self.engine), 0)
             .await?;

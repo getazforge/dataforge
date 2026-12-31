@@ -7,6 +7,7 @@ mod ddl_tunnel;
 mod design;
 mod dump_tunnel;
 mod export_formats;
+mod isolation;
 mod lookups;
 mod partition_ddl;
 mod plan_tree;

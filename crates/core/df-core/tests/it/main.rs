@@ -11,6 +11,7 @@ mod draft;
 mod failed_commit;
 mod full_text;
 mod import;
+mod isolation;
 mod mariadb;
 mod mongodb;
 mod mssql;

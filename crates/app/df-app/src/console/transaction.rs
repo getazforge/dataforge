@@ -1,9 +1,9 @@
-//! The console's transaction: its mode, Commit and Roll back, and the badge of an
-//! open one.
+//! The console's transaction: its mode and isolation level, Commit and Roll back, and
+//! the badge of an open one.
 
 use std::time::SystemTime;
 
-use df_core::{CloseAnswer, TxMode, TxState};
+use df_core::{CloseAnswer, Isolation, TxMode, TxState, isolation_levels};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
@@ -81,7 +81,7 @@ impl ConsolePanel {
     }
 
     /// Sends the request to the console's session, and logs what came of it: a change
-    /// of mode only when it is refused.
+    /// of mode or isolation level only when it is refused.
     pub fn request_transaction(
         &mut self,
         request: TxRequest,
@@ -115,17 +115,19 @@ impl ConsolePanel {
             }
             Err(error) => Some(error),
         };
-        if let (TxRequest::SetMode(mode), None) = (request, &error) {
-            self.mode = mode;
-        } else {
-            let action = action_name(request);
-            self.output.update(cx, |output, cx| {
-                output.record_action(action, error.clone(), cx)
-            });
-            // Commit and Roll back put the output on screen when pressed, and the
-            // dialog that closes a console shows its own errors.
-            if matches!(request, TxRequest::SetMode(_)) {
-                cx.emit(ShowOutput);
+        match (request, &error) {
+            (TxRequest::SetMode(mode), None) => self.mode = mode,
+            (TxRequest::SetIsolation(level), None) => self.isolation = level,
+            _ => {
+                let action = action_name(request);
+                self.output.update(cx, |output, cx| {
+                    output.record_action(action, error.clone(), cx)
+                });
+                // Commit and Roll back put the output on screen when pressed, and the
+                // dialog that closes a console shows its own errors.
+                if matches!(request, TxRequest::SetMode(_) | TxRequest::SetIsolation(_)) {
+                    cx.emit(ShowOutput);
+                }
             }
         }
         cx.notify();
@@ -186,41 +188,64 @@ impl ConsolePanel {
             .children(self.tx_badge())
     }
 
-    /// The transaction mode, to be changed for the other.
+    /// The transaction mode and, where the engine has a choice, the isolation level.
     fn mode_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let current = self.mode;
+        let (current, level) = (self.mode, self.isolation);
+        let levels = isolation_levels(self.engine());
         let this = cx.weak_entity();
+        let label = match level {
+            Isolation::DatabaseDefault => mode_name(current).to_owned(),
+            _ => format!("{} · {}", mode_name(current), isolation_name(level)),
+        };
         let button = Button::new("tx-mode")
-            .label(mode_name(current))
-            .tooltip("Transaction mode")
+            .label(label)
+            .tooltip("Transaction")
             .ghost()
             .small()
             .dropdown_caret(true);
         button.dropdown_menu(move |menu, _, _| {
             let modes = [("tx-auto", TxMode::Auto), ("tx-manual", TxMode::Manual)];
-            modes.into_iter().fold(menu, |menu, (id, mode)| {
-                let this = this.clone();
-                let name = mode_name(mode);
-                let item =
-                    PopupMenuItem::element(move |_, _| div().id(id).test_support().child(name))
-                        .accessibility_label(name)
-                        .checked(mode == current);
-                menu.item(item.on_click(move |_, window, cx| {
-                    // A console closed meanwhile has no mode to change.
-                    let _ = this.update(cx, |this, cx| this.change_mode(mode, window, cx));
-                }))
+            let menu = modes.into_iter().fold(menu, |menu, (id, mode)| {
+                let request = TxRequest::SetMode(mode);
+                let item = choice(&this, id, mode_name(mode), request);
+                menu.item(item.checked(mode == current))
+            });
+            if levels.is_empty() {
+                return menu;
+            }
+            let menu = menu.separator().label("Isolation");
+            levels.iter().fold(menu, |menu, &offered| {
+                let name = isolation_name(offered);
+                let request = TxRequest::SetIsolation(offered);
+                let item = choice(&this, name, name, request);
+                menu.item(item.checked(offered == level))
             })
         })
     }
 
-    fn change_mode(&mut self, mode: TxMode, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose(&mut self, request: TxRequest, window: &mut Window, cx: &mut Context<Self>) {
         // As Run does: the console acted on is the one the status bar follows. The menu
         // gives the focus back first.
         let editor = self.editor.focus_handle(cx);
         window.defer(cx, move |window, cx| editor.focus(window, cx));
-        self.request_transaction(TxRequest::SetMode(mode), cx)
-            .detach();
+        self.request_transaction(request, cx).detach();
     }
+}
+
+/// An entry of the transaction menu, which asks `request` of the console.
+fn choice(
+    console: &WeakEntity<ConsolePanel>,
+    id: &'static str,
+    name: &'static str,
+    request: TxRequest,
+) -> PopupMenuItem {
+    let console = console.clone();
+    PopupMenuItem::element(move |_, _| div().id(id).test_support().child(name))
+        .accessibility_label(name)
+        .on_click(move |_, window, cx| {
+            // A console closed meanwhile has nothing to change.
+            let _ = console.update(cx, |this, cx| this.choose(request, window, cx));
+        })
 }
 
 fn mode_name(mode: TxMode) -> &'static str {
@@ -230,10 +255,21 @@ fn mode_name(mode: TxMode) -> &'static str {
     }
 }
 
+fn isolation_name(level: Isolation) -> &'static str {
+    match level {
+        Isolation::DatabaseDefault => "Default",
+        Isolation::ReadUncommitted => "Read uncommitted",
+        Isolation::ReadCommitted => "Read committed",
+        Isolation::RepeatableRead => "Repeatable read",
+        Isolation::Serializable => "Serializable",
+    }
+}
+
 fn action_name(request: TxRequest) -> &'static str {
     match request {
         TxRequest::SetMode(TxMode::Auto) => "auto commit",
         TxRequest::SetMode(TxMode::Manual) => "manual commit",
+        TxRequest::SetIsolation(_) => "isolation level",
         TxRequest::Commit | TxRequest::Close(CloseAnswer::Commit) => "commit",
         TxRequest::Rollback | TxRequest::Close(CloseAnswer::Rollback) => "rollback",
         TxRequest::Close(CloseAnswer::Cancel) => "cancel",

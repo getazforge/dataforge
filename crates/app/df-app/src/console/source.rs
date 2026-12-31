@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use df_core::schema::{dialect_of, engine_of};
-use df_core::{TxMode, TxState};
+use df_core::{Isolation, TxMode, TxState, isolation_levels};
 use df_driver_api::Engine;
 use df_sql::Dialect;
 use gpui_kit::component::Sizable;
@@ -121,6 +121,9 @@ impl ConsolePanel {
         if !self.takes_sql() {
             self.mode = TxMode::Auto;
         }
+        if !isolation_levels(self.engine()).contains(&self.isolation) {
+            self.isolation = Isolation::default();
+        }
         self.session_ended(cx);
     }
 
@@ -133,18 +136,24 @@ impl ConsolePanel {
         self.backend.stop(self.number);
     }
 
-    /// The next run opens another session, in the same mode. Answers whether a
-    /// transaction was open on the one that ended.
+    /// The next run opens another session, in the same mode and isolation level. Answers
+    /// whether a transaction was open on the one that ended.
     pub fn session_ended(&mut self, cx: &mut Context<Self>) -> bool {
         self.session += 1;
         // The explorer lists the source anew when it connects again.
         self.changes.clear();
         let was_open = self.tx_state.is_open();
         self.set_tx_state(TxState::Idle);
-        if self.mode == TxMode::Manual && self.backend.source().is_ok() {
-            // It reaches the core before the next run does.
-            self.request_transaction(TxRequest::SetMode(TxMode::Manual), cx)
-                .detach();
+        if self.backend.source().is_ok() {
+            // They reach the core before the next run does.
+            if self.mode == TxMode::Manual {
+                self.request_transaction(TxRequest::SetMode(TxMode::Manual), cx)
+                    .detach();
+            }
+            if self.isolation != Isolation::default() {
+                self.request_transaction(TxRequest::SetIsolation(self.isolation), cx)
+                    .detach();
+            }
         }
         cx.notify();
         was_open

@@ -2,6 +2,7 @@
 
 mod close;
 mod current_schema;
+mod isolation;
 mod results;
 mod run;
 mod script;
@@ -18,6 +19,7 @@ mod tx_words;
 
 pub use close::{CloseAnswer, CloseOutcome, ClosePrompt};
 pub use current_schema::home_schema;
+pub use isolation::{Isolation, isolation_levels};
 pub use results::{ResultTab, ResultTabs};
 pub use script::{OnError, ScriptMode, ScriptRun, TxEnd};
 pub(crate) use statements::mask_secrets;

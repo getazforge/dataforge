@@ -10,6 +10,7 @@ mod completion;
 mod design;
 mod grid;
 pub(crate) mod import;
+mod isolation;
 mod plan;
 mod retype;
 mod schema_ddl;

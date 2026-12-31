@@ -53,7 +53,7 @@ use gpui_kit::component::{Icon, Sizable, v_flex};
 use gpui_kit::*;
 
 use df_core::workspace::QueryHistory;
-use df_core::{ParamValues, TxMode, TxState};
+use df_core::{Isolation, ParamValues, TxMode, TxState};
 use df_sql::Dialect;
 use df_sql::affected::Affected;
 
@@ -117,6 +117,7 @@ pub struct ConsolePanel {
     running: bool,
     /// As the console's session last reported them.
     mode: TxMode,
+    isolation: Isolation,
     tx_state: TxState,
     /// When the open transaction was first seen.
     tx_since: Option<SystemTime>,
@@ -186,6 +187,7 @@ impl ConsolePanel {
             output,
             running: false,
             mode: TxMode::Auto,
+            isolation: Isolation::default(),
             tx_state: TxState::Idle,
             tx_since: None,
             changes: Vec::new(),

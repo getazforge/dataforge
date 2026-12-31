@@ -66,8 +66,8 @@ pub use grid::TableGrid;
 pub use keys::KeyBrowser;
 pub use new_object::NewObject;
 pub use query::{
-    CloseAnswer, CloseOutcome, ClosePrompt, OnError, ParamValues, QueryTab, ScriptMode, ScriptRun,
-    StatementResult, TxEnd, TxMode, TxState, home_schema,
+    CloseAnswer, CloseOutcome, ClosePrompt, Isolation, OnError, ParamValues, QueryTab, ScriptMode,
+    ScriptRun, StatementResult, TxEnd, TxMode, TxState, home_schema, isolation_levels,
 };
 pub use schema::{
     Column, ColumnId, ConfirmAnswer, Confirmation, Constraint, DbObject, DraftCheck, DraftColumn,
