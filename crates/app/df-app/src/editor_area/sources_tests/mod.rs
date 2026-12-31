@@ -64,10 +64,12 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, [Commands; 2], &mut Visu
     (workspace, [asked_north, asked_south], cx)
 }
 
-/// Everything asked since the last call.
+/// Everything asked since the last call, but what every table that opens asks for.
 fn asked(commands: &mut Commands, cx: &mut VisualTestContext) -> Vec<Command> {
     cx.run_until_parked();
-    std::iter::from_fn(|| commands.try_recv().ok()).collect()
+    std::iter::from_fn(|| commands.try_recv().ok())
+        .filter(|command| !matches!(command, Command::Browse(BrowseCommand::Referencing(..))))
+        .collect()
 }
 
 /// What the answer to the source's first question, its schemas, is sent to.

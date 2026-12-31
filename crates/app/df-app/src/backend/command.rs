@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use df_core::compare::data::DataDiff;
 use df_core::grid::Dml;
 use df_core::grid::full_text::{TextFound, TextQuery};
+use df_core::grid::related::Relation;
 use df_core::import::Sample;
 use df_core::usages::Usages;
 use df_core::{Confirmation, CoreError, Format, ObjectPath, ScriptConfirmation};
@@ -41,6 +42,8 @@ pub enum BrowseCommand {
     /// Reads the names of the types a PostgreSQL schema declares.
     Types(String, Reply<Vec<String>>),
     OpenTable(String, String, Reply<Page>),
+    /// Reads which tables point to this one.
+    Referencing(String, String, Reply<Vec<Relation>>),
     /// Opens the table again with pages of this many rows.
     ResizePages(usize, TableRows, Reply<Page>),
     /// Moves the open table's window to a 1-based row.

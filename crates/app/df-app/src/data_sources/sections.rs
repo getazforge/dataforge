@@ -11,7 +11,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::choices::{Section, has_read_only, takes_root_cert};
+use super::choices::{Section, checks_certificates, has_read_only, takes_root_cert};
 use super::form::{Field, has_url};
 use super::{Choice, DataSourcesPanel};
 use crate::engine_icon::engine_icon;
@@ -135,8 +135,8 @@ impl DataSourcesPanel {
             .child(choice("source-ssl-mode", &self.ssl_mode, "Mode").w(CHOICE_WIDTH))
             .children(exposure.map(|exposure| exposure_mark::named_mark(exposure, cx)));
         let mut rows = vec![mode];
-        // The other engines' modes check no certificate.
-        if config.engine == Engine::Postgres {
+        // The other engines take no CA file.
+        if checks_certificates(config.engine) {
             let checked = takes_root_cert(&config.ssl_mode);
             rows.push(self.labelled(Field::RootCert, config.engine, !checked, cx));
         }

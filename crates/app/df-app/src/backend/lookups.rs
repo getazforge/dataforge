@@ -1,10 +1,11 @@
-//! What the explorer looks up for the user: an object's documentation, what uses it, and
-//! the rows of a table that have a text.
+//! What the explorer and the grid look up for the user: an object's documentation, what uses
+//! it, the tables that point to one, and the rows of a table that have a text.
 
 use std::sync::Arc;
 
 use df_core::documentation::{definition, estimated_rows};
 use df_core::grid::full_text::{TextFound, TextQuery};
+use df_core::grid::related::{Relation, referencing};
 use df_core::usages::{Usages, usages};
 use df_core::{CoreError, ObjectKind, ObjectPath};
 use df_driver_api::{RoutineEntry, SchemaObjects, Session};
@@ -46,6 +47,16 @@ impl Backend {
         listed: ListedSchemas,
     ) -> impl Future<Output = Result<Usages, String>> + use<> {
         self.browse(move |reply| BrowseCommand::Usages(target, listed, reply))
+    }
+
+    /// The tables whose foreign keys point to this one.
+    pub fn referencing(
+        &self,
+        schema: &str,
+        table: &str,
+    ) -> impl Future<Output = Result<Vec<Relation>, String>> + use<> {
+        let (schema, table) = (schema.to_owned(), table.to_owned());
+        self.browse(move |reply| BrowseCommand::Referencing(schema, table, reply))
     }
 
     /// The first rows of the table that have the text.
@@ -118,6 +129,22 @@ impl Core {
         let session = self.start_search(&mut slot).await?;
         let found = usages(session, target, listed).await;
         self.end_search(&mut slot, found)
+    }
+
+    /// Read on the session for the catalog: the grid's is left to the rows.
+    pub(super) async fn referencing(
+        &self,
+        schema: &str,
+        table: &str,
+    ) -> Result<Vec<Relation>, CoreError> {
+        let mut slot = self.ddl_session.lock().await;
+        let session = get_or_open(&mut slot, self.session()).await?.as_mut();
+        let found = referencing(session, schema, table).await;
+        // A lost connection would otherwise fail every later read.
+        if found.is_err() {
+            *slot = None;
+        }
+        found
     }
 
     pub(super) async fn search_text(

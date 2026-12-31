@@ -106,12 +106,15 @@ pub(super) fn view_id() -> SharedString {
     format!("0{SEP}t{SEP}s{SEP}My View").into()
 }
 
-/// The next command the explorer sent, skipping the consoles'.
+/// The next command the explorer sent, skipping the consoles' and what every table that
+/// opens asks for.
 pub(crate) fn browse(commands: &mut Commands) -> BrowseCommand {
     loop {
         let command = commands.try_recv().expect("the explorer sent a command");
-        if let Command::Browse(command) = command {
-            return command;
+        match command {
+            Command::Browse(BrowseCommand::Referencing(..)) => {}
+            Command::Browse(command) => return command,
+            _ => {}
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Why a certificate or its CA file was refused, as the typed errors of the driver contract.
 
-use std::error::Error as _;
+use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -69,9 +69,9 @@ impl From<TlsError> for DriverError {
 
 /// The error of a handshake with `host` that the server's certificate made fail. `None`
 /// for any other failure to connect.
-pub(crate) fn from_handshake(err: &tokio_postgres::Error, host: &str) -> Option<DriverError> {
+pub fn from_handshake(err: &io::Error, host: &str) -> Option<DriverError> {
     // rustls's error arrives wrapped in an I/O error, which keeps it out of `source`.
-    let cause = err.source()?.downcast_ref::<std::io::Error>()?.get_ref()?;
+    let cause = err.get_ref()?;
     let rustls::Error::InvalidCertificate(reason) = cause.downcast_ref()? else {
         return None;
     };

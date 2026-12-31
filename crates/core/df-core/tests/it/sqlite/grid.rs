@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
-use crate::{clauses, full_text};
+use crate::{clauses, full_text, related};
 use df_core::export::ExportOptions;
 use df_core::{CoreError, Format, TableGrid};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, Session, SslMode};
@@ -197,5 +197,18 @@ async fn rows_are_ordered_and_filtered_from_the_grid() {
     }
     clauses::check(Engine::Sqlite, open(&path, "t").await).await;
     drop(session);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn foreign_keys_are_followed_from_both_ends() {
+    let (dir, path) = database("related");
+    let mut other = session(&path).await;
+    for sql in related::script("\"To\"", "\"From\"", ("text", "'a'", "'b'")) {
+        rows(&mut other, &sql).await;
+    }
+    let open = async || Box::new(session(&path).await) as Box<dyn Session>;
+    related::check(Engine::Sqlite, "main", ("To", "From"), open).await;
+    drop(other);
     fs::remove_dir_all(dir).unwrap();
 }

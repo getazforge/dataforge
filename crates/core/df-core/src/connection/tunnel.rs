@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, DriverError, ExecOutcome, IndexDefinition, KeyValueStore, RowStream,
-    SchemaDefaults, SchemaObjects, SequenceDefinition, ServerInfo, Session, TableDefinition,
-    TableDetails, TypeDefinition, ViewDefinition,
+    Canceller, Closer, DriverError, ExecOutcome, IndexDefinition, KeyValueStore, ReferencingKey,
+    RowStream, SchemaDefaults, SchemaObjects, SequenceDefinition, ServerInfo, Session,
+    TableDefinition, TableDetails, TypeDefinition, ViewDefinition,
 };
 use forge_secrets::SecretStore;
 use forge_ssh::{SshConfig, SshError, Tunnel};
@@ -110,6 +110,14 @@ impl<T: fmt::Debug + Send> Session for TunneledSession<T> {
         table: &str,
     ) -> Result<TableDetails, DriverError> {
         self.inner.describe_table(schema, table).await
+    }
+
+    async fn referencing_keys(
+        &mut self,
+        schema: &str,
+        table: &str,
+    ) -> Result<Vec<ReferencingKey>, DriverError> {
+        self.inner.referencing_keys(schema, table).await
     }
 
     async fn table_definition(

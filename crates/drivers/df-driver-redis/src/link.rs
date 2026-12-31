@@ -6,15 +6,16 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use df_driver_api::{Canceller, Closer, DriverError, ErrorKind};
 use redis::aio::MultiplexedConnection;
-use redis::{Client, Cmd, Value};
+use redis::{Cmd, Value};
 use tokio::sync::watch;
 
 use crate::connect::CONNECT_TIMEOUT;
+use crate::dial::Dialer;
 use crate::error;
 
 pub(crate) struct Link {
     /// Stopping a command takes a second connection.
-    client: Client,
+    dialer: Dialer,
     /// `None` once the session was closed or the connection lost.
     connection: Mutex<Option<MultiplexedConnection>>,
     /// The server's number for the connection, when it gives one.
@@ -23,7 +24,7 @@ pub(crate) struct Link {
     cancel_requested: AtomicBool,
 }
 
-// `Client` holds the password: never print it.
+// `Dialer` holds the password: never print it.
 impl std::fmt::Debug for Link {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Link")
@@ -33,9 +34,9 @@ impl std::fmt::Debug for Link {
 }
 
 impl Link {
-    pub(crate) fn new(client: Client, connection: MultiplexedConnection, id: Option<i64>) -> Self {
+    pub(crate) fn new(dialer: Dialer, connection: MultiplexedConnection, id: Option<i64>) -> Self {
         Self {
-            client,
+            dialer,
             connection: Mutex::new(Some(connection)),
             id,
             closed: watch::Sender::new(false),
@@ -105,7 +106,7 @@ impl Canceller for Link {
         }
         self.cancel_requested.store(true, Ordering::Release);
         let unblock = async {
-            let mut control = error::connected(&self.client).await?;
+            let mut control = self.dialer.connect().await?;
             redis::cmd("CLIENT")
                 .arg("UNBLOCK")
                 .arg(id)

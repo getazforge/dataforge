@@ -21,7 +21,8 @@ actions!(
         OrderByColumn,
         AddToOrder,
         ClearOrder,
-        RecordView
+        RecordView,
+        GoToRelated
     ]
 );
 
@@ -39,6 +40,7 @@ pub enum GridCommand {
     AddToOrder,
     ClearOrder,
     RecordView,
+    GoToRelated,
 }
 
 impl GridCommand {
@@ -55,6 +57,7 @@ impl GridCommand {
             ("add_to_order", Self::AddToOrder),
             ("clear_order", Self::ClearOrder),
             (Action::RecordView.id(), Self::RecordView),
+            (Action::GoToRelated.id(), Self::GoToRelated),
         ]
         .into_iter()
         .find_map(|(id, does)| (command.id() == id).then_some(does))
@@ -74,6 +77,7 @@ impl GridCommand {
             Self::AddToOrder => Box::new(AddToOrder),
             Self::ClearOrder => Box::new(ClearOrder),
             Self::RecordView => Box::new(RecordView),
+            Self::GoToRelated => Box::new(GoToRelated),
         }
     }
 }
@@ -85,6 +89,7 @@ pub struct Takes {
     rows: bool,
     columns: bool,
     order: bool,
+    related: bool,
 }
 
 impl Takes {
@@ -97,6 +102,7 @@ impl Takes {
             rows: window.is_action_available_in(&AddRow, focus, cx),
             columns: window.is_action_available_in(&ManageColumns, focus, cx),
             order: window.is_action_available_in(&ClearOrder, focus, cx),
+            related: window.is_action_available_in(&GoToRelated, focus, cx),
         }
     }
 
@@ -106,6 +112,7 @@ impl Takes {
             GridCommand::OrderByColumn | GridCommand::AddToOrder | GridCommand::ClearOrder => {
                 self.order
             }
+            GridCommand::GoToRelated => self.related,
             _ => self.rows,
         }
     }
@@ -119,6 +126,7 @@ pub(super) fn bind_keys(cx: &mut App) {
     bind(Action::Submit, SubmitChanges, CONTEXT, cx);
     bind(Action::ManageColumns, ManageColumns, CONTEXT, cx);
     bind(Action::RecordView, RecordView, CONTEXT, cx);
+    bind(Action::GoToRelated, GoToRelated, CONTEXT, cx);
 }
 
 impl GridPanel {

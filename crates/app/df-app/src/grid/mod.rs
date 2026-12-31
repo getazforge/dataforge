@@ -56,6 +56,9 @@ mod range_tests;
 mod record;
 #[cfg(test)]
 mod record_tests;
+mod related;
+#[cfg(test)]
+mod related_tests;
 #[cfg(test)]
 mod row_tests;
 mod rows;
