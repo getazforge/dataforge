@@ -1,6 +1,6 @@
 //! What a data source holds, as the drivers' catalog readers tell it.
 
-use df_driver_api::{RoutineKind, SchemaObjects, Session, TableDetails};
+use df_driver_api::{RoutineEntry, RoutineKind, SchemaObjects, Session, TableDetails};
 use serde::Serialize;
 
 use super::limits::fitting;
@@ -9,12 +9,12 @@ use super::{AiError, Assistant};
 
 const DEFAULT_PAGE: usize = 100;
 const MAX_PAGE: usize = 500;
-const CATALOG_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+pub(super) const CATALOG_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Which objects of a data source to list.
 #[derive(Clone, Debug, Default)]
 pub struct ObjectFilter {
-    /// Without one, the schemas are listed.
+    /// Without one, the schemas are listed, or all of them searched.
     pub schema: Option<String>,
     /// `table`, `view`, `materialized_view`, `function` or `procedure`.
     pub kind: Option<String>,
@@ -24,6 +24,9 @@ pub struct ObjectFilter {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Entry {
+    /// Said by a search only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
     pub kind: &'static str,
     pub name: String,
 }
@@ -86,11 +89,23 @@ impl Assistant {
         let mut session = self.open(&self.shared(name)?).await?;
         let bounds = Bounds::of(session.as_ref(), CATALOG_TIMEOUT);
         let work = entries(session.as_mut(), filter.schema.as_deref());
-        let mut found = bounds.run(work).await?;
-        if let Some(kind) = &filter.kind {
-            found.retain(|entry| entry.kind == kind);
-        }
-        Ok(page(found, filter.offset, filter.limit))
+        let found = bounds.run(work).await?;
+        Ok(page(found, &filter))
+    }
+
+    /// A page of the objects of the data source `name` whose own name holds `pattern`, in
+    /// any case. A `*` in it stands for any text.
+    pub async fn search(
+        &self,
+        name: &str,
+        pattern: &str,
+        filter: ObjectFilter,
+    ) -> Result<Page, AiError> {
+        let mut session = self.open(&self.shared(name)?).await?;
+        let bounds = Bounds::of(session.as_ref(), CATALOG_TIMEOUT);
+        let work = matching(session.as_mut(), pattern, filter.schema.as_deref());
+        let found = bounds.run(work).await?;
+        Ok(page(found, &filter))
     }
 
     /// The columns, keys and indexes of a table or a view.
@@ -118,6 +133,7 @@ async fn entries(session: &mut dyn Session, schema: Option<&str>) -> Result<Vec<
             Ok(schemas
                 .into_iter()
                 .map(|name| Entry {
+                    schema: None,
                     kind: "schema",
                     name,
                 })
@@ -127,20 +143,71 @@ async fn entries(session: &mut dyn Session, schema: Option<&str>) -> Result<Vec<
     }
 }
 
+/// The objects of `schema`, or of every schema, whose name holds `pattern`.
+async fn matching(
+    session: &mut dyn Session,
+    pattern: &str,
+    schema: Option<&str>,
+) -> Result<Vec<Entry>, AiError> {
+    let schemas = match schema {
+        Some(schema) => vec![schema.to_owned()],
+        None => session.list_schemas().await?,
+    };
+    let pattern = pattern.to_lowercase();
+    let mut found = Vec::new();
+    for schema in schemas {
+        let mut objects = session.list_schema(&schema).await?;
+        objects.tables.retain(|table| holds(&table.name, &pattern));
+        objects.views.retain(|name| holds(name, &pattern));
+        objects
+            .materialized_views
+            .retain(|name| holds(name, &pattern));
+        objects
+            .routines
+            .retain(|routine| holds(&routine.name, &pattern));
+        found.extend(objects_of(objects).into_iter().map(|entry| Entry {
+            schema: Some(schema.clone()),
+            ..entry
+        }));
+    }
+    Ok(found)
+}
+
+/// Whether `name` holds the parts of the lower-case `pattern` between its `*`, in order.
+fn holds(name: &str, pattern: &str) -> bool {
+    let name = name.to_lowercase();
+    let mut rest = name.as_str();
+    pattern.split('*').all(|part| {
+        let after = rest.split_once(part).map(|(_, after)| after);
+        rest = after.unwrap_or(rest);
+        after.is_some()
+    })
+}
+
+/// The routine's name, with what tells it apart from its overloads.
+pub(super) fn routine_name(routine: &RoutineEntry) -> String {
+    if routine.arguments.is_empty() {
+        routine.name.clone()
+    } else {
+        format!("{}({})", routine.name, routine.arguments)
+    }
+}
+
 fn objects_of(objects: SchemaObjects) -> Vec<Entry> {
-    let entry = |kind| move |name| Entry { kind, name };
+    let entry = |kind| {
+        move |name| Entry {
+            schema: None,
+            kind,
+            name,
+        }
+    };
     let tables = objects.tables.into_iter().map(|table| table.name);
     let routines = objects.routines.into_iter().map(|routine| {
         let kind = match routine.kind {
             RoutineKind::Function => "function",
             RoutineKind::Procedure => "procedure",
         };
-        let name = if routine.arguments.is_empty() {
-            routine.name
-        } else {
-            format!("{}({})", routine.name, routine.arguments)
-        };
-        Entry { kind, name }
+        entry(kind)(routine_name(&routine))
     });
     tables
         .map(entry("table"))
@@ -155,12 +222,16 @@ fn objects_of(objects: SchemaObjects) -> Vec<Entry> {
         .collect()
 }
 
-fn page(found: Vec<Entry>, offset: usize, limit: Option<usize>) -> Page {
+/// The page `filter` asks for of what was `found`.
+fn page(mut found: Vec<Entry>, filter: &ObjectFilter) -> Page {
+    if let Some(kind) = &filter.kind {
+        found.retain(|entry| entry.kind == kind);
+    }
     let total = found.len();
-    let limit = limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
-    let wanted = found.into_iter().skip(offset).take(limit).collect();
+    let limit = filter.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
+    let wanted = found.into_iter().skip(filter.offset).take(limit).collect();
     let (items, _) = fitting(wanted, &mut 0);
-    let end = offset.saturating_add(items.len());
+    let end = filter.offset.saturating_add(items.len());
     Page {
         next_offset: (!items.is_empty() && end < total).then_some(end),
         items,
@@ -202,5 +273,60 @@ fn description(details: TableDetails) -> Description {
         foreign_keys,
         indexes,
         cut: columns_cut || keys_cut || foreign_keys_cut || indexes_cut,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use df_driver_api::TableEntry;
+
+    use super::*;
+    use crate::test_session::Scripted;
+
+    #[test]
+    fn a_pattern_is_part_of_the_name_in_any_case() {
+        for (name, pattern, expected) in [
+            ("Order_Items", "item", true),
+            ("Order_Items", "", true),
+            ("Order_Items", "order*items", true),
+            ("Order_Items", "*items*", true),
+            ("Order_Items", "items*order", false),
+            ("Order_Items", "o%s", false),
+            ("aba", "ab*ba", false),
+        ] {
+            assert_eq!(holds(name, pattern), expected, "{pattern} in {name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_search_goes_through_every_schema_and_not_through_arguments() {
+        let routine = RoutineEntry {
+            name: "total".to_owned(),
+            kind: RoutineKind::Function,
+            arguments: "item integer".to_owned(),
+        };
+        let table = TableEntry {
+            name: "items".to_owned(),
+            ..TableEntry::default()
+        };
+        let mut session = Scripted {
+            objects: SchemaObjects {
+                tables: vec![table],
+                views: vec!["orders".to_owned()],
+                routines: vec![routine],
+                ..SchemaObjects::default()
+            },
+            ..Scripted::default()
+        };
+        let entry = |schema: &str, kind, name: &str| Entry {
+            schema: Some(schema.to_owned()),
+            kind,
+            name: name.to_owned(),
+        };
+        let found = matching(&mut session, "ITEM", None).await.unwrap();
+        let expected = ["a", "b"].map(|schema| entry(schema, "table", "items"));
+        assert_eq!(found, expected);
+        let found = matching(&mut session, "tot", Some("b")).await.unwrap();
+        assert_eq!(found, [entry("b", "function", "total(item integer)")]);
     }
 }

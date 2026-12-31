@@ -10,7 +10,9 @@
 //! function needs it there first. What a table or a view leaves out of its own script is
 //! left out here too. A foreign key to another database needs that table to be there.
 
-use df_driver_api::{ConstraintDefinition, ErrorKind, Session, TableDefinition, ViewDefinition};
+use df_driver_api::{
+    ConstraintDefinition, ErrorKind, SequenceDefinition, Session, TableDefinition, ViewDefinition,
+};
 use df_sql::ddl::Constraint;
 use df_sql::ddl::mysql::{add_constraint, create_database, create_sequence};
 use df_sql::quote::mysql_ident;
@@ -44,14 +46,7 @@ pub(super) async fn script_of(
         &defaults.character_set,
         &defaults.collation,
     )];
-    statements.extend(sequences.iter().map(|found| {
-        create_sequence(
-            database,
-            &found.name,
-            &sequence_options(found),
-            found.comment.as_deref(),
-        )
-    }));
+    statements.extend(sequences.iter().map(|found| sequence(database, found)));
     statements.extend(table_statements(database, &tables)?);
 
     let mut unscripted = partitioned.clone();
@@ -84,6 +79,15 @@ pub(super) async fn script_of(
         .chain(views_unread)
         .collect();
     Ok(notes + &script(&statements))
+}
+
+pub(super) fn sequence(database: &str, found: &SequenceDefinition) -> String {
+    create_sequence(
+        database,
+        &found.name,
+        &sequence_options(found),
+        found.comment.as_deref(),
+    )
 }
 
 async fn read_views(

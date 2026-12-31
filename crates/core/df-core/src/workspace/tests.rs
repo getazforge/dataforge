@@ -7,6 +7,7 @@ use df_driver_api::{Engine, ExecOutcome, RowSet};
 use super::*;
 use crate::{CoreError, StatementResult};
 
+mod attached_folders;
 mod columns;
 mod docks;
 mod explorer_layout;

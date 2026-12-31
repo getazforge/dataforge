@@ -4,16 +4,19 @@
 
 mod add;
 mod catalog;
+mod cursor;
+mod ddl;
 mod guard;
 mod limits;
 mod read;
 mod showplan;
+mod source_test;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use df_driver_api::{Engine, Session};
-use forge_secrets::SecretStore;
+use forge_secrets::{MemoryStore, SecretStore};
 use serde::Serialize;
 
 use crate::CoreError;
@@ -21,9 +24,13 @@ use crate::connection::{
     AiAccess, ConnectionProfile, ProfileError, ProfileStore, SavedProfile, open_session,
 };
 
+use cursor::Cursors;
+
 pub use add::NewSource;
 pub use catalog::{Description, Entry, ObjectFilter, Page};
+pub use ddl::Ddl;
 pub use read::ReadAnswer;
+pub use source_test::SourceTest;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AiError {
@@ -38,6 +45,14 @@ pub enum AiError {
     Refused(&'static str),
     #[error("stopped after {} seconds", .0.as_secs())]
     TimedOut(Duration),
+    #[error(
+        "there is no open cursor `{0}`: one closes with its last row, after {unused} seconds \
+         without use, or to make room for newer ones; run the query again",
+        unused = cursor::UNUSED.as_secs()
+    )]
+    CursorGone(String),
+    #[error("DataForge cannot write the DDL of this kind of object on {0} yet")]
+    NoDdl(Engine),
     #[error(transparent)]
     Core(#[from] CoreError),
 }
@@ -78,16 +93,19 @@ pub struct SourceInfo {
 }
 
 /// The saved data sources as an assistant may use them. Every call opens a session of
-/// its own and closes it, so nothing a statement leaves behind outlives its call.
+/// its own and closes it, so nothing a statement leaves behind outlives its call. Only a
+/// query with more rows keeps its session, for its next pages: see `cursor`.
 #[derive(Debug)]
 pub struct Assistant {
     store: ProfileStore,
+    cursors: Cursors,
 }
 
 impl Assistant {
     pub fn new(config_dir: &std::path::Path, keychain: Arc<dyn SecretStore>) -> Self {
         Self {
             store: ProfileStore::in_config_dir(config_dir, keychain),
+            cursors: Cursors::default(),
         }
     }
 
@@ -122,9 +140,21 @@ impl Assistant {
         Ok(saved)
     }
 
-    /// A new session on `saved`, read-only where the server has such sessions. The
-    /// password comes from the keychain alone: nobody is there to be asked.
+    /// A new session on `saved`.
     async fn open(&self, saved: &SavedProfile) -> Result<Box<dyn Session>, AiError> {
+        self.connect(saved, async |profile, secrets| {
+            open_session(profile, secrets).await
+        })
+        .await
+    }
+
+    /// Runs `connect` on `saved`, read-only where the server has such sessions. The
+    /// password comes from the keychain alone: nobody is there to be asked.
+    async fn connect<T>(
+        &self,
+        saved: &SavedProfile,
+        connect: impl AsyncFnOnce(&ConnectionProfile, &MemoryStore) -> Result<T, CoreError>,
+    ) -> Result<T, AiError> {
         let mut profile = saved.profile.clone();
         profile.config.read_only = profile.config.engine != Engine::SqlServer;
         let opened = self
@@ -132,7 +162,7 @@ impl Assistant {
             .with_password(
                 saved,
                 |_| None,
-                async |secrets| open_session(&profile, &secrets).await,
+                async |secrets| connect(&profile, &secrets).await,
             )
             .await;
         opened.map_err(|error| match error {

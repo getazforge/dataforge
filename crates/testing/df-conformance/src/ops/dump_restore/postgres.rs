@@ -93,7 +93,7 @@ async fn round_trip(
             quote::ident(&restore_options.database)
         ))
         .await?;
-    let dump = dump::dump(&source, secrets, dump_options).await?;
+    let dump = dump::dump(&source, secrets, dump_options, &mut |_| {}).await?;
     let restore = dump::restore(&source, secrets, restore_options).await?;
     let counts = counts(env, &source, &restore_options.database).await?;
 
