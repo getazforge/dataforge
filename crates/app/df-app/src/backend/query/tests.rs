@@ -57,7 +57,11 @@ impl Console {
 
     fn run(&self, sql: &str) -> oneshot::Receiver<Result<RunReport, CoreError>> {
         let (reply, answer) = oneshot::channel();
-        assert!(self.0.send(Request::Run(sql.into(), reply)).is_ok());
+        assert!(
+            self.0
+                .send(Request::Run(sql.into(), ParamValues::new(), reply))
+                .is_ok()
+        );
         answer
     }
 
@@ -245,7 +249,10 @@ async fn closing_a_console_drops_its_session_and_its_pending_run() {
     let core = Arc::new(Core::new(container(Engine::Postgres, 55432)));
     let mut sessions = QuerySessions::new(core);
     let (reply, answer) = oneshot::channel();
-    sessions.send(1, Request::Run("select 1".into(), reply));
+    sessions.send(
+        1,
+        Request::Run("select 1".into(), ParamValues::new(), reply),
+    );
 
     // Closed before the test's runtime gets to run the task: nothing connects.
     sessions.close(1);

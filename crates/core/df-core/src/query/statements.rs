@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use df_driver_api::Engine;
 use df_sql::{Dialect, Loss, Statement, command_line, mongo};
 
+use crate::CoreError;
 use crate::schema::dialect;
 
 pub fn split(engine: Engine, script: &str) -> Vec<Statement<'_>> {
@@ -22,6 +23,26 @@ pub fn statement_at(engine: Engine, script: &str, offset: usize) -> Option<State
         (_, Ok(dialect)) => df_sql::statement_at_as(dialect, script, offset),
         (Engine::Redis, _) => command_line::line_at(script, offset),
         _ => mongo::statement_at(script, offset),
+    }
+}
+
+/// The names of the `:name` parameters of `script` whose values a run needs, each once,
+/// in the order they appear. Redis and MongoDB bind none, and say so.
+pub fn parameters(engine: Engine, script: &str) -> Result<Vec<String>, CoreError> {
+    if let Ok(dialect) = dialect::of(engine) {
+        return Ok(df_sql::parameters(dialect, script));
+    }
+    // In an object a name is bound where a value goes; `{a :true}` is not that.
+    let after: &[&str] = match engine {
+        Engine::Redis => &[],
+        _ => &[":", "(", "[", ","],
+    };
+    let lone = split(engine, script)
+        .iter()
+        .any(|statement| df_sql::has_lone_parameter(statement.text, after));
+    match lone {
+        true => Err(CoreError::CannotBind(engine)),
+        false => Ok(Vec::new()),
     }
 }
 

@@ -40,6 +40,7 @@ pub(crate) fn run_request(commands: &mut Commands) -> (u64, String, Reply) {
             console,
             sql,
             reply,
+            ..
         } => (console, sql, reply),
         _ => panic!("expected a run"),
     }
