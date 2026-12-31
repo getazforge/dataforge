@@ -1,7 +1,7 @@
 //! A table designed with defaults, comments, keys, an index and a check, created on each
 //! real server. The variables are those of each engine's own tests.
 
-use df_core::{ConfirmAnswer, Part, QueryTab, TableDraft, TxMode};
+use df_core::{ConfirmAnswer, DraftPair, Part, QueryTab, ReferentialAction, TableDraft, TxMode};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Session};
 
 use crate::failed_commit::{pg, pg_config, sqlite, sqlite_config};
@@ -32,9 +32,13 @@ fn draft(schema: &str, label_type: &str) -> TableDraft {
     let unique = draft.add(Part::Key);
     draft.keys[unique].columns = vec![parent, label];
     let key = draft.add(Part::ForeignKey);
-    draft.foreign_keys[key].columns = vec![parent];
     draft.foreign_keys[key].ref_table = PARENT.to_owned();
-    draft.foreign_keys[key].ref_columns = vec!["id".to_owned()];
+    draft.foreign_keys[key].name = "df_draft_to_parent".to_owned();
+    draft.foreign_keys[key].on_delete = Some(ReferentialAction::Cascade);
+    draft.foreign_keys[key].pairs = vec![DraftPair {
+        column: Some(parent),
+        target: "id".to_owned(),
+    }];
     let index = draft.add(Part::Index);
     draft.indexes[index].columns = vec![label];
     let check = draft.add(Part::Check);

@@ -159,7 +159,7 @@ pub enum CoreError {
     #[error("{engine} cannot {change} on an existing table")]
     UnsupportedChange {
         engine: Engine,
-        change: crate::schema::TableChange,
+        change: Box<crate::schema::TableChange>,
     },
     /// Refused before anything is sent.
     #[error("changing a column on {0} needs the table as it is on the server")]

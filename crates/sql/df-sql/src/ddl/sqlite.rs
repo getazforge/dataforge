@@ -8,7 +8,8 @@
 use std::borrow::Cow;
 
 use super::alter::{add_column_with, drop_column_with, rename_column_with};
-use super::create::{Column, ForeignKey, Index, Partitioning, TableDesign, names, table_statement};
+use super::create::{Column, Index, Partitioning, TableDesign, names, table_statement};
+use super::key::ForeignKey;
 use super::object::{drop_statement, rename_statement};
 use super::view::view_query;
 use crate::Dialect;
@@ -97,7 +98,7 @@ fn referenced_table(schema: &str, key: &ForeignKey) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ddl::Constraint;
+    use crate::ddl::{Constraint, ReferentialAction, TableKey};
 
     fn strings(values: &[&str]) -> Vec<String> {
         values.iter().map(|v| (*v).to_owned()).collect()
@@ -121,6 +122,7 @@ mod tests {
                 ref_schema: references.0.to_owned(),
                 ref_table: references.1.to_owned(),
                 ref_columns: strings(columns),
+                ..ForeignKey::default()
             }],
             ..TableDesign::default()
         }
@@ -129,7 +131,7 @@ mod tests {
     #[test]
     fn quotes_every_name_of_a_table() {
         let keyed = TableDesign {
-            primary_key: strings(&["set"]),
+            primary_key: TableKey::unnamed(strings(&["set"])),
             constraints: vec![Constraint {
                 name: "transaction".to_owned(),
                 definition: "unique (\"set\")".to_owned(),
@@ -159,6 +161,24 @@ mod tests {
         for (design, expected) in cases {
             assert_eq!(create_table(&design), expected);
         }
+    }
+
+    #[test]
+    fn names_the_keys_and_says_their_actions() {
+        let mut named = design("t", &["a"], ("main", "p"));
+        named.unique_keys = vec![TableKey {
+            name: "one".to_owned(),
+            columns: strings(&["a"]),
+        }];
+        named.foreign_keys[0].name = "to p".to_owned();
+        named.foreign_keys[0].on_delete = Some(ReferentialAction::SetDefault);
+        assert_eq!(
+            create_table(&named),
+            "create table \"main\".\"t\" (\n    \"a\" integer,\n    \
+             constraint \"one\" unique (\"a\"),\n    \
+             constraint \"to p\" foreign key (\"a\") references \"p\" (\"a\") \
+             on delete set default\n)"
+        );
     }
 
     #[test]

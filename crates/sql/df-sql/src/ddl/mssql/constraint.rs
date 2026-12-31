@@ -3,14 +3,16 @@
 use super::default::without_default;
 use super::{alter_table, qualified, quote};
 use crate::ddl::alter::{add_element_with, drop_constraint_with};
-use crate::ddl::create::{ForeignKey, foreign_key_element, primary_key_element, unique_element};
+use crate::ddl::key::{
+    ForeignKey, TableKey, foreign_key_element, primary_key_element, unique_element,
+};
 
-pub fn add_primary_key(schema: &str, table: &str, columns: &[String]) -> String {
-    add_element_with(quote, schema, table, &primary_key_element(columns, quote))
+pub fn add_primary_key(schema: &str, table: &str, key: &TableKey) -> String {
+    add_element_with(quote, schema, table, &primary_key_element(key, quote))
 }
 
-pub fn add_unique(schema: &str, table: &str, columns: &[String]) -> String {
-    add_element_with(quote, schema, table, &unique_element(columns, quote))
+pub fn add_unique(schema: &str, table: &str, key: &TableKey) -> String {
+    add_element_with(quote, schema, table, &unique_element(key, quote))
 }
 
 pub fn add_foreign_key(schema: &str, table: &str, key: &ForeignKey) -> String {
@@ -46,13 +48,28 @@ pub fn drop_index(schema: &str, table: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ddl::ReferentialAction;
 
     #[test]
     fn writes_keys_and_indexes_in_brackets() {
-        let columns = ["a]b".to_owned()];
+        let key = TableKey::unnamed(vec!["a]b".to_owned()]);
         assert_eq!(
-            add_primary_key("dbo", "t", &columns),
+            add_primary_key("dbo", "t", &key),
             "alter table [dbo].[t] add primary key ([a]]b])"
+        );
+        let foreign = ForeignKey {
+            name: "t f".to_owned(),
+            columns: vec!["a".to_owned()],
+            ref_schema: "s".to_owned(),
+            ref_table: "p".to_owned(),
+            ref_columns: vec!["id".to_owned()],
+            on_delete: Some(ReferentialAction::Cascade),
+            on_update: Some(ReferentialAction::NoAction),
+        };
+        assert_eq!(
+            add_foreign_key("dbo", "t", &foreign),
+            "alter table [dbo].[t] add constraint [t f] foreign key ([a]) \
+             references [s].[p] ([id]) on delete cascade on update no action"
         );
         assert_eq!(drop_index("dbo", "t", "i"), "drop index [i] on [dbo].[t]");
         assert!(drop_default("dbo", "t", "n").ends_with("if @default is not null exec (@sql)"));
