@@ -174,6 +174,7 @@ impl RestoreView {
             file: self.file.read(cx).path(cx),
             drop_first: self.drop_first(),
             single_transaction: self.single_transaction,
+            script: None,
         }
     }
 
