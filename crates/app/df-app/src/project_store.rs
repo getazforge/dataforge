@@ -50,13 +50,22 @@ pub fn read<T: Default>(
 /// Changes the open project's state, and tells the user if it cannot be saved.
 pub fn write(
     cx: &mut App,
+    change: impl FnOnce(&WorkspaceStore, &str) -> Result<(), WorkspaceError>,
+) {
+    write_or_tell("View not saved", cx, change);
+}
+
+/// [`write`], telling a failure under `title`.
+pub fn write_or_tell(
+    title: &'static str,
+    cx: &mut App,
     write: impl FnOnce(&WorkspaceStore, &str) -> Result<(), WorkspaceError>,
 ) {
     let open = cx.try_global::<Open>().and_then(|open| open.0.clone());
     if let Some(open) = open
         && let Err(error) = write(&open.store, &open.project)
     {
-        let notice = Notice::new(Level::Error, "View not saved").detail(error.to_string());
+        let notice = Notice::new(Level::Error, title).detail(error.to_string());
         notify(notice, cx);
     }
 }
