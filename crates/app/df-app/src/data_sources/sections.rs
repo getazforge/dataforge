@@ -1,6 +1,7 @@
 //! The form of a data source: its name and colour, and one section of its fields at a time.
 
 use df_core::connection::{Exposure, SavedProfile};
+use df_core::connection_form::checks_certificates;
 use df_driver_api::Engine;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::checkbox::Checkbox;
@@ -11,7 +12,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::choices::{Section, checks_certificates, has_read_only, takes_root_cert};
+use super::choices::{Section, has_read_only, takes_root_cert};
 use super::form::{Field, has_url};
 use super::{Choice, DataSourcesPanel};
 use crate::engine_icon::engine_icon;

@@ -42,7 +42,7 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 | Explain plan | tree: PostgreSQL, MySQL, SQL Server; raw text: PostgreSQL, MySQL |
 | Import a CSV, TSV or JSON file into a new or existing table | PostgreSQL, SQLite, SQL Server, MySQL, MariaDB |
 | Export with a preview: CSV, TSV, custom CSV formats, JSON, XLSX, Markdown, SQL `INSERT` | no `INSERT` for MongoDB |
-| `dataforge-mcp`: lets an AI assistant read the data sources you allow, over MCP. Off until you turn it on; it never changes a database or sees a password | SQL engines |
+| `dataforge-mcp`: lets an AI assistant read the data sources you allow, over MCP. Off until you turn it on; it never changes a database or sees a password. It can add a data source and edit the ones you allow | SQL engines |
 | Command palette, settings, light and dark themes, saved layouts | |
 | Confirmation before writes to a production data source, and before `update` or `delete` without `where` | |
 

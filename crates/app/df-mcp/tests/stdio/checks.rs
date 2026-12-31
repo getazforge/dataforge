@@ -69,6 +69,7 @@ async fn off_sources_answer_nothing(client: &mut Client) {
         for (tool, arguments) in [
             ("query", json!({"source": name, "sql": "select 1"})),
             ("explain_query", json!({"source": name, "sql": "select 1"})),
+            ("edit_source", json!({"source": name, "user": "ann"})),
             ("list_objects", json!({"source": name})),
             ("test_source", json!({"source": name})),
             ("search_objects", json!({"source": name, "pattern": "t"})),
