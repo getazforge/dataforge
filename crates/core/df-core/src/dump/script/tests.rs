@@ -25,10 +25,12 @@ fn assert_taken(script: &str) {
 
 #[test]
 fn what_pg_dump_writes_is_taken() {
-    assert_taken(DUMP);
-    assert_taken(&DUMP.replace('\n', "\r\n"));
+    // On Windows git may check the file out with carriage returns.
+    let dump = DUMP.replace("\r\n", "\n");
+    assert_taken(&dump);
+    assert_taken(&dump.replace('\n', "\r\n"));
     // As the versions before `\restrict` wrote it, without what only looks like a command.
-    let older: Vec<&str> = DUMP
+    let older: Vec<&str> = dump
         .lines()
         .filter(|line| !line.contains("restrict "))
         .collect();
