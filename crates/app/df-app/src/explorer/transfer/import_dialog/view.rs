@@ -2,6 +2,7 @@
 //! buttons.
 
 use df_core::Format;
+use df_core::import::OnError;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
@@ -144,6 +145,19 @@ impl ImportView {
                 .checked(self.header)
                 .on_click(cx.listener(|this, &on, window, cx| this.set_header(on, window, cx)))
         });
+        let skip = Checkbox::new("import-skip-refused")
+            .label("Skip refused rows")
+            .checked(self.on_error == OnError::SkipAndReport)
+            .on_click(cx.listener(|this, &on, _, cx| {
+                let on_error = if on {
+                    OnError::SkipAndReport
+                } else {
+                    OnError::Abort
+                };
+                this.set_on_error(on_error, cx);
+            }));
+        let checks = header.into_iter().chain([skip]).map(check_row);
+        let checks = h_flex().gap_4().children(checks);
         let view = cx.entity();
         let format = transfer::format_menu(
             "import-format",
@@ -160,10 +174,10 @@ impl ImportView {
                 let problems = new.problems(&new.draft(cx));
                 form.children(new.table_rows(&problems, cx))
                     .child(format)
-                    .children(header.map(check_row))
+                    .child(checks)
                     .child(new.column_list(problems, cx))
             }
-            None => form.child(format).children(header.map(check_row)),
+            None => form.child(format).child(checks),
         }
     }
 

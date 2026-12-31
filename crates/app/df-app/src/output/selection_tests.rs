@@ -55,6 +55,10 @@ fn the_panel_tells_when_the_cells_selected_in_its_result_change(cx: &mut TestApp
         cells: 4,
         count: 3,
         sum: Some("6".into()),
+        average: Some("2".into()),
+        median: Some("2".into()),
+        min: Some("1".into()),
+        max: Some("3".into()),
     };
     assert_eq!(summary(cx), Some(selected));
 
