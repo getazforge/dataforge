@@ -12,7 +12,7 @@ mod grid;
 mod plan;
 mod retype;
 mod schema_ddl;
-mod table;
+pub(crate) mod table;
 mod table_ddl;
 pub(crate) mod turn;
 mod value_panel;
