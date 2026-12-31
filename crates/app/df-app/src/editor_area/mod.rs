@@ -14,6 +14,7 @@ mod output_dock;
 mod reopen;
 mod restore;
 mod saved;
+mod sessions;
 mod sources;
 #[cfg(test)]
 mod sources_tests;
@@ -59,7 +60,7 @@ pub struct EditorArea {
     next_number: u64,
     /// Listens to the dialog asking about a console's open transaction.
     closing: Option<Subscription>,
-    /// Listens to the dialog asking whether to disconnect a source.
+    /// Listens to the dialog asking whether to disconnect a source or close a session.
     disconnecting: Option<Subscription>,
     /// The tabs being closed together.
     batch: batch::Batch,

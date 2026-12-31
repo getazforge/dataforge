@@ -12,7 +12,7 @@ use df_driver_api::Engine;
 use tokio::sync::oneshot;
 
 use super::stop::stoppable;
-use super::{Backend, BrowseCommand, Core, PREVIEW_ROWS};
+use super::{Backend, BrowseCommand, Core, Opener, PREVIEW_ROWS};
 
 #[derive(Debug)]
 pub struct Import {
@@ -66,7 +66,7 @@ impl Core {
     /// On a session of its own, whose transaction holds the whole file.
     pub(super) async fn import_table(&self, import: Import) -> Result<ImportReport, CoreError> {
         let engine = self.config().engine;
-        let mut session = self.session().await?;
+        let mut session = self.session(Opener::Transfer { writes: true }).await?;
         let canceller = session.canceller();
         let options = ImportOptions {
             format: import.format,

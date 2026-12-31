@@ -34,6 +34,9 @@ mod reformat_tests;
 mod run;
 mod schema_changes;
 mod source;
+mod statement_marks;
+#[cfg(test)]
+mod statement_marks_tests;
 #[cfg(test)]
 mod tests;
 mod toolbar;
@@ -46,7 +49,7 @@ use std::time::SystemTime;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
-use gpui_kit::component::input::{Editor, EditorState};
+use gpui_kit::component::input::{Editor, EditorState, InputEditsEvent};
 use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::component::{Icon, Sizable, v_flex};
@@ -69,6 +72,7 @@ pub use find::{Find, Replace};
 pub use line_edits::{DuplicateLine, JoinLines, ToggleCase, ToggleLineComment};
 pub use source::SourceChosen;
 pub(crate) use toolbar::divider;
+pub(crate) use transaction::tx_tag;
 
 /// The name the console goes by in a captured layout. Its number, saved next to it,
 /// tells the consoles apart.
@@ -112,6 +116,8 @@ pub struct ConsolePanel {
     chosen: Option<Dialect>,
     /// Bumped when its session ends, so that what is still to be heard of it is dropped.
     session: u64,
+    /// The user closed its session, and nothing has run since.
+    disconnected: bool,
     output: Entity<ConsoleOutput>,
     /// As the output last said.
     running: bool,
@@ -129,8 +135,10 @@ pub struct ConsolePanel {
     history: Entity<QueryHistory>,
     /// The last history popup opened from this console.
     history_dialog: Option<HistoryDialog>,
-    /// How many runs were sent, so only the last one marks its failure.
+    /// How many runs were sent, so only the last one marks the text.
     runs: u64,
+    /// The result and time of each statement of the last run.
+    statement_marks: statement_marks::StatementMarks,
     /// The Find and Replace bar, while it is open.
     find: Option<find::FindBar>,
     /// What the names in the text can stand for.
@@ -175,6 +183,13 @@ impl ConsolePanel {
         line_edits::bind_keys(cx);
         find::bind_keys(cx);
         commands::bind_keys(cx);
+        let statement_marks = statement_marks::StatementMarks::new(&editor, cx);
+        cx.subscribe(&editor, |this, editor, edits: &InputEditsEvent, cx| {
+            let engine = this.engine();
+            this.statement_marks.follow(edits, engine, &editor, cx);
+            cx.notify();
+        })
+        .detach();
         let unknown_tables = unknown_tables::watch(&editor, &explorer, &backend, cx);
         Self {
             shown: false,
@@ -184,6 +199,7 @@ impl ConsolePanel {
             backend,
             chosen: None,
             session: 0,
+            disconnected: false,
             output,
             running: false,
             mode: TxMode::Auto,
@@ -195,6 +211,7 @@ impl ConsolePanel {
             history,
             history_dialog: None,
             runs: 0,
+            statement_marks,
             find: None,
             explorer,
             _unknown_tables: unknown_tables,
@@ -221,6 +238,10 @@ impl ConsolePanel {
     /// comments or layout, and no transaction the console could end.
     fn takes_sql(&self) -> bool {
         self.dialect().is_some()
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running
     }
 
     pub fn output(&self) -> &Entity<ConsoleOutput> {
@@ -315,6 +336,7 @@ impl Render for ConsolePanel {
         let editor = div()
             .id("editor")
             .test_support()
+            .relative()
             .flex_1()
             .min_h_0()
             .child(
@@ -324,6 +346,7 @@ impl Render for ConsolePanel {
                     .bordered(false)
                     .size_full(),
             )
+            .child(statement_marks::time_labels(cx.entity()))
             .context_menu(move |menu, _, cx| context_menu::build(menu, &this, cx));
         self.on_commands(v_flex(), cx)
             .size_full()

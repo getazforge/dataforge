@@ -1,5 +1,5 @@
-//! The output dock: the focused console's messages, results and plan, and the table
-//! and the key opened from the explorer.
+//! The output dock: the focused console's messages, results and plan, the table and the
+//! key opened from the explorer, and the open sessions.
 
 mod compare;
 mod console;
@@ -20,11 +20,12 @@ use gpui_kit::component::tab::Tab;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::backend::{Backend, KeyAt, SourceEvent, Sources};
+use crate::backend::{Backend, KeyAt, Opener, SourceEvent, SourceKey, Sources};
 use crate::data_transfer::DiffView;
 pub use crate::grid::TableName;
 use crate::grid::{GridPanel, SelectionSummary};
 use crate::key_viewer::KeyViewer;
+use crate::sessions::SessionsPanel;
 use crate::transfer::{RefusedRows, ToolOutput};
 pub use console::{ConsoleOutput, View};
 
@@ -41,10 +42,12 @@ enum Shown {
     Refused,
     /// What the last tool that ran says.
     Tool,
+    /// Those open on every source.
+    Sessions,
 }
 
-/// A table, a key, a compare, the rows an import skipped or a tool's output were opened, and show once the
-/// dock is open.
+/// A table, a key, a compare, the rows an import skipped or a tool's output were opened, and
+/// show once the dock is open.
 pub struct Opened;
 
 pub struct OutputPanel {
@@ -56,6 +59,7 @@ pub struct OutputPanel {
     diff: Option<Entity<DiffView>>,
     refused: Option<Entity<RefusedRows>>,
     tool: Option<Entity<ToolOutput>>,
+    sessions: Option<Entity<SessionsPanel>>,
     shown: Shown,
     _source_events: Subscription,
 }
@@ -74,6 +78,7 @@ impl OutputPanel {
             diff: None,
             refused: None,
             tool: None,
+            sessions: None,
             shown: Shown::Console,
             _source_events: cx.subscribe(sources, Self::follow_source),
         }
@@ -89,25 +94,47 @@ impl OutputPanel {
     ) {
         match event {
             SourceEvent::Ended { key, reopen } => {
-                let open = self.table_opened(cx);
-                if open.is_some_and(|open| open.source.key() == *key) {
-                    let listed = sources.read(cx).iter().any(|source| source.key() == *key);
-                    self.table.update(cx, |grid, cx| {
-                        if *reopen && listed {
-                            grid.source_changed(cx);
-                        } else {
-                            grid.disconnected(cx);
-                        }
-                    });
+                let listed = sources.read(cx).iter().any(|source| source.key() == *key);
+                if !(*reopen && listed) {
+                    self.session_closed(*key, Opener::Table, cx);
+                } else if self.table_is_on(*key, cx) {
+                    self.table.update(cx, |grid, cx| grid.source_changed(cx));
                 }
-                let viewer = self.key.read(cx);
-                if viewer.key_name().is_some() && viewer.source().key() == *key {
-                    self.key.update(cx, |viewer, cx| viewer.disconnected(cx));
-                }
+                self.session_closed(*key, Opener::Keys, cx);
             }
             // The tabs name the source.
             SourceEvent::Listed => cx.notify(),
         }
+    }
+
+    fn table_is_on(&self, key: SourceKey, cx: &App) -> bool {
+        let open = self.table_opened(cx);
+        open.is_some_and(|open| open.source.key() == key)
+    }
+
+    /// The table or the key read on the session that `opener` had on the source says that
+    /// it is disconnected.
+    pub fn session_closed(&mut self, key: SourceKey, opener: Opener, cx: &mut Context<Self>) {
+        let viewer = self.key.read(cx);
+        let key_is_on_it = viewer.key_name().is_some() && viewer.source().key() == key;
+        match opener {
+            Opener::Table if self.table_is_on(key, cx) => {
+                self.table.update(cx, |grid, cx| grid.disconnected(cx));
+            }
+            Opener::Keys if key_is_on_it => {
+                self.key.update(cx, |viewer, cx| viewer.disconnected(cx));
+            }
+            _ => {}
+        }
+    }
+
+    pub fn sessions(&self) -> Option<&Entity<SessionsPanel>> {
+        self.sessions.as_ref()
+    }
+
+    pub fn show_sessions(&mut self, sessions: Entity<SessionsPanel>, cx: &mut Context<Self>) {
+        self.sessions = Some(sessions);
+        self.opened(Shown::Sessions, cx);
     }
 
     #[cfg(test)]
@@ -135,7 +162,7 @@ impl OutputPanel {
     pub fn selection_summary(&self, cx: &App) -> Option<SelectionSummary> {
         match self.shown {
             Shown::Table => self.table.read(cx).selection_summary().cloned(),
-            Shown::Key | Shown::Diff | Shown::Refused | Shown::Tool => None,
+            Shown::Key | Shown::Diff | Shown::Refused | Shown::Sessions | Shown::Tool => None,
             Shown::Console => {
                 let (console, _) = self.console.as_ref()?;
                 console.read(cx).selection_summary(cx)
@@ -166,6 +193,8 @@ impl OutputPanel {
             Shown::Refused
         } else if self.tool.is_some() {
             Shown::Tool
+        } else if self.sessions.is_some() {
+            Shown::Sessions
         } else {
             Shown::Console
         };
@@ -219,12 +248,13 @@ impl OutputPanel {
         self.opened(Shown::Tool, cx);
     }
 
-    /// Closes the compare, the skipped rows or a tool's output; the tool goes on.
+    /// Closes the compare, the skipped rows, the sessions or a tool's output; the tool goes on.
     fn close(&mut self, shown: Shown, cx: &mut Context<Self>) {
         match shown {
             Shown::Diff => self.diff = None,
             Shown::Refused => self.refused = None,
             Shown::Tool => self.tool = None,
+            Shown::Sessions => self.sessions = None,
             Shown::Console | Shown::Table | Shown::Key => return,
         }
         if self.shown == shown {
@@ -286,6 +316,7 @@ impl Panel for OutputPanel {
             || self.key.read(cx).key_name().is_some()
             || self.diff.is_some()
             || self.refused.is_some()
+            || self.sessions.is_some()
             || self.tool.is_some();
         h_flex()
             .gap_4()
@@ -311,6 +342,7 @@ impl Render for OutputPanel {
             Shown::Diff => self.diff.clone().map(IntoElement::into_any_element),
             Shown::Refused => self.refused.clone().map(IntoElement::into_any_element),
             Shown::Tool => self.tool.clone().map(IntoElement::into_any_element),
+            Shown::Sessions => self.sessions.clone().map(IntoElement::into_any_element),
             Shown::Console => self
                 .console
                 .as_ref()

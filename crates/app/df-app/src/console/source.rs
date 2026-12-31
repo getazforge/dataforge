@@ -104,6 +104,7 @@ impl ConsolePanel {
     /// what is open on it.
     pub fn set_backend(&mut self, backend: Backend, cx: &mut Context<Self>) {
         self.end();
+        self.disconnected = false;
         self.backend = backend;
         self.chosen = None;
         self.speak(cx);
@@ -130,6 +131,13 @@ impl ConsolePanel {
     /// Ends the console's session, cancelling what it runs.
     pub fn end(&self) {
         self.backend.close(self.number);
+    }
+
+    /// Ends the session and says so until the next run opens another.
+    pub fn disconnect(&mut self, cx: &mut Context<Self>) {
+        self.end();
+        self.disconnected = true;
+        self.session_ended(cx);
     }
 
     pub fn stop(&self) {

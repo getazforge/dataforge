@@ -12,10 +12,11 @@ use tokio::sync::mpsc;
 use tokio::time::timeout;
 
 use super::source::profile_store;
-use super::tests::profile;
+use super::tests::{database_file, profile};
 use super::worker::{Core, serve};
 use super::{
-    ActiveSource, Backend, Command, DataSource, PageSizes, SourceEvent, SourceKey, Sources,
+    ActiveSource, Backend, Command, DataSource, OpenSession, Opener, PageSizes, SourceEvent,
+    SourceKey, Sources,
 };
 use crate::workspace::tests::Folder;
 
@@ -156,16 +157,10 @@ fn served(engine: Engine, database: &str, port: u16) -> Backend {
     let (commands, received) = mpsc::unbounded_channel();
     let shown = DataSource::from(&saved);
     let backend = Backend::new(SourceKey::next(), shown, commands, PageSizes::default());
-    tokio::spawn(serve(Core::new(ActiveSource { store, saved }), received));
+    let mut core = Core::new(ActiveSource { store, saved });
+    core.sessions = backend.sessions.clone();
+    tokio::spawn(serve(core, received));
     backend
-}
-
-/// The path of a new SQLite database: an empty file is one.
-fn database_file(folder: &Folder) -> String {
-    std::fs::create_dir_all(&folder.0).expect("the folder is made");
-    let path = folder.0.join("shop.db");
-    std::fs::write(&path, "").expect("the folder is writable");
-    path.into_os_string().into_string().expect("a plain path")
 }
 
 const SOON: Duration = Duration::from_secs(5);
@@ -214,4 +209,51 @@ async fn ending_the_sessions_ends_the_consoles_and_the_next_run_opens_another() 
     // A temporary table goes with its session.
     let ran = source.run(1, "select * from t", Default::default()).await;
     assert!(ran.expect("it runs").run.first_error().is_some());
+}
+
+/// Waits until the open sessions are those of `openers`.
+async fn lists(source: &Backend, openers: &[Opener]) -> Vec<OpenSession> {
+    let listed = timeout(SOON, async {
+        loop {
+            let open = source.open_sessions();
+            if open
+                .iter()
+                .map(|session| session.owner)
+                .eq(openers.iter().copied())
+            {
+                return open;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    listed.await.unwrap_or_else(|_| {
+        panic!("{openers:?} are not {:?}", source.open_sessions());
+    })
+}
+
+#[tokio::test]
+async fn the_sessions_are_listed_while_open_and_opened_again_once_closed() {
+    let folder = Folder::new("sources-listed");
+    let source = served(Engine::Sqlite, &database_file(&folder), 0);
+    let run = |sql: &str| source.run(1, sql, Default::default());
+    run("create temp table t (a int)").await.expect("it runs");
+    source.schemas().await.expect("it opens");
+    let (console, explorer) = (Opener::Console(1), Opener::Explorer);
+    let open = lists(&source, &[console, explorer]).await;
+
+    source.close_session(&open[1]);
+    lists(&source, &[console]).await;
+    source.schemas().await.expect("it opens another");
+    lists(&source, &[console, explorer]).await;
+    // The console's went on meanwhile.
+    let ran = run("select * from t").await.expect("it runs");
+    assert!(ran.run.first_error().is_none());
+
+    source.close(1);
+    lists(&source, &[explorer]).await;
+    run("select 1").await.expect("it opens another");
+    lists(&source, &[explorer, console]).await;
+
+    source.end_sessions();
+    lists(&source, &[]).await;
 }

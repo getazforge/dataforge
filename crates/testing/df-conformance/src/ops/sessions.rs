@@ -37,7 +37,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
         for _ in 0..open.tabs {
             let owner = format!("console {}", tabs.len() + 1);
             let session = sessions
-                .open(&profile, env.secrets.as_ref(), &owner)
+                .open(&profile, env.secrets.as_ref(), owner.clone())
                 .await?;
             tabs.push(QueryTab::new(session, &profile.config, TxMode::Auto));
             expected.push((open.data_source.clone(), owner));
@@ -74,7 +74,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
 }
 
 /// Data source and owner of each listed session.
-fn names(listed: Vec<SessionInfo>) -> Vec<(String, String)> {
+fn names(listed: Vec<SessionInfo<String>>) -> Vec<(String, String)> {
     listed
         .into_iter()
         .map(|info| (info.data_source, info.owner))

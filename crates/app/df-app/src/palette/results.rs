@@ -28,6 +28,7 @@ pub enum AppCommand {
     DataSources,
     NewQueryFile,
     Files,
+    Sessions,
     CloseProject,
     Quit,
     About,
@@ -54,6 +55,7 @@ impl AppCommand {
             "close_project" => Some(Self::CloseProject),
             "new_query_file" => Some(Self::NewQueryFile),
             "files" => Some(Self::Files),
+            "sessions" => Some(Self::Sessions),
             "data_sources" => Some(Self::DataSources),
             "about" => Some(Self::About),
             _ => None,
@@ -104,6 +106,7 @@ impl Targets<'_> {
                 AppCommand::MoveToFolder => self.available.movable,
                 AppCommand::Settings
                 | AppCommand::DataSources
+                | AppCommand::Sessions
                 | AppCommand::Quit
                 | AppCommand::About
                 | AppCommand::FindObject

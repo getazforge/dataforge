@@ -1,12 +1,12 @@
 //! How a session gets its password: from where the source keeps it, or from the user.
 
 use df_core::connection::{PasswordStorage, SavedProfile};
-use df_core::{CoreError, open_session};
+use df_core::{CoreError, OpenSessions};
 use df_driver_api::Session;
 use forge_secrets::Secret;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
-use super::{ActiveSource, Core};
+use super::{ActiveSource, Core, Opener};
 
 /// The core waits for the user to type a password. A reply dropped is a refusal.
 pub struct PasswordRequest {
@@ -49,17 +49,17 @@ impl Passwords {
 
 impl Core {
     /// Opens a session, asking the user for a password that is not kept.
-    pub(super) async fn session(&self) -> Result<Box<dyn Session>, CoreError> {
+    pub(super) async fn session(&self, opener: Opener) -> Result<Box<dyn Session>, CoreError> {
         // Boxed: whatever opens a session on its way would hold all of it, and all of them
         // together no longer fit in a thread's stack.
-        Box::pin(self.open_session()).await
+        Box::pin(self.open_session(opener)).await
     }
 
-    async fn open_session(&self) -> Result<Box<dyn Session>, CoreError> {
+    async fn open_session(&self, opener: Opener) -> Result<Box<dyn Session>, CoreError> {
         let source = self.source();
         let saved = source.current();
         if !source.must_ask(&saved) {
-            return source.open(&saved, None).await;
+            return source.open(&saved, None, &self.sessions, opener).await;
         }
         // One question at a time. The turn lasts until the session is open, so that a
         // password kept for the session also serves those waiting, once it is accepted.
@@ -69,7 +69,7 @@ impl Core {
         } else {
             None
         };
-        source.open(&saved, typed).await
+        source.open(&saved, typed, &self.sessions, opener).await
     }
 
     /// What a tool that connects by itself needs typed; `None` when the password is kept,
@@ -84,7 +84,7 @@ impl Core {
         }
         if saved.storage == PasswordStorage::Session {
             // Kept once a server accepts it, which a tool's failure does not tell.
-            self.session().await?;
+            self.session(Opener::Transfer { writes: false }).await?;
             return Ok(None);
         }
         let _turn = self.passwords.turn.lock().await;
@@ -92,9 +92,14 @@ impl Core {
     }
 
     /// [`Self::session`] for work the user did not ask for: it fails instead of asking.
-    pub(super) async fn session_without_asking(&self) -> Result<Box<dyn Session>, CoreError> {
+    pub(super) async fn session_without_asking(
+        &self,
+        opener: Opener,
+    ) -> Result<Box<dyn Session>, CoreError> {
         let source = self.source();
-        source.open(&source.current(), None).await
+        source
+            .open(&source.current(), None, &self.sessions, opener)
+            .await
     }
 }
 
@@ -126,12 +131,14 @@ impl ActiveSource {
         &self,
         saved: &SavedProfile,
         typed: Option<Secret>,
+        sessions: &OpenSessions<Opener>,
+        opener: Opener,
     ) -> Result<Box<dyn Session>, CoreError> {
         self.store
             .with_password(
                 saved,
                 |_| typed,
-                async |secrets| open_session(&saved.profile, &secrets).await,
+                async |secrets| sessions.open(&saved.profile, &secrets, opener).await,
             )
             .await
     }

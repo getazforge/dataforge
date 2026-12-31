@@ -16,11 +16,11 @@ use crate::backend::{QueryCommand, RunReport};
 use crate::explorer::tests::Commands;
 use crate::workspace::tests::click;
 
-type Reply = oneshot::Sender<Result<RunReport, CoreError>>;
+pub(super) type Reply = oneshot::Sender<Result<RunReport, CoreError>>;
 
 const MESSAGE: &str = "[42601] syntax error";
 
-fn write(text: &str, editor: &Entity<EditorState>, cx: &mut VisualTestContext) {
+pub(super) fn write(text: &str, editor: &Entity<EditorState>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         editor.update(cx, |editor, cx| editor.replace_all(text, window, cx));
     });
@@ -28,7 +28,7 @@ fn write(text: &str, editor: &Entity<EditorState>, cx: &mut VisualTestContext) {
 }
 
 /// Presses `button` and gives what the run sent, still unanswered.
-fn start(
+pub(super) fn start(
     button: &'static str,
     commands: &mut Commands,
     cx: &mut VisualTestContext,

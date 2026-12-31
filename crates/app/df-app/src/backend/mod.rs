@@ -26,6 +26,7 @@ mod password;
 #[cfg(test)]
 mod password_tests;
 mod query;
+mod sessions;
 mod source;
 mod sources;
 #[cfg(test)]
@@ -46,7 +47,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use df_core::connection::Exposure;
-use df_core::{Confirmation, CoreError, ScriptConfirmation};
+use df_core::{Confirmation, CoreError, OpenSessions, ScriptConfirmation};
 use df_driver_api::{Engine, ErrorKind, SchemaObjects, TableDefinition, TableDetails};
 use tokio::sync::{Notify, mpsc, oneshot};
 
@@ -62,6 +63,7 @@ pub use keys::{KeyAt, KeySearch};
 pub use lookups::{DocumentRequest, Documentation, ListedSchemas};
 pub use password::PasswordRequest;
 pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
+pub use sessions::{OpenSession, Opener};
 pub use source::{ActiveSource, DataSource, SourceKey, profile_store};
 pub use sources::{SourceEvent, Sources};
 pub use staging::{Changed, NewRow, Original, Place, RowAt, Staging};
@@ -111,6 +113,8 @@ pub struct Backend {
     pages: PageSizes,
     /// Told when a request finds the server gone.
     lost: Arc<Notify>,
+    /// Those the source's core has open.
+    sessions: Arc<OpenSessions<Opener>>,
 }
 
 /// Whether both are the same data source.
@@ -138,6 +142,7 @@ impl Backend {
             })),
             pages,
             lost: Arc::default(),
+            sessions: Arc::default(),
         }
     }
 

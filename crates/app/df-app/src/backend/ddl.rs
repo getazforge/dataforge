@@ -3,7 +3,7 @@
 use df_core::{CoreError, schema_ddl, table_ddl, view_ddl};
 use df_driver_api::{Engine, TableDefinition};
 
-use super::{Core, get_or_open};
+use super::{Core, Opener, get_or_open};
 
 /// The object to script, one variant for each of the core's generators.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,7 +31,9 @@ impl Core {
         request: DdlRequest,
     ) -> Result<String, CoreError> {
         let mut slot = self.ddl_session.lock().await;
-        let session = get_or_open(&mut slot, self.session()).await?.as_mut();
+        let session = get_or_open(&mut slot, self.session(Opener::Definitions))
+            .await?
+            .as_mut();
         let script = match &request {
             DdlRequest::Table {
                 schema,
@@ -54,7 +56,7 @@ impl Core {
         table: &str,
     ) -> Result<TableDefinition, CoreError> {
         let mut slot = self.ddl_session.lock().await;
-        let session = get_or_open(&mut slot, self.session()).await?;
+        let session = get_or_open(&mut slot, self.session(Opener::Definitions)).await?;
         let definition = session.table_definition(schema, table).await;
         if definition.is_err() {
             *slot = None;

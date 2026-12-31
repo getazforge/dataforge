@@ -11,7 +11,7 @@ use df_core::{Comparison, CoreError, TxState, compare_schemas};
 use df_driver_api::{Engine, Session};
 
 use super::stop::stoppable;
-use super::{Backend, BrowseCommand, Core};
+use super::{Backend, BrowseCommand, Core, Opener};
 
 /// A session of another source, and the engine it speaks.
 pub type Lent = (Box<dyn Session>, Engine);
@@ -74,7 +74,12 @@ impl Backend {
 
 impl Core {
     pub(super) async fn lend_session(&self) -> Result<Lent, CoreError> {
-        Ok((self.session().await?, self.config().engine))
+        self.transfer_session(false).await
+    }
+
+    async fn transfer_session(&self, writes: bool) -> Result<Lent, CoreError> {
+        let session = self.session(Opener::Transfer { writes }).await?;
+        Ok((session, self.config().engine))
     }
 
     pub(super) async fn copy_table(&self, request: CopyRequest) -> Result<u64, CoreError> {
@@ -83,7 +88,7 @@ impl Core {
             plan,
             cancel,
         } = request;
-        let (mut target, to) = self.lend_session().await?;
+        let (mut target, to) = self.transfer_session(true).await?;
         let cancellers = [source.canceller(), target.canceller()];
         let mut progress = |_| {};
         let copied = copy_table(

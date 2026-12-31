@@ -1,6 +1,6 @@
-//! Closing a console, or giving it another data source. One with an open transaction
-//! first asks what to do with it, and stays as it is unless the transaction ends as
-//! answered.
+//! Closing a console or its session, or giving it another data source. One with an open
+//! transaction first asks what to do with it, and stays as it is unless the transaction
+//! ends as answered.
 
 use df_core::{CloseAnswer, TxState};
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -21,6 +21,8 @@ pub(super) enum After {
     CloseWindow(Then),
     /// It goes on with this source.
     Take(Backend),
+    /// It stays, without a session until its next run.
+    Disconnect,
 }
 
 enum CloseEvent {
@@ -170,6 +172,7 @@ impl EditorArea {
                 format!("Close {}", panel.read(cx).name()).into()
             }
             After::Take(_) => SharedString::from("Change data source"),
+            After::Disconnect => format!("Close session of {}", panel.read(cx).name()).into(),
         };
         let connection = panel.read(cx).backend().source_name();
         let running = panel.clone();
@@ -199,6 +202,11 @@ impl EditorArea {
             After::Close => self.remove(number, window, cx),
             After::CloseWindow(close) => self.close_window(close, window, cx),
             After::Take(source) => self.take_source(number, source, cx),
+            After::Disconnect => {
+                if let Some(console) = self.consoles.get(&number) {
+                    console.panel.update(cx, |panel, cx| panel.disconnect(cx));
+                }
+            }
         }
     }
 

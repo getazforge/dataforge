@@ -31,7 +31,7 @@ const APP_MENUS: [Layout; 6] = [
         &["order_by_column", "add_to_order", "clear_order"],
         &["manage_columns"],
     ]),
-    ("View", &[&["files", "record_view", "value_panel"], &["save_layout_as", "save_layout_changes", "restore_layout", "layouts"]]),
+    ("View", &[&["files", "sessions", "record_view", "value_panel"], &["save_layout_as", "save_layout_changes", "restore_layout", "layouts"]]),
     ("Navigate", &[
         &["find_action", "find_object", "go_to_definition", "go_to_related"],
         &["quick_documentation", "find_usages", "full_text_search"],
