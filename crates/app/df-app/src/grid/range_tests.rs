@@ -76,14 +76,35 @@ fn drag(from: Point<Pixels>, to: &[Point<Pixels>], cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn summary(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) -> Option<SelectionSummary> {
+/// The cells selected, those that hold a value and their sum.
+type Totals = Option<(usize, usize, Option<String>)>;
+
+fn totals(summary: Option<SelectionSummary>) -> Totals {
+    summary.map(|summary| (summary.cells, summary.count, summary.sum))
+}
+
+fn whole(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) -> Option<SelectionSummary> {
     cx.run_until_parked();
     panel.read_with(cx, |panel, _| panel.selection_summary().cloned())
 }
 
-fn of(cells: usize, count: usize, sum: Option<&str>) -> Option<SelectionSummary> {
-    let sum = sum.map(str::to_owned);
-    Some(SelectionSummary { cells, count, sum })
+fn summary(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) -> Totals {
+    totals(whole(panel, cx))
+}
+
+fn of(cells: usize, count: usize, sum: Option<&str>) -> Totals {
+    Some((cells, count, sum.map(str::to_owned)))
+}
+
+/// Average, minimum, maximum and median of what is selected.
+fn statistics(
+    panel: &Entity<GridPanel>,
+    selection: TableSelection,
+    cx: &mut VisualTestContext,
+) -> [Option<String>; 4] {
+    select(panel, selection, cx);
+    let summary = whole(panel, cx).expect("several cells are selected");
+    [summary.average, summary.min, summary.max, summary.median]
 }
 
 #[gpui_kit::test]
@@ -176,6 +197,49 @@ fn a_row_and_a_column_are_added_up_too(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn numbers_give_an_average_and_a_median_and_text_its_first_and_last(cx: &mut TestAppContext) {
+    let (panel, cx) = numbers(cx);
+    let some = |values: [&str; 4]| values.map(|value| Some(value.to_owned()));
+
+    // A NULL is left out of the three that remain.
+    let a = statistics(&panel, TableSelection::Column(0), cx);
+    assert_eq!(a, some(["3.6667", "1", "7", "3"]));
+    let b = statistics(&panel, TableSelection::Column(1), cx);
+    assert_eq!(b, some(["3.625", "0.5", "8.0", "3.0"]));
+
+    let names = statistics(&panel, TableSelection::Column(2), cx);
+    let [min, max] = ["ann", "joe"].map(|name| Some(name.to_owned()));
+    assert_eq!(names, [None, min, max, None]);
+
+    // A row of numbers and a text: the numbers only.
+    let row = statistics(&panel, TableSelection::Row(3), cx);
+    assert_eq!(row, some(["7.5", "7", "8", "7.5"]));
+}
+
+#[gpui_kit::test]
+fn dates_have_a_first_and_a_last_one_and_intervals_do_not(cx: &mut TestAppContext) {
+    let (backend, _received) = Backend::fake();
+    let (panel, cx) = build(backend, cx);
+    let columns = [("at", "date"), ("for", "interval")].map(|(name, type_name)| Column {
+        name: name.into(),
+        type_name: type_name.into(),
+    });
+    let row = |at: &str, span: &str| vec![Some(at.to_owned()), Some(span.to_owned())];
+    let set = RowSet {
+        columns: columns.into(),
+        rows: vec![row("2025-03-01", "10 days"), row("2024-12-31", "2 days")],
+        has_more: false,
+    };
+    panel.update(cx, |panel, cx| panel.show_result(&set, cx));
+
+    let [first, last] = ["2024-12-31", "2025-03-01"].map(|date| Some(date.to_owned()));
+    let dates = statistics(&panel, TableSelection::Column(0), cx);
+    assert_eq!(dates, [None, first, last, None]);
+    let spans = statistics(&panel, TableSelection::Column(1), cx);
+    assert_eq!(spans, [None, None, None, None]);
+}
+
+#[gpui_kit::test]
 fn other_rows_forget_the_range(cx: &mut TestAppContext) {
     let (panel, cx) = numbers(cx);
     select(&panel, TableSelection::Cell(0, 0), cx);
@@ -213,6 +277,6 @@ fn ten_thousand_rows_are_added_up_at_once(cx: &mut TestAppContext) {
         runs.min_by_key(|(took, _)| *took).expect("it ran")
     });
 
-    assert_eq!(total, of(50_000, 50_000, Some("249987500.00")));
+    assert_eq!(totals(total), of(50_000, 50_000, Some("249987500.00")));
     assert!(took < Duration::from_millis(50), "it took {took:?}");
 }
