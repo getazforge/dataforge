@@ -1,19 +1,16 @@
-//! How the designer tab looks: the tree beside the form, the script below them and the
+//! How the designer looks: the tree beside the form, the script below them and the
 //! two buttons at the bottom.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::dock::{BasePanel, Panel, PanelState};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::{DesignerEvent, Reading, TableDesigner};
+use super::{Reading, TableDesigner};
 use crate::dialog::message;
-use crate::editor_area::{TabTitle, tab_list};
 use crate::form_layout::{PAGE_WIDTH, script_block};
-
-const PANEL_NAME: &str = "TableDesigner";
+use crate::windows::WindowView;
 
 impl Focusable for TableDesigner {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -138,45 +135,15 @@ impl Render for TableDesigner {
     }
 }
 
-impl BasePanel for TableDesigner {
-    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
-        self.shown = active;
-        cx.notify();
+impl WindowView for TableDesigner {
+    const NAME: &'static str = "table_designer";
+    const SIZE: Size<Pixels> = size(px(800.), px(800.));
+
+    fn title(&self) -> SharedString {
+        format!("{} [{}]", self.name(), self.backend.source_name()).into()
     }
 
-    fn panel_name(&self) -> &'static str {
-        PANEL_NAME
-    }
-
-    fn dump(&self, _: &App) -> PanelState {
-        PanelState::new(PANEL_NAME)
-    }
-}
-
-impl Panel for TableDesigner {
-    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let icon = match self.reading {
-            Reading::Done if !self.draft.is_existing() => IconName::Grid2x2Plus,
-            _ => IconName::Pencil,
-        };
-        let title = TabTitle {
-            icon: Icon::new(icon).small().into_any_element(),
-            name: self.name(),
-            source: Some(self.backend.source_name().into()),
-            mark: None,
-            shown: self.shown,
-            tint: None,
-        };
-        let id = ElementId::from(("close-designer", cx.entity_id()));
-        title.render(id, |cx| cx.emit(DesignerEvent::CloseRequested), cx)
-    }
-
-    /// The tree and its border reach the edges.
-    fn inner_padding(&self, _: &App) -> bool {
-        false
-    }
-
-    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        tab_list(cx)
+    fn take_focus(&self, window: &mut Window, cx: &mut App) {
+        self.focus(window, cx);
     }
 }

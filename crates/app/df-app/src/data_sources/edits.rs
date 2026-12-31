@@ -171,7 +171,7 @@ impl DataSourcesPanel {
         }
     }
 
-    /// Takes a storage mode the settings tab has written.
+    /// Takes a storage mode the settings have written.
     pub fn storage_changed(
         &mut self,
         changed: &StorageChanged,
@@ -227,7 +227,7 @@ impl DataSourcesPanel {
                 Ok(Err(error)) => Err(error.to_string()),
                 Ok(Ok(None)) | Err(_) => return,
             };
-            // The tab may be gone, or show another data source.
+            // The window may be gone, or show another data source.
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.selected == asked_for {
                     this.chose_file(field, path, window, cx);

@@ -8,6 +8,7 @@ use gpui_kit::TestAppContext;
 use super::*;
 use crate::backend::profile_store;
 use crate::backend::tests::profile;
+use crate::data_sources::tests::sources_window;
 
 /// A folder with the data source `shop`, whose password is in the keychain given.
 fn with_source(test: &str) -> (Folder, Arc<MemoryStore>, ProfileStore, SecretRef) {
@@ -22,11 +23,12 @@ fn with_source(test: &str) -> (Folder, Arc<MemoryStore>, ProfileStore, SecretRef
     (folder, keychain, store, reference)
 }
 
+/// The main window and the settings one, on that page.
 fn open_passwords(
     folder: &Folder,
     keychain: &Arc<MemoryStore>,
     cx: &mut TestAppContext,
-) -> (Entity<Workspace>, VisualTestContext) {
+) -> (Entity<Workspace>, VisualTestContext, VisualTestContext) {
     let (workspace, mut cx) = open(folder, cx);
     workspace.update(&mut cx, |workspace, cx| {
         let keychain = keychain.clone();
@@ -34,15 +36,15 @@ fn open_passwords(
             .sources()
             .update(cx, |sources, _| sources.set_store(&folder.0, keychain));
     });
-    click("open-settings", &mut cx);
-    show_page("Passwords", &mut cx);
-    (workspace, cx)
+    let mut settings = open_settings(&mut cx);
+    show_page("Passwords", &mut settings);
+    (workspace, cx, settings)
 }
 
 #[gpui_kit::test]
 fn a_stored_password_is_removed_only_once_confirmed(cx: &mut TestAppContext) {
     let (folder, keychain, store, reference) = with_source("settings-password-removed");
-    let (_workspace, mut cx) = open_passwords(&folder, &keychain, cx);
+    let (_workspace, _, mut cx) = open_passwords(&folder, &keychain, cx);
     let cx = &mut cx;
     let kept = || keychain.get(&reference).expect("the store answers");
     let storage = || store.load("shop").expect("the source loads").storage;
@@ -66,7 +68,7 @@ fn storing_again_asks_for_the_password(cx: &mut TestAppContext) {
     store
         .set_storage("shop", PasswordStorage::Never, None)
         .expect("the source is saved");
-    let (_workspace, mut cx) = open_passwords(&folder, &keychain, cx);
+    let (_workspace, _, mut cx) = open_passwords(&folder, &keychain, cx);
     let cx = &mut cx;
 
     click(("password-keychain", 0_usize), cx);
@@ -81,16 +83,15 @@ fn storing_again_asks_for_the_password(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_open_data_sources_tab_does_not_undo_the_choice(cx: &mut TestAppContext) {
+fn the_open_data_sources_window_does_not_undo_the_choice(cx: &mut TestAppContext) {
     let (folder, keychain, store, _) = with_source("settings-password-tab");
-    let (_workspace, mut cx) = open_passwords(&folder, &keychain, cx);
+    let (_workspace, mut cx, mut settings) = open_passwords(&folder, &keychain, cx);
     let cx = &mut cx;
     click("open-data-sources", cx);
-    click("open-settings", cx);
-    click(("password-never", 0_usize), cx);
-    click("layout-submit", cx);
+    let cx = sources_window(cx);
+    click(("password-never", 0_usize), &mut settings);
+    click("layout-submit", &mut settings);
 
-    click("open-data-sources", cx);
     click("source-section-options", cx);
     click("source-read-only", cx);
     click("source-apply", cx);

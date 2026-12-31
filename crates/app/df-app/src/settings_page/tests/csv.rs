@@ -13,7 +13,7 @@ fn a_format_is_added_described_and_removed(cx: &mut TestAppContext) {
     let folder = Folder::new("settings-csv");
     let (_, mut cx) = open(&folder, cx);
     let cx = &mut cx;
-    click("open-settings", cx);
+    let cx = &mut open_settings(cx);
     show_page("CSV formats", cx);
 
     click("csv-add", cx);
@@ -54,7 +54,7 @@ fn what_a_format_cannot_be_is_said_and_not_saved(cx: &mut TestAppContext) {
     let folder = Folder::new("settings-csv-refused");
     let (_, mut cx) = open(&folder, cx);
     let cx = &mut cx;
-    click("open-settings", cx);
+    let cx = &mut open_settings(cx);
     show_page("CSV formats", cx);
 
     for (field, text) in [

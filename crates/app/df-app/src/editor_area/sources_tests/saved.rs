@@ -2,7 +2,7 @@
 //! those that are open.
 
 use super::*;
-use crate::data_sources::tests::type_text;
+use crate::data_sources::tests::{sources_open, sources_window, type_text};
 
 fn save(store: &ProfileStore, name: &str) {
     let saved = profile(name, Engine::Postgres, 1, PasswordStorage::Session);
@@ -174,23 +174,25 @@ fn the_tree_follows_the_saved_sources_and_keeps_what_is_expanded(cx: &mut TestAp
     assert_eq!(listed, Some(expected));
 }
 
-/// A window with `s.t` of `b` open and one change waiting, and the form of `b` on screen.
+/// A window with `s.t` of `b` open and one change waiting, and one with the form of `b`.
 fn open_form_of_b<'a>(
     folder: &Folder,
     cx: &'a mut TestAppContext,
-) -> (Entity<Workspace>, Commands, &'a mut VisualTestContext) {
+) -> (
+    Entity<Workspace>,
+    Commands,
+    &'static mut VisualTestContext,
+    &'a mut VisualTestContext,
+) {
     let (workspace, sources, cx) = open_saved(folder, &[tab("b", CHANGE)], cx);
     let mut b = take(&sources, "b", cx);
     connect(&mut b, cx);
     let root_b = roots(&workspace, cx)[1].1.clone();
     open_table(&root_b, &mut b, cx);
-    show_form_of_b(cx);
-    (workspace, b, cx)
-}
-
-fn show_form_of_b(cx: &mut VisualTestContext) {
     click("open-data-sources", cx);
-    click(("data-source", 1_usize), cx);
+    let form = sources_window(cx);
+    click(("data-source", 1_usize), form);
+    (workspace, b, form, cx)
 }
 
 /// Types `text` over what the input `id` holds.
@@ -234,38 +236,36 @@ fn port_of_b(folder: &Folder) -> u16 {
 #[gpui_kit::test]
 fn applying_asks_before_it_drops_changes_and_the_table_loads_again(cx: &mut TestAppContext) {
     let folder = Folder::new("sources-apply-asks");
-    let (workspace, mut b, cx) = open_form_of_b(&folder, cx);
-    retype("source-port", "2", cx);
+    let (workspace, mut b, form, cx) = open_form_of_b(&folder, cx);
+    retype("source-port", "2", form);
 
     for button in ["source-apply", "source-ok"] {
-        click(button, cx);
+        click(button, form);
         assert_eq!(
-            label("pending-question", cx).as_deref(),
+            label("pending-question", form).as_deref(),
             Some("s.t has pending changes")
         );
-        click("pending-cancel", cx);
+        click("pending-cancel", form);
         assert_eq!(port_of_b(&folder), 1);
         assert_eq!(table(&workspace, cx), ("s.t [b]".into(), true));
-        assert!(shows("source-apply", cx), "the form stays as it was");
+        assert!(shows("source-apply", form), "the form stays as it was");
     }
     assert!(asked(&mut b, cx).is_empty());
 
-    click("source-apply", cx);
-    click("pending-discard", cx);
+    click("source-apply", form);
+    click("pending-discard", form);
     assert_eq!(port_of_b(&folder), 2);
     let mut opened = tables_asked(&mut b, cx);
     assert_eq!(opened.len(), 1);
     let sent = opened.remove(0).send(Ok(page()));
     sent.expect("the grid waits");
     assert_eq!(table(&workspace, cx), ("s.t [b]".into(), false));
-    // The form hides the output until it is asked for.
-    click("toggle-output", cx);
     assert!(shows("reload-rows", cx));
 
-    // With nothing to lose it asks nothing, and OK closes the tab.
-    retype("source-port", "3", cx);
-    click("source-ok", cx);
-    assert!(!shows("data-sources", cx));
+    // With nothing to lose it asks nothing, and OK closes the window.
+    retype("source-port", "3", form);
+    click("source-ok", form);
+    assert!(!sources_open(cx));
     assert_eq!(port_of_b(&folder), 3);
     assert_eq!(tables_asked(&mut b, cx).len(), 1);
 }
@@ -273,25 +273,23 @@ fn applying_asks_before_it_drops_changes_and_the_table_loads_again(cx: &mut Test
 #[gpui_kit::test]
 fn removing_a_source_or_closing_its_form_asks_about_all_that_is_open(cx: &mut TestAppContext) {
     let folder = Folder::new("sources-remove-asks");
-    let (workspace, mut b, cx) = open_form_of_b(&folder, cx);
-    click("close-data-sources", cx);
+    let (workspace, mut b, form, cx) = open_form_of_b(&folder, cx);
     begin(&mut b, cx);
-    show_form_of_b(cx);
-    click("source-delete", cx);
+    click("source-delete", form);
 
-    click("close-data-sources", cx);
-    click("close-sources-apply", cx);
-    let question = label("pending-question", cx).expect("it asks");
+    form.simulate_keystrokes("escape");
+    click("close-sources-apply", form);
+    let question = label("pending-question", form).expect("it asks");
     let lines: Vec<_> = question.lines().collect();
     assert_eq!(lines.len(), 2, "{question}");
     assert!(lines[0].ends_with("has an open transaction"));
     assert_eq!(lines[1], "s.t has pending changes");
-    click("pending-cancel", cx);
+    click("pending-cancel", form);
     assert!(store(&folder).load("b").is_ok());
     assert_eq!(table(&workspace, cx), ("s.t [b]".into(), true));
 
-    click("source-apply", cx);
-    click("pending-discard", cx);
+    click("source-apply", form);
+    click("pending-discard", form);
     assert!(store(&folder).load("b").is_err());
     assert!(tables_asked(&mut b, cx).is_empty(), "it is gone");
     assert_eq!(table(&workspace, cx), ("s.t [b]".into(), false));
@@ -300,15 +298,15 @@ fn removing_a_source_or_closing_its_form_asks_about_all_that_is_open(cx: &mut Te
 #[gpui_kit::test]
 fn a_new_name_and_label_leave_the_open_table_and_its_changes_alone(cx: &mut TestAppContext) {
     let folder = Folder::new("sources-rename-open");
-    let (workspace, mut b, cx) = open_form_of_b(&folder, cx);
+    let (workspace, mut b, form, cx) = open_form_of_b(&folder, cx);
     asked(&mut b, cx);
-    retype("source-name", "bb", cx);
-    click(("source-color", 2_usize), cx);
-    click("source-section-options", cx);
-    click(("source-environment", 2_usize), cx);
-    click("source-apply", cx);
+    retype("source-name", "bb", form);
+    click(("source-color", 2_usize), form);
+    click("source-section-options", form);
+    click(("source-environment", 2_usize), form);
+    click("source-apply", form);
 
-    assert!(!shows("pending-question", cx));
+    assert!(!shows("pending-question", form));
     let label = store(&folder).label("bb").expect("it is saved");
     assert!(label.color.is_some() && label.environment.is_some());
     assert!(matches!(asked(&mut b, cx).as_slice(), [Command::Take(_)]));
@@ -318,7 +316,7 @@ fn a_new_name_and_label_leave_the_open_table_and_its_changes_alone(cx: &mut Test
 #[gpui_kit::test]
 fn a_table_loads_again_filtered_as_it_was_unless_the_user_disconnected(cx: &mut TestAppContext) {
     let folder = Folder::new("sources-reload-filter");
-    let (workspace, mut b, cx) = open_form_of_b(&folder, cx);
+    let (workspace, mut b, _, cx) = open_form_of_b(&folder, cx);
     let sources = workspace.read_with(cx, |workspace, _| workspace.sources().clone());
     let filtered = |b: &mut Commands, cx: &mut VisualTestContext| {
         let asked = asked(b, cx).into_iter();
@@ -334,7 +332,6 @@ fn a_table_loads_again_filtered_as_it_was_unless_the_user_disconnected(cx: &mut 
         let saved = profile("b", Engine::Postgres, port, PasswordStorage::Session);
         store(&folder).save(&saved, None).expect("it is written");
     };
-    click("toggle-output", cx);
     retype("grid-where", "id = 1", cx);
     retype("grid-order", "id desc", cx);
     cx.simulate_keystrokes("enter");

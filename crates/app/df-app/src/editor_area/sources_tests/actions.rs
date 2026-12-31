@@ -11,6 +11,7 @@ use df_driver_api::ExecOutcome;
 use super::*;
 use crate::data_sources::tests::type_text;
 use crate::explorer::tests::{describe, sample};
+use crate::table_designer::tests::designer_window;
 
 /// A window with two sources that import, the second with `s.t` selected in the explorer.
 fn open_on_south(
@@ -143,12 +144,13 @@ fn an_index_is_created_and_a_table_edited_on_its_own_source(cx: &mut TestAppCont
             }));
     sent.expect("the designer waits");
 
-    // The "+" adds to the tab that is open on it.
+    // The "+" adds to the designer that is open on it.
     click("explorer-add", cx);
     type_text("index", cx);
     cx.simulate_keystrokes("enter");
-    click(("designer-columns", 0_usize), cx);
-    click("designer-create", cx);
+    let designer = designer_window("t", cx);
+    click(("designer-columns", 0_usize), designer);
+    click("designer-create", designer);
     let created = asked(&mut south, cx)
         .into_iter()
         .find_map(|command| match command {

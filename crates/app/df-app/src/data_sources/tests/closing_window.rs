@@ -1,10 +1,13 @@
-//! Closing the window, which first asks about unsaved data source changes.
+//! Closing the main window, which first asks about unsaved data source changes.
 
 use std::fs;
 
 use gpui_kit::{TestAppContext, VisualTestContext};
 
-use super::{add, click, dialog_open, fill, listed, names_on_disk, on_disk, open, save, shows};
+use super::{
+    add, click, close, dialog_open, fill, listed, main_window, names_on_disk, on_disk, open, save,
+    shows, sources_open,
+};
 use crate::data_sources::form::Field;
 use crate::workspace::tests::Folder;
 
@@ -18,9 +21,15 @@ fn tabs_saved(folder: &Folder) -> bool {
     folder.0.join("projects/default.json").exists()
 }
 
-/// Asks the window to close over unsaved changes, which it does not do yet.
+/// Asks the main window to close over unsaved changes, which it does not do yet. The
+/// question is in the window that has them.
 fn ask_to_close(folder: &Folder, cx: &mut VisualTestContext) {
-    assert!(!cx.simulate_close(), "the window waits for an answer");
+    let main = main_window(cx);
+    main.update(|window, _| window.activate_window());
+    assert!(!main.simulate_close(), "the window waits for an answer");
+    main.run_until_parked();
+    assert!(!dialog_open(main));
+    assert!(cx.update(|window, _| window.is_window_active()));
     assert!(dialog_open(cx));
     assert!(!window_closed(cx));
     assert!(!tabs_saved(folder));
@@ -32,9 +41,11 @@ fn without_changes_the_window_closes_at_once(cx: &mut TestAppContext) {
     save(&folder, &["a"]);
     let (_, cx) = open(&folder, cx);
 
-    assert!(cx.simulate_close());
+    let main = main_window(cx);
 
-    assert!(!dialog_open(cx));
+    assert!(main.simulate_close());
+
+    assert!(!sources_open(main));
     assert!(tabs_saved(&folder));
 }
 
@@ -86,15 +97,13 @@ fn apply_writes_the_changes_then_closes_the_window(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn an_apply_that_fails_keeps_the_window_open_on_the_tab(cx: &mut TestAppContext) {
+fn an_apply_that_fails_keeps_the_windows_open(cx: &mut TestAppContext) {
     let folder = Folder::new("window-failed");
     let (_, cx) = open(&folder, cx);
     add("postg", cx);
     // A file where the profiles folder goes cannot be written into, whoever runs this.
     fs::create_dir_all(&folder.0).expect("the config folder is made");
     fs::write(folder.0.join("profiles"), "").expect("the file is written");
-    // Out of sight, so that the failure has to bring the tab back.
-    click("new-console", cx);
 
     ask_to_close(&folder, cx);
     click("close-sources-apply", cx);
@@ -126,8 +135,8 @@ fn asking_again_leaves_one_dialog_that_closes_the_window(cx: &mut TestAppContext
     let (_, cx) = open(&folder, cx);
     add("postg", cx);
 
-    // The tab's own question is replaced by the window's, asked twice.
-    click("close-data-sources", cx);
+    // The window's own question is replaced by the main one's, asked twice.
+    close(cx);
     ask_to_close(&folder, cx);
     ask_to_close(&folder, cx);
     click("close-sources-cancel", cx);

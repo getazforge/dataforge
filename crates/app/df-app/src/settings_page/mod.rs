@@ -1,4 +1,4 @@
-//! The settings tab: the pages of the settings table on the left, the chosen page's
+//! The settings window: the pages of the settings table on the left, the chosen page's
 //! settings on the right. A change is saved at once, and the whole app follows it.
 
 mod ai_access;
@@ -25,12 +25,9 @@ use fields::Fields;
 use passwords::Passwords;
 use preview::Preview;
 use shortcuts::Shortcuts;
-pub use view::PANEL_NAME;
-
-/// The close button of the tab was clicked.
-pub struct CloseRequested;
 
 /// How a data source's password is kept was changed, and written.
+#[derive(Clone)]
 pub struct StorageChanged {
     pub source: String,
     pub storage: PasswordStorage,
@@ -42,8 +39,6 @@ const AI_ACCESS: &str = "AI access";
 const SHORTCUTS: &str = "Shortcuts";
 
 pub struct SettingsPanel {
-    /// Its tab is the one its group shows.
-    shown: bool,
     page: &'static str,
     search: Entity<InputState>,
     fields: Fields,
@@ -56,6 +51,7 @@ pub struct SettingsPanel {
     error: Option<(&'static str, SharedString)>,
     focus_handle: FocusHandle,
     _search_events: Subscription,
+    _activation: Subscription,
 }
 
 impl SettingsPanel {
@@ -70,8 +66,15 @@ impl SettingsPanel {
                 this.searched(cx);
             }
         });
+        // What the data sources window wrote meanwhile shows.
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.passwords.load();
+                this.ai_sources.load();
+                cx.notify();
+            }
+        });
         Self {
-            shown: false,
             page: pages("").first().copied().unwrap_or_default(),
             search,
             fields: Fields::new(window, cx),
@@ -83,6 +86,7 @@ impl SettingsPanel {
             error: None,
             focus_handle: cx.focus_handle(),
             _search_events: search_events,
+            _activation: activation,
         }
     }
 

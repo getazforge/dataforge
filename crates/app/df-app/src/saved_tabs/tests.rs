@@ -239,14 +239,10 @@ fn a_file_damaged_while_the_app_runs_is_not_saved_over(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn without_a_config_folder_nothing_is_saved_on_the_way_out(cx: &mut TestAppContext) {
+fn without_a_config_folder_the_window_closes_too(cx: &mut TestAppContext) {
     let (_, cx) = open(cx);
 
-    // Saving is what would hook the window's close.
-    assert!(
-        !cx.simulate_close(),
-        "nothing waits for the window to close"
-    );
+    assert!(cx.simulate_close());
 }
 
 #[gpui_kit::test]

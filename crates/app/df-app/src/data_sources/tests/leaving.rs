@@ -3,7 +3,7 @@
 use gpui_kit::TestAppContext;
 
 use super::{
-    add, click, dialog_open, fill, form, label, listed, names_on_disk, on_disk, open, save,
+    add, click, close, dialog_open, fill, form, label, listed, names_on_disk, on_disk, open, save,
 };
 use crate::data_sources::form::Field;
 use crate::workspace::tests::Folder;
@@ -45,7 +45,7 @@ fn a_refused_name_is_not_lost_without_asking(cx: &mut TestAppContext) {
     let (workspace, cx) = open(&folder, cx);
     fill(Field::Name, "b", cx);
 
-    click("close-data-sources", cx);
+    close(cx);
     assert!(dialog_open(cx));
     click("close-sources-cancel", cx);
     click(SECOND, cx);

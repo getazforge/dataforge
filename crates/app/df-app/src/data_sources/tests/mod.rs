@@ -11,8 +11,8 @@ mod password;
 mod paste;
 mod properties;
 mod sections;
-mod tab;
 mod url;
+mod window;
 
 use std::sync::Arc;
 
@@ -26,8 +26,12 @@ use gpui_kit::{ElementId, Entity, Focusable, Role, TestAppContext, VisualTestCon
 use super::DataSourcesPanel;
 use super::form::Field;
 use crate::backend::Backend;
+use crate::saved_tabs::DEFAULT_PROJECT;
+use crate::windows::tests::window_called;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{Folder, open_in};
+
+const TITLE: &str = "Data sources";
 
 pub(super) fn open<'a>(
     folder: &Folder,
@@ -36,7 +40,7 @@ pub(super) fn open<'a>(
     open_on(folder, Arc::new(MemoryStore::default()), cx)
 }
 
-/// The tab, keeping passwords in `secrets`.
+/// The data sources window, keeping passwords in `secrets`.
 pub(super) fn open_on<'a>(
     folder: &Folder,
     secrets: Arc<dyn SecretStore>,
@@ -49,7 +53,32 @@ pub(super) fn open_on<'a>(
             .update(cx, |sources, _| sources.set_store(&folder.0, secrets));
     });
     click("open-data-sources", cx);
-    (workspace, cx)
+    (workspace, sources_window(cx))
+}
+
+/// The data sources window, in front.
+pub(crate) fn sources_window(cx: &mut TestAppContext) -> &'static mut VisualTestContext {
+    let window = window_called(TITLE, cx).expect("the window is open");
+    let window = window.into_mut();
+    // Focus listeners only run in the active window.
+    window.update(|window, _| window.activate_window());
+    window.run_until_parked();
+    window
+}
+
+pub(crate) fn sources_open(cx: &mut TestAppContext) -> bool {
+    window_called(TITLE, cx).is_some()
+}
+
+fn main_window(cx: &mut TestAppContext) -> &'static mut VisualTestContext {
+    let window = window_called(DEFAULT_PROJECT, cx).expect("the window is open");
+    window.into_mut()
+}
+
+/// Asks the data sources window to close.
+fn close(cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
 }
 
 pub(super) fn store(folder: &Folder) -> ProfileStore {
@@ -116,15 +145,15 @@ pub(super) fn fill(field: Field, text: &str, cx: &mut VisualTestContext) {
     type_text(text, cx);
 }
 
-/// The data sources tab.
+/// What the data sources window shows.
 pub(super) fn panel(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Entity<DataSourcesPanel> {
     cx.run_until_parked();
     workspace.read_with(cx, |workspace, cx| {
-        let editors = workspace.editors().read(cx);
-        editors.data_sources().expect("the tab is open").clone()
+        let windows = workspace.windows().read(cx);
+        windows.data_sources().expect("the window is open").clone()
     })
 }
 
@@ -140,9 +169,10 @@ pub(super) fn form(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) ->
 pub(crate) fn name_is_focused(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
     cx.run_until_parked();
     cx.update(|window, cx| {
-        let editors = workspace.read(cx).editors().read(cx);
-        let panel = editors.data_sources().expect("the tab is open").read(cx);
+        let windows = workspace.read(cx).windows().read(cx);
+        let panel = windows.data_sources().expect("the window is open");
         panel
+            .read(cx)
             .inputs
             .get(Field::Name)
             .focus_handle(cx)
