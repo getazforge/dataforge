@@ -292,7 +292,7 @@ impl GridPanel {
 }
 
 /// An item of the menu with room for its check mark, which an icon would take.
-fn option(id: &'static str, title: &'static str) -> PopupMenuItem {
+pub(super) fn option(id: &'static str, title: &'static str) -> PopupMenuItem {
     PopupMenuItem::element(move |_, _| div().id(id).test_support().child(title))
         .accessibility_label(title)
 }

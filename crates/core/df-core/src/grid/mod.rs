@@ -4,6 +4,7 @@
 
 mod aggregate;
 pub(crate) mod bytes;
+pub mod clauses;
 mod compared;
 mod dml;
 pub mod documents;

@@ -7,10 +7,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use df_driver_api::{Column as CoreColumn, Engine, Row, RowSet};
+use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::table::{Column, TableState};
 use gpui_kit::*;
 
 use super::changes::Next;
+use super::clauses::Ask;
 use super::column::columns;
 use super::editor::Editor;
 use super::failed::FailedRow;
@@ -22,6 +24,7 @@ use super::switch::{Switch, TableName};
 use crate::backend::{Backend, Page};
 use crate::preferences;
 use df_core::grid::Dml;
+use df_core::grid::clauses::Order;
 use df_core::workspace::{ColumnLayout, SavedColumn};
 
 #[derive(Debug)]
@@ -65,6 +68,12 @@ pub struct GridDelegate {
     pub(super) page_size: usize,
     /// The WHERE and ORDER BY of the rows on screen.
     pub(super) clauses: (String, String),
+    /// What the ORDER BY field says; `None` where there is none to write.
+    pub(super) order: Option<Order>,
+    /// A change of the fields, until the panel has made it.
+    pub(super) ask: Option<Ask>,
+    /// The menu the keyboard opened, at the row and the position of its cell.
+    pub(super) cell_menu: Option<((usize, usize), Entity<PopupMenu>, Subscription)>,
     /// The move to rows that are not read yet.
     pub(super) going: Option<Going>,
     /// Set to stop the export that is running.
@@ -128,6 +137,9 @@ impl GridDelegate {
             layout: ColumnLayout::default(),
             key: Vec::new(),
             clauses: Default::default(),
+            order: None,
+            ask: None,
+            cell_menu: None,
             going: None,
             exporting: None,
             source: Source::Empty,
@@ -297,6 +309,8 @@ impl GridDelegate {
         self.next = None;
         self.preview = None;
         self.switch = None;
+        self.ask = None;
+        self.cell_menu = None;
         self.disconnected = false;
         self.table_name = None;
         self.columns.clear();
