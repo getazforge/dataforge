@@ -177,6 +177,8 @@ pub fn command_icon(command: &Command) -> Option<IconName> {
         "toggle_case" => IconName::CaseSensitive,
         "save_layout_changes" => IconName::Save,
         "layouts" => IconName::LayoutPanelLeft,
+        "split_right" => IconName::Columns2,
+        "split_down" => IconName::Rows2,
         "data_sources" => IconName::Database,
         "settings" => IconName::Settings,
         "close_project" => IconName::FolderX,

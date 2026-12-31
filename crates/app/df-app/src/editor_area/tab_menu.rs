@@ -1,13 +1,14 @@
 //! The context menu of the editor area's tabs.
 
+use df_core::commands::commands;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::{Panel, PanelId};
 use gpui_kit::component::h_flex;
 use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, PopupMenu};
 use gpui_kit::*;
 
-use super::EditorArea;
-use crate::popup::menu_item;
+use super::{EditorArea, PaneCommand};
+use crate::popup::{command_item, menu_item};
 
 /// The editor areas the menu can act on: a tab knows its panel, not its area.
 #[derive(Default)]
@@ -73,32 +74,53 @@ fn entries(menu: PopupMenu, id: PanelId, cx: &App) -> PopupMenu {
             });
         })
     };
-    menu.item(item(
-        "close-tab",
-        "Close",
-        Some(IconName::Close),
-        Entry::Close,
-    ))
-    .item(item(
-        "close-other-tabs",
-        "Close Other Tabs",
-        None,
-        Entry::CloseOthers,
-    ))
-    .item(item(
-        "close-all-tabs",
-        "Close All Tabs",
-        None,
-        Entry::CloseAll,
-    ))
-    .item(item(
-        "close-right-tabs",
-        "Close Tabs to the Right",
-        None,
-        Entry::CloseRight,
-    ))
-    .separator()
-    .item(reopen)
+    let menu = menu
+        .item(item(
+            "close-tab",
+            "Close",
+            Some(IconName::Close),
+            Entry::Close,
+        ))
+        .item(item(
+            "close-other-tabs",
+            "Close Other Tabs",
+            None,
+            Entry::CloseOthers,
+        ))
+        .item(item(
+            "close-all-tabs",
+            "Close All Tabs",
+            None,
+            Entry::CloseAll,
+        ))
+        .item(item(
+            "close-right-tabs",
+            "Close Tabs to the Right",
+            None,
+            Entry::CloseRight,
+        ))
+        .separator()
+        .item(reopen)
+        .separator();
+    let panes = area.read(cx).panes_of(id, cx);
+    let commands = commands().iter();
+    commands
+        .filter_map(|command| Some((command, PaneCommand::of(command)?)))
+        // With one pane there is no other to name.
+        .filter(|(_, does)| *does != PaneCommand::Move || area.read(cx).groups(cx).len() > 1)
+        .fold(menu, |menu, (command, does)| {
+            let area = area.clone();
+            menu.item(
+                command_item(command, cx)
+                    .disabled(!panes.accepts(does))
+                    .on_click(move |_, window, cx| {
+                        let area = area.clone();
+                        window.defer(cx, move |window, cx| {
+                            area.update(cx, |area, cx| area.run_on_tab(does, id, window, cx));
+                        });
+                    }),
+            )
+        })
 }
 
 /// The tabs `entry` closes, from left to right.
