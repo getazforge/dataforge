@@ -10,6 +10,9 @@ use json::Json;
 use xml::Xml;
 
 const INDENT: &str = "  ";
+/// Lines go no further right than this many levels: a small text of tags that never close
+/// would otherwise take hundreds of megabytes of spaces.
+const DEEPEST: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Markup {
@@ -67,7 +70,7 @@ impl Writer {
 
 fn new_line(depth: usize, out: &mut String) {
     out.push('\n');
-    out.extend(std::iter::repeat_n(INDENT, depth));
+    out.extend(std::iter::repeat_n(INDENT, depth.min(DEEPEST)));
 }
 
 #[cfg(test)]
@@ -161,5 +164,12 @@ mod tests {
     fn markup_that_does_not_close_is_still_written() {
         assert_eq!(formatted("<a></b></c><d"), "<a></b>\n</c>\n<d");
         assert_eq!(formatted("<a><![CD"), "<a>");
+    }
+
+    #[test]
+    fn deep_markup_stops_moving_right() {
+        let written = formatted(&"<a>".repeat(1_000));
+        let last = written.lines().last().unwrap();
+        assert_eq!(last, format!("{}<a>", INDENT.repeat(DEEPEST)));
     }
 }
