@@ -205,6 +205,25 @@ fn joins_from_tables_written_without_their_schema() {
 }
 
 #[test]
+fn mysql_joins_a_table_of_the_current_database_without_naming_it() {
+    let tables = [
+        table("s.orders", &[(&["customer_id"], "s.customers", &["id"])]),
+        table("s.customers", &[]),
+        table("s.rank", &[]),
+    ];
+    let sql = "select * from orders o join ";
+    let site = join_site(MySql, sql, sql.len()).expect("a join is being written");
+    let offered: Vec<String> = offer(MySql, &site, sql, Some("s"), &tables)
+        .into_iter()
+        .map(|s| s.insert)
+        .collect();
+    assert_eq!(
+        offered,
+        ["customers c on o.customer_id = c.id", "orders", "`rank`"]
+    );
+}
+
+#[test]
 fn writes_joins_by_the_rules_of_each_dialect() {
     let tables = [
         table("s.Order Lines", &[(&["order"], "s.Orders", &["Id"])]),
@@ -215,23 +234,23 @@ fn writes_joins_by_the_rules_of_each_dialect() {
         (
             MySql,
             "select * from s.Orders x join ",
-            "`s`.`Order Lines` `o` on `x`.`Id` = `o`.`order`",
+            "s.`Order Lines` o on x.Id = o.`order`",
         ),
         // The name in another case, and an alias that only differs in case from the new one.
         (
             MySql,
             "select O.a from s.orders O join ",
-            "`s`.`Order Lines` `o1` on `O`.`Id` = `o1`.`order`",
+            "s.`Order Lines` o1 on O.Id = o1.`order`",
         ),
         (
             SqlServer,
             "select * from s.[ORDER LINES] join ",
-            "[s].[Orders] [o] on [s].[Order Lines].[order] = [o].[Id]",
+            "s.Orders o on s.[Order Lines].[order] = o.Id",
         ),
         (
             SqlServer,
             "select * from \"s\".[Orders] as [my o] join ",
-            "[s].[Order Lines] [o] on [my o].[Id] = [o].[order]",
+            "s.[Order Lines] o on [my o].Id = o.[order]",
         ),
     ];
     for (dialect, sql, expected) in cases {
