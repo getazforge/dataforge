@@ -150,8 +150,9 @@ fn check_properties(config: &ConnectionConfig) -> Result<(), CoreError> {
 }
 
 /// The command line [`dump`] runs for `options`, without the password, or why it refuses
-/// them. It names the profile's own address, also when a tunnel leads to it, and not the
-/// option file the MySQL tools are handed.
+/// them. It names the profile's own address, also when a tunnel leads to it, the chosen
+/// file, though the tool is handed a new one that then replaces it, and not the option
+/// file the MySQL tools are handed.
 pub fn command_line(
     profile: &ConnectionProfile,
     options: &DumpOptions,
@@ -178,7 +179,8 @@ pub fn command_line(
 }
 
 /// Dumps what `options` choose of the profile's server, handing `messages` what the tool
-/// says. Dropping the future ends the tool. A dump that did not finish leaves no file.
+/// says. Dropping the future ends the tool. The chosen file is written, or replaced, only
+/// by a dump that ends well; [`ToolRun::command_line`] names the file the tool wrote.
 pub async fn dump(
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
@@ -188,7 +190,18 @@ pub async fn dump(
     // Refuses here what it would refuse there.
     command_line(profile, options)?;
     // Dropped after the tool, which is then no longer writing.
-    let unfinished = file::Unfinished::new(&options.file);
+    let output = file::Output::create(&options.file)?;
+    if let Some(new) = output.new_file() {
+        messages(&format!(
+            "writing to {}, which replaces {} if the dump ends well",
+            new.display(),
+            options.file.display()
+        ));
+    }
+    let options = &DumpOptions {
+        file: output.path().to_owned(),
+        ..options.clone()
+    };
     let run = match profile.config.engine {
         Engine::Postgres => {
             let command = |config: &ConnectionConfig| command::dump(config, options);
@@ -197,7 +210,7 @@ pub async fn dump(
         Engine::MySql | Engine::MariaDb => mysql::dump(profile, secrets, options, messages).await,
         engine => Err(CoreError::UnsupportedEngine(engine)),
     }?;
-    unfinished.keep();
+    output.keep().await?;
     Ok(run)
 }
 

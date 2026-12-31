@@ -131,11 +131,14 @@ async fn pg_dump_takes_the_connections_properties() {
 
     // The server refuses the session, so the setting reached it.
     profile.config.properties = vec![property("timezone", "No/Such_Zone")];
+    std::fs::write(&file, "older dump").unwrap();
     let refused = dump::dump(&profile, &secrets, &options, &mut |_| {}).await;
     let Err(CoreError::ToolFailed(run)) = refused else {
         panic!("expected a failed tool, got {refused:?}");
     };
     assert!(run.stderr.contains("No/Such_Zone"), "{}", run.stderr);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "older dump");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -371,9 +371,72 @@ mod tests {
         assert_ne!(run.exit_code, Some(0));
         assert!(run.stderr.contains("--host"), "{}", run.stderr);
         assert!(shown.contains(run.stderr.trim_end()));
-        assert_eq!(told.join("\n"), run.stderr.trim_end());
+        // After the line that says which file the tool writes.
+        assert_eq!(told[1..].join("\n"), run.stderr.trim_end());
         assert!(shown.contains("\nproperties the tool sets itself: statement_timeout\n"));
         assert!(!shown.contains(PASSWORD));
+    }
+
+    /// Stands for a tool that writes part of its file and then fails, goes on or ends well.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_or_stopped_dump_leaves_the_old_file_alone() {
+        let folder = std::env::temp_dir().join(format!("df-dump-tool-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a writable temporary directory");
+        let chosen = folder.join("out.sql");
+        std::fs::write(&chosen, "older dump").expect("a writable folder");
+        let (profile, secrets) = profile();
+        let mut options = DumpOptions::new(DumpFormat::Plain, "catalog", &chosen);
+        options.tool = folder.join("tool");
+        let script = |end: &str| {
+            let text = format!(
+                "#!/bin/sh\nfor a; do case $a in --file=*) echo part >\"${{a#--file=}}\";; esac; done\n\
+                 echo wrote\n{end}\n"
+            );
+            // Written by another process: a test forking meanwhile would inherit this one's
+            // open file, and a file open for writing cannot be run.
+            let written = std::process::Command::new("sh")
+                .args(["-c", r#"printf %s "$1" >"$0" && chmod 700 "$0""#])
+                .arg(&options.tool)
+                .arg(text)
+                .status();
+            assert!(written.is_ok_and(|status| status.success()));
+        };
+        let content = || std::fs::read_to_string(&chosen).expect("the chosen file");
+        let files = || {
+            std::fs::read_dir(&folder)
+                .expect("the test's folder")
+                .count()
+        };
+
+        script("exit 1");
+        let failed = dump(&profile, &secrets, &options, &mut |_| {}).await;
+        assert!(
+            matches!(failed, Err(CoreError::ToolFailed(_))),
+            "{failed:?}"
+        );
+        // The file and the tool.
+        assert_eq!((content().as_str(), files()), ("older dump", 2));
+
+        script("exec sleep 60");
+        let wrote = tokio::sync::Notify::new();
+        let mut tell = |line: &str| {
+            if line == "wrote" {
+                wrote.notify_one();
+            }
+        };
+        tokio::select! {
+            run = dump(&profile, &secrets, &options, &mut tell) => panic!("it sleeps: {run:?}"),
+            () = wrote.notified() => {}
+        }
+        assert_eq!((content().as_str(), files()), ("older dump", 2));
+
+        script("exit 0");
+        dump(&profile, &secrets, &options, &mut |_| {})
+            .await
+            .expect("the tool ends well");
+        assert_eq!((content().as_str(), files()), ("part\n", 2));
+        std::fs::remove_dir_all(folder).expect("removable");
     }
 
     #[tokio::test]
