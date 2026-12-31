@@ -1,4 +1,4 @@
-//! A field for the path of a file to write or of a program to run, with a button to browse
+//! A field for the path of a file to write or to read, or of a program to run, with a button to browse
 //! for it and, beside it, why it cannot be used.
 
 use std::path::{Path, PathBuf};
@@ -17,6 +17,7 @@ use crate::icons::icon_button;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PathFor {
     NewFile(Transfer),
+    ExistingFile(Transfer),
     /// Its bare name also stands for it, when it is on the system's path.
     Program(Transfer),
 }
@@ -24,9 +25,9 @@ pub enum PathFor {
 /// What is at the path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
-    /// Not looked at yet.
+    /// Not looked at yet, or nothing is chosen.
     Unknown,
-    /// Nothing yet for a new file, or a program that can run.
+    /// Nothing yet for a new file, a file to read, or a program that can run.
     Ready,
     /// A file, which the new one replaces.
     Taken,
@@ -37,6 +38,11 @@ impl Place {
     fn of(path: &Path, path_for: PathFor) -> Self {
         match path_for {
             PathFor::NewFile(_) => Self::of_new_file(path),
+            PathFor::ExistingFile(_) if path.as_os_str().is_empty() => Self::Unknown,
+            PathFor::ExistingFile(_) if !path.is_absolute() => Self::Invalid("Not a full path"),
+            PathFor::ExistingFile(_) if path.is_file() => Self::Ready,
+            PathFor::ExistingFile(_) if path.is_dir() => Self::Invalid("This is a folder"),
+            PathFor::ExistingFile(_) => Self::Invalid("File not found"),
             PathFor::Program(_) if find_tool(path).is_some() => Self::Ready,
             PathFor::Program(_) => Self::Invalid("Program not found"),
         }
@@ -164,7 +170,9 @@ impl PathField {
     fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = match self.path_for {
             PathFor::NewFile(transfer) => new_file(transfer, &self.path(cx), cx),
-            PathFor::Program(transfer) => existing_file(transfer, cx),
+            PathFor::ExistingFile(transfer) | PathFor::Program(transfer) => {
+                existing_file(transfer, cx)
+            }
         };
         cx.spawn_in(window, async move |this, cx| {
             if let Some(path) = chosen.await {

@@ -46,6 +46,7 @@ icon_assets!(
         Funnel,
         Grid2x2Plus,
         HardDriveDownload,
+        HardDriveUpload,
         Hash,
         Hourglass,
         KeyRound,
