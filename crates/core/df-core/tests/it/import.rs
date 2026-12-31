@@ -3,6 +3,7 @@
 //! ports are, and `DF_TEST_MYSQL_CREATE_DATABASE` or `DF_TEST_MARIADB_CREATE_DATABASE`
 //! says that the account may create `df_it_…` databases.
 
+mod exact;
 pub(crate) mod skipped;
 
 use std::path::{Path, PathBuf};
