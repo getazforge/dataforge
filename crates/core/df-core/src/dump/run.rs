@@ -217,7 +217,7 @@ mod tests {
     use forge_secrets::{MemoryStore, Secret, SecretRef};
 
     use super::*;
-    use crate::dump::{DumpFormat, DumpOptions, RestoreOptions, dump, restore};
+    use crate::dump::{DumpFormat, DumpOptions, RestoreOptions, command_line, dump, restore};
 
     const PASSWORD: &str = "s3cret-Pass";
 
@@ -394,6 +394,17 @@ mod tests {
         options.tool = "no-such-pg-dump".into();
         profile.config.ssl_mode = SslMode::VerifyCa { root_cert: None };
         let result = dump(&profile, &secrets, &options, &mut |_| {}).await;
+        assert!(
+            matches!(result, Err(CoreError::Driver(ref err)) if err.kind == ErrorKind::Unsupported)
+        );
+    }
+
+    #[test]
+    fn a_source_made_from_files_has_nothing_to_dump() {
+        let (mut profile, _) = profile();
+        profile.ddl = Some(crate::DdlSource::default());
+        let options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
+        let result = command_line(&profile, &options);
         assert!(
             matches!(result, Err(CoreError::Driver(ref err)) if err.kind == ErrorKind::Unsupported)
         );

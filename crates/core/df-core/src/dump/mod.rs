@@ -15,7 +15,7 @@ mod run;
 
 use std::path::PathBuf;
 
-use df_driver_api::{ConnectionConfig, Engine, Properties};
+use df_driver_api::{ConnectionConfig, DriverError, Engine, ErrorKind, Properties};
 use forge_secrets::SecretStore;
 
 use crate::transfer::TableId;
@@ -157,6 +157,11 @@ pub fn command_line(
     options: &DumpOptions,
 ) -> Result<String, CoreError> {
     let config = &profile.config;
+    if profile.ddl.is_some() {
+        let message = "a data source made from SQL files has no server to dump";
+        let error = DriverError::new(ErrorKind::Unsupported, message);
+        return Err(CoreError::Driver(error));
+    }
     check_properties(config)?;
     let command = match config.engine {
         Engine::Postgres => {
@@ -180,7 +185,8 @@ pub async fn dump(
     options: &DumpOptions,
     messages: Messages<'_>,
 ) -> Result<ToolRun, CoreError> {
-    check_properties(&profile.config)?;
+    // Refuses here what it would refuse there.
+    command_line(profile, options)?;
     // Dropped after the tool, which is then no longer writing.
     let unfinished = file::Unfinished::new(&options.file);
     let run = match profile.config.engine {

@@ -35,9 +35,12 @@ impl ExplorerPanel {
         let Some(root) = self.root(source) else {
             return;
         };
+        let mut schemas: Vec<String> = root.model.schema_names().map(str::to_owned).collect();
+        // A bookmarked one can be dumped before its source has listed any.
+        schemas.extend(schema.clone().filter(|schema| !schemas.contains(schema)));
         let of = DumpOf {
             source: root.backend.clone(),
-            schemas: root.model.schema_names().map(str::to_owned).collect(),
+            schemas,
             schema,
         };
         dump::open(of, self.output.clone(), window, cx);

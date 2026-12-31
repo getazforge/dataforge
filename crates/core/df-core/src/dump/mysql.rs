@@ -25,7 +25,6 @@ pub(super) async fn dump(
     options: &DumpOptions,
     messages: Messages<'_>,
 ) -> Result<ToolRun, CoreError> {
-    check_dump(profile, options)?;
     let file = option_file(profile, secrets)?;
     let command = dump_command(&profile.config, options, Some(&file.path));
     run(command, messages).await
