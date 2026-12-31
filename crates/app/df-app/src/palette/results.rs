@@ -10,7 +10,7 @@ use gpui_kit::*;
 
 use crate::console::{self, ConsoleCommand};
 use crate::editor_area::{PaneCommand, PanesAvailable};
-use crate::explorer::{DUMP, ExplorerPanel, Node, object_icon};
+use crate::explorer::{ExplorerPanel, Node, object_icon, runs_on_database};
 use crate::grid::{GridCommand, Takes};
 use crate::layouts::{self, LayoutCommand};
 use crate::popup;
@@ -121,7 +121,7 @@ impl Targets<'_> {
         } else {
             self.on_node(command)
                 || self.on_name(command)
-                || (self.available.database && command.id() == DUMP)
+                || (self.available.database && runs_on_database(command))
         }
     }
 

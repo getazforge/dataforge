@@ -52,7 +52,7 @@ use actions::OpenConfirmation;
 pub use compare::CompareRequested;
 pub use connection::Connection;
 pub use ddl::DdlAnswered;
-pub use dump::DUMP;
+pub use dump::runs_on_database;
 pub use engine_tiles::AddDataSourceRequested;
 pub use model::{Node, relations};
 use roots::Root;
