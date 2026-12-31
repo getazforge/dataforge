@@ -1,5 +1,5 @@
-//! A cell's menu: copying its row, going to the rows tied to it and filtering by its value. A right-click opens it, or
-//! the keyboard on the selected cell.
+//! A cell's menu: copying its row, going to the rows tied to it and filtering by its value.
+//! A right-click opens it, or the keyboard on the selected cell.
 
 use df_core::grid::clauses::{Comparison, reads_back};
 use df_driver_api::Engine;
