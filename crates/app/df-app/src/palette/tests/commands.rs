@@ -25,6 +25,7 @@ fn commands_are_enabled_as_the_selection_allows(cx: &mut TestAppContext) {
             "Bookmark",
             "Generate DDL",
             "Import",
+            "Compare structure…",
             "Refresh",
             "Rename",
             "Drop",

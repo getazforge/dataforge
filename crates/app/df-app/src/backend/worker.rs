@@ -163,6 +163,9 @@ impl Core {
             BrowseCommand::Compare(request, reply) => {
                 answer(reply, self.compare_tables(request).await)
             }
+            BrowseCommand::CompareStructure(request, reply) => {
+                answer(reply, self.compare_structure(request).await)
+            }
             BrowseCommand::StopCount => self.stop_grid(),
             BrowseCommand::RunAction(confirmation, reply) => {
                 answer(reply, self.run_action(confirmation).await)

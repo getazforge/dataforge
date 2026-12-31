@@ -9,7 +9,7 @@ use df_core::grid::related::Relation;
 use df_core::import::Sample;
 use df_core::usages::Usages;
 use df_core::value_panel::Part;
-use df_core::{Confirmation, CoreError, Format, ObjectPath, ScriptConfirmation};
+use df_core::{Comparison, Confirmation, CoreError, Format, ObjectPath, ScriptConfirmation};
 use df_driver_api::{
     Engine, HashFieldEdit, KeyPage, KeyValue, RowSet, SchemaObjects, TableDefinition, TableDetails,
 };
@@ -19,7 +19,7 @@ use super::completion::CompletionRequest;
 use super::{
     ActiveSource, CellEdit, Changed, CompareRequest, CopyRequest, DdlRequest, DocumentRequest,
     Documentation, Edited, Export, ExportText, Import, KeyAt, KeySearch, Lent, ListedSchemas, Page,
-    QueryCommand, Staging, SubmitFrom, Submitted, TableRows, ValueAt,
+    QueryCommand, Staging, StructureRequest, SubmitFrom, Submitted, TableRows, ValueAt,
 };
 
 pub(super) type Reply<T> = oneshot::Sender<Result<T, CoreError>>;
@@ -68,6 +68,7 @@ pub enum BrowseCommand {
     LendSession(Reply<Lent>),
     Copy(CopyRequest, Reply<u64>),
     Compare(CompareRequest, Reply<DataDiff>),
+    CompareStructure(StructureRequest, Reply<Comparison>),
     /// Cancels the count on the server.
     StopCount,
     /// Runs the statement the user confirmed.

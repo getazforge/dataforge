@@ -1,13 +1,13 @@
-//! Copying a table to another source and comparing two. Each side's session comes from its
+//! Copying a table to another source, and comparing two tables or two schemas. Each side's session comes from its
 //! own source's core, so its password and tunnel are that source's.
 
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use df_core::CoreError;
 use df_core::compare::data::{DataDiff, compare_tables};
 use df_core::transfer::{CopyPlan, TableId, copy_table};
+use df_core::{Comparison, CoreError, TxState, compare_schemas};
 use df_driver_api::{Engine, Session};
 
 use super::stop::stoppable;
@@ -35,6 +35,14 @@ pub struct CompareRequest {
     pub cancel: Arc<AtomicBool>,
 }
 
+/// Compares the structure of two schemas of the source asked.
+#[derive(Debug)]
+pub struct StructureRequest {
+    pub origin: String,
+    pub target: String,
+    pub cancel: Arc<AtomicBool>,
+}
+
 impl Backend {
     /// A session of its own, for work that reads here and is run by another source.
     pub fn lend_session(&self) -> impl Future<Output = Result<Lent, String>> + use<> {
@@ -54,6 +62,13 @@ impl Backend {
         request: CompareRequest,
     ) -> impl Future<Output = Result<DataDiff, String>> + use<> {
         self.browse(move |reply| BrowseCommand::Compare(request, reply))
+    }
+
+    pub fn compare_structure(
+        &self,
+        request: StructureRequest,
+    ) -> impl Future<Output = Result<Comparison, String>> + use<> {
+        self.browse(move |reply| BrowseCommand::CompareStructure(request, reply))
     }
 }
 
@@ -100,6 +115,22 @@ impl Core {
             &key,
             &cancel,
         );
+        stoppable(compared, &cancel, &cancellers).await
+    }
+
+    pub(super) async fn compare_structure(
+        &self,
+        request: StructureRequest,
+    ) -> Result<Comparison, CoreError> {
+        let StructureRequest {
+            origin,
+            target,
+            cancel,
+        } = request;
+        let (mut session, engine) = self.lend_session().await?;
+        let cancellers = [session.canceller()];
+        // The session was just opened: nothing is open on it.
+        let compared = compare_schemas(engine, &mut *session, TxState::Idle, &origin, &target);
         stoppable(compared, &cancel, &cancellers).await
     }
 }
