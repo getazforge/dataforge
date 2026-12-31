@@ -53,7 +53,8 @@ pub fn open_restore(
     cx: &mut App,
 ) {
     let view = cx.new(|cx| RestoreView::new(source, database, Box::new(run), window, cx));
-    open_dialog("Restore".into(), &view, window, cx);
+    let dialog = open_dialog("Restore".into(), &view, window, cx);
+    view.update(cx, |view, _| view.dialog = Some(dialog));
 }
 
 /// Restores what `options` say. `ended` is told once the tool has run, also when it failed:
