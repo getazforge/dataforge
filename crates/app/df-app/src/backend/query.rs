@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use df_core::plan::{PlanNode, plan_tree, raw_plan};
-use df_core::{CloseAnswer, CoreError, OnError, QueryTab, ScriptMode, ScriptRun, TxMode, TxState};
+use df_core::{
+    CloseAnswer, CoreError, OnError, ParamValues, QueryTab, ScriptMode, ScriptRun, TxMode, TxState,
+};
 use df_driver_api::Canceller;
 use df_sql::explain::ExplainOptions;
 use tokio::sync::mpsc;
@@ -18,6 +20,7 @@ pub enum QueryCommand {
     Run {
         console: u64,
         sql: String,
+        values: ParamValues,
         reply: Reply<RunReport>,
     },
     /// Asks the server for the plan of `sql`, without executing it.
@@ -79,7 +82,7 @@ pub struct TxReport {
 }
 
 enum Request {
-    Run(String, Reply<RunReport>),
+    Run(String, ParamValues, Reply<RunReport>),
     Explain(String, Reply<PlanReport>),
     Transaction(TxRequest, Reply<TxReport>),
 }
@@ -120,8 +123,9 @@ impl QuerySessions {
             QueryCommand::Run {
                 console,
                 sql,
+                values,
                 reply,
-            } => self.send(console, Request::Run(sql, reply)),
+            } => self.send(console, Request::Run(sql, values, reply)),
             QueryCommand::Explain {
                 console,
                 sql,
@@ -197,8 +201,9 @@ async fn work(
     let mut mode = TxMode::Auto;
     while let Some(request) = requests.recv().await {
         match request {
-            Request::Run(sql, reply) => {
-                answer(reply, run(&core, &mut tab, mode, &canceller, &sql).await);
+            Request::Run(sql, values, reply) => {
+                let report = run(&core, &mut tab, mode, &canceller, &sql, &values).await;
+                answer(reply, report);
             }
             Request::Explain(sql, reply) => {
                 answer(
@@ -220,11 +225,12 @@ async fn run(
     mode: TxMode,
     canceller: &CancellerSlot,
     sql: &str,
+    values: &ParamValues,
 ) -> Result<RunReport, CoreError> {
     let tab = console_tab(core, slot, mode, canceller).await?;
     let started = SystemTime::now();
     let run = tab
-        .run_script(sql, ScriptMode::PerStatement(OnError::Stop))
+        .run_script_with(sql, values, ScriptMode::PerStatement(OnError::Stop))
         .await;
     let mut tx_state = tab.tx_state();
     if run.first_error().is_some_and(is_connection) {

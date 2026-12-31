@@ -23,6 +23,9 @@ mod line_edits;
 mod line_edits_tests;
 #[cfg(test)]
 mod mongodb_tests;
+mod parameters;
+#[cfg(test)]
+mod parameters_tests;
 #[cfg(test)]
 mod redis_tests;
 mod reformat;
@@ -50,7 +53,7 @@ use gpui_kit::component::{Icon, Sizable, v_flex};
 use gpui_kit::*;
 
 use df_core::workspace::QueryHistory;
-use df_core::{TxMode, TxState};
+use df_core::{ParamValues, TxMode, TxState};
 use df_sql::Dialect;
 use df_sql::affected::Affected;
 
@@ -118,6 +121,8 @@ pub struct ConsolePanel {
     tx_since: Option<SystemTime>,
     /// What its DDL changed and the explorer has not been told.
     changes: Vec<Affected>,
+    /// The parameter values last given here. Never saved: they may be secrets.
+    parameter_values: ParamValues,
     /// The app's one history.
     history: Entity<QueryHistory>,
     /// The last history popup opened from this console.
@@ -183,6 +188,7 @@ impl ConsolePanel {
             tx_state: TxState::Idle,
             tx_since: None,
             changes: Vec::new(),
+            parameter_values: ParamValues::new(),
             history,
             history_dialog: None,
             runs: 0,

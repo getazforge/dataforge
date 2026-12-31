@@ -101,16 +101,28 @@ impl ScriptRun {
 impl QueryTab {
     /// Runs every statement of `script` in order.
     pub async fn run_script(&mut self, script: &str, mode: ScriptMode) -> ScriptRun {
-        let statements = split(self.engine, script);
-        self.run_statements(script, &statements, mode).await
+        self.run_script_with(script, &ParamValues::new(), mode)
+            .await
     }
 
-    /// [`Self::run_script`] with `script` already split into `statements`, for text the
-    /// splitter would misread.
+    /// [`Self::run_script`] with the values of its `:name` parameters.
+    pub async fn run_script_with(
+        &mut self,
+        script: &str,
+        values: &ParamValues,
+        mode: ScriptMode,
+    ) -> ScriptRun {
+        let statements = split(self.engine, script);
+        self.run_statements(script, &statements, values, mode).await
+    }
+
+    /// [`Self::run_script_with`] with `script` already split into `statements`, for text
+    /// the splitter would misread.
     pub(crate) async fn run_statements(
         &mut self,
         script: &str,
         statements: &[df_sql::Statement<'_>],
+        values: &ParamValues,
         mode: ScriptMode,
     ) -> ScriptRun {
         let mut run = ScriptRun {
@@ -130,11 +142,10 @@ impl QueryTab {
             true => transaction_id(&mut *self.session, self.engine).await,
             false => None,
         };
-        let no_values = ParamValues::new();
         let mut ended_early = false;
         for (index, statement) in statements.iter().enumerate() {
             let line = line_of(script, statement.span.start);
-            let result = self.run_one(statement, line, &no_values).await;
+            let result = self.run_one(statement, line, values).await;
             let failed = result.outcome.is_err();
             // Going on would run the rest of the script outside its transaction.
             ended_early = single

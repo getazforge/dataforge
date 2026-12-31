@@ -2,6 +2,7 @@ use df_driver_api::Engine;
 use df_sql::{placeholders, split};
 
 use super::NewObject::{self, *};
+use crate::schema::dialect;
 
 const SQL_ENGINES: [Engine; 5] = [
     Engine::Postgres,
@@ -68,7 +69,8 @@ fn every_template_is_whole_statements_without_parameters() {
                 assert_eq!(statements.len(), expected, "{engine} {kind:?}: {script}");
                 assert!(script.ends_with(';'), "{script}");
                 assert!(statements.iter().all(|s| s.is_write()), "{script}");
-                assert_eq!(placeholders(&script).names, [""; 0], "{script}");
+                let dialect = dialect::of(engine).expect("a SQL engine");
+                assert_eq!(placeholders(dialect, &script).names, [""; 0], "{script}");
             }
         }
     }

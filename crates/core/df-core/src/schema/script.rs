@@ -5,7 +5,7 @@ use std::ops::Range;
 use df_sql::{Dialect, Statement};
 
 use super::ConfirmAnswer;
-use crate::query::{QueryTab, ScriptMode, ScriptRun, TxEnd};
+use crate::query::{ParamValues, QueryTab, ScriptMode, ScriptRun, TxEnd};
 
 #[derive(Debug)]
 struct Built {
@@ -86,7 +86,10 @@ impl ScriptConfirmation {
                 span,
             })
             .collect();
-        let mut run = tab.run_statements(&self.script, &statements, mode).await;
+        let no_values = ParamValues::new();
+        let mut run = tab
+            .run_statements(&self.script, &statements, &no_values, mode)
+            .await;
         if dialect == Dialect::MySql
             && matches!(run.transaction, Some(TxEnd::Committed | TxEnd::RolledBack))
         {
