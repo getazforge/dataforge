@@ -25,7 +25,7 @@ use std::sync::atomic::AtomicBool;
 
 use crate::export::{self, ExportOptions, LimitedText, Output};
 use crate::{CoreError, Format, TxMode, TxState};
-pub use aggregate::{Aggregate, aggregate};
+pub use aggregate::{Aggregate, Numbers, aggregate};
 use df_driver_api::{Canceller, Column, ColumnInfo, Engine, ForeignKey, Row, Session};
 pub use dml::Dml;
 pub use edit::{Change, RowId, Value};

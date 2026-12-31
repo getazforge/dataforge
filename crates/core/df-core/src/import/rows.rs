@@ -125,7 +125,7 @@ impl Target {
             if on_error == OnError::Abort {
                 return Err(CoreError::ImportRejected(Box::new(refused)));
             }
-            report.rejected.push(refused);
+            report.reject(refused);
             bad[row] = true;
         }
         let good = |all: &[Record]| -> Vec<Record> {
@@ -172,7 +172,7 @@ impl Target {
             match self.try_insert(session, &single).await? {
                 Attempt::Stored => report.imported += 1,
                 Attempt::Refused(err) if on_error == OnError::SkipAndReport => {
-                    report.rejected.push(rejected(err));
+                    report.reject(rejected(err));
                 }
                 // Nothing is left to go on with, whatever the option says.
                 Attempt::Refused(err) | Attempt::RolledBack(err) => {

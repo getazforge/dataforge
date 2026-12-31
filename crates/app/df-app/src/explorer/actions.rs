@@ -182,6 +182,7 @@ impl ExplorerPanel {
                     source: backend,
                     schema: node.schema.clone(),
                     table: (node.kind != ObjectKind::Schema).then(|| node.name.clone()),
+                    output: self.output.clone(),
                 };
                 transfer::import(into, Rc::new(Self::relist(cx)), window, cx);
             }

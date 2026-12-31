@@ -137,7 +137,7 @@ fn production_is_asked_about_before_a_copy_reads_anything(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn a_copy_says_how_many_rows_it_stored_also_when_it_is_stopped(cx: &mut TestAppContext) {
     let (_, _, cx) = open(cx);
-    let follow = |cancelled, rows, cx: &mut VisualTestContext| {
+    let follow = |cancelled, rows: Result<u64, String>, cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             let cancel = Arc::new(AtomicBool::new(cancelled));
             let rows = async move { rows };
