@@ -45,3 +45,32 @@ async fn cancel_between_preparing_and_executing_is_not_lost() {
     assert!(started.elapsed() < Duration::from_secs(5));
     assert_eq!(one(&mut s, "select 1").await.as_deref(), Some("1"));
 }
+
+/// A Stop pressed as a statement ends is still on its way when the next one is run.
+#[tokio::test]
+async fn a_cancel_on_its_way_does_not_stop_the_next_statement() {
+    let Some(mut s) = session().await else { return };
+    let canceller = s.canceller();
+    let mut cancel = canceller.cancel();
+    // Starts it: its `KILL` has not reached the server yet.
+    assert!(futures_util::poll!(cancel.as_mut()).is_pending());
+    let late = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        cancel.await.unwrap();
+    };
+    // An interrupted `sleep` answers 1 instead of failing.
+    let (slept, ()) = tokio::join!(one(&mut s, "select sleep(2)"), late);
+    assert_eq!(slept.as_deref(), Some("0"));
+}
+
+/// An export cancels from inside its work, which the app's Stop no longer polls while it
+/// sends a cancel of its own.
+#[tokio::test]
+async fn a_cancel_left_unpolled_does_not_hold_up_another() {
+    let Some(s) = session().await else { return };
+    let canceller = s.canceller();
+    let mut left = canceller.cancel();
+    assert!(futures_util::poll!(left.as_mut()).is_pending());
+    let other = tokio::time::timeout(Duration::from_secs(5), canceller.cancel()).await;
+    other.expect("does not wait for the first").unwrap();
+}
