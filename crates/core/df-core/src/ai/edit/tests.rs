@@ -152,13 +152,39 @@ fn a_new_name_keeps_the_access_the_label_and_the_password() {
     let files = assistant.store.load("files").unwrap().profile.ddl.unwrap();
     assert_eq!(files.mappings[0].data_source, "Store");
 
-    for (name, why) in [
-        (" ", "Name required"),
-        ("hidden", "there is already a connection called `hidden`"),
-    ] {
-        let refused = assistant.edit_source("Store", named(name)).unwrap_err();
-        assert_eq!(refused.to_string(), why);
+    let refused = assistant.edit_source("Store", named(" ")).unwrap_err();
+    assert_eq!(refused.to_string(), "Name required");
+}
+
+#[test]
+fn a_name_in_use_is_told_only_of_a_shared_source() {
+    let fixture = Fixture::new("ai-edit-taken");
+    let assistant = assistant(&fixture);
+    let mut other = source("other", Engine::Postgres);
+    other.profile.password = None;
+    assistant.store.save(&other, None).unwrap();
+    // Found only when the edit is written: the file is not named after its data source.
+    let file = |name| fixture.directory.join(format!("connection-{name}.json"));
+    std::fs::copy(file("hidden"), file("misnamed")).unwrap();
+
+    let rename = |name| {
+        let edit = SourceEdit {
+            name: text(name),
+            ..SourceEdit::default()
+        };
+        assistant.edit_source("shop", edit).unwrap_err().to_string()
+    };
+    assert_eq!(
+        rename("other"),
+        "there is already a connection called `other`"
+    );
+    let unknown = assistant.edit_source("no such", SourceEdit::default());
+    let unknown = unknown.unwrap_err().to_string();
+    for name in ["hidden", "misnamed"] {
+        assert_eq!(rename(name), unknown.replace("no such", name));
     }
+    let shop = assistant.store.load("shop").unwrap();
+    assert_eq!(shop, source("shop", Engine::Postgres));
 }
 
 #[test]
