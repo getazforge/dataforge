@@ -3,8 +3,9 @@ use df_driver_api::{DriverError, Engine, ExecOutcome, Session};
 use super::tx_words::{opens_after_begin, words};
 
 /// Who ends transactions: the server after each statement, or the user.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TxMode {
+    #[default]
     Auto,
     Manual,
 }

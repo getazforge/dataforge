@@ -112,7 +112,7 @@ impl QueryTab {
     ) -> Result<ExecOutcome, CoreError> {
         let effect = effect_of(self.engine, statement);
         let started = Instant::now();
-        let outcome = match self.begin_if_manual(effect).await {
+        let outcome = match self.ready_for(effect).await {
             Ok(()) => {
                 self.session
                     .execute_with_params(sql, params, max_rows)
@@ -155,8 +155,10 @@ impl QueryTab {
         })
     }
 
-    /// In manual mode the first statement opens the transaction the user later ends.
-    async fn begin_if_manual(&mut self, effect: TxEffect) -> Result<(), DriverError> {
+    /// Sends what goes before a statement: a newly chosen isolation level, and in manual
+    /// mode the `begin` of the transaction the user later ends.
+    async fn ready_for(&mut self, effect: TxEffect) -> Result<(), DriverError> {
+        self.send_isolation().await?;
         if self.mode == TxMode::Manual && self.state == TxState::Idle && effect == TxEffect::None {
             self.session
                 .execute(begin_statement(self.engine), 0)
