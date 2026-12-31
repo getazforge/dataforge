@@ -91,6 +91,19 @@ async fn a_script_that_ends_with_another_end_of_its_transaction_is_warned_about(
 }
 
 #[tokio::test]
+async fn a_tsql_script_that_ends_with_commit_tran_is_committed_by_the_script() {
+    for end in ["commit tran", "commit transaction [the load]"] {
+        let mut tab = tab(Engine::SqlServer, &[]);
+        let run = run(&mut tab, &format!("first; {end}")).await;
+
+        assert!(
+            matches!(run.transaction, Some(TxEnd::CommittedByScript)),
+            "{end}: {run:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_script_without_transaction_control_sends_only_its_own() {
     for engine in ENGINES {
         let mut tab = tab(engine, &[]);

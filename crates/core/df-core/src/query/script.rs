@@ -3,10 +3,8 @@
 
 use super::statements::split;
 use super::tab::{ParamValues, QueryTab, StatementResult};
-use super::transaction::{
-    TxEffect, effect_of, is_plain_commit, leaves_outcome_unknown, transaction_id,
-};
-use super::tx_words::{goes_on_to_move, may_have_moved};
+use super::transaction::{TxEffect, effect_of, leaves_outcome_unknown, transaction_id};
+use super::tx_words::{goes_on_to_move, is_plain_commit, may_have_moved};
 use crate::CoreError;
 
 /// Why a single-transaction run stopped though nothing was left to roll back.
@@ -167,7 +165,9 @@ impl QueryTab {
             // A failure stops the run, so with nothing failed every statement succeeded.
             let committed = run.not_run == 0
                 && run.failed() == 0
-                && statements.last().is_some_and(is_plain_commit);
+                && statements
+                    .last()
+                    .is_some_and(|s| is_plain_commit(self.engine, s));
             run.transaction = Some(match committed {
                 true => TxEnd::CommittedByScript,
                 false => TxEnd::Failed(CoreError::UnexpectedResult(ENDED_INSIDE.to_owned())),

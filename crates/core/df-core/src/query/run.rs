@@ -6,10 +6,10 @@ use df_driver_api::{DriverError, ExecOutcome};
 
 use super::tab::{ParamValues, QueryTab, StatementResult};
 use super::transaction::{
-    TxEffect, TxMode, TxState, after_failed_commit, begin_statement, effect_of, is_commit,
+    TxEffect, TxMode, TxState, after_failed_commit, begin_statement, effect_of,
     leaves_outcome_unknown,
 };
-use super::tx_words::may_have_moved;
+use super::tx_words::{is_commit, may_have_moved};
 use crate::CoreError;
 use crate::schema::dialect;
 
@@ -120,7 +120,9 @@ impl QueryTab {
         };
         let was_open = self.state.is_open();
         self.state = match &outcome {
-            Err(_) if is_commit(statement) => after_failed_commit(self.engine, self.state),
+            Err(_) if is_commit(self.engine, statement) => {
+                after_failed_commit(self.engine, self.state)
+            }
             _ => next_state(self.state, effect, outcome.is_ok()),
         };
         let asks = may_have_moved(self.engine, statement, outcome.is_ok());

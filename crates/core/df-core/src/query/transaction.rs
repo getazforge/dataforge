@@ -122,28 +122,6 @@ pub(crate) fn after_failed_commit(engine: Engine, state: TxState) -> TxState {
     }
 }
 
-/// Whether the statement is a commit the server can run. One it cannot parse, such as
-/// `commit garbage`, ends nothing: it fails like any other statement.
-pub(super) fn is_commit(statement: &df_sql::Statement<'_>) -> bool {
-    let words = words(statement.text);
-    let words: Vec<&str> = words.iter().map(String::as_str).collect();
-    let ["commit" | "end", rest @ ..] = words.as_slice() else {
-        return false;
-    };
-    let rest = match rest {
-        ["work" | "transaction", rest @ ..] => rest,
-        _ => rest,
-    };
-    matches!(rest, [] | ["and", "chain"] | ["and", "no", "chain"])
-}
-
-/// A [`is_commit`] that opens no other transaction in place of the one it ends.
-pub(super) fn is_plain_commit(statement: &df_sql::Statement<'_>) -> bool {
-    is_commit(statement)
-        && !matches!(words(statement.text).as_slice(), [.., and, chain]
-        if and == "and" && chain == "chain")
-}
-
 /// What a statement does to the transaction, judged from its first keywords.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TxEffect {
@@ -283,31 +261,6 @@ mod tests {
         assert_eq!(effect("commit"), TxEffect::Ends);
         assert_eq!(effect("rollback"), TxEffect::Ends);
         assert_eq!(effect("insert into t values (1)"), TxEffect::None);
-    }
-
-    #[test]
-    fn only_a_commit_the_server_can_parse_is_one() {
-        let commits = |sql: &str| is_commit(&df_sql::split(sql)[0]);
-        for sql in [
-            "commit",
-            "COMMIT work;",
-            "end transaction",
-            "/* a */ commit -- b",
-            "commit and chain",
-            "end and no chain",
-        ] {
-            assert!(commits(sql), "{sql}");
-        }
-        for sql in [
-            "commit garbage",
-            "commit 1",
-            "commit and",
-            "commit prepared 'a'",
-            "rollback",
-            "select 1",
-        ] {
-            assert!(!commits(sql), "{sql}");
-        }
     }
 
     #[test]
