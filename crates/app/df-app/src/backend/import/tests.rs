@@ -43,7 +43,10 @@ async fn core(folder: &Folder) -> Core {
         store: store.into(),
         saved,
     });
-    let mut session = core.session().await.expect("the file opens");
+    let mut session = core
+        .session(Opener::Explorer)
+        .await
+        .expect("the file opens");
     let table = "create table t (id integer primary key, name text)";
     session.execute(table, 0).await.expect("valid SQL");
     core
@@ -52,7 +55,10 @@ async fn core(folder: &Folder) -> Core {
 const NAMES: &str = "select name from t order by id";
 
 async fn read(core: &Core, sql: &str) -> Vec<Option<String>> {
-    let mut session = core.session().await.expect("the file opens");
+    let mut session = core
+        .session(Opener::Explorer)
+        .await
+        .expect("the file opens");
     let read = session.execute(sql, 9).await;
     let Ok(ExecOutcome::Rows(set)) = read else {
         panic!("expected rows, got {read:?}");

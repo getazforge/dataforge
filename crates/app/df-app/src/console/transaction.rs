@@ -18,6 +18,18 @@ use crate::icons::icon_button;
 use crate::output::log::clock;
 use crate::source_label::dot;
 
+pub(super) const DISCONNECTED: &str = "Disconnected";
+
+/// `text` in the colour of a session in `state`.
+pub(crate) fn tx_tag(state: TxState, text: SharedString) -> Tag {
+    let tag = match state {
+        TxState::Idle => Tag::secondary(),
+        TxState::InTransaction => Tag::warning(),
+        TxState::Failed => Tag::danger(),
+    };
+    tag.small().child(text)
+}
+
 impl ConsolePanel {
     pub fn tx_state(&self) -> TxState {
         self.tx_state
@@ -31,7 +43,7 @@ impl ConsolePanel {
     }
 
     /// What an open transaction is called, with the time it started at.
-    fn tx_text(&self) -> Option<SharedString> {
+    pub fn tx_text(&self) -> Option<SharedString> {
         let what = match self.tx_state {
             TxState::Idle => return None,
             TxState::InTransaction => "In transaction",
@@ -44,26 +56,25 @@ impl ConsolePanel {
     /// The open transaction, for the console and the status bar.
     pub fn tx_badge(&self) -> Option<impl IntoElement + use<>> {
         let text = self.tx_text()?;
-        let tag = match self.tx_state {
-            TxState::Failed => Tag::danger(),
-            _ => Tag::warning(),
-        };
         let badge = div()
             .id("tx-badge")
             .test_support()
             .role(Role::Label)
             .aria_label(text.clone())
-            .child(tag.small().child(text));
+            .child(tx_tag(self.tx_state, text));
         Some(badge)
     }
 
-    /// The open transaction, for the tab, which is there while another is shown.
+    /// The open transaction, or that its session was closed, for the tab, which is there
+    /// while another is shown.
     pub(super) fn tx_mark(&self, cx: &App) -> Option<AnyElement> {
-        let text = self.tx_text()?;
+        let closed = self.disconnected.then(|| DISCONNECTED.into());
+        let text = self.tx_text().or(closed)?;
         let theme = cx.theme();
         let color = match self.tx_state {
+            TxState::Idle => theme.muted_foreground,
+            TxState::InTransaction => theme.warning,
             TxState::Failed => theme.danger,
-            _ => theme.warning,
         };
         let mark = div()
             .id(("tab-transaction", self.number))

@@ -130,6 +130,7 @@ mod tests {
                     "run_script",
                     "explain",
                     "find",
+                    "sessions",
                     "find_object",
                     "go_to_definition",
                     "find_action",

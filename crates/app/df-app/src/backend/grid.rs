@@ -10,7 +10,7 @@ use df_core::{CoreError, TableGrid};
 use df_driver_api::Row;
 
 use super::staging::{NewRow, Place, new_rows};
-use super::{Backend, BrowseCommand, Command, Core, query};
+use super::{Backend, BrowseCommand, Command, Core, Opener, query};
 
 /// A window of the open table, with what the grid needs to edit it.
 #[derive(Debug)]
@@ -165,7 +165,7 @@ impl Core {
         let mut grid = self.grid.lock().await;
         // Close the previous table's session before opening the next one.
         *grid = None;
-        let session = self.session().await?;
+        let session = self.session(Opener::Table).await?;
         let engine = self.config().engine;
         let page_size = self.page_size.load(Ordering::Relaxed);
         let opened = TableGrid::open(session, engine, schema, table, page_size).await?;

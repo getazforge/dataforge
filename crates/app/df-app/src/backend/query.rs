@@ -15,7 +15,7 @@ use df_sql::explain::ExplainOptions;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use super::{Core, Reply, answer, is_connection};
+use super::{Core, Opener, Reply, answer, is_connection};
 
 pub enum QueryCommand {
     Run {
@@ -162,6 +162,7 @@ impl QuerySessions {
             let schema = SchemaSlot::default();
             let task = tokio::spawn(work(
                 self.core.clone(),
+                console,
                 canceller.clone(),
                 schema.clone(),
                 received,
@@ -221,6 +222,7 @@ pub(super) fn lock<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
 
 async fn work(
     core: Arc<Core>,
+    console: u64,
     canceller: CancellerSlot,
     schema: SchemaSlot,
     mut requests: mpsc::UnboundedReceiver<Request>,
@@ -230,7 +232,10 @@ async fn work(
     while let Some(request) = requests.recv().await {
         match request {
             Request::Run(sql, values, reply) => {
-                let report = run(&core, &mut tab, settings, &canceller, &sql, &values).await;
+                let report = run(
+                    &core, console, &mut tab, settings, &canceller, &sql, &values,
+                )
+                .await;
                 // Before the answer, so that what is typed after it completes from here.
                 *lock(&schema) = tab
                     .as_ref()
@@ -240,7 +245,7 @@ async fn work(
             Request::Explain(sql, reply) => {
                 answer(
                     reply,
-                    explain(&core, &mut tab, settings, &canceller, &sql).await,
+                    explain(&core, console, &mut tab, settings, &canceller, &sql).await,
                 );
             }
             Request::Transaction(request, reply) => {
@@ -253,13 +258,14 @@ async fn work(
 
 async fn run(
     core: &Core,
+    console: u64,
     slot: &mut Option<QueryTab>,
     settings: TxSettings,
     canceller: &CancellerSlot,
     sql: &str,
     values: &ParamValues,
 ) -> Result<RunReport, CoreError> {
-    let tab = console_tab(core, slot, settings, canceller).await?;
+    let tab = console_tab(core, console, slot, settings, canceller).await?;
     let started = SystemTime::now();
     let run = tab
         .run_script_with(sql, values, ScriptMode::PerStatement(OnError::Stop))
@@ -280,12 +286,13 @@ async fn run(
 
 async fn explain(
     core: &Core,
+    console: u64,
     slot: &mut Option<QueryTab>,
     settings: TxSettings,
     canceller: &CancellerSlot,
     sql: &str,
 ) -> Result<PlanReport, CoreError> {
-    let tab = console_tab(core, slot, settings, canceller).await?;
+    let tab = console_tab(core, console, slot, settings, canceller).await?;
     // Two explains: PostgreSQL writes one format at a time. Neither executes `sql`.
     let engine = core.config().engine;
     let plan = match raw_plan(engine, tab, sql, ExplainOptions::default()).await {
@@ -304,6 +311,7 @@ async fn explain(
 /// The console's tab, on a session opened the first time.
 async fn console_tab<'a>(
     core: &Core,
+    console: u64,
     slot: &'a mut Option<QueryTab>,
     settings: TxSettings,
     canceller: &CancellerSlot,
@@ -311,7 +319,8 @@ async fn console_tab<'a>(
     match slot {
         Some(tab) => Ok(tab),
         None => {
-            let mut tab = QueryTab::new(core.session().await?, &core.config(), settings.mode);
+            let session = core.session(Opener::Console(console)).await?;
+            let mut tab = QueryTab::new(session, &core.config(), settings.mode);
             // A new tab has no transaction open to refuse it.
             tab.set_isolation(settings.isolation)?;
             *lock(canceller) = Some(tab.canceller());

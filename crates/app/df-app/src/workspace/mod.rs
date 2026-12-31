@@ -28,6 +28,7 @@ use crate::production;
 use crate::project_store;
 use crate::query_history;
 use crate::saved_tabs::{self, Saving};
+use crate::sessions;
 use crate::source_label;
 use crate::status_bar::StatusLine;
 use crate::stripe::{right_stripe, stripe};
@@ -152,6 +153,7 @@ impl Workspace {
         palette::bind_keys(cx);
         explorer::bind_keys(cx);
         query_history::bind_keys(cx);
+        sessions::bind_keys(cx);
         let layouts = cx.new(|_| Layouts::new(config_dir, dock_area.clone(), editors.clone()));
         let palette = cx.new(|_| {
             PaletteHost::new(

@@ -142,6 +142,7 @@ pub fn command_icon(command: &Command) -> Option<IconName> {
         "new_query" => IconName::SquareTerminal,
         "new_query_file" => IconName::FilePlus,
         "files" => IconName::Files,
+        "sessions" => IconName::Plug,
         "new_table" => IconName::Grid2x2Plus,
         "edit_table" => IconName::Pencil,
         "copy_name" => IconName::Copy,

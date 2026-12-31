@@ -11,7 +11,7 @@ use df_core::{CoreError, Format, TableGrid};
 use df_driver_api::RowSet;
 
 use super::stop::stoppable;
-use super::{Backend, BrowseCommand, Core, TableRows};
+use super::{Backend, BrowseCommand, Core, Opener, TableRows};
 
 /// Rows shown of a file before it is imported or written.
 pub const PREVIEW_ROWS: usize = 10;
@@ -110,7 +110,7 @@ impl Core {
     /// On a session of its own, so that the grid still reads while an export runs.
     async fn exported(&self, rows: &TableRows, page_size: usize) -> Result<TableGrid, CoreError> {
         let engine = self.config().engine;
-        let session = self.session().await?;
+        let session = self.session(Opener::Transfer { writes: false }).await?;
         TableGrid::open(session, engine, &rows.schema, &rows.table, page_size).await
     }
 }

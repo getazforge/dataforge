@@ -10,7 +10,7 @@ use df_core::usages::{Usages, usages};
 use df_core::{CoreError, ObjectKind, ObjectPath};
 use df_driver_api::{RoutineEntry, SchemaObjects, Session};
 
-use super::{Backend, BrowseCommand, Command, Core, get_or_open, query};
+use super::{Backend, BrowseCommand, Command, Core, Opener, get_or_open, query};
 
 /// The object to document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,7 +90,9 @@ impl Core {
         let definition = {
             let engine = self.config().engine;
             let mut slot = self.ddl_session.lock().await;
-            let session = get_or_open(&mut slot, self.session()).await?.as_mut();
+            let session = get_or_open(&mut slot, self.session(Opener::Definitions))
+                .await?
+                .as_mut();
             let routine = routine.as_ref();
             let read = definition(engine, session, &schema, &kind, &name, routine).await;
             // A lost connection would otherwise fail every later script.
@@ -138,7 +140,9 @@ impl Core {
         table: &str,
     ) -> Result<Vec<Relation>, CoreError> {
         let mut slot = self.ddl_session.lock().await;
-        let session = get_or_open(&mut slot, self.session()).await?.as_mut();
+        let session = get_or_open(&mut slot, self.session(Opener::Definitions))
+            .await?
+            .as_mut();
         let found = referencing(session, schema, table).await;
         // A lost connection would otherwise fail every later read.
         if found.is_err() {
@@ -166,7 +170,9 @@ impl Core {
         &self,
         slot: &'a mut Option<Box<dyn Session>>,
     ) -> Result<&'a mut dyn Session, CoreError> {
-        let session = get_or_open(slot, self.session()).await?.as_mut();
+        let session = get_or_open(slot, self.session(Opener::Search))
+            .await?
+            .as_mut();
         *query::lock(&self.search_running) = Some(session.canceller());
         Ok(session)
     }

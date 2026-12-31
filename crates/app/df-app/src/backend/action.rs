@@ -5,7 +5,7 @@ use df_core::{
     ConfirmAnswer, Confirmation, CoreError, QueryTab, ScriptConfirmation, TxEnd, TxMode,
 };
 
-use super::{Core, get_or_open, query};
+use super::{Core, Opener, get_or_open, query};
 
 impl Core {
     pub(super) async fn run_action(&self, confirmation: Confirmation) -> Result<(), CoreError> {
@@ -36,7 +36,11 @@ impl Core {
     }
 
     pub(super) async fn open_action_tab(&self) -> Result<QueryTab, CoreError> {
-        let tab = QueryTab::new(self.session().await?, &self.config(), TxMode::Auto);
+        let tab = QueryTab::new(
+            self.session(Opener::Actions).await?,
+            &self.config(),
+            TxMode::Auto,
+        );
         *query::lock(&self.action_canceller) = Some(tab.canceller());
         Ok(tab)
     }

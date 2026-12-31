@@ -34,6 +34,7 @@ mod production;
 mod project_store;
 mod query_history;
 mod saved_tabs;
+mod sessions;
 mod settings_page;
 mod shortcuts;
 mod source_label;

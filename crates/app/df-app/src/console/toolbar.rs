@@ -1,11 +1,13 @@
 //! The row of buttons above the console's editor.
 
+use df_core::TxState;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::ConsolePanel;
+use super::transaction::{DISCONNECTED, tx_tag};
 use crate::icons::icon_button;
 
 /// Between groups of buttons.
@@ -50,6 +52,14 @@ impl ConsolePanel {
             )
             .child(divider(cx))
             .child(self.source_menu(cx))
+            .children(self.disconnected.then(|| {
+                div()
+                    .id("console-disconnected")
+                    .test_support()
+                    .role(Role::Label)
+                    .aria_label(DISCONNECTED)
+                    .child(tx_tag(TxState::Idle, DISCONNECTED.into()))
+            }))
             .when(self.takes_sql(), |bar| {
                 bar.child(self.transaction_controls(cx))
             })
