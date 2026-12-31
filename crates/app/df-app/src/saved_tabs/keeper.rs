@@ -4,7 +4,9 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use df_core::workspace::{OpenTab, QueryHistory, SavedLayout, WorkspaceError, WorkspaceStore};
+use df_core::workspace::{
+    OpenTab, QueryHistory, SavedLayout, SavedSplit, WorkspaceError, WorkspaceStore,
+};
 use gpui_kit::component::dock::{DockArea, DockEvent};
 use gpui_kit::*;
 
@@ -19,6 +21,7 @@ const LONGEST: Duration = Duration::from_secs(5);
 #[derive(PartialEq)]
 struct Open {
     tabs: Vec<OpenTab>,
+    split: Option<SavedSplit>,
     docks: Option<SavedLayout>,
 }
 
@@ -62,6 +65,7 @@ impl Keeper {
         ];
         let open = Open {
             tabs: editors.read(cx).open_tabs(cx),
+            split: editors.read(cx).saved_split(cx),
             docks: editors.read(cx).docks(cx),
         };
         Self {
@@ -137,6 +141,7 @@ impl Keeper {
         self.taken += 1;
         Some(Open {
             tabs: editors.read(cx).open_tabs(cx),
+            split: editors.read(cx).saved_split(cx),
             docks: editors.read(cx).docks(cx),
         })
     }
@@ -168,8 +173,9 @@ impl File {
         if number < last.0 {
             return Ok(());
         }
+        let split = open.split.clone();
         self.store
-            .save_open(&self.project, &open.tabs, open.docks, history)?;
+            .save_open(&self.project, &open.tabs, split, open.docks, history)?;
         *last = (number, open);
         Ok(())
     }

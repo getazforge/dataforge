@@ -6,10 +6,11 @@ use std::process::Stdio;
 
 use df_driver_api::{ConnectionConfig, DriverError, ErrorKind, SslMode};
 use forge_secrets::SecretStore;
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
 
-use super::NO_FILE;
 use super::command::ToolCommand;
+use super::{Messages, NO_FILE};
 use crate::connection::{password, through};
 use crate::{ConnectionProfile, CoreError};
 
@@ -27,19 +28,27 @@ pub struct ToolRun {
     pub overridden: Vec<String>,
 }
 
+impl ToolRun {
+    /// What became of the connection's properties the tool did not run with.
+    pub fn notes(&self) -> impl Iterator<Item = String> {
+        [
+            ("properties left out", &self.left_out),
+            ("properties the tool sets itself", &self.overridden),
+        ]
+        .into_iter()
+        .filter(|(_, names)| !names.is_empty())
+        .map(|(label, names)| format!("{label}: {}", names.join(", ")))
+    }
+}
+
 impl std::fmt::Display for ToolRun {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.exit_code {
             Some(code) => write!(f, "`{}` exited with code {code}", self.command_line)?,
             None => write!(f, "`{}` was stopped by a signal", self.command_line)?,
         }
-        for (label, names) in [
-            ("properties left out", &self.left_out),
-            ("properties the tool sets itself", &self.overridden),
-        ] {
-            if !names.is_empty() {
-                write!(f, "\n{label}: {}", names.join(", "))?;
-            }
+        for note in self.notes() {
+            write!(f, "\n{note}")?;
         }
         for output in [&self.stdout, &self.stderr] {
             if !output.is_empty() {
@@ -50,13 +59,8 @@ impl std::fmt::Display for ToolRun {
     }
 }
 
-/// Runs the tool for `profile`. `command` builds its command line from the address it has
-/// to connect to. Dropping the future kills the tool and closes the tunnel.
-pub(super) async fn run(
-    command: impl FnOnce(&ConnectionConfig) -> ToolCommand,
-    profile: &ConnectionProfile,
-    secrets: &dyn SecretStore,
-) -> Result<ToolRun, CoreError> {
+/// Refuses the TLS mode the PostgreSQL tools would not check as the driver does.
+pub(super) fn check(profile: &ConnectionProfile) -> Result<(), CoreError> {
     // libpq takes the system's roots with the name check only. Without a file it would look
     // for one of its own, which the driver never does.
     let mode = &profile.config.ssl_mode;
@@ -66,6 +70,18 @@ pub(super) async fn run(
             format!("the PostgreSQL tools need a CA file for {mode}"),
         )));
     }
+    Ok(())
+}
+
+/// Runs the tool for `profile`. `command` builds its command line from the address it has
+/// to connect to. Dropping the future kills the tool and closes the tunnel.
+pub(super) async fn run(
+    command: impl FnOnce(&ConnectionConfig) -> ToolCommand,
+    profile: &ConnectionProfile,
+    secrets: &dyn SecretStore,
+    messages: Messages<'_>,
+) -> Result<ToolRun, CoreError> {
+    check(profile)?;
     let password = password(profile, secrets)?;
     let password = password.as_deref().map(String::as_str);
     // Held until the tool has exited.
@@ -77,7 +93,7 @@ pub(super) async fn run(
         .as_ref()
         .map_or(&profile.config, |(_, local)| &local.config);
     let command = command(config);
-    let run = finish(&command, child(&command, config, password)).await?;
+    let run = finish(&command, child(&command, config, password), messages).await?;
     if run.exit_code == Some(0) {
         return Ok(run);
     }
@@ -90,22 +106,58 @@ pub(super) async fn run(
 pub(super) async fn finish(
     command: &ToolCommand,
     mut child: Command,
+    messages: Messages<'_>,
 ) -> Result<ToolRun, CoreError> {
-    let output = child
-        .output()
-        .await
-        .map_err(|source| CoreError::ToolNotStarted {
-            tool: command.program.display().to_string(),
-            source,
-        })?;
+    child.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = child.spawn().map_err(|source| CoreError::ToolNotStarted {
+        tool: command.program.display().to_string(),
+        source,
+    })?;
+    let (stdout, stderr) = match (child.stdout.take(), child.stderr.take()) {
+        (Some(stdout), Some(stderr)) => read(stdout, stderr, messages).await?,
+        // Both were just asked for.
+        _ => Default::default(),
+    };
     Ok(ToolRun {
         command_line: command.shown(),
-        exit_code: output.status.code(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        exit_code: child.wait().await?.code(),
+        stdout,
+        stderr,
         left_out: command.left_out.clone(),
         overridden: command.overridden.clone(),
     })
+}
+
+/// Reads both to their end, handing on each line as it comes.
+async fn read(
+    stdout: impl AsyncRead + Unpin,
+    stderr: impl AsyncRead + Unpin,
+    messages: Messages<'_>,
+) -> std::io::Result<(String, String)> {
+    let mut output = BufReader::new(stdout).split(b'\n');
+    let mut errors = BufReader::new(stderr).split(b'\n');
+    let (mut output_text, mut error_text) = (String::new(), String::new());
+    let (mut output_open, mut errors_open) = (true, true);
+    while output_open || errors_open {
+        let (line, text, open) = tokio::select! {
+            line = output.next_segment(), if output_open => {
+                (line?, &mut output_text, &mut output_open)
+            }
+            line = errors.next_segment(), if errors_open => {
+                (line?, &mut error_text, &mut errors_open)
+            }
+        };
+        let Some(line) = line else {
+            *open = false;
+            continue;
+        };
+        let line = String::from_utf8_lossy(&line);
+        let line = line.trim_end_matches('\r');
+        messages(line);
+        text.push_str(line);
+        text.push('\n');
+    }
+    Ok((output_text, error_text))
 }
 
 /// Whether libpq may read the environment variable. Inherited, one could replace what the
@@ -165,7 +217,7 @@ mod tests {
     use forge_secrets::{MemoryStore, Secret, SecretRef};
 
     use super::*;
-    use crate::dump::{DumpFormat, DumpOptions, RestoreOptions, dump, restore};
+    use crate::dump::{DumpFormat, DumpOptions, RestoreOptions, command_line, dump, restore};
 
     const PASSWORD: &str = "s3cret-Pass";
 
@@ -304,7 +356,12 @@ mod tests {
         let mut options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
         // Cargo exists wherever tests run, and rejects pg_dump's arguments.
         options.tool = env!("CARGO").into();
-        let Err(err) = dump(&profile, &secrets, &options).await else {
+        let mut told = Vec::new();
+        let Err(err) = dump(&profile, &secrets, &options, &mut |line| {
+            told.push(line.to_owned())
+        })
+        .await
+        else {
             panic!("a bad argument must fail");
         };
         let shown = err.to_string();
@@ -314,6 +371,7 @@ mod tests {
         assert_ne!(run.exit_code, Some(0));
         assert!(run.stderr.contains("--host"), "{}", run.stderr);
         assert!(shown.contains(run.stderr.trim_end()));
+        assert_eq!(told.join("\n"), run.stderr.trim_end());
         assert!(shown.contains("\nproperties the tool sets itself: statement_timeout\n"));
         assert!(!shown.contains(PASSWORD));
     }
@@ -335,7 +393,18 @@ mod tests {
         let mut options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
         options.tool = "no-such-pg-dump".into();
         profile.config.ssl_mode = SslMode::VerifyCa { root_cert: None };
-        let result = dump(&profile, &secrets, &options).await;
+        let result = dump(&profile, &secrets, &options, &mut |_| {}).await;
+        assert!(
+            matches!(result, Err(CoreError::Driver(ref err)) if err.kind == ErrorKind::Unsupported)
+        );
+    }
+
+    #[test]
+    fn a_source_made_from_files_has_nothing_to_dump() {
+        let (mut profile, _) = profile();
+        profile.ddl = Some(crate::DdlSource::default());
+        let options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
+        let result = command_line(&profile, &options);
         assert!(
             matches!(result, Err(CoreError::Driver(ref err)) if err.kind == ErrorKind::Unsupported)
         );

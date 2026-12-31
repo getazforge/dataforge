@@ -48,9 +48,9 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 
 Known limits of the app today:
 
-- Tab splits and console titles are not restored.
+- Console titles are not restored.
 
-The core also does native dump and restore, schema comparison, ER diagrams and a value panel. The conformance suite covers them, but **the app has no screen for them yet**.
+The core also does native restore, schema comparison, ER diagrams and a value panel. The conformance suite covers them, but **the app has no screen for them yet**.
 
 ## Build from source
 
@@ -140,7 +140,7 @@ These are a baseline for our own goals, not a benchmark of DataGrip. The two col
 | Engines | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB, Redis | ClickHouse, DuckDB, Oracle and others |
 | Connections | Several data sources at once, fields or URL, keychain, TLS, SSH tunnels | TLS for MySQL |
 | Editor | Highlighting, completion, run and stop, transactions, reformat, history | Completion of tables and columns on SQLite |
-| Data and schema | Grid editing, table editor, explain plans, export | Screens for dump and restore, schema comparison, diagrams, value panel; XLSX |
+| Data and schema | Grid editing, table editor, explain plans, export, native dump | Screens for restore, schema comparison, diagrams, value panel; XLSX |
 | Distribution | Unsigned installers for Linux, Windows and macOS | Signed installers |
 
 DataForge uses native Rust drivers instead of JDBC, so engines arrive one at a time; breadth is a long-term goal.

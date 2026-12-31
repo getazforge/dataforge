@@ -8,6 +8,7 @@ use df_driver_postgres::{CLIENT_PROPERTIES, startup_options};
 use df_sql::quote;
 
 use super::{DumpFormat, DumpOptions, RestoreOptions};
+use crate::transfer::TableId;
 
 /// The settings `pg_dump` and `pg_restore` set again once connected, whatever the session
 /// started with (checked in the sources of 17 and 18). `psql` sets none of its own.
@@ -94,9 +95,29 @@ impl ToolCommand {
 
 pub(super) fn dump(config: &ConnectionConfig, options: &DumpOptions) -> ToolCommand {
     let mut command = ToolCommand::new(&options.tool, config);
+    // It says nothing of its progress otherwise.
+    command.arg("--verbose");
     command.arg(format!("--format={}", options.format.name()));
-    // `--schema` takes a pattern: quoting makes it match this name only.
-    command.arg(format!("--schema={}", quote::ident(&options.schema)));
+    if options.drop_first {
+        command.arg("--clean");
+        command.arg("--if-exists");
+    }
+    if options.create_database {
+        command.arg("--create");
+    }
+    if options.data_only {
+        command.arg("--data-only");
+    }
+    // Both take a pattern: quoting makes it match this name only. With a table chosen the
+    // tool ignores the schemas, so they are not given.
+    for TableId { schema, table } in &options.tables {
+        command.arg(format!("--table={}", quote::qualified(schema, table)));
+    }
+    if options.tables.is_empty() {
+        for schema in &options.schemas {
+            command.arg(format!("--schema={}", quote::ident(schema)));
+        }
+    }
     command.path_arg("--file=", &options.file);
     command.arg(database_arg(&config.database, &config.properties));
     command.note_overridden(&config.properties);
@@ -218,7 +239,56 @@ mod tests {
             let command = dump(&config(), &DumpOptions::new(format, schema, "out.dump"));
             assert_eq!(
                 command.shown(),
-                format!("pg_dump {CONNECTION} {options} --file=out.dump --dbname=shop")
+                format!("pg_dump {CONNECTION} --verbose {options} --file=out.dump --dbname=shop")
+            );
+        }
+    }
+
+    #[test]
+    fn each_dump_option_is_an_argument() {
+        let table = |schema: &str, table: &str| TableId {
+            schema: schema.to_owned(),
+            table: table.to_owned(),
+        };
+        let base = || DumpOptions::new(DumpFormat::Plain, "a", "o");
+        let cases = [
+            (
+                DumpOptions {
+                    schemas: vec!["a".to_owned(), "b c".to_owned()],
+                    ..base()
+                },
+                r#"--schema=a '--schema="b c"'"#,
+            ),
+            (
+                DumpOptions {
+                    tables: vec![table("a", "t"), table("a", "t*")],
+                    ..base()
+                },
+                r#"--table=a.t '--table=a."t*"'"#,
+            ),
+            (
+                DumpOptions {
+                    schemas: Vec::new(),
+                    drop_first: true,
+                    create_database: true,
+                    ..base()
+                },
+                "--clean --if-exists --create",
+            ),
+            (
+                DumpOptions {
+                    data_only: true,
+                    ..base()
+                },
+                "--data-only --schema=a",
+            ),
+        ];
+        for (options, expected) in cases {
+            assert_eq!(
+                dump(&config(), &options).shown(),
+                format!(
+                    "pg_dump {CONNECTION} --verbose --format=plain {expected} --file=o --dbname=shop"
+                )
             );
         }
     }

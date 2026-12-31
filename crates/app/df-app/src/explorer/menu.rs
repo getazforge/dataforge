@@ -65,6 +65,20 @@ pub fn build(
             menu.item(item(command, &schema, panel, cx))
         });
     }
+    if let Some(source) = explorer.database(id) {
+        let dump = commands::commands()
+            .iter()
+            .filter(|command| Run::of(command) == Some(Run::Dump));
+        return dump.fold(menu.min_w(popup::MENU_WIDTH), |menu, command| {
+            let panel = panel.clone();
+            menu.item(
+                popup::command_item(command, cx).on_click(move |_, window, cx| {
+                    // The explorer is gone only while the window closes.
+                    let _ = panel.update(cx, |panel, cx| panel.dump(source, None, window, cx));
+                }),
+            )
+        });
+    }
     if let Some(path) = folder_path(id) {
         return folders::folder_menu(menu, path, panel, window, cx);
     }

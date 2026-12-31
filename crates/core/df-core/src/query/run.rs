@@ -143,7 +143,7 @@ impl QueryTab {
             Err(_) => None,
         };
         tracing::info!(
-            kind = statement.first_keyword().unwrap_or_default(),
+            kind = statement.kind(),
             elapsed = ?started.elapsed(),
             rows,
             failed = outcome.is_err(),
@@ -227,13 +227,31 @@ mod tests {
         scripted_tab(Engine::Redis, TxMode::Auto, &[])
             .run_statement("AUTH ann Cf_password_5", &ParamValues::new())
             .await;
+        // A word run by mistake, as a password pasted into the console would be.
+        scripted_tab(Engine::Postgres, TxMode::Auto, &[])
+            .run_statement("Cf_lonely_3", &ParamValues::new())
+            .await;
 
         let written = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-        for expected in [r#"kind="select""#, "values=1", r#"kind="auth""#, "values=0"] {
+        for expected in [
+            r#"kind="select""#,
+            "values=1",
+            r#"kind="auth""#,
+            "values=0",
+            r#"kind="other""#,
+        ] {
             assert!(written.contains(expected), "{expected}: {written}");
         }
-        for kept_out in ["Cf_literal_7", "Cf_bound_9", "Cf_password_5", "ann"] {
-            assert!(!written.contains(kept_out), "{kept_out}: {written}");
+        // In any case of letters: the kind is written in lower case.
+        let lowered = written.to_lowercase();
+        for kept_out in [
+            "cf_literal_7",
+            "cf_bound_9",
+            "cf_password_5",
+            "ann",
+            "cf_lonely_3",
+        ] {
+            assert!(!lowered.contains(kept_out), "{kept_out}: {written}");
         }
     }
 

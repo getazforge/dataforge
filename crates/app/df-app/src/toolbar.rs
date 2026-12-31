@@ -1,10 +1,10 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::dock::{DockArea, DockPlacement};
-use gpui_kit::component::{Disableable, Placement, Selectable, h_flex};
+use gpui_kit::component::{Disableable, Selectable, h_flex};
 use gpui_kit::*;
 
-use crate::editor_area::EditorArea;
+use crate::editor_area::{EditorArea, PaneCommand, PanesAvailable};
 use crate::icons::icon_button;
 use crate::palette::PaletteHost;
 use crate::windows::Windows;
@@ -16,7 +16,7 @@ pub fn toolbar(
     windows: &Entity<Windows>,
     cx: &App,
 ) -> impl IntoElement {
-    let can_split = editors.read(cx).can_split(cx);
+    let panes = editors.read(cx).panes(cx);
     h_flex()
         .flex_none()
         .gap_1()
@@ -24,15 +24,15 @@ pub fn toolbar(
         .child(data_sources(windows))
         .child(split(
             icon_button("split-right", IconName::Columns2, "Split right"),
-            Placement::Right,
+            PaneCommand::SplitRight,
             editors,
-            can_split,
+            panes,
         ))
         .child(split(
             icon_button("split-down", IconName::Rows2, "Split down"),
-            Placement::Bottom,
+            PaneCommand::SplitDown,
             editors,
-            can_split,
+            panes,
         ))
         .child(toggle(
             icon_button("toggle-explorer", IconName::PanelLeft, "Explorer"),
@@ -80,13 +80,14 @@ pub fn settings(windows: &Entity<Windows>) -> Button {
 
 fn split(
     button: Button,
-    placement: Placement,
+    command: PaneCommand,
     editors: &Entity<EditorArea>,
-    enabled: bool,
+    panes: PanesAvailable,
 ) -> Button {
     let editors = editors.clone();
+    let enabled = panes.accepts(command);
     button.disabled(!enabled).on_click(move |_, window, cx| {
-        editors.update(cx, |editors, cx| editors.split(placement, window, cx));
+        editors.update(cx, |editors, cx| editors.run_in_panes(command, window, cx));
     })
 }
 

@@ -84,7 +84,10 @@ fn open(source: ExportSource, cx: &mut VisualTestContext) -> Entity<ExportView> 
 }
 
 fn set_path(view: &Entity<ExportView>, path: &Path, cx: &mut VisualTestContext) {
-    cx.update(|window, cx| view.update(cx, |view, cx| view.set_path(path, window, cx)));
+    cx.update(|window, cx| {
+        let file = view.read(cx).file.clone();
+        file.update(cx, |file, cx| file.set_path(path, window, cx));
+    });
     cx.run_until_parked();
 }
 

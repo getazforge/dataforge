@@ -14,16 +14,18 @@ mod view;
 
 pub use actions::{Confirmation, DbObject, ObjectAction};
 pub use alter::TableChange;
-pub use df_sql::ddl::{Column, Constraint, ForeignKey, Index, TableDesign};
+pub use df_sql::ddl::{
+    Column, Constraint, ForeignKey, Index, ReferentialAction, TableDesign, TableKey,
+};
 pub(crate) use dialect::postgres_only;
 pub use dialect::{engine_of, of as dialect_of};
 pub use draft::{
-    ColumnId, DraftCheck, DraftColumn, DraftForeignKey, DraftIndex, DraftKey, Field, OnServer,
-    Part, Problem, Status, TableDraft,
+    ColumnId, DraftCheck, DraftColumn, DraftForeignKey, DraftIndex, DraftKey, DraftPair, Field,
+    OnServer, Part, Problem, Status, TableDraft,
 };
 pub(crate) use index::create_statement;
 pub use script::ScriptConfirmation;
-pub use types::column_types;
+pub use types::{column_types, referential_actions};
 pub use view::ViewChange;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

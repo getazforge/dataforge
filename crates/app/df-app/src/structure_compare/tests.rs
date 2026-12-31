@@ -248,6 +248,30 @@ fn the_script_has_what_is_ticked_and_drops_only_when_asked(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn a_column_takes_its_index_out_of_the_script_and_back(cx: &mut TestAppContext) {
+    let (_, _commands, compare, cx) = open(cx);
+    press("compare-drops", cx);
+    let all = script(&compare, cx);
+    // `gone`, and then its index, which cannot be ticked without it.
+    for row in [3, 4] {
+        click_row("compare-tick", row, cx);
+        let without = script(&compare, cx);
+        assert!(!without.contains("gone"), "{without}");
+    }
+    click_row("compare-tick", 3, cx);
+    assert_eq!(script(&compare, cx), all);
+
+    // An index unticked on its own stays out when the column comes back.
+    for row in [4, 3, 3] {
+        click_row("compare-tick", row, cx);
+    }
+    assert_eq!(
+        script(&compare, cx),
+        all.replace("drop index b.t_gone;\n", "")
+    );
+}
+
+#[gpui_kit::test]
 fn a_difference_the_script_cannot_remove_has_no_tick(cx: &mut TestAppContext) {
     let (workspace, mut commands, main) = listing(&["b", "s"], Engine::Postgres, cx);
     choose(schema_id(), "compare_structure", main);

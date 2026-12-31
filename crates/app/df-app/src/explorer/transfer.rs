@@ -39,7 +39,7 @@ type Created = Rc<dyn Fn(SourceKey, String, &mut App)>;
 
 /// Asks for a file, then how to add its rows to `into`.
 pub(super) fn import(into: ImportInto, created: Created, window: &mut Window, cx: &mut App) {
-    let chosen = transfer::existing_file(cx);
+    let chosen = transfer::existing_file(Transfer::Import, cx);
     window
         .spawn(cx, async move |cx| {
             if let Some(path) = chosen.await {

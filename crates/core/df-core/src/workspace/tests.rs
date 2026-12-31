@@ -7,6 +7,7 @@ use df_driver_api::{Engine, ExecOutcome, RowSet};
 use super::*;
 use crate::{CoreError, StatementResult};
 
+mod attached_folders;
 mod columns;
 mod docks;
 mod explorer_layout;
@@ -337,13 +338,36 @@ fn what_is_open_is_saved_at_once_and_what_is_not_given_is_kept() {
     let tabs = |text| [OpenTab::from(tab("a", text, 1, 1))];
 
     store
-        .save_open("shop", &tabs("one"), None, Some(&history))
+        .save_open("shop", &tabs("one"), None, None, Some(&history))
         .unwrap();
-    store.save_open("shop", &tabs("two"), None, None).unwrap();
+    store
+        .save_open("shop", &tabs("two"), None, None, None)
+        .unwrap();
 
     assert_eq!(folder.open().load_tabs("shop").unwrap(), tabs("two"));
     assert_eq!(folder.open().load_history("shop").unwrap(), history);
     assert_eq!(folder.files(), ["shop.json"]);
+}
+
+#[test]
+fn a_split_is_saved_with_its_tabs_and_goes_with_them() {
+    let folder = Folder::new("split");
+    let store = folder.open();
+    let tabs = ["one", "two"].map(|text| OpenTab::from(tab("a", text, 1, 1)));
+    let split = SavedSplit {
+        down: true,
+        panes: [vec![0, 1], vec![1]],
+    };
+
+    store
+        .save_open("shop", &tabs, Some(split.clone()), None, None)
+        .unwrap();
+    assert_eq!(folder.open().load_split("shop").unwrap(), Some(split));
+
+    store.save_tabs("shop", &tabs[..1]).unwrap();
+    assert_eq!(folder.open().load_split("shop").unwrap(), None);
+    let written = fs::read_to_string(folder.0.join("projects/shop.json")).unwrap();
+    assert!(!written.contains("split"), "{written}");
 }
 
 #[test]

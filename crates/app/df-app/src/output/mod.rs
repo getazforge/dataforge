@@ -26,7 +26,7 @@ pub use crate::grid::TableName;
 use crate::grid::{GridPanel, SelectionSummary};
 use crate::key_viewer::KeyViewer;
 use crate::sessions::SessionsPanel;
-use crate::transfer::RefusedRows;
+use crate::transfer::{RefusedRows, ToolOutput};
 pub use console::{ConsoleOutput, View};
 
 /// What is on screen.
@@ -40,12 +40,14 @@ enum Shown {
     Diff,
     /// The rows the last import skipped.
     Refused,
+    /// What the last tool that ran says.
+    Tool,
     /// Those open on every source.
     Sessions,
 }
 
-/// A table, a key, a compare or the rows an import skipped were opened, and show once the
-/// dock is open.
+/// A table, a key, a compare, the rows an import skipped or a tool's output were opened, and
+/// show once the dock is open.
 pub struct Opened;
 
 pub struct OutputPanel {
@@ -56,6 +58,7 @@ pub struct OutputPanel {
     key: Entity<KeyViewer>,
     diff: Option<Entity<DiffView>>,
     refused: Option<Entity<RefusedRows>>,
+    tool: Option<Entity<ToolOutput>>,
     sessions: Option<Entity<SessionsPanel>>,
     shown: Shown,
     _source_events: Subscription,
@@ -74,6 +77,7 @@ impl OutputPanel {
             key: cx.new(|cx| KeyViewer::new(backend, window, cx)),
             diff: None,
             refused: None,
+            tool: None,
             sessions: None,
             shown: Shown::Console,
             _source_events: cx.subscribe(sources, Self::follow_source),
@@ -158,7 +162,7 @@ impl OutputPanel {
     pub fn selection_summary(&self, cx: &App) -> Option<SelectionSummary> {
         match self.shown {
             Shown::Table => self.table.read(cx).selection_summary().cloned(),
-            Shown::Key | Shown::Diff | Shown::Refused | Shown::Sessions => None,
+            Shown::Key | Shown::Diff | Shown::Refused | Shown::Sessions | Shown::Tool => None,
             Shown::Console => {
                 let (console, _) = self.console.as_ref()?;
                 console.read(cx).selection_summary(cx)
@@ -187,6 +191,8 @@ impl OutputPanel {
             Shown::Diff
         } else if self.refused.is_some() {
             Shown::Refused
+        } else if self.tool.is_some() {
+            Shown::Tool
         } else if self.sessions.is_some() {
             Shown::Sessions
         } else {
@@ -236,11 +242,18 @@ impl OutputPanel {
         self.opened(Shown::Refused, cx);
     }
 
-    /// Closes the compare, the skipped rows or the sessions.
+    /// Shows what a tool says while it runs, in place of the last one.
+    pub fn show_tool(&mut self, tool: Entity<ToolOutput>, cx: &mut Context<Self>) {
+        self.tool = Some(tool);
+        self.opened(Shown::Tool, cx);
+    }
+
+    /// Closes the compare, the skipped rows, the sessions or a tool's output; the tool goes on.
     fn close(&mut self, shown: Shown, cx: &mut Context<Self>) {
         match shown {
             Shown::Diff => self.diff = None,
             Shown::Refused => self.refused = None,
+            Shown::Tool => self.tool = None,
             Shown::Sessions => self.sessions = None,
             Shown::Console | Shown::Table | Shown::Key => return,
         }
@@ -303,7 +316,8 @@ impl Panel for OutputPanel {
             || self.key.read(cx).key_name().is_some()
             || self.diff.is_some()
             || self.refused.is_some()
-            || self.sessions.is_some();
+            || self.sessions.is_some()
+            || self.tool.is_some();
         h_flex()
             .gap_4()
             .text_sm()
@@ -327,6 +341,7 @@ impl Render for OutputPanel {
             Shown::Key => Some(self.key.clone().into_any_element()),
             Shown::Diff => self.diff.clone().map(IntoElement::into_any_element),
             Shown::Refused => self.refused.clone().map(IntoElement::into_any_element),
+            Shown::Tool => self.tool.clone().map(IntoElement::into_any_element),
             Shown::Sessions => self.sessions.clone().map(IntoElement::into_any_element),
             Shown::Console => self
                 .console

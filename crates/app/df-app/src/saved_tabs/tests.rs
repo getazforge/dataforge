@@ -109,7 +109,7 @@ fn closing_the_window_saves_the_open_tabs_in_order(cx: &mut TestAppContext) {
             editor.set_cursor_position(Position::new(1, 3), window, cx);
         });
     });
-    // The first tab stays in its group, and the second moves to one on its right.
+    // The second tab is in both panes, and is saved once.
     click("split-right", cx);
     cx.run_until_parked();
 

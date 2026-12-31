@@ -40,7 +40,7 @@ pub fn create_design_index(schema: &str, table: &str, index: &Index) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ddl::{Constraint, ForeignKey};
+    use crate::ddl::{Constraint, ForeignKey, TableKey};
 
     fn strings(values: &[&str]) -> Vec<String> {
         values.iter().map(|v| (*v).to_owned()).collect()
@@ -60,12 +60,13 @@ mod tests {
             schema: "dbo".to_owned(),
             table: "order".to_owned(),
             columns: vec![column("id", "int", true), column("a]b", "int", false)],
-            primary_key: strings(&["id"]),
+            primary_key: TableKey::unnamed(strings(&["id"])),
             foreign_keys: vec![ForeignKey {
                 columns: strings(&["a]b"]),
                 ref_schema: "other".to_owned(),
                 ref_table: "key".to_owned(),
                 ref_columns: strings(&["id"]),
+                ..ForeignKey::default()
             }],
             checks: strings(&["id > 0"]),
             constraints: vec![Constraint {

@@ -35,6 +35,9 @@ fn decode(ty: &Type, bytes: &[u8]) -> DecodeResult {
     if matches!(ty.kind(), Kind::Enum(_)) {
         return utf8(bytes);
     }
+    if let Some(text) = infinity(ty, bytes) {
+        return Ok(text.to_owned());
+    }
     match *ty {
         Type::BOOL => Ok(if bool::from_sql(ty, bytes)? { "t" } else { "f" }.to_owned()),
         Type::INT2 => Ok(i16::from_sql(ty, bytes)?.to_string()),
@@ -76,6 +79,26 @@ fn decode(ty: &Type, bytes: &[u8]) -> DecodeResult {
 
 fn utf8(bytes: &[u8]) -> DecodeResult {
     Ok(String::from_utf8_lossy(bytes).into_owned())
+}
+
+/// The infinite dates and timestamps: the two ends of the count, which `jiff` refuses.
+fn infinity(ty: &Type, bytes: &[u8]) -> Option<&'static str> {
+    let (lowest, highest) = match *ty {
+        Type::DATE => {
+            let days = i32::from_sql(ty, bytes).ok()?;
+            (days == i32::MIN, days == i32::MAX)
+        }
+        Type::TIMESTAMP | Type::TIMESTAMPTZ => {
+            let micros = i64::from_sql(ty, bytes).ok()?;
+            (micros == i64::MIN, micros == i64::MAX)
+        }
+        _ => return None,
+    };
+    if highest {
+        Some("infinity")
+    } else {
+        lowest.then_some("-infinity")
+    }
 }
 
 /// A row's physical address, `(block,offset)`: a 4-byte block and a 2-byte offset.
@@ -125,6 +148,30 @@ mod tests {
         assert_eq!(to_text(&Type::JSONB, b"\x01{\"a\": 1}"), "{\"a\": 1}");
         assert_eq!(to_text(&Type::BYTEA, &[0xde, 0xad]), "\\xdead");
         assert_eq!(to_text(&Type::TID, &[0, 0, 1, 0, 0, 7]), "(256,7)");
+    }
+
+    #[test]
+    fn infinite_dates_and_timestamps_read_as_postgres_prints_them() {
+        for (ty, lowest, highest) in [
+            (
+                Type::DATE,
+                i32::MIN.to_be_bytes().to_vec(),
+                i32::MAX.to_be_bytes().to_vec(),
+            ),
+            (
+                Type::TIMESTAMP,
+                i64::MIN.to_be_bytes().to_vec(),
+                i64::MAX.to_be_bytes().to_vec(),
+            ),
+            (
+                Type::TIMESTAMPTZ,
+                i64::MIN.to_be_bytes().to_vec(),
+                i64::MAX.to_be_bytes().to_vec(),
+            ),
+        ] {
+            assert_eq!(to_text(&ty, &lowest), "-infinity", "{ty}");
+            assert_eq!(to_text(&ty, &highest), "infinity", "{ty}");
+        }
     }
 
     #[test]

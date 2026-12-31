@@ -4,6 +4,9 @@
 //! unchanged, neither quoted nor validated. Every name is quoted as needed.
 
 use super::index::create_index;
+use super::key::{
+    ForeignKey, TableKey, constraint_name, foreign_key_element, primary_key_element, unique_element,
+};
 use crate::quote::{Quote, ident, qualified, qualified_with};
 
 /// A table that does not exist yet.
@@ -12,10 +15,9 @@ pub struct TableDesign {
     pub schema: String,
     pub table: String,
     pub columns: Vec<Column>,
-    /// Column names in key order; empty for no primary key.
-    pub primary_key: Vec<String>,
-    /// The columns of each unique constraint.
-    pub unique_keys: Vec<Vec<String>>,
+    /// Without columns for no primary key.
+    pub primary_key: TableKey,
+    pub unique_keys: Vec<TableKey>,
     pub foreign_keys: Vec<ForeignKey>,
     /// Boolean expressions, one per check constraint.
     pub checks: Vec<String>,
@@ -58,21 +60,13 @@ pub struct Column {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ForeignKey {
-    pub columns: Vec<String>,
-    pub ref_schema: String,
-    pub ref_table: String,
-    pub ref_columns: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Index {
     pub name: String,
     pub columns: Vec<String>,
     pub unique: bool,
 }
 
-/// The designed keys and checks are left unnamed, so the server names them by its own
+/// The checks, and the keys without a name, are left for the server to name by its own
 /// convention.
 pub fn create_table(design: &TableDesign) -> String {
     create_partitioned_table(design, &Partitioning::default())
@@ -97,12 +91,12 @@ pub(super) fn table_statement(
         .columns
         .iter()
         .map(|column| column_definition(column, quote));
-    let primary_key =
-        (!design.primary_key.is_empty()).then(|| primary_key_element(&design.primary_key, quote));
+    let primary_key = (!design.primary_key.columns.is_empty())
+        .then(|| primary_key_element(&design.primary_key, quote));
     let unique_keys = design
         .unique_keys
         .iter()
-        .map(|columns| unique_element(columns, quote));
+        .map(|key| unique_element(key, quote));
     let foreign_keys = design
         .foreign_keys
         .iter()
@@ -164,11 +158,7 @@ pub(super) fn column_definition(column: &Column, quote: Quote) -> String {
 }
 
 pub(super) fn constraint_definition(constraint: &Constraint, quote: Quote) -> String {
-    format!(
-        "constraint {} {}",
-        quote(&constraint.name),
-        constraint.definition
-    )
+    constraint_name(&constraint.name, quote) + &constraint.definition
 }
 
 pub(super) fn names(columns: &[String], quote: Quote) -> String {
@@ -177,23 +167,6 @@ pub(super) fn names(columns: &[String], quote: Quote) -> String {
         .map(|column| quote(column))
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-pub(super) fn primary_key_element(columns: &[String], quote: Quote) -> String {
-    format!("primary key ({})", names(columns, quote))
-}
-
-pub(super) fn unique_element(columns: &[String], quote: Quote) -> String {
-    format!("unique ({})", names(columns, quote))
-}
-
-/// `referenced` is the other table as the engine writes it here.
-pub(super) fn foreign_key_element(key: &ForeignKey, referenced: &str, quote: Quote) -> String {
-    format!(
-        "foreign key ({}) references {referenced} ({})",
-        names(&key.columns, quote),
-        names(&key.ref_columns, quote)
-    )
 }
 
 #[cfg(test)]
@@ -224,16 +197,17 @@ mod tests {
     #[test]
     fn creates_the_table_the_design_describes() {
         let quoted = TableDesign {
-            primary_key: strings(&["Id"]),
+            primary_key: TableKey::unnamed(strings(&["Id"])),
             ..design("Sales", "order", vec![column("Id", "int", true)])
         };
         let composite = TableDesign {
-            primary_key: strings(&["a", "b"]),
+            primary_key: TableKey::unnamed(strings(&["a", "b"])),
             foreign_keys: vec![ForeignKey {
                 columns: strings(&["a", "b"]),
                 ref_schema: "s".to_owned(),
                 ref_table: "p".to_owned(),
                 ref_columns: strings(&["x", "y"]),
+                ..ForeignKey::default()
             }],
             checks: strings(&["a > 0", "b <> ''"]),
             ..design(
