@@ -6,8 +6,9 @@ use df_driver_api::{Column, Row};
 use super::{ExportOptions, begin, end, rows};
 
 /// UPDATE statements need the rows' table, which this is not told: it writes none,
-/// and [`super::to_update`] does.
-pub fn to_text(columns: &[Column], batch: &[Row], options: ExportOptions) -> String {
+/// and [`super::to_update`] does. The text of a workbook is TSV.
+pub fn to_text(columns: &[Column], batch: &[Row], mut options: ExportOptions) -> String {
+    options.format = options.format.in_text();
     let mut out = Vec::new();
     begin(&mut out, &options, columns);
     // Only UPDATE statements can fail, for want of a table, and then write nothing.
@@ -120,6 +121,12 @@ mod tests {
             text(Format::Tsv, false),
             "0\t\n1\t\"\"\n2\t\"a,b\tc\"\n3\t\"say \"\"hi\"\"\"\n4\t\"one\ntwo\"\n5\tñandú 😀\n"
         );
+    }
+
+    #[test]
+    fn a_workbook_is_copied_as_tsv() {
+        let workbook = text(Format::Xlsx(Engine::Postgres), true);
+        assert_eq!(workbook, text(Format::Tsv, true));
     }
 
     #[test]

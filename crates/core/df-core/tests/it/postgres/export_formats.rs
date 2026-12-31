@@ -1,4 +1,4 @@
-//! SQL and Markdown exports from a real server. Runs when `DF_TEST_PG_PORT` is
+//! SQL, Markdown and XLSX exports from a real server. Runs when `DF_TEST_PG_PORT` is
 //! set; see `df-driver-postgres/tests/it/postgres/driver.rs` for the variables.
 
 use std::path::PathBuf;
@@ -8,6 +8,8 @@ use df_core::export::{ExportOptions, to_file};
 use df_core::{CoreError, Format, TableGrid};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Session, SslMode};
 use df_driver_postgres::connect;
+
+use crate::xlsx;
 
 const ROWS: u64 = 3_000;
 /// NULLs, and notes with a quote, a `|`, a backslash and a line break.
@@ -211,4 +213,59 @@ async fn the_update_and_where_files_restore_and_find_the_rows_of_a_table() {
     assert!(matches!(refused, Err(CoreError::NoUpdateKey)));
     assert!(sent.is_empty(), "{sent:?}");
     assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn a_table_exports_to_a_sheet_with_its_types() {
+    let (Some(mut session), Some(mut tab)) = (session().await, session().await) else {
+        return;
+    };
+    let schema = format!("df_export_xlsx_{}", std::process::id());
+    run(session.as_mut(), &format!("create schema {schema}")).await;
+    let create = format!(
+        "create table {schema}.\"My/Table\" (n int, big int8, price numeric(10,2), \
+             ratio float8, ok bool, day date, at time, made timestamp, seen timestamptz, note text);\
+         insert into {schema}.\"My/Table\" values \
+             (1, 9007199254740993, 12.50, 0.1, true, '2024-05-06', '18:00', \
+              '2024-05-06 06:00:00.25', '2024-05-06 06:00:00+00', '=1+1'), \
+             (2, 42, null, 'NaN', false, '1815-12-10', null, null, null, '')"
+    );
+    for statement in create.split(';') {
+        run(session.as_mut(), statement).await;
+    }
+    run(tab.as_mut(), "set time zone 'UTC'").await;
+
+    let format = Format::Xlsx(Engine::Postgres);
+    let path = file(&format);
+    let mut grid = TableGrid::open(tab, Engine::Postgres, &schema, "My/Table", 10)
+        .await
+        .expect("opens");
+    let never = AtomicBool::new(false);
+    let written = grid
+        .export(&path, options(format), &never, &mut |_| {})
+        .await;
+    drop(grid);
+    run(session.as_mut(), &format!("drop schema {schema} cascade")).await;
+    assert_eq!(written.expect("exports"), 2);
+    let (name, cells) = xlsx::read(&path);
+    std::fs::remove_file(path).expect("the file is removed");
+
+    assert_eq!(name, "My_Table");
+    assert_eq!(
+        cells[1],
+        [
+            "1",
+            r#""9007199254740993""#,
+            "12.5",
+            "0.1",
+            "true",
+            "45418|yyyy-mm-dd",
+            "0.75|hh:mm:ss",
+            "45418.25000289352|yyyy-mm-dd hh:mm:ss.000",
+            r#"45418.25|yyyy-mm-dd hh:mm:ss"+00""#,
+            r#""=1+1""#,
+        ]
+    );
+    let second = ["2", "42", "", r#""NaN""#, "false", r#""1815-12-10""#];
+    assert_eq!(cells[2], second);
 }
