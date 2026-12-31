@@ -75,7 +75,7 @@ async fn round_trip(
         .batch(&format!("create database {}", quote::mysql_ident(target)))
         .await?;
     let dump = dump::dump(&profile, secrets, dump_options, &mut |_| {}).await?;
-    let restore = dump::restore(&profile, secrets, restore_options).await?;
+    let restore = dump::restore(&profile, secrets, restore_options, &mut |_| {}).await?;
     Ok(RoundTrip {
         dump,
         restore,

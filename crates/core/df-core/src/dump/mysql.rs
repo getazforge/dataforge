@@ -64,12 +64,11 @@ pub(super) fn check_choice(options: &DumpOptions) -> Result<(), CoreError> {
     Ok(())
 }
 
-pub(super) async fn restore(
+/// Refuses what the tool would not honour, before it starts.
+pub(super) fn check_restore(
     profile: &ConnectionProfile,
-    secrets: &dyn SecretStore,
     options: &RestoreOptions,
-    messages: Messages<'_>,
-) -> Result<ToolRun, CoreError> {
+) -> Result<(), CoreError> {
     if options.format != DumpFormat::Plain {
         return Err(unsupported_option("the custom dump format"));
     }
@@ -77,7 +76,18 @@ pub(super) async fn restore(
     if options.single_transaction {
         return Err(unsupported_option("restoring in one transaction"));
     }
-    check_connection(profile)?;
+    if options.drop_first {
+        return Err(unsupported_option("dropping objects first"));
+    }
+    check_connection(profile)
+}
+
+pub(super) async fn restore(
+    profile: &ConnectionProfile,
+    secrets: &dyn SecretStore,
+    options: &RestoreOptions,
+    messages: Messages<'_>,
+) -> Result<ToolRun, CoreError> {
     let file = option_file(profile, secrets)?;
     let command = restore_command(&profile.config, options, Some(&file.path));
     run(command, messages).await
@@ -233,6 +243,8 @@ pub(super) fn restore_command(
     // Takes the bytes of the script as they are, and turns off the client's own
     // commands, `\!` among them, which a dump file could use to run a shell.
     command.arg("--binary-mode");
+    // Nor can `load data local` send a file of this machine to the server.
+    command.arg("--local-infile=0");
     // Routines and views keep their comments.
     command.arg("--comments");
     command.arg(format!("--database={}", options.database));
