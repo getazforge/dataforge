@@ -30,10 +30,11 @@ pub enum Action {
     FullTextSearch,
     MoveToFolder,
     ToggleBookmark,
+    GoToRelated,
 }
 
 impl Action {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::Execute,
         Self::Refresh,
         Self::OpenData,
@@ -63,6 +64,7 @@ impl Action {
         Self::FullTextSearch,
         Self::MoveToFolder,
         Self::ToggleBookmark,
+        Self::GoToRelated,
     ];
 
     /// The stable name of the action.
@@ -97,6 +99,7 @@ impl Action {
             Self::FullTextSearch => "full_text_search",
             Self::MoveToFolder => "move_to_folder",
             Self::ToggleBookmark => "toggle_bookmark",
+            Self::GoToRelated => "go_to_related",
         }
     }
 
@@ -112,6 +115,7 @@ impl Action {
                 | Self::Submit
                 | Self::ManageColumns
                 | Self::RecordView
+                | Self::GoToRelated
         )
     }
 

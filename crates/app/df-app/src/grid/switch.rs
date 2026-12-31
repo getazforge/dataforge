@@ -31,6 +31,8 @@ impl fmt::Display for TableName {
 pub enum Switch {
     Ask(TableName),
     Open(TableName),
+    /// The rows of the table that the WHERE selects.
+    Filtered(TableName, String),
 }
 
 struct SwitchView {
@@ -62,6 +64,9 @@ impl GridPanel {
                 state.delegate_mut().switch = Some(Switch::Ask(to));
                 cx.notify();
             });
+        } else if self.first_filter.is_some() {
+            // Its changes stay while it is filtered, which the panel does once it is told.
+            self.table.update(cx, |_, cx| cx.notify());
         }
     }
 
@@ -78,6 +83,7 @@ impl GridPanel {
         match switch {
             Switch::Open(to) => self.show_table(&to, cx),
             Switch::Ask(to) => self.ask(to, window, cx),
+            Switch::Filtered(to, filter) => self.open_filtered(to, filter, cx),
         }
     }
 

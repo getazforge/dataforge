@@ -49,6 +49,7 @@ pub(super) fn open(
     let mut commands = Commands {
         received,
         pages: Vec::new(),
+        referencing: Vec::new(),
     };
     let (panel, cx) = build(backend, cx);
     show_table("t", &["a", "b", "c", "d"], &panel, &mut commands, cx);

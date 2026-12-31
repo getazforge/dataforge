@@ -118,7 +118,7 @@ async fn verify_ca(host: &str, root_cert: PathBuf) -> Option<Result<PgSession, D
 }
 
 fn other_certificate() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/other-ca.crt")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../df-driver-tls/tests/fixtures/other-ca.crt")
 }
 
 fn tls_host() -> String {

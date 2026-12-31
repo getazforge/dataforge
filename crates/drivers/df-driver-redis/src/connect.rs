@@ -1,13 +1,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use df_driver_api::{
-    ConnectionConfig, DriverError, Engine, ErrorKind, Properties, Property, SslMode,
-};
-use redis::{
-    Client, ConnectionAddr, IntoConnectionInfo, ProtocolVersion, RedisConnectionInfo, cmd,
-};
+use df_driver_api::{ConnectionConfig, DriverError, Engine, Properties, Property, SslMode};
+use redis::{ProtocolVersion, RedisConnectionInfo, cmd};
 
+use crate::dial::Dialer;
 use crate::link::Link;
 use crate::{RedisSession, error, unsupported};
 
@@ -19,9 +16,8 @@ pub const PROPERTIES: &[Property] = &[Property::CONNECT_TIMEOUT];
 /// Opens a session without credentials, with a password alone, or with a user and a
 /// password.
 ///
-/// TLS is not supported yet, and a configuration that asks for it is refused rather than
-/// sent in plain text. A read-only one is refused too: Redis has no read-only session, so
-/// the server could not be made to hold to it.
+/// A read-only configuration is refused: Redis has no read-only session, so the server
+/// could not be made to hold to it.
 pub async fn connect(
     config: &ConnectionConfig,
     password: Option<&str>,
@@ -29,9 +25,9 @@ pub async fn connect(
     let properties = Properties::check(PROPERTIES, &config.properties)?;
     let timeout = properties.connect_timeout(CONNECT_TIMEOUT);
     let database = database(config)?;
-    let client = client(config, password, database)?;
+    let dialer = dialer(config, password, database)?;
     let open = async {
-        let mut connection = error::connected(&client).await?;
+        let mut connection = dialer.connect().await?;
         // The first command that needs a login: a server that asks for one refuses it.
         let id = cmd("CLIENT").arg("ID").query_async(&mut connection).await;
         let id = match id {
@@ -44,10 +40,10 @@ pub async fn connect(
     };
     let (connection, id) = tokio::time::timeout(timeout, open)
         .await
-        .map_err(|_| error::timed_out())??;
+        .map_err(|_| timed_out(config))??;
     let database = database.to_string();
     Ok(RedisSession {
-        link: Arc::new(Link::new(client, connection, id)),
+        link: Arc::new(Link::new(dialer, connection, id)),
         home: database.clone(),
         selected: Some(database),
         sent: Vec::new(),
@@ -66,19 +62,25 @@ fn database(config: &ConnectionConfig) -> Result<u32, DriverError> {
     }
 }
 
-fn client(
+/// A server without TLS may wait for the rest of a command it cannot read.
+fn timed_out(config: &ConnectionConfig) -> DriverError {
+    let mut err = error::timed_out();
+    if config.ssl_mode != SslMode::Disable {
+        err.message += "; the server may not support TLS";
+    }
+    err
+}
+
+fn dialer(
     config: &ConnectionConfig,
     password: Option<&str>,
     database: u32,
-) -> Result<Client, DriverError> {
+) -> Result<Dialer, DriverError> {
     if config.engine != Engine::Redis {
         return Err(unsupported(&format!(
             "the Redis driver cannot open a {} connection",
             config.engine
         )));
-    }
-    if config.ssl_mode != SslMode::Disable {
-        return Err(unsupported("the Redis driver does not support TLS yet"));
     }
     if config.read_only {
         return Err(unsupported(
@@ -97,19 +99,14 @@ fn client(
     if let Some(password) = password.or(user.map(|_| "")) {
         login = login.set_password(password);
     }
-    let address = config
-        .host_addr
-        .map_or_else(|| config.host.clone(), |address| address.to_string());
-    let info = ConnectionAddr::Tcp(address, config.port)
-        .into_connection_info()
-        .map_err(|err| error::from_redis(&err))?
-        .set_redis_settings(login);
-    Client::open(info).map_err(|err| DriverError::new(ErrorKind::Connection, err.to_string()))
+    Dialer::new(config, login)
 }
 
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
+
+    use df_driver_api::ErrorKind;
 
     use super::*;
 
@@ -132,8 +129,8 @@ mod tests {
     fn a_host_address_is_dialled_instead_of_the_host() {
         let mut config = config();
         let dialled = |config: &ConnectionConfig| {
-            let client = client(config, None, 0).unwrap();
-            client.get_connection_info().addr().to_string()
+            let dialer = dialer(config, None, 0).unwrap();
+            format!("{}:{}", dialer.address, dialer.port)
         };
         assert_eq!(dialled(&config), "cache.internal:6379");
         config.host_addr = Some(Ipv4Addr::LOCALHOST.into());
@@ -145,8 +142,7 @@ mod tests {
         let login = |user: Option<&str>, password: Option<&str>| {
             let mut config = config();
             config.user = user.map(str::to_owned);
-            let client = client(&config, password, 0).unwrap();
-            let login = client.get_connection_info().redis_settings().clone();
+            let login = dialer(&config, password, 0).unwrap().login;
             let text = |text: Option<&str>| text.map(str::to_owned);
             (text(login.username()), text(login.password()))
         };
@@ -172,11 +168,10 @@ mod tests {
         let refused = |change: fn(&mut ConnectionConfig)| {
             let mut config = config();
             change(&mut config);
-            client(&config, None, 0).err().map(|err| err.kind)
+            dialer(&config, None, 0).err().map(|err| err.kind)
         };
         let unsupported = Some(ErrorKind::Unsupported);
         assert_eq!(refused(|c| c.engine = Engine::MySql), unsupported);
         assert_eq!(refused(|c| c.read_only = true), unsupported);
-        assert_eq!(refused(|c| c.ssl_mode = SslMode::Require), unsupported);
     }
 }

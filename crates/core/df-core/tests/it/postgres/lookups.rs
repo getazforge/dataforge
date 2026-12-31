@@ -9,9 +9,11 @@ use df_core::usages::usages;
 use df_core::{ObjectKind, ObjectPath, TableGrid, TxMode};
 use df_driver_api::{Engine, Session};
 
+use tokio::task::{LocalSet, spawn_local};
+
 use super::plan_tree::tab;
 use super::view_ddl::{run, session};
-use crate::clauses;
+use crate::{clauses, related};
 
 const ENGINE: Engine = Engine::Postgres;
 
@@ -148,6 +150,27 @@ async fn rows_are_ordered_and_filtered_from_the_grid() {
     let grid = TableGrid::open(Box::new(other), ENGINE, &schema, "t", 10).await;
     // The schema goes whatever the check finds.
     let checked = tokio::spawn(clauses::check(ENGINE, grid.expect("opens"))).await;
+    run(&mut s, &format!("drop schema {schema} cascade")).await;
+    checked.expect("the check passes");
+}
+
+#[tokio::test]
+async fn foreign_keys_are_followed_from_both_ends() {
+    let Some(mut s) = session().await else { return };
+    let schema = format!("df_it_related_{}", std::process::id());
+    run(&mut s, &format!("create schema {schema}")).await;
+    let [to, from] = ["\"To\"", "\"From\""].map(|table| format!("{schema}.{table}"));
+    for sql in related::script(&to, &from, ("bytea", "'\\x00ff'", "'\\x01'")) {
+        run(&mut s, &sql).await;
+    }
+    let of = schema.clone();
+    // The schema goes whatever the check finds.
+    let check = async move {
+        let open = async || Box::new(session().await.expect("connects")) as Box<dyn Session>;
+        related::check(ENGINE, &of, ("To", "From"), open).await;
+    };
+    let tasks = LocalSet::new();
+    let checked = tasks.run_until(async { spawn_local(check).await }).await;
     run(&mut s, &format!("drop schema {schema} cascade")).await;
     checked.expect("the check passes");
 }

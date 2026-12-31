@@ -3,9 +3,9 @@ use df_driver_api::{Engine, SslMode};
 use crate::connection::is_remote;
 
 /// The mode a new data source starts with (SEC-10): verified against the system's roots
-/// for a PostgreSQL server across a network, plain text for the rest.
+/// for a PostgreSQL or Redis server across a network, plain text for the rest.
 pub(crate) fn default_ssl_mode(engine: Engine, host: &str) -> SslMode {
-    if engine == Engine::Postgres && is_remote(host) {
+    if matches!(engine, Engine::Postgres | Engine::Redis) && is_remote(host) {
         SslMode::VerifyFull { root_cert: None }
     } else {
         SslMode::Disable
@@ -17,15 +17,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_remote_postgresql_is_verified() {
+    fn only_a_remote_postgresql_or_redis_is_verified() {
         for host in [
             "db.example.test",
             "10.0.0.1",
             "::2",
             "localhost.example.test",
         ] {
-            let mode = default_ssl_mode(Engine::Postgres, host);
-            assert_eq!(mode, SslMode::VerifyFull { root_cert: None }, "{host}");
+            for engine in [Engine::Postgres, Engine::Redis] {
+                let mode = default_ssl_mode(engine, host);
+                assert_eq!(mode, SslMode::VerifyFull { root_cert: None }, "{host}");
+            }
             for engine in [Engine::MySql, Engine::MongoDb, Engine::SqlServer] {
                 assert_eq!(default_ssl_mode(engine, host), SslMode::Disable, "{engine}");
             }
@@ -39,8 +41,10 @@ mod tests {
             "::1",
             "/var/run/postgresql",
         ] {
-            let mode = default_ssl_mode(Engine::Postgres, host);
-            assert_eq!(mode, SslMode::Disable, "{host}");
+            for engine in [Engine::Postgres, Engine::Redis] {
+                let mode = default_ssl_mode(engine, host);
+                assert_eq!(mode, SslMode::Disable, "{host}");
+            }
         }
     }
 }

@@ -79,6 +79,11 @@ fn open_table(
     .into();
     reply.send(Ok(page)).expect("the grid waits");
     cx.run_until_parked();
+    let related = received.try_recv();
+    assert!(matches!(
+        related,
+        Ok(Command::Browse(BrowseCommand::Referencing(..)))
+    ));
 }
 
 /// What the cells of the first row draw.

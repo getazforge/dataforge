@@ -25,6 +25,7 @@ use crate::backend::{Backend, Page};
 use crate::preferences;
 use df_core::grid::Dml;
 use df_core::grid::clauses::Order;
+use df_core::grid::related::Relation;
 use df_core::workspace::{ColumnLayout, SavedColumn};
 
 #[derive(Debug)]
@@ -64,6 +65,8 @@ pub struct GridDelegate {
     pub(super) layout: ColumnLayout,
     /// The open table's primary key columns.
     pub(super) key: Vec<String>,
+    /// The tables tied to the open one by a foreign key, from either end.
+    pub(super) related: Vec<Relation>,
     /// Rows the core reads per page.
     pub(super) page_size: usize,
     /// The WHERE and ORDER BY of the rows on screen.
@@ -136,6 +139,7 @@ impl GridDelegate {
             schema: Vec::new(),
             layout: ColumnLayout::default(),
             key: Vec::new(),
+            related: Vec::new(),
             clauses: Default::default(),
             order: None,
             ask: None,
@@ -207,7 +211,7 @@ impl GridDelegate {
             let window = answer.await;
             state.update(cx, |state, cx| {
                 let saved = state.delegate().saved_columns(cx);
-                state.delegate_mut().opened(generation, window, &saved);
+                state.delegate_mut().opened(generation, window, &saved, cx);
                 state.refresh(cx);
                 reveal(state, 0, cx);
             })
@@ -317,6 +321,7 @@ impl GridDelegate {
         self.schema.clear();
         self.layout = ColumnLayout::default();
         self.key.clear();
+        self.related.clear();
         self.clauses = Default::default();
         self.going = None;
         self.source = Source::Empty;
@@ -325,14 +330,22 @@ impl GridDelegate {
     }
 
     /// Shows the table's first page, its columns laid out as `saved`.
-    fn opened(&mut self, generation: u64, page: Result<Page, String>, saved: &[SavedColumn]) {
+    fn opened(
+        &mut self,
+        generation: u64,
+        page: Result<Page, String>,
+        saved: &[SavedColumn],
+        cx: &mut Context<TableState<Self>>,
+    ) {
         if generation != self.generation {
             return;
         }
         match page {
-            Ok(page) => {
+            Ok(mut page) => {
+                self.related = std::mem::take(&mut page.related);
                 self.show_page(page);
                 self.layout = ColumnLayout::of(saved, &self.names());
+                self.read_referencing(cx);
             }
             Err(err) => self.status = Status::Error(err),
         }

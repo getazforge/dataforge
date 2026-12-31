@@ -34,7 +34,7 @@ const fn destructive(
 
 /// In menu order, with the commands of a group next to each other.
 #[rustfmt::skip]
-static COMMANDS: [Command; 56] = [
+static COMMANDS: [Command; 57] = [
     action(Action::OpenData, "Open data", Group::Open, RELATIONS),
     own("new_query", "New query", Group::Open, EVERY_KIND),
     own("new_table", "New table", Group::Open, Kinds::SCHEMA),
@@ -93,6 +93,7 @@ static COMMANDS: [Command; 56] = [
     own("add_to_order", "Add column to order", Group::App, Kinds::NONE),
     own("clear_order", "Clear order", Group::App, Kinds::NONE),
     action(Action::RecordView, "Record view", Group::App, Kinds::NONE),
+    action(Action::GoToRelated, "Go to related rows", Group::App, Kinds::NONE),
     own("about", "About DataForge", Group::App, Kinds::NONE),
 ];
 

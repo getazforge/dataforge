@@ -1,3 +1,4 @@
+use std::error::Error as _;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,10 +10,11 @@ use futures_util::{StreamExt, stream};
 use tokio::sync::mpsc;
 use tokio_postgres::AsyncMessage;
 use tokio_postgres::config::SslMode as PgSslMode;
+use tokio_postgres_rustls::MakeRustlsConnect;
 
 use crate::cancel::PgCanceller;
 use crate::close::PgCloser;
-use crate::{PgSession, error, tls};
+use crate::{PgSession, error};
 
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -120,9 +122,13 @@ pub async fn connect_as(
     }
     pg.options(options);
 
-    let tls = tls::connector(&config.ssl_mode)?;
+    let tls = MakeRustlsConnect::new(df_driver_tls::client_config(&config.ssl_mode)?);
     let (client, mut connection) = pg.connect(tls.clone()).await.map_err(|err| {
-        tls::from_handshake(&err, &config.host).unwrap_or_else(|| error::from_pg(err))
+        // The TLS library's error arrives inside an I/O error, the client's source.
+        err.source()
+            .and_then(|source| source.downcast_ref())
+            .and_then(|source| df_driver_tls::from_handshake(source, &config.host))
+            .unwrap_or_else(|| error::from_pg(err))
     })?;
     let (notice_tx, notices) = mpsc::unbounded_channel();
     // The connection task ends when the client is dropped, the socket fails or the

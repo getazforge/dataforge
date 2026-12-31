@@ -83,11 +83,15 @@ fn focus_console(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
     write(workspace, "select 1", cx);
 }
 
-/// What the grid asked the core for, skipping page reads and the consoles' commands.
+/// What the grid asked the core for, skipping what it reads by itself and the consoles' commands.
 fn asked(commands: &mut Commands) -> Option<BrowseCommand> {
     loop {
         match commands.try_recv().ok()? {
-            Command::Browse(BrowseCommand::GotoRow(..) | BrowseCommand::Complete(_))
+            Command::Browse(
+                BrowseCommand::GotoRow(..)
+                | BrowseCommand::Referencing(..)
+                | BrowseCommand::Complete(_),
+            )
             | Command::Query(_)
             | Command::Take(_)
             | Command::EndSessions => {}
