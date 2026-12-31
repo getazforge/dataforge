@@ -4,9 +4,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::{
-    Column, DriverError, ErrorKind, ExecOutcome, IndexDefinition, KeyValueStore, Param, Row,
-    SchemaDefaults, SchemaObjects, SequenceDefinition, TableDefinition, TableDetails,
-    TypeDefinition, ViewDefinition,
+    Column, DriverError, ErrorKind, ExecOutcome, IndexDefinition, KeyValueStore, Param,
+    ReferencingKey, Row, SchemaDefaults, SchemaObjects, SequenceDefinition, TableDefinition,
+    TableDetails, TypeDefinition, ViewDefinition,
 };
 
 /// One open connection. Statements on a session run one at a time; the core owns the
@@ -61,6 +61,16 @@ pub trait Session: Send + fmt::Debug {
         schema: &str,
         table: &str,
     ) -> Result<TableDetails, DriverError>;
+
+    /// The foreign keys of any table that point to this one, by schema, table and name.
+    /// None on an engine without foreign keys.
+    async fn referencing_keys(
+        &mut self,
+        _schema: &str,
+        _table: &str,
+    ) -> Result<Vec<ReferencingKey>, DriverError> {
+        Ok(Vec::new())
+    }
 
     /// What DDL generation reads about one table; `None` when there is no such table.
     async fn table_definition(

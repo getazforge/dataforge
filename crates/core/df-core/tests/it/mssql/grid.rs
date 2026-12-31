@@ -2,9 +2,9 @@
 //! the variables of the driver's tests. Each test works in its own table.
 
 use super::support::{DropOnExit, catalog_turn, rows, run, session};
-use crate::{clauses, full_text};
+use crate::{clauses, full_text, related};
 use df_core::{CoreError, TableGrid, TxMode, TxState};
-use df_driver_api::{Engine, Row};
+use df_driver_api::{Engine, Row, Session};
 use df_driver_mssql::MssqlSession;
 
 /// Creates `dbo.{name}` of this process and returns it with a second session.
@@ -283,4 +283,20 @@ async fn rows_are_ordered_and_filtered_from_the_grid() {
         run(&mut session, &sql).await;
     }
     clauses::check(Engine::SqlServer, open(&table, 10).await).await;
+}
+
+#[tokio::test]
+async fn foreign_keys_are_followed_from_both_ends() {
+    let _turn = catalog_turn().await;
+    let Some(mut other) = session().await else {
+        return;
+    };
+    let [parent, child] = ["to", "from"].map(|end| format!("df_rel_{}_{end}", std::process::id()));
+    let [to, from] = [&parent, &child].map(|table| format!("dbo.{table}"));
+    let _cleanup = DropOnExit::new([format!("table {from}"), format!("table {to}")]);
+    for sql in related::script(&to, &from, ("varbinary(4)", "0x00FF", "0x01")) {
+        run(&mut other, &sql).await;
+    }
+    let open = async || Box::new(session().await.unwrap()) as Box<dyn Session>;
+    related::check(Engine::SqlServer, "dbo", (&parent, &child), open).await;
 }

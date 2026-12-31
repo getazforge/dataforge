@@ -15,14 +15,19 @@ pub(super) struct Commands {
     pub(super) received: UnboundedReceiver<Command>,
     /// Page reads, held unanswered: a failed read is asked again at once.
     pub(super) pages: Vec<BrowseCommand>,
+    /// Which tables point to the open one, asked every time one opens.
+    pub(super) referencing: Vec<BrowseCommand>,
 }
 
 impl Commands {
-    /// The next command the grid sent, other than a page read.
+    /// The next command the grid sent, other than those held.
     pub(super) fn next(&mut self) -> Option<BrowseCommand> {
         loop {
             match self.received.try_recv().ok()? {
                 Command::Browse(read @ BrowseCommand::GotoRow(..)) => self.pages.push(read),
+                Command::Browse(read @ BrowseCommand::Referencing(..)) => {
+                    self.referencing.push(read);
+                }
                 Command::Browse(command) => return Some(command),
                 _ => {}
             }
@@ -63,6 +68,7 @@ pub(super) fn open(
     let mut commands = Commands {
         received,
         pages: Vec::new(),
+        referencing: Vec::new(),
     };
     cx.update(gpui_kit::init);
     let mut panel = None;

@@ -1,10 +1,10 @@
 //! Editing rows through the grid.
 
 use super::{database, rows, table_name};
-use crate::full_text;
 use crate::mysql::support::{mariadb_session, run};
+use crate::{full_text, related};
 use df_core::TableGrid;
-use df_driver_api::Engine;
+use df_driver_api::{Engine, Session};
 
 #[tokio::test]
 async fn edits_inserts_and_deletes_rows() {
@@ -59,4 +59,18 @@ async fn a_text_is_found_in_any_column() {
         run(&mut session, &sql).await;
     }
     full_text::check(Engine::MariaDb, &mut session, &database(), &table).await;
+}
+
+#[tokio::test]
+async fn foreign_keys_are_followed_from_both_ends() {
+    let Some(mut other) = mariadb_session().await else {
+        return;
+    };
+    let (parent, _parent) = table_name("rel_to");
+    let (child, _child) = table_name("rel_from");
+    for sql in related::script(&parent, &child, ("varbinary(4)", "0x00FF", "0x01")) {
+        run(&mut other, &sql).await;
+    }
+    let open = async || Box::new(mariadb_session().await.unwrap()) as Box<dyn Session>;
+    related::check(Engine::MariaDb, &database(), (&parent, &child), open).await;
 }

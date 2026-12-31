@@ -17,8 +17,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, DriverError, ExecOutcome, Param, RowStream, SchemaObjects, ServerInfo,
-    Session, TableDefinition, TableDetails, ViewDefinition,
+    Canceller, Closer, DriverError, ExecOutcome, Param, ReferencingKey, RowStream, SchemaObjects,
+    ServerInfo, Session, TableDefinition, TableDetails, ViewDefinition,
 };
 
 use link::{Client, Link};
@@ -99,6 +99,14 @@ impl Session for MssqlSession {
         table: &str,
     ) -> Result<TableDetails, DriverError> {
         definition::describe(self, schema, table).await
+    }
+
+    async fn referencing_keys(
+        &mut self,
+        schema: &str,
+        table: &str,
+    ) -> Result<Vec<ReferencingKey>, DriverError> {
+        definition::referencing_keys(self, schema, table).await
     }
 
     async fn table_definition(

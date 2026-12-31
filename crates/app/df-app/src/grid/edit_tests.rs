@@ -38,6 +38,7 @@ pub(super) fn page(edits: &[(usize, usize, &str)], pending: usize) -> Page {
         inserted: Vec::new(),
         allowed: vec![None, Some(vec!["sad".into(), "ok".into()])],
         key: vec!["name".into()],
+        related: Vec::new(),
     }
 }
 
@@ -57,6 +58,7 @@ pub(super) fn open_on(
     let mut commands = Commands {
         received,
         pages: Vec::new(),
+        referencing: Vec::new(),
     };
     cx.update(gpui_kit::init);
     let mut panel = None;
@@ -328,7 +330,9 @@ fn a_row_that_changed_on_the_server_is_shown_instead_of_edited(cx: &mut TestAppC
     let (_, reply) = staged(&mut commands);
     let mut fresh = page(&[], 0);
     fresh.window.rows[0][0] = value("eve");
-    reply.send(Ok(Edited::Moved(fresh))).expect("waits");
+    reply
+        .send(Ok(Edited::Moved(Box::new(fresh))))
+        .expect("waits");
 
     assert_eq!(cell(&panel, 0, 0, cx), "eve");
     assert_eq!(

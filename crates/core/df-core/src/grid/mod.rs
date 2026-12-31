@@ -13,7 +13,7 @@ pub mod find;
 pub mod full_text;
 mod page;
 pub(crate) mod quoting;
-mod related;
+pub mod related;
 mod sql;
 mod submit;
 #[cfg(test)]
@@ -133,6 +133,10 @@ impl TableGrid {
     /// The primary-key columns; none for a table without a key.
     pub fn key_columns(&self) -> &[String] {
         &self.key
+    }
+
+    pub fn foreign_keys(&self) -> &[ForeignKey] {
+        &self.foreign_keys
     }
 
     /// The WHERE the window was read with, as typed.

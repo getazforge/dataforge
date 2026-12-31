@@ -100,6 +100,14 @@ impl Session for Echo {
         echo(format!("describe_table {s} {t}"))
     }
 
+    async fn referencing_keys(
+        &mut self,
+        s: &str,
+        t: &str,
+    ) -> Result<Vec<ReferencingKey>, DriverError> {
+        echo(format!("referencing_keys {s} {t}"))
+    }
+
     async fn table_definition(
         &mut self,
         s: &str,
@@ -187,6 +195,7 @@ async fn every_call_reaches_the_session_behind_the_tunnel() {
     reached(s.list_system_schemas().await, "list_system_schemas");
     reached(s.list_schema("a").await, "list_schema a");
     reached(s.describe_table("a", "t").await, "describe_table a t");
+    reached(s.referencing_keys("a", "t").await, "referencing_keys a t");
     reached(s.schema_defaults("a").await, "schema_defaults a");
     reached(s.table_definition("a", "t").await, "table_definition a t");
     reached(s.type_definitions("a").await, "type_definitions a");
