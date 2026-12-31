@@ -7,6 +7,7 @@ use gpui_kit::*;
 
 use super::GridPanel;
 use super::editor::{CONTEXT, SubmitChanges};
+use super::value::ShowValue;
 use crate::shortcuts::bind;
 
 actions!(
@@ -41,6 +42,7 @@ pub enum GridCommand {
     ClearOrder,
     RecordView,
     GoToRelated,
+    ShowValue,
 }
 
 impl GridCommand {
@@ -58,6 +60,7 @@ impl GridCommand {
             ("clear_order", Self::ClearOrder),
             (Action::RecordView.id(), Self::RecordView),
             (Action::GoToRelated.id(), Self::GoToRelated),
+            (Action::ValuePanel.id(), Self::ShowValue),
         ]
         .into_iter()
         .find_map(|(id, does)| (command.id() == id).then_some(does))
@@ -78,6 +81,7 @@ impl GridCommand {
             Self::ClearOrder => Box::new(ClearOrder),
             Self::RecordView => Box::new(RecordView),
             Self::GoToRelated => Box::new(GoToRelated),
+            Self::ShowValue => Box::new(ShowValue),
         }
     }
 }
@@ -90,6 +94,7 @@ pub struct Takes {
     columns: bool,
     order: bool,
     related: bool,
+    value: bool,
 }
 
 impl Takes {
@@ -103,6 +108,7 @@ impl Takes {
             columns: window.is_action_available_in(&ManageColumns, focus, cx),
             order: window.is_action_available_in(&ClearOrder, focus, cx),
             related: window.is_action_available_in(&GoToRelated, focus, cx),
+            value: window.is_action_available_in(&ShowValue, focus, cx),
         }
     }
 
@@ -113,6 +119,7 @@ impl Takes {
                 self.order
             }
             GridCommand::GoToRelated => self.related,
+            GridCommand::ShowValue => self.value,
             _ => self.rows,
         }
     }
@@ -127,6 +134,7 @@ pub(super) fn bind_keys(cx: &mut App) {
     bind(Action::ManageColumns, ManageColumns, CONTEXT, cx);
     bind(Action::RecordView, RecordView, CONTEXT, cx);
     bind(Action::GoToRelated, GoToRelated, CONTEXT, cx);
+    bind(Action::ValuePanel, ShowValue, CONTEXT, cx);
 }
 
 impl GridPanel {

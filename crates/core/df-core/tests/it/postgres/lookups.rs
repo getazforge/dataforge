@@ -1,12 +1,14 @@
-//! Documentation, usages, full-text search, and ordering and filtering a table, against
+//! Documentation, usages, full-text search, long values, and ordering and filtering a table, against
 //! a real server.
 
 use std::sync::Arc;
 
 use df_core::documentation::{definition, estimated_rows};
+use df_core::grid::RowId;
 use df_core::grid::full_text::TextQuery;
 use df_core::usages::usages;
-use df_core::{ObjectKind, ObjectPath, TableGrid, TxMode};
+use df_core::value_panel::{CHUNK_SIZE, Content, Part};
+use df_core::{ObjectKind, ObjectPath, TableGrid, TxMode, ValuePanel};
 use df_driver_api::{Engine, Session};
 
 use tokio::task::{LocalSet, spawn_local};
@@ -173,4 +175,53 @@ async fn foreign_keys_are_followed_from_both_ends() {
     let checked = tasks.run_until(async { spawn_local(check).await }).await;
     run(&mut s, &format!("drop schema {schema} cascade")).await;
     checked.expect("the check passes");
+}
+
+#[tokio::test]
+async fn long_values_are_read_in_parts_on_one_session() {
+    let Some(mut s) = session().await else { return };
+    let schema = format!("df_it_value_{}", std::process::id());
+    let unit = "aé€😀";
+    for ddl in [
+        "drop schema if exists {s} cascade",
+        "create schema {s}",
+        "create table {s}.t (id int, part text, body text, data bytea, primary key (id, part))",
+        "insert into {s}.t values (1, 'it''s', repeat('{unit}', 20000), decode(repeat('00ff', 40000), 'hex'))",
+    ] {
+        let ddl = ddl.replace("{s}", &schema).replace("{unit}", unit);
+        run(&mut s, &ddl).await;
+    }
+    let mut session: Box<dyn Session> = Box::new(session().await.expect("it connects"));
+    let mut read = Vec::new();
+    for column in ["body", "data"] {
+        let row = RowId(vec![
+            ("id".into(), "1".into()),
+            ("part".into(), "it's".into()),
+        ]);
+        let mut panel = ValuePanel::open(session, ENGINE, &schema, "t", row, column)
+            .await
+            .expect("opens");
+        read.push(panel.first_part());
+        read.push(panel.next_part().await.expect("reads on"));
+        session = panel.into_session();
+    }
+    run(&mut s, &format!("drop schema {schema} cascade")).await;
+
+    let cut = CHUNK_SIZE as usize;
+    let body: Vec<char> = unit.repeat(20_000).chars().collect();
+    let text = |part: &[char]| Content::Text(part.iter().collect());
+    let data = [0x00, 0xFF].repeat(40_000);
+    let bytes = |part: &[u8]| Content::Binary(part.to_vec());
+    let expected = [
+        (text(&body[..cut]), true),
+        (text(&body[cut..]), false),
+        (bytes(&data[..cut]), true),
+        (bytes(&data[cut..]), false),
+    ];
+    let expected = expected.map(|(content, more)| Part {
+        content,
+        size: 80_000,
+        more,
+    });
+    assert!(read == expected, "a part differs");
 }

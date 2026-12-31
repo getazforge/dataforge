@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::columns::TableColumns;
 use super::{
-    Caret, ExplorerLayout, ExportChoice, LocalHistory, OpenTab, QueryFile, QueryHistory,
+    Caret, ExplorerLayout, ExportChoice, LocalHistory, OpenTab, QueryFile, QueryHistory, SavedDock,
     SavedLayout, SavedTab, WorkspaceError,
 };
 use crate::json_file;
@@ -43,6 +43,9 @@ pub(super) struct WorkspaceFile {
     /// Absent until something is exported.
     #[serde(default)]
     pub(super) export: Option<ExportChoice>,
+    /// Absent until it is opened.
+    #[serde(default)]
+    pub(super) value_panel: Option<SavedDock>,
 }
 
 impl WorkspaceFile {
