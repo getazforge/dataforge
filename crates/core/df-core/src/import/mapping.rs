@@ -1,6 +1,6 @@
 //! Which fields of a record are imported, and how many it must have.
 
-use df_driver_api::{DriverError, ErrorKind};
+use df_driver_api::{ColumnInfo, DriverError, ErrorKind};
 
 use super::Rejection;
 use super::reader::Record;
@@ -51,6 +51,16 @@ impl Mapping {
         }
         Ok(record)
     }
+}
+
+/// The one of `columns` called `name`, or called so but for its case. Where names that
+/// differ in case are two columns, the insert refuses the wrong one.
+pub(super) fn column_named<'a>(columns: &'a [ColumnInfo], name: &str) -> Option<&'a ColumnInfo> {
+    let exact = columns.iter().find(|c| c.name == name);
+    exact.or_else(|| {
+        let name = name.to_lowercase();
+        columns.iter().find(|c| c.name.to_lowercase() == name)
+    })
 }
 
 #[cfg(test)]

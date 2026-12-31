@@ -3,7 +3,9 @@
 
 use super::statements::split;
 use super::tab::{ParamValues, QueryTab, StatementResult};
-use super::transaction::{TxEffect, effect_of, leaves_outcome_unknown, transaction_id};
+use super::transaction::{
+    TxEffect, effect_of, is_plain_commit, leaves_outcome_unknown, transaction_id,
+};
 use super::tx_words::{goes_on_to_move, may_have_moved};
 use crate::CoreError;
 
@@ -33,10 +35,12 @@ pub enum ScriptMode {
 #[derive(Debug)]
 pub enum TxEnd {
     Committed,
+    /// The script's last statement was its own `commit`, and it succeeded.
+    CommittedByScript,
     RolledBack,
     /// `begin`, `commit` or `rollback` failed, and the server keeps nothing of the
     /// script; or a statement ended the transaction itself, the script's own `commit`
-    /// or `rollback` included, and the error says so.
+    /// before its end or `rollback` included, and the error says so.
     Failed(CoreError),
 }
 
@@ -88,6 +92,7 @@ impl ScriptRun {
                 "committed: {} stored",
                 statements(self.succeeded())
             )),
+            Some(TxEnd::CommittedByScript) => Some("committed by the script".to_owned()),
             Some(TxEnd::RolledBack) => Some("rolled back: 0 statements stored".to_owned()),
             Some(TxEnd::Failed(CoreError::UnexpectedResult(why))) if why == ENDED_INSIDE => {
                 Some(why.clone())
@@ -159,8 +164,14 @@ impl QueryTab {
             }
         }
         if ended_early {
-            let why = CoreError::UnexpectedResult(ENDED_INSIDE.to_owned());
-            run.transaction = Some(TxEnd::Failed(why));
+            // A failure stops the run, so with nothing failed every statement succeeded.
+            let committed = run.not_run == 0
+                && run.failed() == 0
+                && statements.last().is_some_and(is_plain_commit);
+            run.transaction = Some(match committed {
+                true => TxEnd::CommittedByScript,
+                false => TxEnd::Failed(CoreError::UnexpectedResult(ENDED_INSIDE.to_owned())),
+            });
         } else if single {
             run.transaction = Some(self.end_script_transaction(run.failed() == 0).await);
         }

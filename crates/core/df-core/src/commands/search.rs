@@ -144,6 +144,7 @@ mod tests {
                     "manage_columns",
                     "order_by_column",
                     "add_to_order",
+                    "value_panel",
                 ],
             ),
             // Recency orders equal matches and does not lift a worse one.

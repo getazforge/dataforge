@@ -106,6 +106,7 @@ impl TableDraft {
     pub fn refused(&self, engine: Engine, error: &DriverError) -> Option<Problem> {
         let taken = match engine {
             Engine::Postgres => matches!(error.code.as_deref(), Some("42P07" | "42710")),
+            Engine::MySql | Engine::MariaDb => error.code.as_deref() == Some("1050"),
             Engine::SqlServer => error.code.as_deref() == Some("2714"),
             Engine::Sqlite => error.message.ends_with("already exists"),
             _ => false,
@@ -123,6 +124,13 @@ impl TableDraft {
                 let (_, after) = error.message.split_once('#')?;
                 let digits = after.split(|c: char| !c.is_ascii_digit()).next()?;
                 digits.parse::<usize>().ok()?.checked_sub(1)?
+            }
+            // `Unknown data type: 'nope'`
+            Engine::MariaDb if error.code.as_deref() == Some("4161") => {
+                let (_, name) = error.message.split_once('\'')?;
+                let name = name.strip_suffix('\'')?;
+                let named = |c: &DraftColumn| c.data_type.trim_start().starts_with(name);
+                self.columns.iter().position(named)?
             }
             // Each column has a line of its own, after the table's.
             _ => {

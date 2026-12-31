@@ -28,7 +28,7 @@ pub(crate) fn byte_type(
 }
 
 /// Whether a column of type `type_name`, declared or as results name it, holds bytes.
-pub(super) fn is_bytes(engine: Engine, type_name: &str) -> bool {
+pub(crate) fn is_bytes(engine: Engine, type_name: &str) -> bool {
     byte_type_of(engine, type_name).is_some()
 }
 

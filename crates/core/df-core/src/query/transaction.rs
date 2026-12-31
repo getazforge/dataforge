@@ -136,6 +136,13 @@ pub(super) fn is_commit(statement: &df_sql::Statement<'_>) -> bool {
     matches!(rest, [] | ["and", "chain"] | ["and", "no", "chain"])
 }
 
+/// A [`is_commit`] that opens no other transaction in place of the one it ends.
+pub(super) fn is_plain_commit(statement: &df_sql::Statement<'_>) -> bool {
+    is_commit(statement)
+        && !matches!(words(statement.text).as_slice(), [.., and, chain]
+        if and == "and" && chain == "chain")
+}
+
 /// What a statement does to the transaction, judged from its first keywords.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TxEffect {

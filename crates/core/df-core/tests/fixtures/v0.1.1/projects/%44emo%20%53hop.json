@@ -1,0 +1,219 @@
+{
+  "tabs": [
+    {
+      "data_source": "shop-postgres",
+      "text": "-- best first\nselect * from sales.customers\norder by total desc;\n",
+      "line": 3,
+      "column": 9,
+      "file": {
+        "folder": "shop-postgres",
+        "name": "top customers.sql"
+      }
+    },
+    {
+      "data_source": "shop-mysql",
+      "text": "select 1;\nselect 'ñandú';",
+      "line": 2,
+      "column": 8
+    },
+    {
+      "data_source": "removed-source",
+      "text": "exec sp_who;",
+      "line": 1,
+      "column": 1,
+      "dialect": "SQL Server"
+    }
+  ],
+  "history": [
+    {
+      "sql": "select * from sales.orders",
+      "started_at": {
+        "secs_since_epoch": 1790000000,
+        "nanos_since_epoch": 250000000
+      },
+      "duration": {
+        "secs": 1,
+        "nanos": 234567000
+      },
+      "data_source": "shop-postgres",
+      "outcome": {
+        "Succeeded": {
+          "rows": 200,
+          "has_more": true
+        }
+      }
+    },
+    {
+      "sql": "delete from missing",
+      "started_at": {
+        "secs_since_epoch": 1790000060,
+        "nanos_since_epoch": 250000000
+      },
+      "duration": {
+        "secs": 0,
+        "nanos": 3000000
+      },
+      "data_source": "shop-mysql",
+      "outcome": "Failed"
+    }
+  ],
+  "docks": {
+    "left": {
+      "size": 320.5,
+      "open": true
+    },
+    "bottom": {
+      "size": 240.0,
+      "open": false
+    },
+    "right": {
+      "size": 410.0,
+      "open": true
+    }
+  },
+  "local_history": {
+    "shop-postgres": [
+      {
+        "text": "select 1;",
+        "recorded_at": {
+          "secs_since_epoch": 1790000010,
+          "nanos_since_epoch": 250000000
+        },
+        "label": null
+      },
+      {
+        "text": "select 1;\nselect 2;",
+        "recorded_at": {
+          "secs_since_epoch": 1790000020,
+          "nanos_since_epoch": 250000000
+        },
+        "label": "before the release"
+      }
+    ]
+  },
+  "columns": [
+    {
+      "data_source": "shop-postgres",
+      "schema": "sales",
+      "table": "orders",
+      "columns": [
+        {
+          "name": "total",
+          "hidden": false,
+          "pinned": true,
+          "width": 140.5
+        },
+        {
+          "name": "id",
+          "hidden": false,
+          "pinned": false,
+          "width": null
+        },
+        {
+          "name": "notes",
+          "hidden": true,
+          "pinned": false,
+          "width": 300.0
+        }
+      ]
+    },
+    {
+      "data_source": "shop-mysql",
+      "schema": "shop",
+      "table": "customers",
+      "columns": [
+        {
+          "name": "name",
+          "hidden": false,
+          "pinned": false,
+          "width": 220.0
+        }
+      ]
+    }
+  ],
+  "hidden_schemas": {
+    "shop-mssql": [
+      "guest"
+    ],
+    "shop-postgres": [
+      "audit",
+      "staging"
+    ]
+  },
+  "explorer": {
+    "folders": [
+      "Empty",
+      "Work",
+      "Work/Reports"
+    ],
+    "placed": {
+      "shop-mysql": "Work",
+      "shop-postgres": "Work/Reports"
+    },
+    "bookmarks": [
+      {
+        "data_source": "shop-mongo",
+        "object": null
+      },
+      {
+        "data_source": "shop-postgres",
+        "object": {
+          "schema": "sales",
+          "kind": "schema",
+          "name": "sales"
+        }
+      },
+      {
+        "data_source": "shop-postgres",
+        "object": {
+          "schema": "sales",
+          "kind": "table",
+          "name": "orders"
+        }
+      },
+      {
+        "data_source": "shop-postgres",
+        "object": {
+          "schema": "sales",
+          "kind": {
+            "partition": {
+              "parent": "orders"
+            }
+          },
+          "name": "orders_2026"
+        }
+      },
+      {
+        "data_source": "shop-postgres",
+        "object": {
+          "schema": "sales",
+          "kind": "view",
+          "name": "open_orders"
+        }
+      },
+      {
+        "data_source": "shop-postgres",
+        "object": {
+          "schema": "sales",
+          "kind": "materialized_view",
+          "name": "totals"
+        }
+      },
+      {
+        "data_source": "shop-postgres",
+        "object": {
+          "schema": "sales",
+          "kind": "routine",
+          "name": "close_day"
+        }
+      }
+    ]
+  },
+  "export": {
+    "format": "Hash-separated",
+    "fields": {
+      "header": false,
+      "null_text": "\\N"
+    }
+  }
+}

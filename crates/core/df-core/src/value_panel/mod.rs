@@ -2,13 +2,20 @@
 //! asks the server for its size and first chunk, and for the next chunk as the user
 //! scrolls towards it.
 
-use std::fmt::Write as _;
+mod format;
+mod held;
+mod reading;
 
-use df_driver_api::{ColumnInfo, Engine, ExecOutcome, Row, Session};
+use std::fmt::Write as _;
+use std::sync::Arc;
+
+use df_driver_api::{Canceller, ColumnInfo, Engine, ExecOutcome, Row, Session};
 
 use crate::CoreError;
 use crate::grid::quoting::quote_for;
 use crate::grid::{Dml, RowId, bytes};
+pub use held::HeldValue;
+pub use reading::Reading;
 
 /// Read per request: bytes of a binary value, characters of any other.
 pub const CHUNK_SIZE: u64 = 64 * 1024;
@@ -22,6 +29,21 @@ pub enum Content {
     Binary(Vec<u8>),
     /// Any other type, as the server writes it as text.
     Text(String),
+}
+
+/// A piece of a value, which follows those read before it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Part {
+    pub content: Content,
+    /// Of the whole value: bytes when binary, characters otherwise.
+    pub size: u64,
+    /// The value goes on after this part.
+    pub more: bool,
+}
+
+/// Whether [`ValuePanel`] can read the values of the engine.
+pub fn reads_parts(engine: Engine) -> bool {
+    matches!(engine, Engine::Postgres | Engine::MySql | Engine::MariaDb)
 }
 
 #[derive(Debug)]
@@ -107,7 +129,7 @@ impl ValuePanel {
         row: RowId,
         column: &str,
     ) -> Result<Self, CoreError> {
-        if !matches!(engine, Engine::Postgres | Engine::MySql | Engine::MariaDb) {
+        if !reads_parts(engine) {
             return Err(CoreError::UnsupportedEngine(engine));
         }
         let details = session.describe_table(schema, table).await?;
@@ -170,8 +192,7 @@ impl ValuePanel {
         match self.content {
             Content::Null => "NULL".to_owned(),
             Content::Binary(_) => human_size(self.size),
-            Content::Text(_) if self.size == 1 => "1 character".to_owned(),
-            Content::Text(_) => format!("{} characters", self.size),
+            Content::Text(_) => reading::characters(self.size),
         }
     }
 
@@ -211,6 +232,44 @@ impl ValuePanel {
         }
         self.loaded += expected;
         Ok(())
+    }
+
+    /// What was read on opening.
+    pub fn first_part(&self) -> Part {
+        self.part(self.content.clone())
+    }
+
+    /// [`Self::load_more`], answering with what it read.
+    pub async fn next_part(&mut self) -> Result<Part, CoreError> {
+        let held = match &self.content {
+            Content::Null => 0,
+            Content::Binary(bytes) => bytes.len(),
+            Content::Text(text) => text.len(),
+        };
+        self.load_more().await?;
+        Ok(self.part(match &self.content {
+            Content::Null => Content::Null,
+            Content::Binary(bytes) => Content::Binary(bytes[held..].to_vec()),
+            Content::Text(text) => Content::Text(text[held..].to_owned()),
+        }))
+    }
+
+    fn part(&self, content: Content) -> Part {
+        Part {
+            content,
+            size: self.size,
+            more: self.has_more(),
+        }
+    }
+
+    /// Cancels the read that is running.
+    pub fn canceller(&self) -> Arc<dyn Canceller> {
+        self.session.canceller()
+    }
+
+    /// Lets go of the value, for its session to open another.
+    pub fn into_session(self) -> Box<dyn Session> {
+        self.session
     }
 
     /// The hex view of the binary bytes held from `offset` on: per line, the position,

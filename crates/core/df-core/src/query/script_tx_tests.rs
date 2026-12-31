@@ -56,11 +56,37 @@ async fn a_commit_or_rollback_in_the_script_stops_it() {
 }
 
 #[tokio::test]
-async fn a_script_that_ends_with_its_own_commit_is_not_reported_as_committed() {
+async fn a_script_that_ends_with_its_own_commit_is_committed_by_the_script() {
     for engine in ENGINES {
-        let mut tab = tab(engine, &[]);
-        let run = run(&mut tab, "first; commit").await;
-        assert_ended_early(&run, 0, &engine.to_string());
+        for end in ["commit", "COMMIT work;\n-- done\n;", "commit and no chain"] {
+            let mut tab = tab(engine, &[]);
+            let run = run(&mut tab, &format!("first; {end}")).await;
+
+            let what = format!("{engine}: {end}");
+            assert!(
+                matches!(run.transaction, Some(TxEnd::CommittedByScript)),
+                "{what}: {run:?}"
+            );
+            assert!(run.first_error().is_none(), "{what}");
+            assert_eq!(
+                run.summary().last().map(String::as_str),
+                Some("committed by the script"),
+                "{what}"
+            );
+            assert!(!tab.tx_state().is_open(), "{what}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_script_that_ends_with_another_end_of_its_transaction_is_warned_about() {
+    for engine in ENGINES {
+        // The comment hides `and chain` from what tells whether the transaction stays.
+        for end in ["rollback", "commit and /* */ chain"] {
+            let mut tab = tab(engine, &[]);
+            let run = run(&mut tab, &format!("first; {end}")).await;
+            assert_ended_early(&run, 0, &format!("{engine}: {end}"));
+        }
     }
 }
 
@@ -91,18 +117,20 @@ async fn a_script_without_transaction_control_sends_only_its_own() {
 #[tokio::test]
 async fn a_commit_that_fails_is_not_one_that_ended_the_script() {
     for engine in ENGINES {
-        // SQL Server says the transaction survived.
-        let mut tab = match engine {
-            Engine::SqlServer => tab_reporting(TxMode::Auto, "1", &["commit work"]),
-            _ => scripted_tab(engine, TxMode::Auto, &["commit work"]),
-        };
-        let run = run(&mut tab, "first; commit work; second").await;
+        for (script, not_run) in [("first; commit work; second", 1), ("first; commit work", 0)] {
+            // SQL Server says the transaction survived.
+            let mut tab = match engine {
+                Engine::SqlServer => tab_reporting(TxMode::Auto, "1", &["commit work"]),
+                _ => scripted_tab(engine, TxMode::Auto, &["commit work"]),
+            };
+            let run = run(&mut tab, script).await;
 
-        assert_eq!(run.not_run, 1, "{engine}");
-        assert!(
-            matches!(run.transaction, Some(TxEnd::RolledBack)),
-            "{engine}: {run:?}"
-        );
+            assert_eq!(run.not_run, not_run, "{engine}: {script}");
+            assert!(
+                matches!(run.transaction, Some(TxEnd::RolledBack)),
+                "{engine}: {run:?}"
+            );
+        }
     }
 }
 

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use df_driver_api::{ColumnInfo, Engine, ExecOutcome, Row, Session, TableDetails};
 use df_sql::ddl::{Column, TableDesign};
 
-use super::{Class, read_columns, select, types, use_utc};
+use super::{Class, read_columns, select, types, use_exact_values, use_utc};
 use crate::grid::quoting::qualified;
 use crate::import::{Insert, Record, STATEMENT_BYTES, Written};
 use crate::query::{begin_statement, rollback_statement};
@@ -97,11 +97,7 @@ pub async fn copy_table(
     let columns = mapped(&details, &plan.columns)?;
     use_utc(source, from).await?;
     use_utc(target, to).await?;
-    if to.speaks_mysql() {
-        // Otherwise a value too long for its column is cut, and only warned about.
-        let strict = "set session sql_mode = concat(@@sql_mode, ',STRICT_ALL_TABLES')";
-        target.execute(strict, 0).await?;
-    }
+    use_exact_values(target, to).await?;
     let create = match plan.mode {
         CopyMode::Create => Some(create_statement((from, to), &details, &columns, plan)?),
         CopyMode::Append | CopyMode::Replace { .. } => None,
