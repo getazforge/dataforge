@@ -146,12 +146,10 @@ fn the_files_dock_comes_back_open_at_its_size(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_output_hides_behind_a_tab_without_any_and_comes_back(cx: &mut TestAppContext) {
-    let folder = Folder::new("docks-settings");
+    let folder = Folder::new("docks-hides");
     let (_, visual) = folder.open(cx);
-    for tab in ["open-settings", "open-data-sources"] {
-        click(tab, visual);
-        assert_eq!(shown(visual), [true, false, false], "{tab}");
-    }
+    click("open-data-sources", visual);
+    assert_eq!(shown(visual), [true, false, false]);
     click("new-console", visual);
     assert_eq!(shown(visual), [true, true, true]);
 
@@ -159,14 +157,14 @@ fn the_output_hides_behind_a_tab_without_any_and_comes_back(cx: &mut TestAppCont
     click("open-data-sources", visual);
     click("close-data-sources", visual);
     click("toggle-output", visual);
-    click("open-settings", visual);
-    click("close-settings", visual);
+    click("open-data-sources", visual);
+    click("close-data-sources", visual);
     assert_eq!(shown(visual), [true, true, false]);
     click("toggle-output", visual);
 
     // Beside a console it is of use.
     click("split-right", visual);
-    click("open-settings", visual);
+    click("open-data-sources", visual);
     assert_eq!(shown(visual), [true, true, true]);
 }
 
@@ -174,7 +172,7 @@ fn the_output_hides_behind_a_tab_without_any_and_comes_back(cx: &mut TestAppCont
 fn a_hidden_output_is_saved_as_it_comes_back(cx: &mut TestAppContext) {
     let folder = Folder::new("docks-hidden");
     let (_, visual) = folder.open(cx);
-    click("open-settings", visual);
+    click("open-data-sources", visual);
     assert_eq!(shown(visual), [true, false, false]);
     close_window(visual);
 
@@ -183,10 +181,10 @@ fn a_hidden_output_is_saved_as_it_comes_back(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_table_opened_beside_the_settings_shows(cx: &mut TestAppContext) {
+fn a_table_opened_beside_the_data_sources_shows(cx: &mut TestAppContext) {
     let folder = Folder::new("docks-table");
     let (workspace, cx) = folder.open(cx);
-    click("open-settings", cx);
+    click("open-data-sources", cx);
     assert_eq!(shown(cx), [true, false, false]);
 
     let output = workspace.read_with(cx, |workspace, _| workspace.output().clone());

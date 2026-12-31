@@ -78,11 +78,7 @@ impl EditorArea {
             if self.designer(id).is_some() {
                 return Mark::Icon(IconName::Grid2x2Plus);
             }
-            return Mark::Icon(if self.data_sources_id() == Some(id) {
-                IconName::Database
-            } else {
-                IconName::Settings
-            });
+            return Mark::Icon(IconName::Database);
         };
         match console.panel.read(cx).backend().source() {
             Ok(source) => Mark::Engine(source.engine),
@@ -95,15 +91,7 @@ impl EditorArea {
             if let Some(designer) = self.designer(id) {
                 return Some(designer.read(cx).name());
             }
-            let is_sources = self.data_sources_id() == Some(id);
-            return Some(
-                if is_sources {
-                    "Data sources"
-                } else {
-                    "Settings"
-                }
-                .into(),
-            );
+            return Some("Data sources".into());
         };
         Some(self.consoles.get(&number)?.panel.read(cx).name())
     }
@@ -114,9 +102,8 @@ impl EditorArea {
             .update(cx, |area, cx| area.select_panel(id, window, cx));
         match self.number_of(id) {
             Some(number) => self.focus(number, window, cx),
-            None if self.data_sources_id() == Some(id) => self.open_data_sources(window, cx),
             None if self.designer(id).is_some() => self.show_designer(id, window, cx),
-            None => self.open_settings(window, cx),
+            None => self.open_data_sources(window, cx),
         }
     }
 }

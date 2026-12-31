@@ -300,9 +300,9 @@ fn a_fresh_window_restores_the_tabs_and_the_groups(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_click_on_the_tab_under_the_settings_activates_its_console(cx: &mut TestAppContext) {
+fn a_click_on_the_tab_under_the_data_sources_activates_its_console(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx);
-    press("open-settings", cx);
+    press("open-data-sources", cx);
     assert_eq!(active(&workspace, cx), None);
 
     let tab = cx.debug_bounds("dock-tab-0").expect("the console's tab");

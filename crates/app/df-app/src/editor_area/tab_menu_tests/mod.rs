@@ -29,7 +29,6 @@ const REOPEN: usize = 5;
 #[derive(Clone, Copy)]
 enum Tab {
     Console(u64),
-    Settings,
     DataSources,
 }
 
@@ -37,7 +36,6 @@ impl Tab {
     fn close_button(self) -> ElementId {
         match self {
             Tab::Console(number) => ("close-console", number).into(),
-            Tab::Settings => "close-settings".into(),
             Tab::DataSources => "close-data-sources".into(),
         }
     }
@@ -210,7 +208,7 @@ fn close_closes_the_tab_it_was_opened_on(cx: &mut TestAppContext) {
 fn close_other_tabs_keeps_that_one(cx: &mut TestAppContext) {
     let (workspace, _commands, cx) = open(cx);
     press("new-console", cx);
-    press("open-settings", cx);
+    press("open-data-sources", cx);
     press("new-console", cx);
 
     choose(Tab::Console(2), CLOSE_OTHERS, cx);
@@ -221,11 +219,10 @@ fn close_other_tabs_keeps_that_one(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn close_all_tabs_takes_every_kind_of_tab(cx: &mut TestAppContext) {
     let (workspace, mut commands, cx) = open(cx);
-    press("open-settings", cx);
     press("open-data-sources", cx);
     press("new-console", cx);
 
-    choose(Tab::Settings, CLOSE_ALL, cx);
+    choose(Tab::DataSources, CLOSE_ALL, cx);
 
     assert_eq!(tabs(&workspace, cx).concat(), [""; 0]);
     // A running query goes with its session, as with one tab.
@@ -236,7 +233,7 @@ fn close_all_tabs_takes_every_kind_of_tab(cx: &mut TestAppContext) {
 fn close_tabs_to_the_right_leaves_those_before(cx: &mut TestAppContext) {
     let (workspace, _commands, cx) = open(cx);
     press("new-console", cx);
-    press("open-settings", cx);
+    press("open-data-sources", cx);
     press("new-console", cx);
 
     choose(Tab::Console(2), CLOSE_RIGHT, cx);

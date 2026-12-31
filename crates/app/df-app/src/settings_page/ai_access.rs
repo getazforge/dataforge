@@ -37,7 +37,7 @@ impl AiSources {
         sources
     }
 
-    /// Reads the data sources again: they are added and changed in a tab of their own.
+    /// Reads the data sources again: they are added and changed in a window of their own.
     pub fn load(&mut self) {
         self.copied = None;
         let Some(store) = &self.store else {

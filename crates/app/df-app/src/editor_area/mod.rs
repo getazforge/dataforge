@@ -1,6 +1,6 @@
 //! The consoles open as tabs in the editor area, the centre of the dock area, and
-//! the tab groups they are split into. The data sources, settings and table designer
-//! tabs sit among them.
+//! the tab groups they are split into. The data sources and table designer tabs
+//! sit among them.
 
 mod active;
 mod batch;
@@ -18,7 +18,6 @@ mod panel_tab;
 mod reopen;
 mod restore;
 mod saved;
-mod settings_tab;
 mod sources;
 #[cfg(test)]
 mod sources_tests;
@@ -69,7 +68,6 @@ pub struct EditorArea {
     /// Where the data sources are saved; without it they are read-only.
     config_dir: Option<PathBuf>,
     data_sources: Option<data_sources::Tab>,
-    settings_tab: Option<settings_tab::Tab>,
     /// Whether the output dock was open, while the tabs on screen hide it.
     output_before: Option<bool>,
     designers: Vec<designer_tabs::Tab>,
@@ -127,7 +125,6 @@ impl EditorArea {
             disconnecting: None,
             config_dir,
             data_sources: None,
-            settings_tab: None,
             output_before: None,
             designers: Vec::new(),
             batch: Default::default(),

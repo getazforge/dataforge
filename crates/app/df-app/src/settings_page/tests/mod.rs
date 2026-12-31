@@ -18,6 +18,7 @@ use super::{found_on, pages};
 use crate::backend::tests::profile;
 use crate::backend::{Backend, profile_store};
 use crate::output::ConsoleOutput;
+use crate::windows::tests::window_called;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{Folder, open_in};
 
@@ -44,6 +45,16 @@ fn shows(id: &'static str, cx: &mut VisualTestContext) -> bool {
 fn open(folder: &Folder, cx: &mut TestAppContext) -> (Entity<Workspace>, VisualTestContext) {
     let (workspace, cx) = open_in(Backend::disconnected(), Some(folder.0.clone()), cx);
     (workspace, cx.clone())
+}
+
+/// Opens the settings window.
+fn open_settings(main: &mut VisualTestContext) -> VisualTestContext {
+    click("open-settings", main);
+    let mut settings = window_called("Settings", main).expect("the window is open");
+    // Focus listeners only run in the active window.
+    settings.update(|window, _| window.activate_window());
+    settings.run_until_parked();
+    settings
 }
 
 /// The output of the active console.
@@ -85,50 +96,54 @@ fn saved(folder: &Folder) -> Settings {
 #[gpui_kit::test]
 fn a_ticked_box_is_saved_and_reaches_only_new_consoles(cx: &mut TestAppContext) {
     let folder = Folder::new("settings-tick");
-    let (workspace, mut cx) = open(&folder, cx);
-    let cx = &mut cx;
-    let first = output(&workspace, cx);
+    let (workspace, mut main) = open(&folder, cx);
+    let main = &mut main;
+    let first = output(&workspace, main);
 
-    click("open-settings", cx);
+    let cx = &mut open_settings(main);
     assert!(shows("settings", cx));
     show_page("Query execution", cx);
     click(CHECKBOX, cx);
 
     assert!(saved(&folder).open_results_in_new_tab);
-    assert!(!new_tabs(&first, cx));
-    click("new-console", cx);
-    let second = output(&workspace, cx);
-    assert!(new_tabs(&second, cx));
-    assert!(!new_tabs(&first, cx));
+    assert!(!new_tabs(&first, main));
+    click("new-console", main);
+    let second = output(&workspace, main);
+    assert!(new_tabs(&second, main));
+    assert!(!new_tabs(&first, main));
 
-    click("open-settings", cx);
     click(CHECKBOX, cx);
     assert!(!saved(&folder).open_results_in_new_tab);
-    assert!(new_tabs(&second, cx));
+    assert!(new_tabs(&second, main));
 }
 
 #[gpui_kit::test]
-fn there_is_one_settings_tab_and_it_can_be_closed(cx: &mut TestAppContext) {
+fn there_is_one_settings_window_and_escape_closes_it(cx: &mut TestAppContext) {
     let folder = Folder::new("settings-one");
-    let (workspace, mut cx) = open(&folder, cx);
-    let cx = &mut cx;
-    let tab = |cx: &mut VisualTestContext| {
+    let (workspace, mut main) = open(&folder, cx);
+    let main = &mut main;
+    let panel = |cx: &mut VisualTestContext| {
         workspace.read_with(cx, |workspace, cx| {
-            workspace.editors().read(cx).settings_tab().cloned()
+            workspace.windows().read(cx).settings().cloned()
         })
     };
+    let active = |cx: &mut VisualTestContext| cx.update(|window, _| window.is_window_active());
 
-    click("open-settings", cx);
-    let opened = tab(cx).expect("the tab is open");
-    click("new-console", cx);
-    assert!(!shows("settings", cx));
-    click("open-settings", cx);
-    assert!(shows("settings", cx));
-    assert_eq!(tab(cx), Some(opened));
+    let mut settings = open_settings(main);
+    let opened = panel(main).expect("the window is open");
+    main.update(|window, _| window.activate_window());
+    main.run_until_parked();
+    assert!(!active(&mut settings));
 
-    click("close-settings", cx);
-    assert!(!shows("settings", cx));
-    assert_eq!(tab(cx), None);
+    // Opening it again brings it to the front.
+    click("open-settings", main);
+    assert!(active(&mut settings));
+    assert_eq!(panel(main), Some(opened));
+    assert_eq!(main.windows().len(), 2);
+
+    settings.simulate_keystrokes("escape");
+    assert!(window_called("Settings", main).is_none());
+    assert_eq!(panel(main), None);
 }
 
 #[gpui_kit::test]
@@ -137,19 +152,19 @@ fn a_setting_that_cannot_be_saved_stays_and_says_why(cx: &mut TestAppContext) {
     fs::create_dir_all(&folder.0).expect("the folder is made");
     let file = folder.0.join("settings.json");
     fs::write(&file, "{").expect("the file is written");
-    let (workspace, mut cx) = open(&folder, cx);
-    let cx = &mut cx;
+    let (workspace, mut main) = open(&folder, cx);
+    let main = &mut main;
 
-    click("open-settings", cx);
+    let cx = &mut open_settings(main);
     assert!(!shows("settings-error", cx));
     show_page("Query execution", cx);
     click(CHECKBOX, cx);
 
     assert!(shows("settings-error", cx));
     assert_eq!(fs::read_to_string(&file).expect("the file is read"), "{");
-    click("new-console", cx);
-    let console = output(&workspace, cx);
-    assert!(!new_tabs(&console, cx));
+    click("new-console", main);
+    let console = output(&workspace, main);
+    assert!(!new_tabs(&console, main));
 }
 
 #[gpui_kit::test]
@@ -158,7 +173,7 @@ fn the_chosen_theme_shows_at_once_and_is_kept(cx: &mut TestAppContext) {
     let (_, mut cx) = open(&folder, cx);
     let cx = &mut cx;
     let mode = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.theme().mode);
-    click("open-settings", cx);
+    let cx = &mut open_settings(cx);
     show_page("Appearance", cx);
 
     for (id, chosen, shown) in [
@@ -176,7 +191,7 @@ fn a_number_is_saved_as_typed_refused_out_of_range_and_reset(cx: &mut TestAppCon
     let folder = Folder::new("settings-number");
     let (_, mut cx) = open(&folder, cx);
     let cx = &mut cx;
-    click("open-settings", cx);
+    let cx = &mut open_settings(cx);
     show_page("Data grid", cx);
     assert!(!shows("reset-page_size", cx));
 
@@ -201,13 +216,14 @@ fn the_preview_follows_each_code_style_setting(cx: &mut TestAppContext) {
     let folder = Folder::new("settings-style");
     let (workspace, mut cx) = open(&folder, cx);
     let cx = &mut cx;
-    click("open-settings", cx);
+    let cx = &mut open_settings(cx);
     show_page("Code style", cx);
     assert!(shows("code-preview", cx));
     let preview = |cx: &mut VisualTestContext| {
         workspace.read_with(cx, |workspace, cx| {
-            let tab = workspace.editors().read(cx).settings_tab().cloned();
-            tab.expect("the tab is open").read(cx).preview.text(cx)
+            let settings = workspace.windows().read(cx).settings();
+            let settings = settings.expect("the window is open");
+            settings.read(cx).preview.text(cx)
         })
     };
     let first = preview(cx);
@@ -236,7 +252,7 @@ fn searching_leaves_the_settings_that_match_until_escape(cx: &mut TestAppContext
     let folder = Folder::new("settings-search");
     let (_, mut cx) = open(&folder, cx);
     let cx = &mut cx;
-    click("open-settings", cx);
+    let cx = &mut open_settings(cx);
 
     click("settings-search", cx);
     cx.update(|window, cx| window.input("null", cx));
@@ -271,7 +287,7 @@ fn the_ai_access_page_lists_each_data_source_and_its_access(cx: &mut TestAppCont
     let (_workspace, mut cx) = open(&folder, cx);
     let cx = &mut cx;
 
-    click("open-settings", cx);
+    let cx = &mut open_settings(cx);
     show_page("AI access", cx);
 
     cx.update(|window, cx| {
@@ -304,7 +320,7 @@ fn the_shortcuts_page_has_its_own_search(cx: &mut TestAppContext) {
     let folder = Folder::new("settings-shortcuts");
     let (_, mut cx) = open(&folder, cx);
     let cx = &mut cx;
-    click("open-settings", cx);
+    let cx = &mut open_settings(cx);
     show_page("Shortcuts", cx);
     assert!(shows("Execute", cx));
 

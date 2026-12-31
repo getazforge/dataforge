@@ -1,11 +1,11 @@
-//! The application's own commands: the settings tab, About and the console's line edits.
+//! The application's own commands: the settings, About and the console's line edits.
 
 use df_core::keymap::Action;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, Focusable, TestAppContext, VisualTestContext};
 
 use super::{chord, command_enabled, keys, run_command};
-use crate::settings_page::SettingsPanel;
+use crate::windows::tests::window_called;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{open, write};
 
@@ -26,44 +26,41 @@ fn click(id: impl Into<gpui_kit::ElementId>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// The settings tab, if it is open, on screen and holds the focus.
-fn focused_settings(
-    workspace: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> Option<Entity<SettingsPanel>> {
-    cx.run_until_parked();
-    let tab = workspace.read_with(cx, |workspace, cx| {
-        workspace.editors().read(cx).settings_tab().cloned()
-    })?;
-    cx.update(|window, cx| {
+/// Whether the settings window is in front, with the keyboard.
+fn settings_in_front(workspace: &Entity<Workspace>, main: &mut VisualTestContext) -> bool {
+    let mut settings = window_called("Settings", main).expect("the window is open");
+    let panel = workspace.read_with(main, |workspace, cx| {
+        workspace.windows().read(cx).settings().cloned()
+    });
+    let panel = panel.expect("the window is open");
+    settings.update(|window, cx| {
         window.render_frame(cx);
-        let shown = window.try_find("settings").is_some();
-        let focused = tab.focus_handle(cx).contains_focused(window, cx);
-        (shown && focused).then_some(tab)
+        let focus = panel.focus_handle(cx);
+        window.is_window_active() && focus.contains_focused(window, cx)
     })
 }
 
-/// Runs `open_settings` twice, with a new console covering the tab in between.
-fn opens_one_settings_tab(open_settings: impl Fn(&mut VisualTestContext), cx: &mut TestAppContext) {
+/// Runs `open_settings` twice, back in the main window in between.
+fn opens_one_window(open_settings: impl Fn(&mut VisualTestContext), cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx);
 
     open_settings(cx);
-    let opened = focused_settings(&workspace, cx).expect("the tab is open and focused");
-    click("new-console", cx);
-    assert_eq!(focused_settings(&workspace, cx), None);
+    cx.update(|window, _| window.activate_window());
+    assert!(!settings_in_front(&workspace, cx));
     open_settings(cx);
 
-    assert_eq!(focused_settings(&workspace, cx), Some(opened));
+    assert!(settings_in_front(&workspace, cx));
+    assert_eq!(cx.windows().len(), 2);
 }
 
 #[gpui_kit::test]
-fn the_settings_command_opens_one_tab_and_focuses_it_again(cx: &mut TestAppContext) {
-    opens_one_settings_tab(|cx| run_command("Settings", cx), cx);
+fn the_settings_command_opens_one_window_and_shows_it_again(cx: &mut TestAppContext) {
+    opens_one_window(|cx| run_command("Settings", cx), cx);
 }
 
 #[gpui_kit::test]
-fn the_chord_opens_one_settings_tab_and_focuses_it_again(cx: &mut TestAppContext) {
-    opens_one_settings_tab(|cx| keys(&chord(Action::Settings), cx), cx);
+fn the_chord_opens_one_settings_window_and_shows_it_again(cx: &mut TestAppContext) {
+    opens_one_window(|cx| keys(&chord(Action::Settings), cx), cx);
 }
 
 #[gpui_kit::test]

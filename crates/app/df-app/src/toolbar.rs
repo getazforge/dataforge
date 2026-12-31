@@ -7,6 +7,7 @@ use gpui_kit::*;
 use crate::editor_area::EditorArea;
 use crate::icons::icon_button;
 use crate::palette::PaletteHost;
+use crate::windows::Windows;
 
 /// The middle of the title bar: the editor actions and a toggle for each dock.
 pub fn toolbar(
@@ -69,10 +70,10 @@ pub fn search(palette: &Entity<PaletteHost>) -> Button {
     })
 }
 
-pub fn settings(editors: &Entity<EditorArea>) -> Button {
-    let editors = editors.clone();
-    icon_button("open-settings", IconName::Settings, "Settings").on_click(move |_, window, cx| {
-        editors.update(cx, |editors, cx| editors.open_settings(window, cx));
+pub fn settings(windows: &Entity<Windows>) -> Button {
+    let windows = windows.clone();
+    icon_button("open-settings", IconName::Settings, "Settings").on_click(move |_, _, cx| {
+        windows.update(cx, |windows, cx| windows.open_settings(cx));
     })
 }
 

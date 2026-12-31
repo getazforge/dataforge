@@ -8,8 +8,8 @@ use gpui_kit::component::dock::PanelId;
 use gpui_kit::*;
 
 use super::EditorArea;
+use crate::data_sources;
 use crate::table_designer::DesignerEvent;
-use crate::{data_sources, settings_page};
 
 #[derive(Default)]
 pub(super) struct Batch {
@@ -63,15 +63,10 @@ impl EditorArea {
         let Some(view) = area.panel(id).map(|panel| panel.view()) else {
             return false;
         };
-        match view.downcast::<settings_page::SettingsPanel>() {
-            Ok(panel) => panel.update(cx, |_, cx| cx.emit(settings_page::CloseRequested)),
-            Err(view) => {
-                let Ok(panel) = view.downcast::<data_sources::DataSourcesPanel>() else {
-                    return false;
-                };
-                panel.update(cx, |_, cx| cx.emit(data_sources::CloseRequested));
-            }
-        }
+        let Ok(panel) = view.downcast::<data_sources::DataSourcesPanel>() else {
+            return false;
+        };
+        panel.update(cx, |_, cx| cx.emit(data_sources::CloseRequested));
         true
     }
 

@@ -1,10 +1,11 @@
 use df_core::keymap::{Action, Keymap};
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{Entity, Focusable, Role, SharedString, TestAppContext, VisualTestContext, px};
+use gpui_kit::{Entity, Role, SharedString, TestAppContext, VisualTestContext, px};
 
 use crate::backend::BrowseCommand;
 use crate::explorer::tests::{SEP, browse, click, dialog_open};
 use crate::palette::tests::{chord, keys, open as open_listing, select_orders};
+use crate::windows::tests::window_called;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{open, write};
 
@@ -109,20 +110,12 @@ fn an_item_shows_its_chord(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn choosing_settings_opens_its_tab_and_focuses_it(cx: &mut TestAppContext) {
-    let (workspace, cx) = open(cx);
+fn choosing_settings_opens_its_window(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx);
 
     choose("File", "settings", cx);
-    cx.run_until_parked();
 
-    let tab = workspace.read_with(cx, |workspace, cx| {
-        workspace.editors().read(cx).settings_tab().cloned()
-    });
-    let tab = tab.expect("the tab is open");
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        assert!(tab.focus_handle(cx).contains_focused(window, cx));
-    });
+    assert!(window_called("Settings", cx).is_some());
 }
 
 #[gpui_kit::test]

@@ -67,29 +67,23 @@ fn reopening_walks_back_through_the_closed_consoles(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn reopening_brings_back_the_settings_and_data_sources_tabs(cx: &mut TestAppContext) {
+fn reopening_brings_back_the_data_sources_tab(cx: &mut TestAppContext) {
     let (workspace, _commands, cx) = open(cx);
-    press("open-settings", cx);
     press("open-data-sources", cx);
-    choose(Tab::Settings, CLOSE, cx);
     choose(Tab::DataSources, CLOSE, cx);
 
     choose(Tab::Console(1), REOPEN, cx);
-    choose(Tab::Console(1), REOPEN, cx);
 
-    assert_eq!(
-        tabs(&workspace, cx)[0],
-        ["Console 1", "DataSourcesPanel", "SettingsPanel"]
-    );
+    assert_eq!(tabs(&workspace, cx)[0], ["Console 1", "DataSourcesPanel"]);
     assert!(!enabled(Tab::Console(1), cx)[4]);
 }
 
 #[gpui_kit::test]
 fn a_tab_opened_again_meanwhile_is_not_offered(cx: &mut TestAppContext) {
     let (_, _commands, cx) = open(cx);
-    press("open-settings", cx);
-    choose(Tab::Settings, CLOSE, cx);
-    press("open-settings", cx);
+    press("open-data-sources", cx);
+    choose(Tab::DataSources, CLOSE, cx);
+    press("open-data-sources", cx);
 
-    assert!(!enabled(Tab::Settings, cx)[4]);
+    assert!(!enabled(Tab::DataSources, cx)[4]);
 }

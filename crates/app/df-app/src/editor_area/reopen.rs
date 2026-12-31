@@ -4,14 +4,13 @@ use df_core::workspace::OpenTab;
 use gpui_kit::*;
 
 use super::EditorArea;
-use crate::{data_sources, settings_page};
+use crate::data_sources;
 
 /// How many closed tabs are remembered.
 const KEPT: usize = 20;
 
 pub(super) enum ClosedTab {
     Console { title: SharedString, saved: OpenTab },
-    Settings,
     DataSources,
 }
 
@@ -29,10 +28,8 @@ impl EditorArea {
 
     /// Remembers a tab that is not a console, by its panel's name.
     pub(super) fn remember_tab(&mut self, panel_name: &str) {
-        match panel_name {
-            settings_page::PANEL_NAME => self.remember(ClosedTab::Settings),
-            data_sources::PANEL_NAME => self.remember(ClosedTab::DataSources),
-            _ => {}
+        if panel_name == data_sources::PANEL_NAME {
+            self.remember(ClosedTab::DataSources);
         }
     }
 
@@ -47,12 +44,11 @@ impl EditorArea {
         self.last_reopenable().is_some()
     }
 
-    /// The settings or data sources tab opened again meanwhile has nothing to bring
+    /// The data sources tab opened again meanwhile has nothing to bring
     /// back.
     fn last_reopenable(&self) -> Option<usize> {
         self.closed.iter().rposition(|tab| match tab {
             ClosedTab::Console { .. } => true,
-            ClosedTab::Settings => self.settings_tab.is_none(),
             ClosedTab::DataSources => self.data_sources.is_none(),
         })
     }
@@ -73,7 +69,6 @@ impl EditorArea {
                 let number = self.open_tab(Some(title), saved, window, cx);
                 self.focus(number, window, cx);
             }
-            ClosedTab::Settings => self.open_settings(window, cx),
             ClosedTab::DataSources => self.open_data_sources(window, cx),
         }
     }
