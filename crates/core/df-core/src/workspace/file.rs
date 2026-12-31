@@ -46,6 +46,9 @@ pub(super) struct WorkspaceFile {
     /// Absent until it is opened.
     #[serde(default)]
     pub(super) value_panel: Option<SavedDock>,
+    /// The folders of the disk listed among the query files. Absent until one is attached.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) attached_folders: Vec<PathBuf>,
 }
 
 impl WorkspaceFile {
