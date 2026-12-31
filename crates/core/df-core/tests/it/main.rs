@@ -19,4 +19,5 @@ mod parameters;
 mod postgres;
 mod related;
 mod saved_formats;
+mod script_commit;
 mod sqlite;

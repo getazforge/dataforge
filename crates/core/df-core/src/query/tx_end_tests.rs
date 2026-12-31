@@ -273,6 +273,17 @@ async fn a_script_stops_where_a_statement_ends_its_transaction() {
 }
 
 #[tokio::test]
+async fn a_batch_that_ends_the_transaction_last_is_warned_about() {
+    for script in ["insert; if 1 = 1 commit", "insert; exec p"] {
+        let mut tab = tab_reporting(TxMode::Auto, "0", &[]);
+        let run = tab.run_script(script, ScriptMode::SingleTransaction).await;
+
+        assert_eq!(run.not_run, 0, "{script}");
+        assert!(matches!(run.transaction, Some(TxEnd::Failed(_))), "{run:?}");
+    }
+}
+
+#[tokio::test]
 async fn other_engines_are_not_asked_about_their_transaction() {
     for engine in [Engine::Postgres, Engine::MySql, Engine::Sqlite] {
         let mut tab = scripted_tab(engine, TxMode::Auto, &["nope"]);
