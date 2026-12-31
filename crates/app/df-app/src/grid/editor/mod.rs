@@ -18,6 +18,7 @@ use super::copy::CopySelection;
 use super::delegate::GridDelegate;
 use super::range::{ExtendDown, ExtendLeft, ExtendRight, ExtendUp};
 use super::record;
+use super::value;
 use crate::shortcuts::bind_keystroke;
 
 mod commit;
@@ -50,6 +51,7 @@ pub fn bind_keys(cx: &mut App) {
     bind_keystroke("secondary-c", CopySelection, CONTEXT, cx);
     commands::bind_keys(cx);
     record::bind_keys(cx);
+    value::bind_keys(cx);
 }
 
 #[derive(Clone)]

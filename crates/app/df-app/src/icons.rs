@@ -77,6 +77,7 @@ icon_assets!(
         TextAlignStart,
         TextCursorInput,
         TextSearch,
+        TextWrap,
         ToggleLeft,
         Trash,
         Type,

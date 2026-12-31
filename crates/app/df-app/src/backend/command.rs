@@ -8,6 +8,7 @@ use df_core::grid::full_text::{TextFound, TextQuery};
 use df_core::grid::related::Relation;
 use df_core::import::Sample;
 use df_core::usages::Usages;
+use df_core::value_panel::Part;
 use df_core::{Confirmation, CoreError, Format, ObjectPath, ScriptConfirmation};
 use df_driver_api::{
     Engine, HashFieldEdit, KeyPage, KeyValue, RowSet, SchemaObjects, TableDefinition, TableDetails,
@@ -18,7 +19,7 @@ use super::completion::CompletionRequest;
 use super::{
     ActiveSource, CellEdit, Changed, CompareRequest, CopyRequest, DdlRequest, DocumentRequest,
     Documentation, Edited, Export, ExportText, Import, KeyAt, KeySearch, Lent, ListedSchemas, Page,
-    QueryCommand, Staging, SubmitFrom, Submitted, TableRows,
+    QueryCommand, Staging, SubmitFrom, Submitted, TableRows, ValueAt,
 };
 
 pub(super) type Reply<T> = oneshot::Sender<Result<T, CoreError>>;
@@ -86,6 +87,9 @@ pub enum BrowseCommand {
     SearchText(TextQuery, String, String, Reply<Option<TextFound>>),
     /// Cancels either on the server.
     StopSearch,
+    /// Reads the first part of a value, or the next one of the open value. Dropping the
+    /// answer cancels it.
+    ReadValue(Option<ValueAt>, Reply<Part>),
     /// Drops the sessions a lost connection left behind; the next request opens others.
     Reconnect,
     Keys(KeySearch, Reply<KeyPage>),

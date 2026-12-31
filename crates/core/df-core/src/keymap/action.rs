@@ -31,10 +31,11 @@ pub enum Action {
     MoveToFolder,
     ToggleBookmark,
     GoToRelated,
+    ValuePanel,
 }
 
 impl Action {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::Execute,
         Self::Refresh,
         Self::OpenData,
@@ -65,6 +66,7 @@ impl Action {
         Self::MoveToFolder,
         Self::ToggleBookmark,
         Self::GoToRelated,
+        Self::ValuePanel,
     ];
 
     /// The stable name of the action.
@@ -100,6 +102,7 @@ impl Action {
             Self::MoveToFolder => "move_to_folder",
             Self::ToggleBookmark => "toggle_bookmark",
             Self::GoToRelated => "go_to_related",
+            Self::ValuePanel => "value_panel",
         }
     }
 
@@ -116,6 +119,7 @@ impl Action {
                 | Self::ManageColumns
                 | Self::RecordView
                 | Self::GoToRelated
+                | Self::ValuePanel
         )
     }
 

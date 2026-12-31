@@ -7,4 +7,4 @@ mod value;
 
 pub(crate) use copy::without_utc;
 pub use copy::{ColumnMap, CopyMode, CopyPlan, TableId, copy_table};
-pub(crate) use value::{Class, read_columns, select, use_utc};
+pub(crate) use value::{Class, read_columns, select, use_exact_values, use_utc};

@@ -119,6 +119,8 @@ pub struct GridDelegate {
     pub(super) header_menu: Option<Subscription>,
     /// Another table to ask about or to show, until the panel has done so.
     pub(super) switch: Option<Switch>,
+    /// The value panel is to be opened, until the panel has done so.
+    pub(super) show_value: bool,
     /// The row to scroll to, until the panel has told the view on screen.
     pub(super) reveal: Option<usize>,
     /// The focus of the view that shows the rows, when it is not the table.
@@ -167,6 +169,7 @@ impl GridDelegate {
             preview: None,
             header_menu: None,
             switch: None,
+            show_value: false,
             reveal: None,
             view_focus: None,
             disconnected: false,

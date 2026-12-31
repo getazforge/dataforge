@@ -1,0 +1,41 @@
+{
+  "config": {
+    "name": "shop-postgres",
+    "engine": "postgres",
+    "host": "db.example.test",
+    "port": 5432,
+    "database": "shop",
+    "user": "demo",
+    "read_only": false,
+    "ssl_mode": {
+      "verify-full": {
+        "root_cert": "/etc/demo/ca.crt"
+      }
+    },
+    "properties": [
+      [
+        "statement_timeout",
+        "5000"
+      ],
+      [
+        "search_path",
+        "sales"
+      ]
+    ]
+  },
+  "password_storage": "keychain",
+  "password_ref": "demo-ref-5432",
+  "application_name": "demo-app",
+  "ssh": {
+    "host": "bastion.example.test",
+    "port": 2222,
+    "user": "tunnel",
+    "key_file": "/etc/demo/tunnel_ed25519",
+    "known_hosts": "/etc/demo/known_hosts"
+  },
+  "ai_access": "read_only",
+  "color": "red",
+  "environment": "production",
+  "no_history": true,
+  "position": 0
+}

@@ -5,9 +5,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use df_core::ObjectKind;
 use df_core::workspace::{
-    Bookmark, BookmarkedObject, Caret, ExplorerLayout, HistoryEntry, HistoryOutcome, LocalHistory,
-    OpenTab, QueryFile, QueryHistory, Revision, SavedColumn, SavedDock, SavedLayout, SavedTab,
-    TableKey,
+    Bookmark, BookmarkedObject, Caret, ExplorerLayout, ExportChoice, FieldChoice, HistoryEntry,
+    HistoryOutcome, LocalHistory, OpenTab, QueryFile, QueryHistory, Revision, SavedColumn,
+    SavedDock, SavedLayout, SavedTab, TableKey,
 };
 use df_sql::Dialect;
 
@@ -193,4 +193,15 @@ pub(super) fn explorer() -> ExplorerLayout {
         });
     }
     layout
+}
+
+/// How rows were last exported, which `v0.1.1` started to save.
+pub(super) fn export(version: &str) -> Option<ExportChoice> {
+    (version != "v0.1.0").then(|| ExportChoice {
+        format: "Hash-separated".into(),
+        fields: Some(FieldChoice {
+            header: false,
+            null_text: "\\N".into(),
+        }),
+    })
 }

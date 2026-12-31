@@ -101,6 +101,18 @@ fn a_file_becomes_a_table_with_the_types_chosen(cx: &mut TestAppContext) {
     assert!(matches!(browse(&mut commands), BrowseCommand::Schema(schema, _) if schema == "s"));
 }
 
+/// MySQL may leave the table there.
+#[gpui_kit::test]
+fn a_failed_import_shows_what_is_left_of_the_schema(cx: &mut TestAppContext) {
+    let (mut commands, cx) = open(schema_id(), "codes.csv", cx);
+    press("import-run", cx);
+    let (_, reply) = begin(&mut commands, cx);
+    let failed = reply.send(Err(CoreError::ImportCancelled));
+    assert!(failed.is_ok(), "it is waited for");
+    cx.run_until_parked();
+    assert!(matches!(browse(&mut commands), BrowseCommand::Schema(schema, _) if schema == "s"));
+}
+
 #[gpui_kit::test]
 fn a_taken_name_is_told_beside_it_and_not_sent(cx: &mut TestAppContext) {
     let (mut commands, cx) = open(tables_id(), "t.csv", cx);
