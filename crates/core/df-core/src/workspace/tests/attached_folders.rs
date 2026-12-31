@@ -16,11 +16,14 @@ fn a_folder_is_attached_once_and_detached_without_touching_it() {
     store.attach_folder("p", &scripts.join(".")).unwrap();
     assert_eq!(
         config.open().load_attached_folders("p").unwrap(),
-        [real.clone()]
+        std::slice::from_ref(&real)
     );
     // Saving something else keeps it.
     store.save("p", &[]).unwrap();
-    assert_eq!(store.load_attached_folders("p").unwrap(), [real.clone()]);
+    assert_eq!(
+        store.load_attached_folders("p").unwrap(),
+        std::slice::from_ref(&real)
+    );
 
     store.detach_folder("p", &real).unwrap();
     assert!(store.load_attached_folders("p").unwrap().is_empty());
