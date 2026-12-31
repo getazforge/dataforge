@@ -7,7 +7,7 @@ use df_core::{CoreError, Field, Format, Part, Problem};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{SharedString, TestAppContext, VisualTestContext};
 
-use super::tests::{begin, sample, show, told};
+use super::tests::{begin, sample, show, stored, told};
 use crate::backend::BrowseCommand;
 use crate::data_sources::tests::type_text;
 use crate::explorer::tests::{
@@ -94,7 +94,7 @@ fn a_file_becomes_a_table_with_the_types_chosen(cx: &mut TestAppContext) {
     let created = created.script(df_driver_api::Engine::Postgres);
     assert_eq!(created.expect("it can be written").script(), chosen);
 
-    reply.send(Ok(2)).expect("it is waited for");
+    reply.send(Ok(stored(2))).expect("it is waited for");
     let done = ("Imported codes.csv".into(), "2 rows".into());
     assert_eq!(told(cx), Some(done));
     // The explorer shows the table.
