@@ -23,6 +23,8 @@ pub struct ToolRun {
     pub stderr: String,
     /// The connection's properties the tool could not take.
     pub left_out: Vec<String>,
+    /// The connection's properties the tool replaced with its own settings.
+    pub overridden: Vec<String>,
 }
 
 impl std::fmt::Display for ToolRun {
@@ -31,8 +33,13 @@ impl std::fmt::Display for ToolRun {
             Some(code) => write!(f, "`{}` exited with code {code}", self.command_line)?,
             None => write!(f, "`{}` was stopped by a signal", self.command_line)?,
         }
-        if !self.left_out.is_empty() {
-            write!(f, "\nproperties left out: {}", self.left_out.join(", "))?;
+        for (label, names) in [
+            ("properties left out", &self.left_out),
+            ("properties the tool sets itself", &self.overridden),
+        ] {
+            if !names.is_empty() {
+                write!(f, "\n{label}: {}", names.join(", "))?;
+            }
         }
         for output in [&self.stdout, &self.stderr] {
             if !output.is_empty() {
@@ -97,6 +104,7 @@ pub(super) async fn finish(
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         left_out: command.left_out.clone(),
+        overridden: command.overridden.clone(),
     })
 }
 
@@ -291,7 +299,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_non_zero_exit_is_an_error_carrying_the_output() {
-        let (profile, secrets) = profile();
+        let (mut profile, secrets) = profile();
+        profile.config.properties = vec![("statement_timeout".into(), "500".into())];
         let mut options = DumpOptions::new(DumpFormat::Plain, "catalog", "out.sql");
         // Cargo exists wherever tests run, and rejects pg_dump's arguments.
         options.tool = env!("CARGO").into();
@@ -305,6 +314,7 @@ mod tests {
         assert_ne!(run.exit_code, Some(0));
         assert!(run.stderr.contains("--host"), "{}", run.stderr);
         assert!(shown.contains(run.stderr.trim_end()));
+        assert!(shown.contains("\nproperties the tool sets itself: statement_timeout\n"));
         assert!(!shown.contains(PASSWORD));
     }
 
