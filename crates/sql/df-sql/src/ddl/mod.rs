@@ -4,6 +4,7 @@
 mod alter;
 mod create;
 mod index;
+mod key;
 pub mod mssql;
 pub mod mysql;
 mod object;
@@ -18,17 +19,18 @@ mod view;
 
 pub use alter::{
     add_check, add_column, add_constraint, add_foreign_key, add_primary_key, add_unique,
-    drop_column, drop_constraint, drop_default, drop_not_null, rename_column, retype_column,
-    set_default, set_not_null,
+    drop_column, drop_constraint, drop_default, drop_not_null, rename_column, rename_constraint,
+    retype_column, set_default, set_not_null,
 };
 pub use create::{
-    Column, Constraint, ForeignKey, Index, PartitionOf, Partitioning, TableDesign,
-    create_design_index, create_partitioned_table, create_table,
+    Column, Constraint, Index, PartitionOf, Partitioning, TableDesign, create_design_index,
+    create_partitioned_table, create_table,
 };
 pub use index::{
     cluster_on_index, comment_on_index, create_index, drop_index, replica_identity_using_index,
     set_index_tablespace,
 };
+pub use key::{ForeignKey, ReferentialAction, TableKey};
 pub use read::{Listed, check_condition, listed, mentions};
 pub use routine::{
     RoutineKind, drop_routine, lowercase_keywords, rename_routine, routine_signature,

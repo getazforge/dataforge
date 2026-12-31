@@ -8,7 +8,7 @@ use df_driver_api::{
 use df_sql::Dialect;
 use df_sql::ddl::{check_condition, listed, mentions};
 
-use super::{ColumnId, DraftCheck, DraftColumn, DraftForeignKey, DraftIndex, DraftKey};
+use super::{ColumnId, DraftCheck, DraftColumn, DraftForeignKey, DraftIndex, DraftKey, DraftPair};
 use super::{OnServer, TableDraft};
 use crate::CoreError;
 use crate::schema::dialect;
@@ -115,11 +115,20 @@ impl TableDraft {
             })
         };
         let primary = starts("PRIMARY KEY");
+        // SQLite does not say how its keys are called, and MySQL calls every primary key
+        // the same.
+        let named = dialect != Dialect::Sqlite && !(primary && dialect == Dialect::MySql);
+        let name = if named {
+            found.name.clone()
+        } else {
+            String::new()
+        };
         if primary || starts("UNIQUE") {
             let read = listed(dialect, definition);
             let columns = self.ids(&read.columns);
             self.keys.push(DraftKey {
                 primary,
+                name,
                 server: on_server(read.plain && columns.is_some()),
                 columns: columns.unwrap_or_default(),
             });
@@ -128,11 +137,21 @@ impl TableDraft {
             let columns = self.ids(&read.columns);
             let (ref_schema, ref_table) = found.references.clone().unwrap_or_default();
             self.foreign_keys.push(DraftForeignKey {
+                name,
                 server: on_server(read.plain && columns.is_some()),
-                columns: columns.unwrap_or_default(),
+                pairs: columns
+                    .unwrap_or_default()
+                    .into_iter()
+                    .zip(read.referenced_columns)
+                    .map(|(column, target)| DraftPair {
+                        column: Some(column),
+                        target,
+                    })
+                    .collect(),
                 ref_schema,
                 ref_table,
-                ref_columns: read.referenced_columns,
+                on_delete: read.on_delete,
+                on_update: read.on_update,
             });
         } else {
             // A check, or a constraint only the server knows how to write.

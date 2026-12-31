@@ -2,6 +2,7 @@
 //! in the tree, and the changes that make the server's table the draft's.
 
 use df_driver_api::Engine;
+use df_sql::Dialect;
 
 use super::script::declared;
 use super::{ColumnId, Part, TableDraft};
@@ -86,10 +87,10 @@ impl TableDraft {
     }
 
     /// The server's primary key, when no key of the draft is it any more.
-    pub(super) fn dropped_primary_key(&self) -> Option<OnServer> {
+    pub(super) fn dropped_primary_key(&self) -> Option<&DraftKey> {
         let old = self.original()?.keys.iter().find(|key| key.primary)?;
         let kept = self.keys.iter().any(|key| key.same_one(old));
-        old.server.clone().filter(|_| !kept)
+        (!kept).then_some(old)
     }
 
     pub fn status(&self, part: Part, position: usize) -> Status {
@@ -162,27 +163,25 @@ impl TableDraft {
     /// back: `present` are the server's columns the draft had before.
     fn take_back_column(&mut self, before: &Self, present: &[ColumnId]) {
         let now = self.ids_present(before);
-        let take_back = |columns: &mut Vec<ColumnId>, old: &[ColumnId]| {
-            let of = |ids: &[ColumnId]| -> Vec<ColumnId> {
-                old.iter().copied().filter(|id| ids.contains(id)).collect()
-            };
-            if *columns == of(present) {
-                *columns = of(&now);
-            }
-        };
         for key in &mut self.keys {
             if let Some(old) = before.keys.iter().find(|old| old.same_one(key)) {
-                take_back(&mut key.columns, &old.columns);
+                take_back(&mut key.columns, &old.columns, present, &now, |&id| {
+                    Some(id)
+                });
             }
         }
         for key in &mut self.foreign_keys {
             if let Some(old) = before.foreign_keys.iter().find(|old| old.same_one(key)) {
-                take_back(&mut key.columns, &old.columns);
+                take_back(&mut key.pairs, &old.pairs, present, &now, |pair| {
+                    pair.column
+                });
             }
         }
         for index in &mut self.indexes {
             if let Some(old) = before.indexes.iter().find(|old| old.same_one(index)) {
-                take_back(&mut index.columns, &old.columns);
+                take_back(&mut index.columns, &old.columns, present, &now, |&id| {
+                    Some(id)
+                });
             }
         }
     }
@@ -202,7 +201,16 @@ impl TableDraft {
         };
         let mut changes: Vec<TableChange> = Vec::new();
 
-        let old = not_in(&before.foreign_keys, &self.foreign_keys);
+        let mut old_keys = before.keys.clone();
+        let mut old_foreign_keys = before.foreign_keys.clone();
+        let mut named = take_names(&mut old_keys, &self.keys, |key| &mut key.name);
+        // MySQL cannot rename a foreign key: it is made again.
+        if dialect != Dialect::MySql {
+            let now = &self.foreign_keys;
+            named.extend(take_names(&mut old_foreign_keys, now, |key| &mut key.name));
+        }
+
+        let old = not_in(&old_foreign_keys, &self.foreign_keys);
         changes.extend(old.map(|key| TableChange::DropForeignKey {
             name: name(&key.server),
         }));
@@ -210,7 +218,7 @@ impl TableDraft {
         changes.extend(old.map(|index| TableChange::DropIndex {
             name: name(&index.server),
         }));
-        changes.extend(not_in(&before.keys, &self.keys).map(|key| {
+        changes.extend(not_in(&old_keys, &self.keys).map(|key| {
             let name = name(&key.server);
             match key.primary {
                 true => TableChange::DropPrimaryKey { name },
@@ -222,6 +230,12 @@ impl TableDraft {
             name: name(&check.server),
         }));
 
+        let renamed = renames(&named).into_iter();
+        changes.extend(renamed.map(|(name, new_name)| TableChange::RenameKey {
+            name,
+            new_name: new_name.trim().to_owned(),
+        }));
+
         let gone = gone(&before.columns, &self.columns);
         changes.extend(gone.iter().map(|&at| TableChange::DropColumn {
             name: before.columns[at].name.clone(),
@@ -231,7 +245,13 @@ impl TableDraft {
             .iter()
             .filter_map(|now| Some((before.column(now.id)?, now)))
             .collect();
-        changes.extend(renames(&kept));
+        let names: Vec<_> = kept
+            .iter()
+            .map(|(old, new)| (old.name.clone(), new.name.clone()))
+            .collect();
+        let renamed = renames(&names).into_iter();
+        changes
+            .extend(renamed.map(|(name, new_name)| TableChange::RenameColumn { name, new_name }));
         for column in &self.columns {
             if before.column(column.id).is_none() && !self.is_unused(column) {
                 changes.push(TableChange::AddColumn(declared(column, dialect)));
@@ -241,11 +261,11 @@ impl TableDraft {
             changes.extend(altered(old, new));
         }
 
-        changes.extend(not_in(&self.keys, &before.keys).map(|key| {
-            let columns = self.column_names(&key.columns);
+        changes.extend(not_in(&self.keys, &old_keys).map(|key| {
+            let built = self.built_key(key);
             match key.primary {
-                true => TableChange::AddPrimaryKey { columns },
-                false => TableChange::AddUnique { columns },
+                true => TableChange::AddPrimaryKey(built),
+                false => TableChange::AddUnique(built),
             }
         }));
         let new = not_in(&self.indexes, &before.indexes);
@@ -254,30 +274,73 @@ impl TableDraft {
         changes.extend(new.map(|check| TableChange::AddCheck {
             expression: check.expression.clone(),
         }));
-        let new = not_in(&self.foreign_keys, &before.foreign_keys);
+        let new = not_in(&self.foreign_keys, &old_foreign_keys);
         changes.extend(new.map(|key| TableChange::AddForeignKey(self.built_foreign_key(key))));
         changes
     }
 }
 
-/// The renames of the columns, each to a name that is free by then. Names that swap go
-/// through one that no column has.
-fn renames(columns: &[(&DraftColumn, &DraftColumn)]) -> Vec<TableChange> {
-    let mut left: Vec<(String, String)> = columns
+/// Gives those of `before` that only have another name now that name, and returns every
+/// old name with the new one.
+fn take_names<T: Item>(
+    before: &mut [T],
+    now: &[T],
+    name: impl Fn(&mut T) -> &mut String,
+) -> Vec<(String, String)> {
+    let mut names = Vec::new();
+    for old in before {
+        let Some(new) = now.iter().find(|new| new.same_one(old)) else {
+            continue;
+        };
+        let new_name = name(&mut new.clone()).clone();
+        let mut renamed = old.clone();
+        let old_name = std::mem::replace(name(&mut renamed), new_name.clone());
+        // One without a name is made again, for the server to make its name up.
+        let blank = old_name.is_empty() || new_name.trim().is_empty();
+        if renamed == *new && !blank {
+            *old = renamed;
+            names.push((old_name, new_name));
+        }
+    }
+    names
+}
+
+/// Gives back to `columns` those of `old` that are in `now`, when it only lost the ones
+/// that are not in `present`.
+fn take_back<T: Clone + PartialEq>(
+    columns: &mut Vec<T>,
+    old: &[T],
+    present: &[ColumnId],
+    now: &[ColumnId],
+    id: impl Fn(&T) -> Option<ColumnId>,
+) {
+    let of = |ids: &[ColumnId]| -> Vec<T> {
+        let there = |column: &&T| id(column).is_some_and(|id| ids.contains(&id));
+        old.iter().filter(there).cloned().collect()
+    };
+    if *columns == of(present) {
+        *columns = of(now);
+    }
+}
+
+/// The renames, of old names to new ones, each to a name that is free by then. Names that
+/// swap go through one that nothing has.
+fn renames(names: &[(String, String)]) -> Vec<(String, String)> {
+    let mut left: Vec<(String, String)> = names
         .iter()
-        .filter(|(old, new)| old.name != new.name)
-        .map(|(old, new)| (old.name.clone(), new.name.clone()))
+        .filter(|(old, new)| old != new)
+        .cloned()
         .collect();
-    let mut changes = Vec::new();
+    let mut renames = Vec::new();
     while !left.is_empty() {
         let free = |name: &str| !left.iter().any(|(old, _)| old == name);
         let (name, new_name) = match left.iter().position(|(_, new)| free(new)) {
             Some(at) => left.remove(at),
             None => {
                 let mut spare = format!("{}_old", left[0].0);
-                while columns
+                while names
                     .iter()
-                    .any(|(old, new)| old.name == spare || new.name == spare)
+                    .any(|(old, new)| *old == spare || *new == spare)
                 {
                     spare.push('_');
                 }
@@ -285,9 +348,9 @@ fn renames(columns: &[(&DraftColumn, &DraftColumn)]) -> Vec<TableChange> {
                 (name, spare)
             }
         };
-        changes.push(TableChange::RenameColumn { name, new_name });
+        renames.push((name, new_name));
     }
-    changes
+    renames
 }
 
 /// What changed in a column besides its name. A default goes before the type changes,

@@ -4,91 +4,21 @@
 
 mod diff;
 mod load;
+mod parts;
 mod script;
 #[cfg(test)]
 mod tests;
 
 pub use diff::Status;
+pub use parts::{
+    ColumnId, DraftCheck, DraftColumn, DraftForeignKey, DraftIndex, DraftKey, DraftPair, OnServer,
+    Part,
+};
 pub use script::{Field, Problem};
 
 use std::sync::Arc;
 
 use load::Loaded;
-
-/// Tells a column apart from the others whatever it is called.
-pub type ColumnId = u32;
-
-/// The kinds of thing a table is made of, each with a list of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Part {
-    Column,
-    /// The primary key and the unique constraints.
-    Key,
-    ForeignKey,
-    Index,
-    Check,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DraftColumn {
-    pub id: ColumnId,
-    pub name: String,
-    /// SQL, with any clause the user writes after the type.
-    pub data_type: String,
-    pub not_null: bool,
-    /// An SQL expression; empty for none.
-    pub default: String,
-    /// The default is the server's way of generating the value, which stays as it is.
-    pub fixed_default: bool,
-    pub comment: String,
-}
-
-/// What the server knows a key, a check or an index of its own by.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OnServer {
-    pub name: String,
-    /// Set when it says more than the draft can hold, to what the server prints: it can
-    /// be removed, but not edited.
-    pub locked: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DraftKey {
-    /// A table has one primary key at most: see [`TableDraft::set_primary_key`].
-    pub primary: bool,
-    /// In key order.
-    pub columns: Vec<ColumnId>,
-    /// `None` for one that is not on the server.
-    pub server: Option<OnServer>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DraftForeignKey {
-    pub columns: Vec<ColumnId>,
-    pub ref_schema: String,
-    pub ref_table: String,
-    /// Paired with `columns` by position.
-    pub ref_columns: Vec<String>,
-    pub server: Option<OnServer>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DraftIndex {
-    /// Empty for one made of the table's and the columns' names.
-    pub name: String,
-    pub columns: Vec<ColumnId>,
-    pub unique: bool,
-    pub server: Option<OnServer>,
-    /// The columns a locked one uses, in its expressions and clauses too.
-    uses: Vec<ColumnId>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DraftCheck {
-    /// A boolean SQL expression.
-    pub expression: String,
-    pub server: Option<OnServer>,
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TableDraft {
@@ -155,7 +85,7 @@ impl TableDraft {
     }
 
     /// Adds an empty one at the end and returns its position. The first key is the
-    /// primary key; a foreign key starts in the table's own schema.
+    /// primary key; a foreign key starts in the table's own schema, with a pair to fill in.
     pub fn add(&mut self, part: Part) -> usize {
         match part {
             Part::Column => {
@@ -174,6 +104,7 @@ impl TableDraft {
             }
             Part::ForeignKey => self.foreign_keys.push(DraftForeignKey {
                 ref_schema: self.schema.clone(),
+                pairs: vec![DraftPair::default()],
                 ..DraftForeignKey::default()
             }),
             Part::Index => self.indexes.push(DraftIndex::default()),
@@ -203,21 +134,12 @@ impl TableDraft {
     /// again with fewer.
     fn forget_column(&mut self, id: ColumnId) {
         self.set_in_primary_key(id, false);
-        let kept = |columns: &mut Vec<ColumnId>, server: &Option<OnServer>| {
-            if !columns.contains(&id) {
-                return true;
-            }
-            columns.retain(|&of| of != id);
-            server
-                .as_ref()
-                .is_none_or(|server| server.locked.is_none() && !columns.is_empty())
-        };
         self.keys
-            .retain_mut(|key| kept(&mut key.columns, &key.server));
+            .retain_mut(|key| without(&mut key.columns, &id, |of| of, &key.server));
         self.foreign_keys
-            .retain_mut(|key| kept(&mut key.columns, &key.server));
+            .retain_mut(|key| without(&mut key.pairs, &Some(id), |pair| &pair.column, &key.server));
         self.indexes.retain_mut(|index| {
-            !index.uses.contains(&id) && kept(&mut index.columns, &index.server)
+            !index.uses.contains(&id) && without(&mut index.columns, &id, |of| of, &index.server)
         });
     }
 
@@ -238,11 +160,13 @@ impl TableDraft {
             Part::Key => {
                 let mut copy = self.keys[position].clone();
                 copy.primary = false;
+                copy.name = suffixed(&copy.name);
                 copy.server = None;
                 self.keys.insert(at, copy);
             }
             Part::ForeignKey => {
                 let mut copy = self.foreign_keys[position].clone();
+                copy.name = suffixed(&copy.name);
                 copy.server = None;
                 self.foreign_keys.insert(at, copy);
             }
@@ -289,10 +213,11 @@ impl TableDraft {
             &column.comment,
         ];
         let keyed = self.keys.iter().map(|key| &key.columns);
-        let keyed = keyed.chain(self.foreign_keys.iter().map(|key| &key.columns));
         let mut keyed = keyed.chain(self.indexes.iter().map(|index| &index.columns));
+        let mut pairs = self.foreign_keys.iter().flat_map(|key| &key.pairs);
         typed.iter().all(|text| text.trim().is_empty())
             && !keyed.any(|columns| columns.contains(&column.id))
+            && !pairs.any(|pair| pair.column == Some(column.id))
     }
 
     pub fn column(&self, id: ColumnId) -> Option<&DraftColumn> {
@@ -326,8 +251,8 @@ impl TableDraft {
             let at = found.unwrap_or_else(|| {
                 let key = DraftKey {
                     primary: true,
-                    server: self.dropped_primary_key(),
-                    ..DraftKey::default()
+                    columns: Vec::new(),
+                    ..self.dropped_primary_key().cloned().unwrap_or_default()
                 };
                 self.keys.insert(0, key);
                 0
@@ -365,6 +290,21 @@ impl TableDraft {
         parts.retain(|part| !part.is_empty());
         parts.join("_")
     }
+}
+
+/// Takes the column `id` out of `columns`, and says whether what they are of stays.
+fn without<T, Id: PartialEq>(
+    columns: &mut Vec<T>,
+    id: &Id,
+    id_of: impl Fn(&T) -> &Id,
+    server: &Option<OnServer>,
+) -> bool {
+    let before = columns.len();
+    columns.retain(|column| id_of(column) != id);
+    columns.len() == before
+        || server
+            .as_ref()
+            .is_none_or(|server| server.locked.is_none() && !columns.is_empty())
 }
 
 /// A blank name stays blank.
