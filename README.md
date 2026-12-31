@@ -30,7 +30,7 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 | In the desktop app | Engines and notes |
 |---|---|
 | Saved data sources, several connected at once, connection test, passwords in the OS keychain or not stored | all |
-| TLS | PostgreSQL, SQL Server, MongoDB. **Not MySQL, MariaDB or Redis** |
+| TLS | PostgreSQL, SQL Server, MongoDB. New PostgreSQL connections to another machine check the certificate. **Not MySQL, MariaDB or Redis** |
 | SSH tunnel | all server engines |
 | Data sources made from SQL files | their objects in the explorer |
 | Explorer: object tree, schema chooser, filter, find object | contents depend on the engine |
@@ -38,10 +38,10 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 | Completion of columns, tables and joins; unknown table marks | PostgreSQL, MySQL, MariaDB, SQL Server. MongoDB: collections, methods and fields. SQLite: keywords |
 | Data grid: paged results, server-side filter and sort, staged edits with preview, follow foreign keys, aggregates | SQL tables; MongoDB collections have their own editing |
 | Redis key viewer | hash fields can be edited, the rest is read-only |
-| Create and alter tables; drop, truncate, rename; generate DDL | SQL engines |
+| Create and change tables in a designer with a live SQL preview; drop, truncate, rename; generate DDL | SQL engines |
 | Explain plan | tree: PostgreSQL, MySQL, SQL Server; raw text: PostgreSQL, MySQL |
-| Import a CSV, TSV or JSON file into a table | PostgreSQL, SQLite, SQL Server |
-| Export from the grid: CSV, TSV, custom CSV formats, JSON, Markdown, SQL `INSERT` | no `INSERT` for MongoDB |
+| Import a CSV, TSV or JSON file into a new or existing table | PostgreSQL, SQLite, SQL Server |
+| Export with a preview: CSV, TSV, custom CSV formats, JSON, Markdown, SQL `INSERT` | no `INSERT` for MongoDB |
 | `dataforge-mcp`: lets an AI assistant read the data sources you allow, over MCP. Off until you turn it on; it never changes a database or sees a password | SQL engines |
 | Command palette, settings, light and dark themes, saved layouts | |
 | Confirmation before writes to a production data source, and before `update` or `delete` without `where` | |

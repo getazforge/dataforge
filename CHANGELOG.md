@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.1.1
+
+Safer connections, and clearer windows to create tables, import, export and change settings. Data sources, passwords, open tabs, history and settings from 0.1.0 stay as they were.
+
+### Changed: new PostgreSQL connections check the server
+
+A new PostgreSQL data source on another machine now uses TLS and checks the server's certificate against the ones your system trusts. A server with a self-signed certificate, or with no TLS, is refused with the reason. To connect to one, choose its CA file or another mode in the SSL section. **Data sources saved with 0.1.0 keep the mode they have.**
+
+### New
+
+- **Tables:** a designer to create and change them, with columns, keys, foreign keys, indexes and checks in a tree, and the SQL as you type. Dropping a column also drops the expression indexes that use it.
+- **Import:** a window with the first rows and the choice of columns. It can create the table too, with proposed types you can change, on PostgreSQL, SQLite and SQL Server.
+- **Export:** a window with the format, its options and a preview, to a file or to the clipboard.
+- **Data sources and Settings:** complete forms in a full tab, and a page that lists the shortcuts. The connection test says what failed, and the text can be copied.
+- **An open padlock** marks the data sources whose connection to another machine is not encrypted.
+
+### Fixed
+
+- Go to definition on SQL Server opened a table of the current database for a name that points to another one, such as `other.dbo.orders`.
+- Importing a JSON file read all of it into memory. A file of 500 MB now takes about 12 MB of memory instead of 5 GB.
+- The Output panel no longer takes room in tabs that have no use for it.
+
+### Known limits
+
+Those of 0.1.0 still apply, except the one on PostgreSQL connections that were not encrypted by default. MySQL, MariaDB and Redis still have no TLS, and TLS to SQL Server does not check the certificate.
+
+The installers are not signed. See the [first start on each system](https://github.com/getazforge/dataforge#install) in the README.
+
 ## 0.1.0
 
 The first version of DataForge, a native database IDE for Linux, Windows and macOS. It is a beta: do not use it on data you cannot afford to lose.
