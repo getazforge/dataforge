@@ -27,7 +27,7 @@ pub(crate) async fn read(session: &mut MySqlSession) -> Result<Vec<Warning>, Dri
         return Ok(Vec::new());
     }
     let sql = "show warnings";
-    link.start_statement();
+    link.start_statement().await?;
     session.sent.push(sql.to_owned());
     // As plain text: preparing a statement clears the warnings.
     let rows = link
