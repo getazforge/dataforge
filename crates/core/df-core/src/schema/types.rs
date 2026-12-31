@@ -1,8 +1,9 @@
-//! The column types each engine has of its own, to be offered while one is typed. A
-//! column takes any other text too.
+//! What each engine has of its own to choose from: the column types, offered while one is
+//! typed, though a column takes any other text too, and what a foreign key can do.
 
 use df_driver_api::Engine;
 use df_sql::Dialect;
+use df_sql::ddl::ReferentialAction;
 
 use super::dialect;
 
@@ -112,4 +113,18 @@ pub fn column_types(engine: Engine) -> Vec<&'static str> {
         _ => &[],
     };
     types.iter().chain(more).copied().collect()
+}
+
+/// What a foreign key can do on delete and on update. The first is what it does when it
+/// says nothing.
+pub fn referential_actions(engine: Engine) -> &'static [ReferentialAction] {
+    use ReferentialAction::*;
+    match engine {
+        Engine::Postgres | Engine::Sqlite => &[NoAction, Restrict, Cascade, SetNull, SetDefault],
+        // Both take `set default` and then do not do it.
+        Engine::MySql => &[NoAction, Restrict, Cascade, SetNull],
+        Engine::MariaDb => &[Restrict, NoAction, Cascade, SetNull],
+        Engine::SqlServer => &[NoAction, Cascade, SetNull, SetDefault],
+        _ => &[],
+    }
 }

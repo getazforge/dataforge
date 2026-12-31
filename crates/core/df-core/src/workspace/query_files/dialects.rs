@@ -60,11 +60,16 @@ impl QueryFileStore {
         self.path(&QueryFile {
             folder: String::new(),
             name: NAME.to_owned(),
+            directory: None,
         })
     }
 }
 
-/// The file's path under the project's folder; neither part holds a `/`.
+/// The file's path under the project's folder, where neither part holds a `/`, or on disk
+/// for one of an attached folder.
 fn key(file: &QueryFile) -> String {
-    format!("{}/{}", file.folder, file.name)
+    match &file.directory {
+        Some(directory) => format!("{}/{}", directory.display(), file.name),
+        None => format!("{}/{}", file.folder, file.name),
+    }
 }

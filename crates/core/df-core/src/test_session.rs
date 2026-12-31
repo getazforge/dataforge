@@ -30,11 +30,27 @@ pub(crate) struct Scripted {
     /// The result a scan streams; a scan is refused without one.
     pub(crate) result: Option<(Vec<Column>, Vec<Row>)>,
     pub(crate) cancelled: Arc<Cancelled>,
+    pub(crate) closed: Arc<Closed>,
 }
 
 /// Whether the session's canceller was used.
 #[derive(Debug, Default)]
 pub(crate) struct Cancelled(pub(crate) AtomicBool);
+
+/// Whether the session was closed from outside.
+#[derive(Debug, Default)]
+pub(crate) struct Closed(pub(crate) AtomicBool);
+
+#[async_trait]
+impl Closer for Closed {
+    async fn close(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    fn is_closed(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
 
 #[async_trait]
 impl Canceller for Cancelled {
@@ -138,7 +154,7 @@ impl Session for Scripted {
     }
 
     fn closer(&self) -> Arc<dyn Closer> {
-        unimplemented!("the tests never closes")
+        self.closed.clone()
     }
 
     fn take_sent(&mut self) -> Vec<String> {

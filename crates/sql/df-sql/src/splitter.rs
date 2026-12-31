@@ -5,6 +5,54 @@ use std::ops::Range;
 use crate::Dialect;
 use crate::lexer::{Token, TokenKind, tokenize, tokenize_as};
 
+/// The words [`Statement::kind`] names. Kept short on purpose: unlike a server's reserved
+/// words, none of them is likely to be a password typed alone.
+const KINDS: &[&str] = &[
+    "alter",
+    "analyze",
+    "auth",
+    "begin",
+    "call",
+    "comment",
+    "commit",
+    "copy",
+    "create",
+    "db",
+    "deallocate",
+    "declare",
+    "delete",
+    "describe",
+    "drop",
+    "end",
+    "exec",
+    "execute",
+    "explain",
+    "fetch",
+    "grant",
+    "insert",
+    "lock",
+    "merge",
+    "prepare",
+    "refresh",
+    "reindex",
+    "release",
+    "replace",
+    "reset",
+    "revoke",
+    "rollback",
+    "savepoint",
+    "select",
+    "set",
+    "show",
+    "start",
+    "truncate",
+    "update",
+    "use",
+    "vacuum",
+    "values",
+    "with",
+];
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Statement<'a> {
     /// Byte range in the script, without surrounding whitespace, comments or `;`.
@@ -20,6 +68,17 @@ impl Statement<'_> {
             .find(|t| !t.kind.is_trivia())
             .filter(|t| t.kind == TokenKind::Word)
             .map(|t| t.text(self.text).to_ascii_lowercase())
+    }
+
+    /// The first keyword if it is one known to start a statement, else `other`: for where
+    /// nothing the user typed may be written, such as a log.
+    pub fn kind(&self) -> &'static str {
+        let first = self.first_keyword();
+        KINDS
+            .iter()
+            .copied()
+            .find(|kind| first.as_deref() == Some(*kind))
+            .unwrap_or("other")
     }
 
     /// The first `count` words and symbols, lower-cased and without comments, for what
@@ -258,6 +317,15 @@ mod tests {
     fn first_keyword_skips_comments() {
         let statements = split("/* x */ -- y\n  WITH a as (select 1) select * from a");
         assert_eq!(statements[0].first_keyword().as_deref(), Some("with"));
+    }
+
+    #[test]
+    fn kind_names_only_known_statement_words() {
+        let kind = |sql| split(sql)[0].kind();
+        assert_eq!(kind("/* x */ -- y\n  SeLeCt 1"), "select");
+        assert_eq!(kind("AUTH ann secret"), "auth");
+        assert_eq!(kind("Password"), "other");
+        assert_eq!(kind("(select 1)"), "other");
     }
 
     #[test]

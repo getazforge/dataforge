@@ -155,6 +155,28 @@ fn a_foreign_key_picks_its_table_and_columns_from_the_server(cx: &mut TestAppCon
     // Nodes: table, columns, id, keys, foreign keys.
     press_node(4, cx);
     press("designer-add", cx);
+    offer_parent(&mut commands);
+    pick("designer-ref-table", "par", cx);
+    offer_parent_columns(&mut commands, cx);
+    pick("designer-column-0", "i", cx);
+    pick("designer-target-column-0", "k", cx);
+
+    assert_eq!(
+        script(cx),
+        "create table s.u (\n    id int,\n    \
+         foreign key (id) references s.parent (key)\n);"
+    );
+}
+
+/// Types the start of an offer in the input and takes it.
+fn pick(input: &'static str, start: &str, cx: &mut VisualTestContext) {
+    press(input, cx);
+    type_text(start, cx);
+    keys("enter", cx);
+}
+
+/// Answers the request for the tables of the schema: `parent`.
+fn offer_parent(commands: &mut Commands) {
     let tables = vec![TableEntry {
         name: "parent".into(),
         ..TableEntry::default()
@@ -171,33 +193,88 @@ fn a_foreign_key_picks_its_table_and_columns_from_the_server(cx: &mut TestAppCon
         }
     }
     assert!(listed, "the schema's tables were asked for");
-    click_box(("designer-columns", 0_usize), cx);
-    press("designer-ref-table", cx);
-    type_text("par", cx);
-    keys("enter", cx);
-    let BrowseCommand::TableDetails(_, table, reply) = next_browse(&mut commands) else {
+}
+
+/// Answers the request for the columns of `parent`: `key` and `other`.
+fn offer_parent_columns(commands: &mut Commands, cx: &mut VisualTestContext) {
+    let BrowseCommand::TableDetails(_, table, reply) = next_browse(commands) else {
         panic!("expected the target's columns to be read");
     };
     assert_eq!(table, "parent");
-    let column = ColumnInfo {
-        name: "key".to_owned(),
+    let columns = ["key", "other"].map(|name| ColumnInfo {
+        name: name.to_owned(),
         type_name: "integer".to_owned(),
         nullable: false,
         enum_labels: Vec::new(),
-    };
+    });
     let details = TableDetails {
-        columns: vec![column],
+        columns: columns.into(),
         ..TableDetails::default()
     };
     reply.send(Ok(details)).expect("the designer waits");
     cx.run_until_parked();
-    click_box(("designer-ref-columns", 0_usize), cx);
+}
 
+#[gpui_kit::test]
+fn a_foreign_key_has_a_name_actions_and_columns_in_pairs(cx: &mut TestAppContext) {
+    let (_, mut commands, cx) = open(cx);
+    fill(cx);
+    type_text("at", cx);
+    keys("enter", cx);
+    type_text("int", cx);
+    keys("escape", cx);
+    // Nodes: table, columns, id, at, keys, foreign keys.
+    press_node(5, cx);
+    press("designer-add", cx);
+    // The name has the keyboard.
+    type_text("to_parent", cx);
+    offer_parent(&mut commands);
+    pick("designer-ref-table", "par", cx);
+    offer_parent_columns(&mut commands, cx);
+    pick("designer-column-0", "id", cx);
+    pick("designer-target-column-0", "key", cx);
+
+    // A pair is not half of one: the script waits for both of its columns.
+    press("designer-pair-add", cx);
+    type_text("at", cx);
+    press("designer-create", cx);
+    assert!(sent_nothing_to_run(&mut commands));
+    // Down offers all there are, and `key` is taken by the first pair.
+    press("designer-target-column-1", cx);
+    keys("down enter", cx);
+
+    for (menu, chosen) in [
+        ("designer-on-delete", "down down down enter"),
+        ("designer-on-update", "down down down down enter"),
+    ] {
+        press(menu, cx);
+        keys(chosen, cx);
+    }
+    let create = |columns: &str, actions: &str| {
+        format!(
+            "create table s.u (\n    id int,\n    at int,\n    \
+             constraint to_parent foreign key {columns}{actions}\n);"
+        )
+    };
     assert_eq!(
         script(cx),
-        "create table s.u (\n    id int,\n    \
-         foreign key (id) references s.parent (key)\n);"
+        create(
+            "(id, at) references s.parent (key, other)",
+            " on delete cascade on update set null"
+        )
     );
+
+    click_box(("designer-pair-remove", 0), cx);
+    for menu in ["designer-on-delete", "designer-on-update"] {
+        press(menu, cx);
+        keys("down enter", cx);
+    }
+    assert_eq!(script(cx), create("(at) references s.parent (other)", ""));
+
+    // Another table has other columns.
+    press("designer-ref-table", cx);
+    type_text("2", cx);
+    assert_eq!(script(cx), create("(at) references s.parent2 ()", ""));
 }
 
 #[gpui_kit::test]

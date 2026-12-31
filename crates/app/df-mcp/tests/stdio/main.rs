@@ -14,6 +14,7 @@ mod checks;
 mod client;
 mod data;
 mod engines;
+mod more_tools;
 mod server;
 mod sources;
 mod writes;

@@ -20,18 +20,26 @@ pub(super) fn cut(text: &mut String, max: usize) -> bool {
     true
 }
 
+/// Whether `item` fits `ANSWER_BYTES` as JSON, after `used` bytes of it, which then count it.
+pub(super) fn fits(item: &impl Serialize, used: &mut usize) -> bool {
+    // Data with no JSON form cannot be sent either, so it counts as too large.
+    let size = serde_json::to_string(item).map_or(ANSWER_BYTES + 1, |json| json.len());
+    let fits = *used + size <= ANSWER_BYTES;
+    if fits {
+        *used += size;
+    }
+    fits
+}
+
 /// The first of `items` that fit `ANSWER_BYTES` as JSON, after `used` bytes of it, and
 /// whether any was left out.
 pub(super) fn fitting<T: Serialize>(items: Vec<T>, used: &mut usize) -> (Vec<T>, bool) {
     let total = items.len();
     let mut kept = Vec::new();
     for item in items {
-        // Data with no JSON form cannot be sent either, so it counts as too large.
-        let size = serde_json::to_string(&item).map_or(ANSWER_BYTES + 1, |json| json.len());
-        if *used + size > ANSWER_BYTES {
+        if !fits(&item, used) {
             break;
         }
-        *used += size;
         kept.push(item);
     }
     let left_out = kept.len() < total;

@@ -161,7 +161,7 @@ fn a_change_of_the_primary_key_is_asked_about_and_a_success_closes_the_window(
     let (sent, reply) = create_request(&mut commands);
     assert_eq!(
         sent,
-        "alter table s.t drop constraint t_pkey;\nalter table s.t add primary key (id, note);"
+        "alter table s.t drop constraint t_pkey;\nalter table s.t add constraint t_pkey primary key (id, note);"
     );
     let error = CoreError::UnexpectedResult("column contains null values".into());
     reply.send(Err(error)).expect("the designer waits");
@@ -176,6 +176,19 @@ fn a_change_of_the_primary_key_is_asked_about_and_a_success_closes_the_window(
         panic!("expected the schema to be listed again");
     };
     assert_eq!(schema, "s");
+}
+
+#[gpui_kit::test]
+fn a_key_of_the_server_shows_its_name_and_is_renamed(cx: &mut TestAppContext) {
+    let (_, _commands, cx) = open(cx);
+    press_node(5, cx);
+    // Enter in the tree goes to the name.
+    keys("enter end", cx);
+    type_text("2", cx);
+    assert_eq!(
+        script(cx),
+        "alter table s.t rename constraint t_pkey to t_pkey2;"
+    );
 }
 
 #[gpui_kit::test]
