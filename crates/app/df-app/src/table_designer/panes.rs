@@ -159,6 +159,13 @@ impl TableDesigner {
                     return v_flex();
                 };
                 push(text(Slot::Name, cx));
+                push(Some(self.toggle(
+                    "designer-primary-key",
+                    "Primary key",
+                    key.primary,
+                    move |this, checked| this.draft.set_primary_key(at, checked),
+                    cx,
+                )));
                 let columns = self.checklist(
                     "designer-columns",
                     self.own_columns(),
@@ -174,13 +181,6 @@ impl TableDesigner {
                     "Columns",
                     Some(Field::Columns),
                     columns,
-                    cx,
-                )));
-                push(Some(self.toggle(
-                    "designer-primary-key",
-                    "Primary key",
-                    key.primary,
-                    move |this, checked| this.draft.set_primary_key(at, checked),
                     cx,
                 )));
             }
