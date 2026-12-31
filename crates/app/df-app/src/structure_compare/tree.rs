@@ -56,7 +56,8 @@ fn icon(kind: Kind) -> IconName {
 }
 
 impl StructureCompare {
-    /// Those of `differences` the script can remove, as it may drop or not.
+    /// Those of `differences` the script can remove, as it may drop or not. An index held
+    /// back by a column is one only together with that column.
     fn scriptable(&self, differences: &[usize]) -> Vec<usize> {
         let Some(comparison) = self.comparison() else {
             return Vec::new();
@@ -65,7 +66,9 @@ impl StructureCompare {
             let difference = comparison.differences.get(*at);
             difference.is_some_and(|difference| {
                 difference.is_scripted() && (self.drops || !difference.is_destructive())
-            })
+            }) && comparison
+                .held_by(*at)
+                .all(|column| differences.contains(&column))
         };
         differences.iter().copied().filter(scriptable).collect()
     }
@@ -78,7 +81,7 @@ impl StructureCompare {
         let comparison = self.comparison()?;
         let scriptable = self.scriptable(differences);
         let left_out = scriptable.iter();
-        let left_out = left_out.filter(|at| comparison.left_out.contains(at));
+        let left_out = left_out.filter(|at| comparison.is_left_out(**at));
         let taken = scriptable.len() - left_out.count();
         Some(Tick {
             checked: taken > 0 && taken == scriptable.len(),
@@ -101,8 +104,9 @@ impl StructureCompare {
         let Reading::Done(comparison) = &mut self.reading else {
             return;
         };
+        let some_left_out = scriptable.iter().any(|&at| comparison.is_left_out(at));
         let left_out = &mut comparison.left_out;
-        if scriptable.iter().any(|at| left_out.contains(at)) {
+        if some_left_out {
             for at in &scriptable {
                 left_out.remove(at);
             }
