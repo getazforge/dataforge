@@ -2,11 +2,11 @@
 
 use std::collections::BTreeSet;
 
+use gpui_kit::component::Disableable;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Escape, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::*;
 
 use crate::check_list::check_list;
@@ -133,7 +133,6 @@ impl Render for NamesField {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity();
         let trigger = Button::new(self.id)
-            .small()
             .max_w(LABEL_WIDTH)
             .label(self.label())
             .dropdown_caret(true);

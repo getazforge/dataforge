@@ -55,11 +55,14 @@ pub struct ToolOutput {
 
 impl ToolOutput {
     fn new(title: String, command_line: String, stop: Arc<Notify>) -> Self {
+        let list = ListState::new(1, ListAlignment::Top, OVERDRAW);
+        // The last line stays in sight until the user scrolls up.
+        list.set_follow_mode(FollowMode::Tail);
         Self {
             title: title.into(),
             status: Status::Running,
             lines: vec![command_line.into()],
-            list: ListState::new(1, ListAlignment::Top, OVERDRAW),
+            list,
             stop,
         }
     }
@@ -74,7 +77,6 @@ impl ToolOutput {
         let added = self.lines.len() - before;
         if added > 0 {
             self.list.splice(before..before, added);
-            self.list.scroll_to_reveal_item(self.lines.len() - 1);
             cx.notify();
         }
     }
