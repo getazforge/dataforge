@@ -1,7 +1,6 @@
 //! What the editor area shows with no tab open: what to do next, with its shortcuts.
 
 use df_core::commands::{Command, commands};
-use df_core::keymap::Keymap;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::component::{ActiveTheme, Icon, v_flex};
@@ -10,6 +9,7 @@ use gpui_kit::*;
 use super::Workspace;
 use crate::list_row::list_row;
 use crate::popup::command_icon;
+use crate::preferences;
 
 const WIDTH: Pixels = px(360.);
 
@@ -64,14 +64,14 @@ impl Workspace {
 
     fn offer(&self, command: &'static Command, cx: &App) -> impl IntoElement + use<> {
         let icon = command_icon(command).map_or_else(Icon::empty, Icon::new);
-        let chord = command.chord(&Keymap::base());
-        let chord = chord.map(|chord| chord.to_string().into());
+        let keys = command.shortcut(preferences::keymap(cx));
+        let keys = keys.map(|keys| keys.to_string().into());
         let palette = self.palette.clone();
         list_row(
             SharedString::from(format!("welcome-{}", command.id())),
             icon,
             command.title(),
-            chord,
+            keys,
             cx,
         )
         .on_click(move |_, window, cx| {

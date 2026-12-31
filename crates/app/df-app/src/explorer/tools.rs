@@ -68,6 +68,7 @@ impl ExplorerPanel {
                 IconName::RefreshCw,
                 "Refresh",
                 Action::Refresh,
+                cx,
             )
             .disabled(!self.connects())
             .on_click(cx.listener(|this, _, _, cx| this.refresh_selected(cx)))
@@ -89,6 +90,7 @@ impl ExplorerPanel {
                 IconName::Table2,
                 "Open data",
                 Action::OpenData,
+                cx,
             )
             .disabled(self.runnable(open_data, cx).is_none())
             .on_click(

@@ -253,6 +253,38 @@ fn a_file_that_is_there_is_replaced_only_when_the_button_says_so(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn a_result_is_written_as_a_workbook_and_copied_as_tsv(cx: &mut TestAppContext) {
+    let folder = Folder::new("xlsx");
+    let cx = window(cx);
+    let view = open(result(2), cx);
+    choose(&view, "XLSX", cx);
+    assert!(preview(&view, cx).starts_with("id→   n\n1→"));
+    press("export-copy", cx);
+    assert_eq!(told(cx).expect("it is told").1, "2 rows");
+    assert_eq!(clipboard(cx).as_deref(), Some("id\tn\n1\t\n2\t\n"));
+
+    let view = open(result(2), cx);
+    let path = folder.0.join("r.xlsx");
+    set_path(&view, &path, cx);
+    choose(&view, "XLSX", cx);
+    press("export-run", cx);
+    assert_eq!(told(cx), Some(("Exported r.xlsx".into(), "2 rows".into())));
+    let written = std::fs::read(&path).expect("the file is read");
+    assert!(written.starts_with(b"PK"));
+
+    let mut long = rows(1);
+    long.rows[0][1] = Some("a".repeat(32_768));
+    let view = open(ExportSource::Result(Engine::Postgres, Arc::new(long)), cx);
+    let path = folder.0.join("long.xlsx");
+    set_path(&view, &path, cx);
+    choose(&view, "XLSX", cx);
+    press("export-run", cx);
+    let why = "row 1, column n: a cell of an XLSX file holds up to 32,767 characters";
+    assert_eq!(told(cx), Some(("Export failed".into(), why.into())));
+    assert!(!path.exists());
+}
+
+#[gpui_kit::test]
 fn the_last_choice_is_there_the_next_time(cx: &mut TestAppContext) {
     let folder = Folder::new("remembered");
     let cx = window(cx);

@@ -1,6 +1,6 @@
 use super::destructive::Destructive;
 use crate::goto::ObjectKind;
-use crate::keymap::{Action, Chord, Keymap};
+use crate::keymap::{Action, Keymap, Shortcut};
 
 /// The part of a menu a command sits in. A separator goes between two groups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,9 +108,9 @@ impl Command {
         self.destructive.is_some()
     }
 
-    pub fn chord(&self, keymap: &Keymap) -> Option<Chord> {
+    pub fn shortcut(&self, keymap: &Keymap) -> Option<Shortcut> {
         match self.id {
-            Id::Action(action) => keymap.chord(action),
+            Id::Action(action) => keymap.shortcut(action),
             Id::Own(_) => None,
         }
     }

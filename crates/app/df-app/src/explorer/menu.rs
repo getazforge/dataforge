@@ -205,7 +205,7 @@ fn item(
     let bookmarked = Run::of(command) == Some(Run::ToggleBookmark)
         && explorer.is_some_and(|explorer| explorer.is_bookmarked(&Target::Object(node.clone())));
     let (node, panel) = (node.clone(), panel.clone());
-    popup::command_item(command)
+    popup::command_item(command, cx)
         .disabled(!runnable)
         .checked(bookmarked)
         .on_click(move |_, window, cx| {

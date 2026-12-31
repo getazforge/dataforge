@@ -11,12 +11,14 @@ mod markdown;
 mod text;
 mod update;
 mod where_clause;
+mod xlsx;
 
 pub use in_list::to_in_list;
 pub use insert::to_insert;
 pub use markdown::to_markdown;
 pub use text::to_text;
 pub use update::to_update;
+pub use xlsx::to_xlsx;
 
 use std::io::{Cursor, ErrorKind};
 use std::path::Path;
@@ -27,6 +29,7 @@ use tokio::fs::File;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::{CoreError, Format};
+use xlsx::Sheet;
 
 /// Rows read and written per step; also how often cancellation is checked.
 const BATCH_ROWS: usize = 1_000;
@@ -34,7 +37,7 @@ const BATCH_ROWS: usize = 1_000;
 #[derive(Clone, Debug)]
 pub struct ExportOptions {
     pub format: Format,
-    /// First line holds the column names (CSV and TSV only: a described format says so itself).
+    /// First line holds the column names (CSV, TSV and XLSX only: a described format says so itself).
     pub header: bool,
 }
 
@@ -70,6 +73,8 @@ impl LimitedText {
 pub(crate) struct Table<'a> {
     /// Already quoted: the name statements write.
     pub name: &'a str,
+    /// As the server has it.
+    pub bare_name: &'a str,
     /// Primary-key column names.
     pub key: &'a [String],
     /// How many columns it has.
@@ -107,7 +112,7 @@ pub(crate) async fn export_table(
     sql: &str,
     table: Option<&Table<'_>>,
     mut output: Output<'_>,
-    options: ExportOptions,
+    mut options: ExportOptions,
     cancel: &AtomicBool,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<u64, CoreError> {
@@ -124,6 +129,7 @@ pub(crate) async fn export_table(
             Err(error) => Err(error.into()),
         },
         Output::Text(text) => {
+            options.format = options.format.in_text();
             match write(rows, table, &mut text.0, options, cancel, progress).await {
                 // There is no room left.
                 Err(CoreError::Io(error)) if error.kind() == ErrorKind::WriteZero => {
@@ -135,7 +141,10 @@ pub(crate) async fn export_table(
     };
     if matches!(
         written,
-        Err(CoreError::ExportCancelled | CoreError::TooLargeToCopy(_))
+        Err(CoreError::ExportCancelled
+            | CoreError::TooLargeToCopy(_)
+            | CoreError::CellTooLong { .. }
+            | CoreError::SheetFull { .. })
     ) {
         // Stops the server sending the rest, which the stream would otherwise drain.
         canceller.cancel().await?;
@@ -160,6 +169,13 @@ async fn write(
 ) -> Result<u64, CoreError> {
     let columns = stream.columns().to_vec();
     let mut buffer = Vec::new();
+    let mut sheet = match options.format {
+        Format::Xlsx(engine) => {
+            let name = table.map(|table| table.bare_name);
+            Some(Sheet::new(engine, name, &columns, options.header)?)
+        }
+        _ => None,
+    };
     begin(&mut buffer, &options, &columns);
     let mut total = 0u64;
     loop {
@@ -170,20 +186,26 @@ async fn write(
         if batch.is_empty() {
             break;
         }
-        rows(
-            &mut buffer,
-            &options.format,
-            table,
-            &columns,
-            &batch,
-            total == 0,
-        )?;
+        match &mut sheet {
+            Some(sheet) => sheet.rows(&mut buffer, &batch)?,
+            None => rows(
+                &mut buffer,
+                &options.format,
+                table,
+                &columns,
+                &batch,
+                total == 0,
+            )?,
+        }
         out.write_all(&buffer).await?;
         buffer.clear();
         total += batch.len() as u64;
         progress(total);
     }
-    end(&mut buffer, &options.format, total > 0);
+    match sheet {
+        Some(sheet) => sheet.end(&mut buffer)?,
+        None => end(&mut buffer, &options.format, total > 0),
+    }
     out.write_all(&buffer).await?;
     out.flush().await?;
     Ok(total)
@@ -221,8 +243,8 @@ fn rows(
         return Ok(());
     }
     match *format {
-        // Written above.
-        Format::Csv | Format::Tsv | Format::Delimited(_) => {}
+        // Written above, and by its `Sheet`.
+        Format::Csv | Format::Tsv | Format::Delimited(_) | Format::Xlsx(_) => {}
         Format::Json => json::rows(out, columns, batch, first),
         Format::Markdown => {
             let mut text = String::new();

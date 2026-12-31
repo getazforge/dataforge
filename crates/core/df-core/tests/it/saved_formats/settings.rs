@@ -1,6 +1,9 @@
 //! The settings the fixture was saved with: every one away from its default.
 
+use std::collections::BTreeMap;
+
 use df_core::csv_format::CsvFormat;
+use df_core::keymap::Scheme;
 use df_core::settings::{DateFormat, Density, NumberFormat, Settings, ThemeChoice};
 use df_sql::format::{ColumnBreaks, KeywordCase};
 
@@ -33,5 +36,8 @@ pub(super) fn settings() -> Settings {
             null_text: "\\N".into(),
         }],
         open_results_in_new_tab: true,
+        // Later than the fixtures, which do not name them.
+        keymap_scheme: Scheme::Default,
+        shortcuts: BTreeMap::new(),
     }
 }

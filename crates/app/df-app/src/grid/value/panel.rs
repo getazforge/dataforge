@@ -2,7 +2,7 @@
 //! follows.
 
 use df_core::grid::RowId;
-use df_core::keymap::{Action, Keymap};
+use df_core::keymap::Action;
 use df_core::value_panel::reads_parts;
 use df_core::workspace::SavedDock;
 use gpui_kit::assets::IconName;
@@ -19,6 +19,7 @@ use crate::grid::delegate::{GridDelegate, Source};
 use crate::grid::editor::focus_cells;
 use crate::icons::action_button;
 use crate::popup::menu_item;
+use crate::preferences;
 use crate::project_store;
 use crate::shortcuts::bind;
 
@@ -54,9 +55,10 @@ pub(in crate::grid) fn bind_keys(cx: &mut App) {
 pub(in crate::grid) fn value_entry(
     (row, position): (usize, usize),
     table: &Table,
+    cx: &App,
 ) -> PopupMenuItem {
-    let chord = Keymap::base().chord(Action::ValuePanel);
-    let item = menu_item("value-panel", TITLE, Some(ICON), chord);
+    let keys = preferences::keymap(cx).shortcut(Action::ValuePanel);
+    let item = menu_item("value-panel", TITLE, Some(ICON), keys);
     on_table(item, table, move |table, _, cx| {
         table.update(cx, |state, cx| {
             state.set_selected_cell(row, position, cx);
@@ -178,7 +180,7 @@ impl GridPanel {
     }
 
     pub(in crate::grid) fn value_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        action_button("value-toggle", ICON, TITLE, Action::ValuePanel)
+        action_button("value-toggle", ICON, TITLE, Action::ValuePanel, cx)
             .selected(self.value.is_some())
             .on_click(cx.listener(|this, _, window, cx| {
                 match this.value {

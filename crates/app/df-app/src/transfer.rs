@@ -97,7 +97,10 @@ pub fn formats(engine: Engine, cx: &App) -> Vec<(SharedString, Format)> {
     let insert = (engine != Engine::MongoDb).then(|| ("SQL INSERT".into(), Format::Insert(engine)));
     readable_formats(cx)
         .into_iter()
-        .chain([("Markdown".into(), Format::Markdown)])
+        .chain([
+            ("XLSX".into(), Format::Xlsx(engine)),
+            ("Markdown".into(), Format::Markdown),
+        ])
         .chain(insert)
         .collect()
 }

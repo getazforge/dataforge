@@ -206,7 +206,15 @@ fn a_described_format_is_offered_to_copy_and_to_export(cx: &mut TestAppContext) 
     let names: Vec<_> = offered.iter().map(|(name, _)| name.as_ref()).collect();
     assert_eq!(
         names,
-        ["CSV", "TSV", "Mine", "JSON", "Markdown", "SQL INSERT"]
+        [
+            "CSV",
+            "TSV",
+            "Mine",
+            "JSON",
+            "XLSX",
+            "Markdown",
+            "SQL INSERT"
+        ]
     );
     assert_eq!(offered[2].1, Format::Delimited(mine));
 

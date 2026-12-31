@@ -12,6 +12,8 @@ pub enum Format {
     Tsv,
     /// Delimited text as the user described it.
     Delimited(CsvFormat),
+    /// A workbook of one sheet, whose columns have the engine's types. Export only.
+    Xlsx(Engine),
     /// An array of objects, one per row.
     Json,
     /// A table, to read in a document. Export only.
@@ -29,6 +31,7 @@ impl Format {
         match self {
             Self::Csv | Self::Delimited(_) => "csv",
             Self::Tsv => "tsv",
+            Self::Xlsx(_) => "xlsx",
             Self::Json => "json",
             Self::Markdown => "md",
             Self::Insert(_) | Self::Update(_) | Self::Where(_) => "sql",
@@ -43,6 +46,14 @@ impl Format {
             Self::Tsv => Some(CsvFormat::tsv(header)),
             Self::Delimited(format) => Some(format.clone()),
             _ => None,
+        }
+    }
+
+    /// The format a text of this one has: a workbook's cells are copied as TSV.
+    pub(crate) fn in_text(self) -> Self {
+        match self {
+            Self::Xlsx(_) => Self::Tsv,
+            format => format,
         }
     }
 

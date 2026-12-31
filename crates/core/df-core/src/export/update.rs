@@ -17,9 +17,11 @@ pub fn to_update(
     columns: &[Column],
     batch: &[Row],
 ) -> Result<String, CoreError> {
-    let name = insert::qualified(engine, table.ok_or(CoreError::NoUpdateKey)?);
+    let table = table.ok_or(CoreError::NoUpdateKey)?;
+    let name = insert::qualified(engine, table);
     let table = Table {
         name: &name,
+        bare_name: table.1,
         key,
         columns: columns.len(),
     };

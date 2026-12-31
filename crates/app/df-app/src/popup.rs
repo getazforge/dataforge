@@ -5,12 +5,14 @@
 mod tests;
 
 use df_core::commands::Command;
-use df_core::keymap::{Chord, Keymap};
+use df_core::keymap::Shortcut;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, WindowExt, h_flex};
 use gpui_kit::*;
+
+use crate::preferences;
 
 /// The least width of a menu whose items have shortcuts.
 pub const MENU_WIDTH: Pixels = px(220.);
@@ -35,7 +37,7 @@ pub fn menu_item(
     id: &'static str,
     title: &'static str,
     icon: Option<IconName>,
-    chord: Option<Chord>,
+    keys: Option<Shortcut>,
 ) -> PopupMenuItem {
     PopupMenuItem::element(move |_, cx| {
         h_flex()
@@ -45,19 +47,19 @@ pub fn menu_item(
             .gap_6()
             .justify_between()
             .child(title)
-            .children(chord.map(|chord| shortcut(chord, cx)))
+            .children(keys.map(|keys| shortcut(keys, cx)))
     })
     .icon(menu_icon(icon))
     .accessibility_label(title)
 }
 
 /// The item of a registered command, with its icon and its shortcut.
-pub fn command_item(command: &'static Command) -> PopupMenuItem {
+pub fn command_item(command: &'static Command, cx: &App) -> PopupMenuItem {
     menu_item(
         command.id(),
         command.title(),
         command_icon(command),
-        command.chord(&Keymap::base()),
+        command.shortcut(preferences::keymap(cx)),
     )
 }
 
@@ -93,15 +95,15 @@ pub fn list_icon(icon: IconName) -> Icon {
     Icon::new(icon).with_size(ICON)
 }
 
-pub fn shortcut(chord: Chord, cx: &App) -> impl IntoElement + use<> {
-    let chord = SharedString::from(chord.to_string());
+pub fn shortcut(keys: Shortcut, cx: &App) -> impl IntoElement + use<> {
+    let keys = SharedString::from(keys.to_string());
     div()
         .id("chord")
-        .aria_label(chord.clone())
+        .aria_label(keys.clone())
         .test_support()
         .flex_none()
         .text_color(cx.theme().muted_foreground)
-        .child(chord)
+        .child(keys)
 }
 
 /// Opens `view`, a search field over its results, over the window and focuses it.

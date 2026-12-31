@@ -18,7 +18,7 @@ pub fn run(case: &Case, params: &Params<'_>) -> OpResult {
         actions.into_iter().partition(|&action| {
             schemes
                 .iter()
-                .any(|(_, scheme)| scheme.chord(action) != schemes[0].1.chord(action))
+                .any(|(_, scheme)| scheme.shortcut(action) != schemes[0].1.shortcut(action))
         });
 
     let bindings: Vec<String> = [&identical[..], &differing[..]]
@@ -77,18 +77,19 @@ fn alternatives_line(schemes: &[(Desktop, Keymap)], differing: &[Action]) -> Str
     let mut collisions: Vec<(String, Vec<Desktop>)> = Vec::new();
     for &action in differing {
         for (desktop, scheme) in schemes {
-            let (Some(default), Some(bound)) = (base.chord(action), scheme.chord(action)) else {
+            let (Some(default), Some(bound)) = (base.shortcut(action), scheme.shortcut(action))
+            else {
                 return format!("{} is unbound in {}", action.id(), desktop.id());
             };
             let reserved = desktop.reserved();
-            let collides = reserved.contains(&default);
-            if collides == (bound == default) || reserved.contains(&bound) {
+            let collides = reserved.contains(&default.first);
+            if collides == (bound == default) || reserved.contains(&bound.first) {
                 return format!("{} is on {bound} in {}", action.id(), desktop.id());
             }
             if !collides {
                 continue;
             }
-            let kind = kind_of(default);
+            let kind = kind_of(default.first);
             match collisions.iter_mut().find(|(k, _)| *k == kind) {
                 Some((_, desktops)) if desktops.contains(desktop) => {}
                 Some((_, desktops)) => desktops.push(*desktop),
@@ -144,13 +145,13 @@ fn listed(actions: &[Action]) -> String {
     }
 }
 
-/// `find_usages: Alt+Shift+7 on gnome, ...`
+/// `find_usages: Alt+Shift+F7 on gnome, ...`
 fn describe(schemes: &[(Desktop, Keymap)], action: Action) -> String {
     let chords: Vec<String> = schemes
         .iter()
         .map(|(desktop, scheme)| {
             let chord = scheme
-                .chord(action)
+                .shortcut(action)
                 .map_or_else(|| "nothing".to_owned(), |chord| chord.to_string());
             format!("{chord} on {}", desktop.id())
         })

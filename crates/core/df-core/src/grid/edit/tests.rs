@@ -15,6 +15,7 @@ fn grid() -> TableGrid {
         session: Box::new(Scripted::default()),
         engine: Engine::Postgres,
         table: "t".into(),
+        bare_name: "t".into(),
         key: vec!["id".into()],
         columns: names
             .map(|name| ColumnInfo {

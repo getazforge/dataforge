@@ -13,6 +13,7 @@ mod view;
 
 use std::sync::Arc;
 
+use df_core::Settings;
 use df_core::connection::{PasswordStorage, ProfileStore};
 use df_core::settings::{Setting, settings};
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -33,10 +34,9 @@ pub struct StorageChanged {
     pub storage: PasswordStorage,
 }
 
-/// The pages that show no setting: what is kept with each data source, and the keys.
+/// The pages that show no setting, but what is kept with each data source.
 const PASSWORDS: &str = "Passwords";
 const AI_ACCESS: &str = "AI access";
-const SHORTCUTS: &str = "Shortcuts";
 
 pub struct SettingsPanel {
     page: &'static str,
@@ -113,11 +113,19 @@ impl SettingsPanel {
         value: impl Into<serde_json::Value>,
         cx: &mut Context<Self>,
     ) {
+        let set = |settings: &mut Settings| settings.set(key, value).map_err(|e| e.to_string());
+        self.try_save(key, set, cx);
+    }
+
+    /// Saves what `change` does to the settings, which is about `key`.
+    fn try_save(
+        &mut self,
+        key: &'static str,
+        change: impl FnOnce(&mut Settings) -> Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
         let mut changed = preferences::get(cx).clone();
-        let saved = changed
-            .set(key, value)
-            .map_err(|error| error.to_string())
-            .and_then(|()| preferences::save(changed, cx));
+        let saved = change(&mut changed).and_then(|()| preferences::save(changed, cx));
         self.error = saved.err().map(|error| (key, error.into()));
         cx.notify();
     }
@@ -132,7 +140,7 @@ fn pages(query: &str) -> Vec<&'static str> {
             pages.push(setting.page);
         }
     }
-    let others = [PASSWORDS, AI_ACCESS, SHORTCUTS];
+    let others = [PASSWORDS, AI_ACCESS];
     pages.extend(others.into_iter().filter(|page| contains(page, query)));
     pages
 }

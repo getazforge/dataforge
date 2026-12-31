@@ -1,5 +1,6 @@
 mod csv;
 mod passwords;
+mod shortcuts;
 
 use std::fs;
 use std::sync::Arc;
@@ -13,7 +14,6 @@ use gpui_kit::component::{ActiveTheme, ThemeMode};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{ElementId, Entity, TestAppContext, VisualTestContext};
 
-use super::shortcuts::shortcuts;
 use super::{found_on, pages};
 use crate::backend::tests::profile;
 use crate::backend::{Backend, profile_store};
@@ -296,38 +296,4 @@ fn the_ai_access_page_lists_each_data_source_and_its_access(cx: &mut TestAppCont
         assert_eq!(access.label(), Some("Read only"));
     });
     assert!(shows("ai-copy-configuration", cx));
-}
-
-#[test]
-fn shortcuts_are_found_by_name_and_by_key() {
-    let [(_, general), (_, grid)] = shortcuts("");
-    assert_eq!(
-        general.len() + grid.len(),
-        df_core::keymap::Action::ALL.len()
-    );
-    let names = |query: &str| shortcuts(query).map(|(_, found)| found);
-    let [general, grid] = names("reformat");
-    assert_eq!(general.len(), 1);
-    assert_eq!((general[0].0, grid.len()), ("Reformat code", 0));
-    // Alt is the same key everywhere.
-    let [general, grid] = names("alt+insert");
-    assert_eq!((general[0].0, grid[0].0), ("New", "Add row"));
-    assert!(names("no such thing").iter().all(Vec::is_empty));
-}
-
-#[gpui_kit::test]
-fn the_shortcuts_page_has_its_own_search(cx: &mut TestAppContext) {
-    let folder = Folder::new("settings-shortcuts");
-    let (_, mut cx) = open(&folder, cx);
-    let cx = &mut cx;
-    let cx = &mut open_settings(cx);
-    show_page("Shortcuts", cx);
-    assert!(shows("Execute", cx));
-
-    click("shortcuts-search", cx);
-    cx.update(|window, cx| window.input("reformat", cx));
-    assert!(shows("Reformat code", cx));
-    assert!(!shows("Execute", cx));
-    cx.simulate_keystrokes("escape");
-    assert!(shows("Execute", cx));
 }

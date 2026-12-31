@@ -17,20 +17,11 @@ actions!(
     [ToggleLineComment, DuplicateLine, JoinLines, ToggleCase]
 );
 
-/// Every console asks for the bindings, and the first one makes them.
 pub(super) fn bind_keys(cx: &mut App) {
-    let bound = cx
-        .key_bindings()
-        .borrow()
-        .bindings_for_action(&ToggleLineComment)
-        .next()
-        .is_some();
-    if !bound {
-        shortcuts::bind(Action::ToggleLineComment, ToggleLineComment, CONTEXT, cx);
-        shortcuts::bind(Action::DuplicateLine, DuplicateLine, CONTEXT, cx);
-        shortcuts::bind(Action::JoinLines, JoinLines, CONTEXT, cx);
-        shortcuts::bind(Action::ToggleCase, ToggleCase, CONTEXT, cx);
-    }
+    shortcuts::bind(Action::ToggleLineComment, ToggleLineComment, CONTEXT, cx);
+    shortcuts::bind(Action::DuplicateLine, DuplicateLine, CONTEXT, cx);
+    shortcuts::bind(Action::JoinLines, JoinLines, CONTEXT, cx);
+    shortcuts::bind(Action::ToggleCase, ToggleCase, CONTEXT, cx);
 }
 
 impl ConsolePanel {

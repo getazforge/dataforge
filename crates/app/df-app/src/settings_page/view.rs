@@ -1,12 +1,12 @@
 //! How the window looks.
 
-use df_core::settings::{CODE_STYLE, CSV_FORMATS};
+use df_core::settings::{CODE_STYLE, CSV_FORMATS, SHORTCUTS};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Escape, Input, InputState};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::{AI_ACCESS, PASSWORDS, SHORTCUTS, SettingsPanel, StorageChanged, found_on};
+use super::{AI_ACCESS, PASSWORDS, SettingsPanel, StorageChanged, found_on};
 use crate::form_layout::{PAGE_WIDTH, group, list_pane, list_row};
 use crate::windows::{CloseRequested, WindowView};
 

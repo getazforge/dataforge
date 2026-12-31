@@ -7,6 +7,72 @@ pub enum Key {
     Function(u8),
     Enter,
     Insert,
+    Delete,
+    Backspace,
+    Space,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl Key {
+    /// The keys written with a word.
+    const NAMED: [(Self, &str); 13] = [
+        (Self::Enter, "Enter"),
+        (Self::Insert, "Insert"),
+        (Self::Delete, "Delete"),
+        (Self::Backspace, "Backspace"),
+        (Self::Space, "Space"),
+        (Self::Home, "Home"),
+        (Self::End, "End"),
+        (Self::PageUp, "PageUp"),
+        (Self::PageDown, "PageDown"),
+        (Self::Up, "Up"),
+        (Self::Down, "Down"),
+        (Self::Left, "Left"),
+        (Self::Right, "Right"),
+    ];
+
+    /// The key called `name`, ignoring case: a character, `F5` or a word such as `Enter`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        let mut chars = name.chars();
+        if let (Some(char), None) = (chars.next(), chars.next()) {
+            let printed = !char.is_whitespace() && !char.is_control();
+            let mut upper = char.to_uppercase();
+            // Some letters, such as ß, have two as their capital.
+            let char = match (upper.next(), upper.next()) {
+                (Some(upper), None) => upper,
+                _ => char,
+            };
+            return printed.then_some(Self::Char(char));
+        }
+        if let Some(number) = name.strip_prefix(['F', 'f']) {
+            let number = number.parse().ok().filter(|n| (1..=24).contains(n));
+            return number.map(Self::Function);
+        }
+        let mut named = Self::NAMED.iter();
+        named
+            .find(|(_, word)| word.eq_ignore_ascii_case(name))
+            .map(|(key, _)| *key)
+    }
+}
+
+impl fmt::Display for Key {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Char(c) => write!(f, "{c}"),
+            Self::Function(n) => write!(f, "F{n}"),
+            named => {
+                let word = Self::NAMED.iter().find(|(key, _)| key == named);
+                f.write_str(word.map_or("", |(_, word)| word))
+            }
+        }
+    }
 }
 
 /// macOS uses Command where the other systems use Ctrl.
@@ -77,6 +143,23 @@ impl Chord {
             ..Self::alt(key)
         }
     }
+
+    /// Reads what `Display` writes, on this system or on another.
+    fn parse(text: &str) -> Option<Self> {
+        let mut chord = Self::plain(Key::Enter);
+        let mut rest = text;
+        while let Some((name, after)) = rest.split_once('+').filter(|(name, _)| !name.is_empty()) {
+            match name {
+                "Ctrl" | "Cmd" => chord.ctrl = true,
+                "Alt" => chord.alt = true,
+                "Shift" => chord.shift = true,
+                _ => return None,
+            }
+            rest = after;
+        }
+        chord.key = Key::from_name(rest)?;
+        Some(chord)
+    }
 }
 
 impl fmt::Display for Chord {
@@ -90,11 +173,93 @@ impl fmt::Display for Chord {
                 f.write_str(name)?;
             }
         }
-        match self.key {
-            Key::Char(c) => write!(f, "{c}"),
-            Key::Function(n) => write!(f, "F{n}"),
-            Key::Enter => f.write_str("Enter"),
-            Key::Insert => f.write_str("Insert"),
+        self.key.fmt(f)
+    }
+}
+
+/// The keys of an action: one stroke, or two, one after the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shortcut {
+    pub first: Chord,
+    pub second: Option<Chord>,
+}
+
+impl Shortcut {
+    /// Reads what `Display` writes, on this system or on another.
+    pub fn parse(text: &str) -> Option<Self> {
+        let (first, second) = match text.split_once(' ') {
+            Some((first, second)) => (first, Some(Chord::parse(second)?)),
+            None => (text, None),
+        };
+        let first = Chord::parse(first)?;
+        Some(Self { first, second })
+    }
+
+    pub fn strokes(self) -> impl Iterator<Item = Chord> {
+        std::iter::once(self.first).chain(self.second)
+    }
+
+    /// Whether pressing one of the two also starts or completes the other.
+    pub(super) fn overlaps(self, other: Self) -> bool {
+        self.strokes().zip(other.strokes()).all(|(a, b)| a == b)
+    }
+}
+
+impl From<Chord> for Shortcut {
+    fn from(first: Chord) -> Self {
+        Self {
+            first,
+            second: None,
+        }
+    }
+}
+
+impl fmt::Display for Shortcut {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.first.fmt(f)?;
+        self.second.map_or(Ok(()), |second| write!(f, " {second}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shortcut_is_read_as_it_is_written() {
+        let keys = Key::NAMED.map(|(key, _)| key);
+        let others = ['K', '+', '/', '&', 'Ñ', 'ß'].map(Key::Char);
+        for key in keys.into_iter().chain(others).chain([Key::Function(12)]) {
+            for first in [Chord::plain(key), Chord::ctrl_alt(key), Chord::shift(key)] {
+                for second in [None, Some(Chord::ctrl(key)), Some(Chord::plain(key))] {
+                    let shortcut = Shortcut { first, second };
+                    assert_eq!(Shortcut::parse(&shortcut.to_string()), Some(shortcut));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_control_key_of_another_system_is_read_as_this_ones() {
+        let expected = Some(Chord::ctrl(Key::Char('K')).into());
+        assert_eq!(Shortcut::parse("Ctrl+K"), expected);
+        assert_eq!(Shortcut::parse("Cmd+K"), expected);
+    }
+
+    #[test]
+    fn what_is_no_shortcut_is_not_read() {
+        for text in [
+            "",
+            " ",
+            "Ctrl+",
+            "Hyper+K",
+            "Ctrl+Nope",
+            "F0",
+            "F99",
+            "K ",
+            "A B C",
+        ] {
+            assert_eq!(Shortcut::parse(text), None, "{text}");
         }
     }
 }
