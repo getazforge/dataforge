@@ -100,7 +100,7 @@ fn the_bar_lists_the_menus_in_order(cx: &mut TestAppContext) {
 fn an_item_shows_its_chord(cx: &mut TestAppContext) {
     let (_, cx) = open(cx);
     let settings = Keymap::base()
-        .chord(Action::Settings)
+        .shortcut(Action::Settings)
         .expect("Settings has a chord")
         .to_string();
 

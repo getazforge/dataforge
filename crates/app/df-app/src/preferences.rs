@@ -4,15 +4,18 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
+use df_core::keymap::{Desktop, Keymap};
 use df_core::{Settings, SettingsStore};
 use gpui_kit::*;
 
-use crate::theme;
+use crate::{shortcuts, theme};
 
 const NO_FOLDER: &str = "No configuration folder: can't save";
 
 pub struct Preferences {
     settings: Settings,
+    /// The one the settings give.
+    keymap: Keymap,
     /// Without a configuration folder nothing can be saved.
     store: Option<SettingsStore>,
 }
@@ -28,8 +31,10 @@ pub fn init(config_dir: Option<&Path>, cx: &mut App) {
         eprintln!("settings keep their defaults: {error}");
         None
     });
+    let settings = settings.unwrap_or_default();
     cx.set_global(Preferences {
-        settings: settings.unwrap_or_default(),
+        keymap: settings.keymap(Desktop::current()),
+        settings,
         store,
     });
     theme::apply(cx);
@@ -46,6 +51,16 @@ pub fn get(cx: &App) -> &Settings {
     }
 }
 
+/// The keys of each action now.
+pub fn keymap(cx: &App) -> &Keymap {
+    static BASE: LazyLock<Keymap> = LazyLock::new(Keymap::base);
+
+    match cx.try_global::<Preferences>() {
+        Some(preferences) => &preferences.keymap,
+        None => &BASE,
+    }
+}
+
 /// Has the whole app follow `changed`, once it is saved; or says why it is not.
 pub fn save(changed: Settings, cx: &mut App) -> Result<(), String> {
     let store = cx.global::<Preferences>().store.as_ref().ok_or(NO_FOLDER)?;
@@ -56,6 +71,12 @@ pub fn save(changed: Settings, cx: &mut App) -> Result<(), String> {
 
 /// Has the whole app follow `changed`, saved or not.
 pub(crate) fn set(changed: Settings, cx: &mut App) {
-    cx.global_mut::<Preferences>().settings = changed;
+    let keymap = changed.keymap(Desktop::current());
+    let preferences = cx.global_mut::<Preferences>();
+    preferences.settings = changed;
+    if preferences.keymap != keymap {
+        preferences.keymap = keymap;
+        shortcuts::rebind(cx);
+    }
     theme::apply(cx);
 }

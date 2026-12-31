@@ -2,10 +2,12 @@
 //! configuration folder.
 
 mod registry;
+mod shortcuts;
 #[cfg(test)]
 mod tests;
 mod values;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -16,9 +18,10 @@ use serde_json::{Map, Value};
 
 use crate::csv_format::{self, CsvFormat, CsvFormatError};
 use crate::json_file;
+use crate::keymap::Scheme;
 pub use registry::{
     APPEARANCE, CODE_STYLE, CSV_FORMATS, DATA_GRID, EDITOR, Kind, QUERY_EXECUTION, RESULTS_TOOLBAR,
-    Setting, settings,
+    SHORTCUTS, Setting, settings,
 };
 use values::{ColumnBreaksShape, KeywordCaseShape};
 pub use values::{DateFormat, Density, NumberFormat, ThemeChoice};
@@ -59,6 +62,10 @@ pub struct Settings {
     pub csv_formats: Vec<CsvFormat>,
     /// What a new console starts with; each console can then be switched on its own.
     pub open_results_in_new_tab: bool,
+    pub keymap_scheme: Scheme,
+    /// What the user changed of the scheme: the keys of each action, by its id, or none.
+    /// An action or keys this version does not know are kept, and do nothing.
+    pub shortcuts: BTreeMap<String, Option<String>>,
 }
 
 impl Default for Settings {
@@ -86,6 +93,8 @@ impl Default for Settings {
             zebra_rows: false,
             csv_formats: csv_format::defaults(),
             open_results_in_new_tab: false,
+            keymap_scheme: Scheme::default(),
+            shortcuts: BTreeMap::new(),
         }
     }
 }
