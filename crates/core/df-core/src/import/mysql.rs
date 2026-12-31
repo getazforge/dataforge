@@ -3,16 +3,15 @@
 //! an `enum`'s label. Such values are refused before they are sent, and the others
 //! written as each column takes them. A server error names its row and column in words.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
-use df_driver_api::{ColumnInfo, DriverError, Engine, ErrorKind, ExecOutcome, Session};
+use df_driver_api::{DriverError, Engine, ErrorKind, ExecOutcome, Session};
 
+use super::exact::{Columns, declared, fraction_digits};
 use super::infer::boolean;
 use super::insert::Written;
-use super::mapping::column_named;
-use super::reader::Record;
 use super::rows::Cell;
-use super::{ProposedColumn, Rejection};
 use crate::CoreError;
 use crate::grid::bytes::from_shown;
 use crate::grid::quoting::literal;
@@ -24,8 +23,8 @@ const UNKNOWN_TABLE: &str = "1051";
 const DROP_ATTEMPTS: usize = 20;
 
 /// What a column takes, as far as the server would change a value to make it fit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Takes {
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Takes {
     /// `tinyint(1)`, which is what `boolean` is.
     Bool,
     Whole,
@@ -40,7 +39,7 @@ enum Takes {
 }
 
 impl Takes {
-    fn of(engine: Engine, type_name: &str) -> Self {
+    pub fn of(engine: Engine, type_name: &str) -> Self {
         if type_name == "tinyint(1)" || type_name == "boolean" {
             return Self::Bool;
         }
@@ -51,11 +50,7 @@ impl Takes {
             Class::SmallInt | Class::Int | Class::BigInt | Class::UnsignedBig => Self::Whole,
             Class::Decimal(size) => Self::Fraction(size.map_or(0, |(_, scale)| i64::from(scale))),
             Class::Time | Class::DateTime | Class::Instant => {
-                let digits = type_name.split_once('(').and_then(|(_, rest)| {
-                    let digits = rest.split_once(')')?.0;
-                    digits.parse().ok()
-                });
-                Self::Fraction(digits.unwrap_or(0))
+                Self::Fraction(declared(type_name).unwrap_or(0))
             }
             Class::Date => Self::Date,
             Class::Bits => Self::Bits,
@@ -63,127 +58,59 @@ impl Takes {
             _ => Self::Any,
         }
     }
-}
 
-#[derive(Clone, Debug)]
-struct Column {
-    name: String,
-    type_name: String,
-    takes: Takes,
-}
-
-impl Column {
-    fn new(engine: Engine, name: &str, type_name: &str) -> Self {
-        Self {
-            name: name.to_owned(),
-            type_name: type_name.to_owned(),
-            takes: Takes::of(engine, type_name),
-        }
-    }
-
-    /// `text` as it is sent; `None` when the column would keep another value.
-    fn fit(&self, text: String) -> Option<String> {
-        let truth = |text: &str| boolean(text).map(|truth| u8::from(truth).to_string());
-        match self.takes {
-            Takes::Bool => truth(&text).or_else(|| is_whole(&text).then_some(text)),
-            Takes::Whole => is_whole(&text).then_some(text),
-            Takes::Fraction(digits) => (fraction_digits(&text) <= digits).then_some(text),
-            Takes::Date => (!has_time(&text)).then_some(text),
-            Takes::Label => {
+    /// `text` as it is sent to a column of `type_name`, borrowed when that is `text`
+    /// itself; `None` when the column would keep another value.
+    pub fn fit<'a>(self, type_name: &str, text: &'a str) -> Option<Cow<'a, str>> {
+        let as_it_is = Cow::Borrowed(text);
+        let truth = || boolean(text).map(|truth| u8::from(truth).to_string().into());
+        match self {
+            Self::Bool => truth().or_else(|| is_whole(text).then_some(as_it_is)),
+            Self::Whole => is_whole(text).then_some(as_it_is),
+            Self::Fraction(digits) => (fraction_digits(text) <= digits).then_some(as_it_is),
+            Self::Date => (!has_time(text)).then_some(as_it_is),
+            Self::Label => {
                 let position = !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
-                let is_label = || self.type_name.contains(&format!("'{text}'"));
-                (!position || is_label()).then_some(text)
+                let is_label = || type_name.contains(&format!("'{text}'"));
+                (!position || is_label()).then_some(as_it_is)
             }
-            Takes::Bits => truth(&text).or_else(|| bits(text)),
-            Takes::Bytes => {
-                let bytes = from_shown(&text).unwrap_or_else(|| text.into_bytes());
-                Some(hex(&bytes))
+            Self::Bits => truth().or_else(|| bits(text)),
+            Self::Bytes => {
+                let shown = from_shown(text);
+                Some(hex(shown.as_deref().unwrap_or(text.as_bytes())).into())
             }
-            Takes::Any => Some(text),
+            Self::Any => Some(as_it_is),
         }
     }
 
-    fn written(&self) -> Written {
-        match self.takes {
-            Takes::Bits => Written::Number,
-            Takes::Bytes => Written::Bytes,
+    pub fn written(self) -> Written {
+        match self {
+            Self::Bits => Written::Number,
+            Self::Bytes => Written::Bytes,
             _ => Written::Literal,
         }
     }
 }
 
-/// The column each value of a record goes into, in the record's order; `None` for a name
-/// the table does not have, which the insert refuses.
-#[derive(Debug, Default)]
-pub(super) struct Columns(Vec<Option<Column>>);
-
-impl Columns {
-    pub fn proposed(engine: Engine, columns: &[ProposedColumn]) -> Self {
-        let column = |c: &ProposedColumn| Column::new(engine, &c.name, c.sql_type.name(engine));
-        Self(columns.iter().map(|c| Some(column(c))).collect())
-    }
-
-    /// Those `names` asks for of the table `schema.table`, or all without names.
-    pub async fn read(
-        session: &mut dyn Session,
-        engine: Engine,
-        (schema, table): (&str, &str),
-        names: Option<&[String]>,
-    ) -> Result<Self, CoreError> {
-        let columns = session.describe_table(schema, table).await?.columns;
-        let found: Vec<_> = match names {
-            Some(names) => names.iter().map(|n| column_named(&columns, n)).collect(),
-            None => columns.iter().map(Some).collect(),
-        };
-        let column = |c: &ColumnInfo| Column::new(engine, &c.name, &c.type_name);
-        Ok(Self(found.into_iter().map(|c| c.map(column)).collect()))
-    }
-
-    pub fn written(&self) -> Vec<Written> {
-        let written = |c: &Option<Column>| c.as_ref().map(Column::written).unwrap_or_default();
-        self.0.iter().map(written).collect()
-    }
-
-    /// `record` as it is sent, or its first value that its column would change.
-    pub fn fit(&self, mut record: Record) -> Result<Record, Box<Rejection>> {
-        for ix in 0..record.fields.len() {
-            let Some(column) = self.0.get(ix).and_then(Option::as_ref) else {
-                continue;
-            };
-            let Some(text) = record.fields[ix].take() else {
-                continue;
-            };
-            let Some(sent) = column.fit(text.clone()) else {
-                record.fields[ix] = Some(text);
-                let refused = Rejection::of_value(&record, ix, &column.name, &column.type_name);
-                return Err(Box::new(refused));
-            };
-            record.fields[ix] = Some(sent);
+/// The value of `columns` that `error` is about. It names its column, and its row in the
+/// statement but for a NULL that is not allowed.
+pub(super) fn blamed(error: &DriverError, columns: &Columns) -> Option<Cell> {
+    let null = error.message.strip_prefix("Column '");
+    let (row, name) = match null.and_then(|m| m.strip_suffix("' cannot be null")) {
+        Some(name) => (None, name),
+        None => {
+            let (rest, row) = error.message.rsplit_once(" at row ")?;
+            let row = row.parse::<usize>().ok()?.checked_sub(1)?;
+            let (_, column) = rest.rsplit_once(" for column ").unwrap_or_default();
+            // MariaDB qualifies it: `db`.`table`.`column`.
+            let name = column.rsplit_once(".`").map_or(column, |(_, name)| name);
+            (Some(row), name.trim_matches(['\'', '`']))
         }
-        Ok(record)
-    }
-
-    /// The value `error` is about. It names its column, and its row in the statement but
-    /// for a NULL that is not allowed.
-    pub fn blamed(&self, error: &DriverError) -> Option<Cell> {
-        let null = error.message.strip_prefix("Column '");
-        let (row, name) = match null.and_then(|m| m.strip_suffix("' cannot be null")) {
-            Some(name) => (None, name),
-            None => {
-                let (rest, row) = error.message.rsplit_once(" at row ")?;
-                let row = row.parse::<usize>().ok()?.checked_sub(1)?;
-                let (_, column) = rest.rsplit_once(" for column ").unwrap_or_default();
-                // MariaDB qualifies it: `db`.`table`.`column`.
-                let name = column.rsplit_once(".`").map_or(column, |(_, name)| name);
-                (Some(row), name.trim_matches(['\'', '`']))
-            }
-        };
-        let named = |c: &Option<Column>| c.as_ref().is_some_and(|c| c.name == name);
-        Some(Cell {
-            row,
-            column: self.0.iter().position(named),
-        })
-    }
+    };
+    Some(Cell {
+        row,
+        column: columns.position(name),
+    })
 }
 
 /// Digits and a sign. Any other number would be rounded to one.
@@ -193,17 +120,6 @@ fn is_whole(text: &str) -> bool {
     !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// How many digits after the point a column needs to hold `text`, a number or a time.
-fn fraction_digits(text: &str) -> i64 {
-    let (number, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
-    let (_, fraction) = number.split_once('.').unwrap_or_default();
-    // An offset may follow the fraction of a time.
-    let end = fraction.find(|c: char| !c.is_ascii_digit());
-    let digits = fraction[..end.unwrap_or(fraction.len())].trim_end_matches('0');
-    let digits = i64::try_from(digits.len()).unwrap_or(i64::MAX);
-    digits.saturating_sub(exponent.trim().parse().unwrap_or(0))
-}
-
 /// Whether a time other than midnight follows the date.
 fn has_time(text: &str) -> bool {
     let time = text.trim().split_once([' ', 'T']);
@@ -211,15 +127,15 @@ fn has_time(text: &str) -> bool {
 }
 
 /// The number in the bits of `text`: written so already, or as the bytes an export shows.
-fn bits(text: String) -> Option<String> {
-    let Some(bytes) = from_shown(&text) else {
+fn bits(text: &str) -> Option<Cow<'_, str>> {
+    let Some(bytes) = from_shown(text) else {
         let is_number = !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
-        return is_number.then_some(text);
+        return is_number.then_some(text.into());
     };
     // A `bit` column holds eight bytes at most.
     let fits = !bytes.is_empty() && bytes.len() <= 8;
     let number = |bytes: Vec<u8>| bytes.iter().fold(0_u64, |n, &b| n << 8 | u64::from(b));
-    fits.then(|| number(bytes).to_string())
+    fits.then(|| number(bytes).to_string().into())
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -274,9 +190,17 @@ pub(super) async fn drop_created(session: &mut dyn Session, name: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::import::{ProposedColumn, SqlType};
 
     fn fit(type_name: &str, text: &str) -> Option<String> {
-        Column::new(Engine::MySql, "c", type_name).fit(text.to_owned())
+        let sent = Takes::of(Engine::MySql, type_name).fit(type_name, text);
+        if let Some(Cow::Borrowed(sent)) = sent {
+            assert_eq!(
+                sent, text,
+                "a borrowed value is taken for the one in the file"
+            );
+        }
+        sent.map(Cow::into_owned)
     }
 
     #[test]
@@ -328,10 +252,14 @@ mod tests {
 
     #[test]
     fn an_error_names_its_row_and_column() {
-        let column = |name| Some(Column::new(Engine::MySql, name, "int"));
-        let columns = Columns(vec![column("id"), None, column("n")]);
+        let column = |name: &str| ProposedColumn {
+            name: name.to_owned(),
+            sql_type: SqlType::Integer,
+        };
+        let columns = ["id", "other", "n"].map(column);
+        let columns = Columns::proposed(Engine::MySql, &columns);
         let blamed = |message: &str| {
-            let cell = columns.blamed(&DriverError::new(ErrorKind::Server, message));
+            let cell = super::blamed(&DriverError::new(ErrorKind::Server, message), &columns);
             cell.map(|cell| (cell.row, cell.column))
         };
         let cases = [

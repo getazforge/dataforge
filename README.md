@@ -30,7 +30,7 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 | In the desktop app | Engines and notes |
 |---|---|
 | Saved data sources, several connected at once, connection test, passwords in the OS keychain or not stored | all |
-| TLS | PostgreSQL, Redis, SQL Server, MongoDB. New PostgreSQL and Redis connections to another machine check the certificate. **Not MySQL or MariaDB** |
+| TLS | PostgreSQL, Redis, SQL Server, MongoDB. New PostgreSQL, Redis and SQL Server connections to another machine check the certificate; MongoDB only against a CA file, when asked. **Not MySQL or MariaDB** |
 | SSH tunnel | all server engines |
 | Data sources made from SQL files | their objects in the explorer |
 | Explorer: object tree, schema chooser, filter, find object | contents depend on the engine |
