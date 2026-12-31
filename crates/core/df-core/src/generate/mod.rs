@@ -41,7 +41,7 @@ pub use view::view_ddl;
 use df_driver_api::{Engine, Session};
 
 use crate::CoreError;
-use crate::schema::postgres_only;
+use crate::schema::{create_statement, postgres_only};
 
 /// The script of one table and of its partitions, created in `target_schema`: the table's
 /// own schema, or another one to copy it there. References to itself and its partitions
@@ -78,6 +78,44 @@ pub async fn table_ddl(
     let (names, definitions): (Vec<_>, Vec<_>) = read::in_tree_order(tables).into_iter().unzip();
     let statements = table::statements(&read::named(&names, definitions), target_schema);
     Ok(notes + &script(&statements))
+}
+
+/// The statement of one index.
+pub(crate) async fn index_ddl(
+    session: &mut dyn Session,
+    schema: &str,
+    index: &str,
+) -> Result<String, CoreError> {
+    let found = session
+        .describe_index(schema, index)
+        .await?
+        .ok_or_else(|| CoreError::ObjectNotFound(format!("index {schema}.{index}")))?;
+    Ok(script(&[create_statement(&found, schema, found.unique)]))
+}
+
+/// The script of one sequence, with its comment and the column it is dropped with. One
+/// that an identity or serial column creates is part of its table's.
+pub(crate) async fn sequence_ddl(
+    engine: Engine,
+    session: &mut dyn Session,
+    schema: &str,
+    sequence: &str,
+) -> Result<String, CoreError> {
+    let found = session
+        .sequence_definitions(schema)
+        .await?
+        .into_iter()
+        .find(|found| found.name == sequence)
+        .ok_or_else(|| CoreError::ObjectNotFound(format!("sequence {schema}.{sequence}")))?;
+    if engine.speaks_mysql() {
+        return Ok(script(&[mysql_schema::sequence(schema, &found)]));
+    }
+    let owner = found.owned_by.as_ref().map(|(table, column)| {
+        df_sql::ddl::alter_sequence_owned_by(schema, sequence, table, column)
+    });
+    let mut statements = sequences::statements(std::slice::from_ref(&found));
+    statements.extend(owner);
+    Ok(script(&statements))
 }
 
 /// The script that recreates `schema` on a database that does not have it. On MySQL the

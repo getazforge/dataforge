@@ -56,7 +56,8 @@ pub fn writes(engine: Engine) -> Vec<&'static str> {
     [WRITES, more].concat()
 }
 
-/// Writes that look like reads, so only the server can refuse them, and its words.
+/// Writes that look like reads and return rows, so only the server can refuse them, and
+/// its words.
 pub fn refused_by_the_server(engine: Engine) -> &'static [(&'static str, &'static str)] {
     match engine {
         Engine::Postgres => &[
@@ -67,17 +68,13 @@ pub fn refused_by_the_server(engine: Engine) -> &'static [(&'static str, &'stati
             ("select mcp_it_write()", "read-only transaction"),
             ("select nextval('mcp_it_seq')", "read-only transaction"),
         ],
-        Engine::MySql => &[
-            ("with a as (select 1) delete from mcp_it_items", "READ ONLY"),
-            ("select mcp_it_write()", "READ ONLY"),
-        ],
-        // MariaDB does not read a `with` before a `delete`.
+        Engine::MySql => &[("select mcp_it_write()", "READ ONLY")],
         Engine::MariaDb => &[
             ("select mcp_it_write()", "READ ONLY"),
             ("select nextval(mcp_it_seq)", "READ ONLY"),
         ],
         Engine::Sqlite => &[(
-            "with a as (select 1) delete from mcp_it_items",
+            "with a as (select 1) delete from mcp_it_items returning id",
             "readonly database",
         )],
         // Not the list of words: these pass it, and SQL Server's plan shows two.

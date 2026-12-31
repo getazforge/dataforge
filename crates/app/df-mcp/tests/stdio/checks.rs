@@ -33,6 +33,7 @@ pub async fn checks(
     off_sources_answer_nothing(client).await;
     listing_and_describing(client, source, schema).await;
     reading_within_limits(client, source).await;
+    crate::more_tools::checks(client, source, engine, schema).await;
 
     for sql in writes(engine) {
         let asked = json!({"source": source, "sql": sql});
@@ -69,6 +70,12 @@ async fn off_sources_answer_nothing(client: &mut Client) {
             ("query", json!({"source": name, "sql": "select 1"})),
             ("explain_query", json!({"source": name, "sql": "select 1"})),
             ("list_objects", json!({"source": name})),
+            ("test_source", json!({"source": name})),
+            ("search_objects", json!({"source": name, "pattern": "t"})),
+            (
+                "object_ddl",
+                json!({"source": name, "kind": "table", "schema": "s", "name": "t"}),
+            ),
             (
                 "describe_object",
                 json!({"source": name, "schema": "s", "name": "t"}),
