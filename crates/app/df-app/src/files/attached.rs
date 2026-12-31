@@ -187,6 +187,7 @@ impl FilesPanel {
         self.rebuild(Some(id), cx);
     }
 
+    #[expect(clippy::ptr_arg, reason = "a menu item does things with a `&T`")]
     fn detach(&mut self, folder: &PathBuf, _: &mut Window, cx: &mut Context<Self>) {
         project_store::write_or_tell("Folder not detached", cx, |store, project| {
             store.detach_folder(project, folder)
