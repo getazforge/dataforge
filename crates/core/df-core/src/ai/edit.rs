@@ -1,6 +1,7 @@
 //! Changing the fields of a data source that are not secret. One that connects somewhere
-//! else afterwards loses its AI access, which only the user turns on again: the password
-//! would go to a server the user did not choose.
+//! else afterwards, or with weaker encryption, loses its AI access, which only the user
+//! turns on again: the password would go to a server the user did not choose, or could be
+//! read on its way.
 
 use std::collections::BTreeMap;
 
@@ -10,7 +11,7 @@ use serde::Serialize;
 use super::add::{Texts, check_address, is_uri};
 use super::{AiError, Assistant};
 use crate::connection::{AiAccess, driver_properties};
-use crate::connection_form::{DataSourceEditor, ssl_modes};
+use crate::connection_form::{DataSourceEditor, is_weaker, ssl_modes};
 
 /// What to change; `None` leaves a field as it is.
 #[derive(Clone, Debug, Default)]
@@ -59,7 +60,7 @@ impl Assistant {
         Properties::check(driver_properties(after.engine), &after.properties)?;
 
         let changed = changed(&before, after);
-        if connects_elsewhere(&before, after) {
+        if connects_elsewhere(&before, after) || is_weaker(&after.ssl_mode, &before.ssl_mode) {
             edited.ai_access = AiAccess::Off;
         }
         editor.edit(id, edited)?;
