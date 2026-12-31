@@ -156,7 +156,7 @@ impl Parameters {
             "database" | "databasename" => self.database = value,
             "sslmode" | "ssl-mode" => self.ssl_mode = named_mode(&value)?,
             "ssl" | "tls" | "encrypt" | "usessl" => self.encrypted = Some(switch(&value)?),
-            "tlsinsecure" | "tlsallowinvalidcertificates" => {
+            "tlsinsecure" | "tlsallowinvalidcertificates" | "trustservercertificate" => {
                 self.any_certificate = switch(&value)?;
             }
             "sslrootcert" | "tlscafile" => self.root_cert = Some(value.into()),
@@ -178,6 +178,8 @@ impl Parameters {
                 SslMode::VerifyFull { root_cert }
             }
             (None, Some(false)) => SslMode::Disable,
+            // Encryption without a check, whatever the default of the host.
+            (None, _) if self.any_certificate => SslMode::Require,
             (None, encrypted) => match default_ssl_mode(engine, host) {
                 // What the URI asks for makes the default no weaker.
                 SslMode::VerifyFull { .. } if encrypted.is_some() || root_cert.is_some() => {
