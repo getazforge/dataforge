@@ -25,7 +25,7 @@ impl TableDesigner {
     }
 
     /// A row of the form, its label and control marked when `field` is wrong.
-    fn marked(
+    pub(super) fn marked(
         &self,
         label: &'static str,
         field: Option<Field>,
@@ -33,19 +33,30 @@ impl TableDesigner {
         cx: &App,
     ) -> Div {
         let wrong = field.is_some_and(|field| self.wrong(field));
-        let danger = cx.theme().danger;
         row(label)
             .items_start()
-            .when(wrong, |row| row.text_color(danger))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .rounded_md()
-                    .when(wrong, |control| control.border_1().border_color(danger))
-                    .text_color(cx.theme().foreground)
-                    .child(control),
-            )
+            .when(wrong, |row| row.text_color(cx.theme().danger))
+            .child(self.mark(field, control, cx))
+    }
+
+    /// A control that takes the width left, with a border when `field` is wrong.
+    pub(super) fn mark(&self, field: Option<Field>, control: impl IntoElement, cx: &App) -> Div {
+        let wrong = field.is_some_and(|field| self.wrong(field));
+        div()
+            .flex_1()
+            .min_w_0()
+            .rounded_md()
+            .when(wrong, |control| {
+                control.border_1().border_color(cx.theme().danger)
+            })
+            .text_color(cx.theme().foreground)
+            .child(control)
+    }
+
+    /// The row of a text of the draft, when the form on screen has it.
+    pub(super) fn text_row(&self, slot: Slot, cx: &App) -> Option<Div> {
+        let input = self.input(slot)?.clone();
+        Some(self.marked(slot.label(), slot.field(), input, cx))
     }
 
     fn toggle(
@@ -62,6 +73,8 @@ impl TableDesigner {
             .disabled(self.running || self.locked().is_some())
             .on_click(cx.listener(move |this, &checked, _, cx| {
                 set(this, checked);
+                // A key's name depends on its kind.
+                this.lock_inputs(cx);
                 this.changed(cx);
             }));
         check_row(checkbox)
@@ -96,7 +109,7 @@ impl TableDesigner {
         v_flex().id(id).gap_1().children(boxes).into_any_element()
     }
 
-    fn own_columns(&self) -> Vec<(ColumnId, String)> {
+    pub(super) fn own_columns(&self) -> Vec<(ColumnId, String)> {
         let columns = self.draft.columns.iter();
         columns
             .filter(|column| !column.name.is_empty())
@@ -105,10 +118,7 @@ impl TableDesigner {
     }
 
     pub(super) fn form(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let text = |slot: Slot, cx: &mut Context<Self>| {
-            let input = self.input(slot)?.clone();
-            Some(self.marked(slot.label(), slot.field(), input, cx))
-        };
+        let text = |slot: Slot, cx: &mut Context<Self>| self.text_row(slot, cx);
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut push = |row: Option<Div>| rows.extend(row.map(IntoElement::into_any_element));
         match self.selected {
@@ -148,6 +158,7 @@ impl TableDesigner {
                 let Some(key) = self.draft.keys.get(at) else {
                     return v_flex();
                 };
+                push(text(Slot::Name, cx));
                 let columns = self.checklist(
                     "designer-columns",
                     self.own_columns(),
@@ -174,42 +185,9 @@ impl TableDesigner {
                 )));
             }
             Node::Item(Part::ForeignKey, at) => {
-                let Some(key) = self.draft.foreign_keys.get(at) else {
-                    return v_flex();
-                };
-                let columns = self.checklist(
-                    "designer-columns",
-                    self.own_columns(),
-                    &key.columns,
-                    move |this, column, checked| {
-                        if let Some(key) = this.draft.foreign_keys.get_mut(at) {
-                            set_member(&mut key.columns, column, checked);
-                        }
-                    },
-                    cx,
-                );
-                push(Some(self.marked(
-                    "Columns",
-                    Some(Field::Columns),
-                    columns,
-                    cx,
-                )));
-                push(text(Slot::RefSchema, cx));
-                push(text(Slot::RefTable, cx));
-                let targets = self.target_columns(at).into_iter();
-                let targets = self.checklist(
-                    "designer-ref-columns",
-                    targets.map(|name| (name.clone(), name)).collect(),
-                    &key.ref_columns,
-                    move |this, column, checked| {
-                        if let Some(key) = this.draft.foreign_keys.get_mut(at) {
-                            set_member(&mut key.ref_columns, column, checked);
-                        }
-                    },
-                    cx,
-                );
-                let field = Some(Field::TargetColumns);
-                push(Some(self.marked("Target columns", field, targets, cx)));
+                self.foreign_key_rows(at, cx)
+                    .into_iter()
+                    .for_each(|row| push(Some(row)));
             }
             Node::Item(Part::Index, at) => {
                 let Some(index) = self.draft.indexes.get(at) else {
@@ -252,26 +230,6 @@ impl TableDesigner {
             script_block("designer-definition", definition.to_owned(), cx).into_any_element()
         });
         v_flex().gap_2().children(rows).children(locked)
-    }
-
-    /// The columns a foreign key can point at: the table's own when it points at itself.
-    fn target_columns(&self, at: usize) -> Vec<String> {
-        let Some(key) = self.draft.foreign_keys.get(at) else {
-            return Vec::new();
-        };
-        if key.ref_schema == self.draft.schema && key.ref_table == self.draft.name {
-            return self
-                .own_columns()
-                .into_iter()
-                .map(|(_, name)| name)
-                .collect();
-        }
-        let table = (key.ref_schema.clone(), key.ref_table.clone());
-        self.catalog
-            .columns
-            .get(&table)
-            .cloned()
-            .unwrap_or_default()
     }
 }
 

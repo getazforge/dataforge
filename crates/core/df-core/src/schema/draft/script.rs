@@ -227,12 +227,13 @@ impl TableDraft {
 
     /// The foreign key as the builders take it.
     pub(super) fn built_foreign_key(&self, key: &DraftForeignKey) -> ForeignKey {
+        let targets = key.pairs.iter().map(|pair| pair.target.clone());
         ForeignKey {
             name: key.name.trim().to_owned(),
             columns: self.column_names(&key.columns()),
             ref_schema: key.ref_schema.clone(),
             ref_table: key.ref_table.clone(),
-            ref_columns: key.pairs.iter().map(|pair| pair.target.clone()).collect(),
+            ref_columns: targets.filter(|target| !target.is_empty()).collect(),
             on_delete: key.on_delete,
             on_update: key.on_update,
         }

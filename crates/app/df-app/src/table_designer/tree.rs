@@ -2,7 +2,7 @@
 //! with the tools that add, remove, copy and reorder them. Of a table of the server, what
 //! is new, changed or removed looks it.
 
-use df_core::{Part, Status};
+use df_core::{ColumnId, Part, Status};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -62,7 +62,7 @@ impl TableDesigner {
             (Node::Removed(part, at), Some(original)) => (original, Node::Item(part, at)),
             _ => (&self.draft, node),
         };
-        let columns = |ids| draft.column_names(ids).join(", ");
+        let columns = |ids: &[ColumnId]| draft.column_names(ids).join(", ");
         match node {
             Node::Table => (draft.name.clone(), draft.schema.clone()),
             Node::Folder(part) => {
@@ -89,7 +89,7 @@ impl TableDesigner {
                     .get(at)
                     .map_or_else(Default::default, |key| {
                         (
-                            format!("({})", columns(&key.columns)),
+                            format!("({})", columns(&key.columns())),
                             key.ref_table.clone(),
                         )
                     })
