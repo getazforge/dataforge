@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 
-use super::{Action, Chord, Desktop, Key};
+use serde::{Deserialize, Serialize};
+
+use super::fixed::use_of;
+use super::{Action, Chord, Desktop, Key, Shortcut};
 
 /// DataForge's keymap before any desktop has its say.
 const DEFAULT: [(Action, Chord); 31] = [
@@ -43,6 +46,16 @@ const ALTERNATIVES: [(Action, Chord); 2] = [
     (Action::ReformatCode, Chord::alt_shift(Key::Char('L'))),
 ];
 
+/// The keymap the user's changes start from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scheme {
+    #[default]
+    Default,
+    /// The one of the desktop the app runs on.
+    Desktop,
+}
+
 /// Why a keymap cannot be used on a desktop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Problem {
@@ -50,22 +63,40 @@ pub enum Problem {
     Unbound(Action),
     #[error("{} is on {chord}, which the desktop reserves", .action.id())]
     Reserved { action: Action, chord: Chord },
-    #[error("{} and {} are both on {chord}", .first.id(), .second.id())]
+    #[error("{} is on {chord}, which is always {by}", .action.id())]
+    Fixed {
+        action: Action,
+        chord: Chord,
+        by: &'static str,
+    },
+    /// The keys are the first's; the second's may be the same or only start alike.
+    #[error("{} and {} are both on {shortcut}", .first.id(), .second.id())]
     Duplicate {
         first: Action,
         second: Action,
-        chord: Chord,
+        shortcut: Shortcut,
     },
 }
 
-/// The chord of each action.
+impl Problem {
+    /// The action that has keys of `action`.
+    pub fn clash_with(&self, action: Action) -> Option<Action> {
+        match *self {
+            Self::Duplicate { first, second, .. } if first == action => Some(second),
+            Self::Duplicate { first, second, .. } if second == action => Some(first),
+            _ => None,
+        }
+    }
+}
+
+/// The keys of each action.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Keymap(BTreeMap<Action, Chord>);
+pub struct Keymap(BTreeMap<Action, Shortcut>);
 
 impl Keymap {
     /// The default keymap.
     pub fn base() -> Self {
-        Self(BTreeMap::from(DEFAULT))
+        Self(DEFAULT.map(|(action, chord)| (action, chord.into())).into())
     }
 
     /// The scheme bundled for a desktop.
@@ -73,50 +104,69 @@ impl Keymap {
         Self::base().avoiding(desktop.reserved(), &ALTERNATIVES)
     }
 
-    pub fn chord(&self, action: Action) -> Option<Chord> {
+    /// A scheme on `desktop`, if the app runs on one that has its own.
+    pub fn of_scheme(scheme: Scheme, desktop: Option<Desktop>) -> Self {
+        match (scheme, desktop) {
+            (Scheme::Desktop, Some(desktop)) => Self::for_desktop(desktop),
+            _ => Self::base(),
+        }
+    }
+
+    pub fn shortcut(&self, action: Action) -> Option<Shortcut> {
         self.0.get(&action).copied()
+    }
+
+    /// The same keymap with `action` on `shortcut`, or on no keys.
+    pub fn with(mut self, action: Action, shortcut: Option<Shortcut>) -> Self {
+        match shortcut {
+            Some(shortcut) => self.0.insert(action, shortcut),
+            None => self.0.remove(&action),
+        };
+        self
     }
 
     /// Moves each binding on a reserved chord to its alternative and keeps the rest.
     /// A binding with no alternative is dropped, so that `problems` reports it.
     fn avoiding(mut self, reserved: &[Chord], alternatives: &[(Action, Chord)]) -> Self {
-        self.0.retain(|action, chord| {
-            if !reserved.contains(chord) {
+        self.0.retain(|action, shortcut| {
+            if !reserved.contains(&shortcut.first) {
                 return true;
             }
             let alternative = alternatives.iter().find(|(a, _)| a == action);
             if let Some((_, other)) = alternative {
-                *chord = *other;
+                *shortcut = (*other).into();
             }
             alternative.is_some()
         });
         self
     }
 
-    /// Every action without a shortcut, every reserved chord in use and every chord
+    /// Every action without a shortcut, every reserved or fixed chord in use and all keys
     /// given to two actions of the same place: the grid's may repeat another's.
     pub fn problems(&self, reserved: &[Chord]) -> Vec<Problem> {
         let mut problems = Vec::new();
-        let mut taken: Vec<(Action, Chord)> = Vec::new();
+        let mut taken: Vec<(Action, Shortcut)> = Vec::new();
         for action in Action::ALL {
-            let Some(chord) = self.chord(action) else {
+            let Some(shortcut) = self.shortcut(action) else {
                 problems.push(Problem::Unbound(action));
                 continue;
             };
-            if reserved.contains(&chord) {
-                problems.push(Problem::Reserved { action, chord });
+            let reserved = shortcut.strokes().filter(|chord| reserved.contains(chord));
+            problems.extend(reserved.map(|chord| Problem::Reserved { action, chord }));
+            let (chord, in_grid) = (shortcut.first, action.in_table_grid());
+            if let Some(by) = use_of(chord, in_grid) {
+                problems.push(Problem::Fixed { action, chord, by });
             }
-            let same = |(other, c): &&(Action, Chord)| {
-                *c == chord && other.in_table_grid() == action.in_table_grid()
+            let same = |(other, keys): &&(Action, Shortcut)| {
+                keys.overlaps(shortcut) && other.in_table_grid() == in_grid
             };
-            if let Some((first, _)) = taken.iter().find(same) {
-                problems.push(Problem::Duplicate {
-                    first: *first,
-                    second: action,
-                    chord,
-                });
-            }
-            taken.push((action, chord));
+            let clashes = taken.iter().filter(same);
+            problems.extend(clashes.map(|&(first, shortcut)| Problem::Duplicate {
+                first,
+                second: action,
+                shortcut,
+            }));
+            taken.push((action, shortcut));
         }
         problems
     }
@@ -132,10 +182,13 @@ mod tests {
     #[test]
     fn a_colliding_binding_is_replaced_and_the_others_are_inherited() {
         let scheme = Keymap::base().avoiding(&[ALT_F7], &ALTERNATIVES);
-        assert_eq!(scheme.chord(Action::FindUsages), Some(ALT_SHIFT_F7));
+        assert_eq!(
+            scheme.shortcut(Action::FindUsages),
+            Some(ALT_SHIFT_F7.into())
+        );
         for action in Action::ALL {
             if action != Action::FindUsages {
-                assert_eq!(scheme.chord(action), Keymap::base().chord(action));
+                assert_eq!(scheme.shortcut(action), Keymap::base().shortcut(action));
             }
         }
     }
@@ -153,7 +206,7 @@ mod tests {
     #[test]
     fn a_reserved_chord_and_a_chord_used_twice_are_reported() {
         let mut keymap = Keymap::base();
-        keymap.0.insert(Action::Refresh, ALT_F7);
+        keymap.0.insert(Action::Refresh, ALT_F7.into());
         assert_eq!(
             keymap.problems(&[ALT_F7]),
             [
@@ -168,7 +221,7 @@ mod tests {
                 Problem::Duplicate {
                     first: Action::Refresh,
                     second: Action::FindUsages,
-                    chord: ALT_F7
+                    shortcut: ALT_F7.into()
                 },
             ]
         );
@@ -182,20 +235,71 @@ mod tests {
             (Action::CloneRow, Action::DuplicateLine),
             (Action::Submit, Action::Execute),
         ] {
-            assert_eq!(keymap.chord(grid), keymap.chord(other));
+            assert_eq!(keymap.shortcut(grid), keymap.shortcut(other));
         }
         assert_eq!(keymap.problems(&[]), []);
 
-        let chord = Chord::ctrl(Key::Char('Y'));
-        keymap.0.insert(Action::CloneRow, chord);
+        let shortcut = Chord::ctrl(Key::Char('Y')).into();
+        keymap.0.insert(Action::CloneRow, shortcut);
         assert_eq!(
             keymap.problems(&[]),
             [Problem::Duplicate {
                 first: Action::CloneRow,
                 second: Action::DeleteRows,
-                chord,
+                shortcut,
             }]
         );
+    }
+
+    #[test]
+    fn two_strokes_clash_with_what_they_start_with_and_with_each_other_only_if_equal() {
+        let ctrl = |c| Chord::ctrl(Key::Char(c));
+        let two = |second| Shortcut {
+            first: ctrl('K'),
+            second: Some(second),
+        };
+        let (one, other) = (two(ctrl('S')), two(Chord::plain(Key::Char('T'))));
+        let keymap = Keymap::base()
+            .with(Action::Execute, Some(one))
+            .with(Action::Refresh, Some(other));
+        assert_eq!(keymap.problems(&[]), []);
+
+        let keymap = keymap.with(Action::Find, Some(ctrl('K').into()));
+        let problems = keymap.problems(&[]);
+        let clashes: Vec<_> = problems
+            .iter()
+            .filter_map(|problem| problem.clash_with(Action::Find))
+            .collect();
+        assert_eq!(clashes, [Action::Execute, Action::Refresh]);
+        assert_eq!(problems.len(), 2);
+    }
+
+    #[test]
+    fn the_keys_of_the_text_and_of_the_grid_are_not_free() {
+        let fixed = |action, chord: Chord| {
+            let problems = Keymap::base()
+                .with(action, Some(chord.into()))
+                .problems(&[]);
+            let by = |problem: &Problem| match problem {
+                Problem::Fixed { by, .. } => Some(*by),
+                _ => None,
+            };
+            problems.iter().find_map(by)
+        };
+        let typing = Some("Typing and navigation");
+        let copy = Chord::ctrl(Key::Char('C'));
+        let delete = Chord::plain(Key::Delete);
+        for (chord, in_text, in_grid) in [
+            (copy, Some("Copy"), Some("Copy")),
+            (Chord::ctrl(Key::Char('Z')), Some("Undo"), None),
+            (Chord::shift(Key::Char('K')), typing, typing),
+            (delete, typing, None),
+            (Chord::alt(Key::Up), None, None),
+            (Chord::plain(Key::Function(9)), None, None),
+        ] {
+            assert_eq!(fixed(Action::Execute, chord), in_text, "{chord}");
+            assert_eq!(fixed(Action::DeleteRows, chord), in_grid, "{chord}");
+        }
     }
 
     #[test]
@@ -208,12 +312,12 @@ mod tests {
 
     #[test]
     fn schemes_differ_from_the_default_as_the_desktops_require() {
-        let chords = |action| Desktop::ALL.map(|d| Keymap::for_desktop(d).chord(action));
-        let alt_f7 = Some(ALT_F7);
-        let moved = Some(ALT_SHIFT_F7);
+        let chords = |action| Desktop::ALL.map(|d| Keymap::for_desktop(d).shortcut(action));
+        let alt_f7 = Some(ALT_F7.into());
+        let moved = Some(ALT_SHIFT_F7.into());
         assert_eq!(chords(Action::FindUsages), [moved, moved, alt_f7, alt_f7]);
-        let format = Some(Chord::ctrl_alt(Key::Char('L')));
-        let kde = Some(Chord::alt_shift(Key::Char('L')));
+        let format = Some(Chord::ctrl_alt(Key::Char('L')).into());
+        let kde = Some(Chord::alt_shift(Key::Char('L')).into());
         assert_eq!(chords(Action::ReformatCode), [format, kde, format, format]);
     }
 }

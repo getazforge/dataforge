@@ -2,7 +2,7 @@
 //! and the name under the caret, which a right-click moves first.
 
 use df_core::commands;
-use df_core::keymap::{Chord, Key, Keymap};
+use df_core::keymap::{Chord, Key};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Copy, Cut, Paste, SelectAll};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
@@ -11,6 +11,7 @@ use gpui_kit::*;
 use super::ConsolePanel;
 use super::commands::{Available, ConsoleCommand};
 use crate::popup::{self, after_menu, command_icon, menu_item};
+use crate::preferences;
 use crate::query_history::ShowQueryHistory;
 
 /// What a selection changes in a command's title.
@@ -37,14 +38,14 @@ pub(super) fn build(menu: PopupMenu, console: &WeakEntity<ConsolePanel>, cx: &Ap
         available: panel.available(cx),
         selected: !panel.editor.read(cx).selected_range().is_empty(),
     };
-    builder.fill(menu.min_w(popup::MENU_WIDTH))
+    builder.fill(menu.min_w(popup::MENU_WIDTH), cx)
 }
 
 impl Builder {
-    fn fill(&self, menu: PopupMenu) -> PopupMenu {
+    fn fill(&self, menu: PopupMenu, cx: &App) -> PopupMenu {
         let selected = self.selected;
         let menu = self
-            .commands(menu, &["execute", "run_script", "explain"])
+            .commands(menu, &["execute", "run_script", "explain"], cx)
             .separator()
             .item(
                 self.edit(
@@ -85,6 +86,7 @@ impl Builder {
             .commands(
                 menu,
                 &["go_to_definition", "quick_documentation", "find_usages"],
+                cx,
             )
             .separator();
         let menu = self.commands(
@@ -95,10 +97,11 @@ impl Builder {
                 "duplicate_line",
                 "join_lines",
             ],
+            cx,
         );
         // A caret has no case to toggle.
         let menu = if selected {
-            self.commands(menu, &["toggle_case"])
+            self.commands(menu, &["toggle_case"], cx)
         } else {
             menu
         };
@@ -112,7 +115,7 @@ impl Builder {
     }
 
     /// An item for each of these commands of the registry.
-    fn commands(&self, menu: PopupMenu, ids: &[&str]) -> PopupMenu {
+    fn commands(&self, menu: PopupMenu, ids: &[&str], cx: &App) -> PopupMenu {
         let listed = commands::commands().iter();
         listed
             .filter(|command| ids.contains(&command.id()))
@@ -122,9 +125,9 @@ impl Builder {
                 let title = on_selection
                     .find(|(on, _)| self.selected && *on == runs)
                     .map_or(command.title(), |(_, title)| title);
-                let chord = command.chord(&Keymap::base());
+                let keys = command.shortcut(preferences::keymap(cx));
                 let console = self.console.clone();
-                let item = menu_item(command.id(), title, command_icon(command), chord)
+                let item = menu_item(command.id(), title, command_icon(command), keys)
                     .disabled(!self.available.accepts(runs))
                     .on_click(move |_, window, cx| {
                         let console = console.clone();
@@ -148,7 +151,7 @@ impl Builder {
         action: impl gpui_kit::Action + Clone,
     ) -> PopupMenuItem {
         let console = self.console.clone();
-        menu_item(id, title, icon.into(), Some(chord)).on_click(move |_, window, cx| {
+        menu_item(id, title, icon.into(), Some(chord.into())).on_click(move |_, window, cx| {
             let (console, action) = (console.clone(), action.clone());
             after_menu(window, cx, move |window, cx| {
                 // The console is gone only while its tab closes.

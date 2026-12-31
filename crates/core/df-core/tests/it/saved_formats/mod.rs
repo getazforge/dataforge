@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use df_core::connection::ProfileStore;
 use df_core::connection_form::DataSourceEditor;
+use df_core::keymap::{Action, Shortcut};
 use df_core::settings::SettingsStore;
 use df_core::workspace::{LayoutStore, QueryFile, QueryFileStore, WorkspaceStore};
 use df_driver_api::SslMode;
@@ -108,6 +109,16 @@ fn settings() {
 
         store.save(&loaded).expect("saved");
         assert_eq!(store.load().expect("settings"), loaded);
+        folder.assert_kept();
+
+        // The keys, which came later, are added to what the file holds.
+        let mut changed = loaded;
+        let keys = Shortcut::parse("Ctrl+K Ctrl+E");
+        changed.set_shortcut(Action::Execute, keys, None);
+        store.save(&changed).expect("saved");
+        let loaded = store.load().expect("settings");
+        assert_eq!(loaded, changed);
+        assert_eq!(loaded.keymap(None).shortcut(Action::Execute), keys);
         folder.assert_kept();
     }
 }

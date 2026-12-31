@@ -2,7 +2,7 @@
 //! ordering by it.
 
 use df_core::export::to_in_list;
-use df_core::keymap::{Action, Keymap};
+use df_core::keymap::Action;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::TableState;
@@ -18,6 +18,7 @@ use super::editor::focus_cells;
 use super::layout::{fit_to_window, lay_out};
 use super::manage_columns;
 use crate::popup::{MENU_WIDTH, menu_item};
+use crate::preferences;
 
 pub(super) type Table = Entity<TableState<GridDelegate>>;
 
@@ -83,7 +84,7 @@ fn fill(menu: PopupMenu, column: usize, table: &Table, cx: &App) -> PopupMenu {
         false => (true, "Pin", IconName::Pin),
     };
     let only = layout.shown().len() == 1;
-    let manage = Keymap::base().chord(Action::ManageColumns);
+    let manage = preferences::keymap(cx).shortcut(Action::ManageColumns);
 
     menu.min_w(MENU_WIDTH)
         .item(copy_entry("copy-column", "Copy", text))

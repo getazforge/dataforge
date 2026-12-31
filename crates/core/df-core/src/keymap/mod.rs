@@ -4,9 +4,10 @@
 mod action;
 mod chord;
 mod desktop;
+mod fixed;
 mod scheme;
 
 pub use action::Action;
-pub use chord::{Chord, Key};
+pub use chord::{Chord, Key, Shortcut};
 pub use desktop::Desktop;
-pub use scheme::{Keymap, Problem};
+pub use scheme::{Keymap, Problem, Scheme};

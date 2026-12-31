@@ -172,6 +172,7 @@ impl GridPanel {
             IconName::LayoutList,
             "Record view",
             Action::RecordView,
+            cx,
         )
         .selected(self.record.is_some())
         .on_click(cx.listener(|this, _, window, cx| this.toggle_record(window, cx)))

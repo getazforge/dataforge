@@ -1,46 +1,131 @@
-//! Key bindings on the chords of the keymap.
+//! Key bindings on the user's keymap, which follow it when it changes.
 
 use std::rc::Rc;
 
-use df_core::keymap::{Action, Chord, Key, Keymap};
-use gpui_kit::{App, KeyBinding, KeyBindingContextPredicate};
+use df_core::keymap::{Action, Chord, Key, Shortcut};
+use gpui_kit::{
+    App, Global, KeyBinding, KeyBindingContextPredicate, KeyBindingMetaIndex, Keystroke, Modifiers,
+};
 
-/// Binds `does`, in the key context `context`, to the keymap's chord for `action`,
-/// if it has one.
-pub fn bind(action: Action, does: impl gpui_kit::Action, context: &str, cx: &mut App) {
-    if let Some(chord) = Keymap::base().chord(action) {
-        bind_keystroke(&keystroke(chord), does, context, cx);
+use crate::preferences;
+
+/// Marks the bindings of the keymap among those that never change.
+const OF_KEYMAP: KeyBindingMetaIndex = KeyBindingMetaIndex(0);
+
+/// What was asked of [`bind`].
+#[derive(Default)]
+struct Bound(Vec<Binding>);
+
+struct Binding {
+    action: Action,
+    does: Box<dyn gpui_kit::Action>,
+    context: &'static str,
+}
+
+impl Global for Bound {}
+
+/// Binds `does`, in the key context `context`, to the user's keys for `action`, now and
+/// after each change to them. Says whether it is the first time that is asked.
+pub fn bind(
+    action: Action,
+    does: impl gpui_kit::Action,
+    context: &'static str,
+    cx: &mut App,
+) -> bool {
+    let bound = &mut cx.default_global::<Bound>().0;
+    let again = |binding: &Binding| binding.context == context && binding.does.partial_eq(&does);
+    if bound.iter().any(again) {
+        return false;
     }
+    let binding = Binding {
+        action,
+        does: Box::new(does),
+        context,
+    };
+    let key = key_binding(&binding, cx);
+    cx.default_global::<Bound>().0.push(binding);
+    cx.bind_keys(key);
+    true
+}
+
+/// Has the bindings follow the keymap, which changed.
+pub fn rebind(cx: &mut App) {
+    let bindings = cx.key_bindings();
+    let bindings = bindings.borrow();
+    let others = bindings.bindings();
+    let mut keys: Vec<KeyBinding> = others
+        .filter(|binding| binding.meta() != Some(OF_KEYMAP))
+        .cloned()
+        .collect();
+    drop(bindings);
+    if let Some(Bound(bound)) = cx.try_global() {
+        keys.extend(bound.iter().filter_map(|binding| key_binding(binding, cx)));
+    }
+    cx.clear_key_bindings();
+    cx.bind_keys(keys);
+}
+
+fn key_binding(binding: &Binding, cx: &App) -> Option<KeyBinding> {
+    let shortcut = preferences::keymap(cx).shortcut(binding.action)?;
+    let does = binding.does.boxed_clone();
+    let key = load(&keystrokes(shortcut), does, binding.context, cx)?;
+    Some(key.with_meta(OF_KEYMAP))
 }
 
 /// Binds `does`, in the key context `context`, to a keystroke that can hold `secondary-`:
 /// Command on macOS and Ctrl elsewhere. `KeyBinding::new` does not take it.
 pub fn bind_keystroke(keystroke: &str, does: impl gpui_kit::Action, context: &str, cx: &mut App) {
-    let context = KeyBindingContextPredicate::parse(context).ok().map(Rc::new);
-    let binding = KeyBinding::load(keystroke, Box::new(does), context, false, None, cx);
-    // Every keystroke of the app is one GPUI can parse.
-    if let Ok(binding) = binding {
-        cx.bind_keys([binding]);
-    }
+    let binding = load(keystroke, Box::new(does), context, cx);
+    cx.bind_keys(binding);
 }
 
-/// The chord as GPUI writes a keystroke.
-pub fn keystroke(chord: Chord) -> String {
+/// `None` for keys GPUI cannot parse, which the app has none of.
+fn load(
+    keystrokes: &str,
+    does: Box<dyn gpui_kit::Action>,
+    context: &str,
+    cx: &App,
+) -> Option<KeyBinding> {
+    let context = KeyBindingContextPredicate::parse(context).ok().map(Rc::new);
+    KeyBinding::load(keystrokes, does, context, false, None, cx).ok()
+}
+
+/// The shortcut as GPUI writes it: a keystroke, or two apart.
+pub fn keystrokes(shortcut: Shortcut) -> String {
+    let strokes: Vec<String> = shortcut.strokes().map(keystroke).collect();
+    strokes.join(" ")
+}
+
+fn keystroke(chord: Chord) -> String {
     let held = [
         // Command on macOS, where text fields keep Ctrl to move the caret.
         (chord.ctrl, "secondary-"),
         (chord.alt, "alt-"),
         (chord.shift, "shift-"),
     ];
-    let mut keystroke: String = held
-        .iter()
-        .filter_map(|(held, name)| held.then_some(*name))
-        .collect();
-    match chord.key {
-        Key::Char(c) => keystroke.extend(c.to_lowercase()),
-        Key::Function(n) => keystroke.push_str(&format!("f{n}")),
-        Key::Enter => keystroke.push_str("enter"),
-        Key::Insert => keystroke.push_str("insert"),
+    let held = held.iter().filter_map(|(held, name)| held.then_some(*name));
+    let key = chord.key.to_string().to_lowercase();
+    held.chain([key.as_str()]).collect()
+}
+
+/// The chord that was pressed; `None` for one the keymap cannot hold, such as Tab or one
+/// with the Windows key.
+pub fn pressed(keystroke: &Keystroke, cx: &App) -> Option<Chord> {
+    let held = keystroke.modifiers;
+    let ctrl = held.secondary(cx);
+    let mut kept = Modifiers {
+        alt: held.alt,
+        shift: held.shift,
+        ..Modifiers::none()
+    };
+    if ctrl {
+        kept |= Modifiers::secondary_key(cx);
     }
-    keystroke
+    let key = Key::from_name(&keystroke.key)?;
+    (held == kept).then_some(Chord {
+        ctrl,
+        alt: held.alt,
+        shift: held.shift,
+        key,
+    })
 }

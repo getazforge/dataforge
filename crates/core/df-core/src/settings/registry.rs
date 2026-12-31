@@ -11,6 +11,7 @@ pub const CODE_STYLE: &str = "Code style";
 pub const DATA_GRID: &str = "Data grid";
 pub const CSV_FORMATS: &str = "CSV formats";
 pub const QUERY_EXECUTION: &str = "Query execution";
+pub const SHORTCUTS: &str = "Shortcuts";
 
 /// What the settings page shows of one setting. Its default is that of
 /// [`Settings::default`](super::Settings::default).
@@ -40,6 +41,8 @@ pub enum Kind {
     Font,
     /// The list of named delimited formats.
     CsvFormats,
+    /// The keys of actions, as changes to the scheme.
+    Shortcuts,
 }
 
 impl Kind {
@@ -53,6 +56,7 @@ impl Kind {
                 .is_some_and(|number| (u64::from(min)..=u64::from(max)).contains(&number)),
             Self::Text | Self::Font => value.is_string(),
             Self::CsvFormats => value.is_array(),
+            Self::Shortcuts => value.is_object(),
         }
     }
 }
@@ -76,7 +80,7 @@ const fn setting(
 
 const FONT_SIZE: Kind = Kind::Number(8, 32);
 
-static SETTINGS: [Setting; 21] = [
+static SETTINGS: [Setting; 23] = [
     setting(
         APPEARANCE,
         "Window",
@@ -213,6 +217,14 @@ static SETTINGS: [Setting; 21] = [
             Kind::Toggle,
         )
     },
+    setting(
+        SHORTCUTS,
+        "",
+        "keymap_scheme",
+        "Scheme",
+        Kind::Choice(&[("default", "Default"), ("desktop", "Desktop")]),
+    ),
+    setting(SHORTCUTS, "", "shortcuts", "Keys", Kind::Shortcuts),
 ];
 
 /// Every setting, in the order the pages show them.

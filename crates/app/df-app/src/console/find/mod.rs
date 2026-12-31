@@ -24,15 +24,8 @@ const CONTEXT: &str = "FindBar";
 
 /// Every console asks for the bindings, and the first one makes them.
 pub(super) fn bind_keys(cx: &mut App) {
-    let bound = cx
-        .key_bindings()
-        .borrow()
-        .bindings_for_action(&Find)
-        .next()
-        .is_some();
-    if !bound {
-        shortcuts::bind(Action::Find, Find, CONSOLE, cx);
-        shortcuts::bind(Action::Replace, Replace, CONSOLE, cx);
+    shortcuts::bind(Action::Replace, Replace, CONSOLE, cx);
+    if shortcuts::bind(Action::Find, Find, CONSOLE, cx) {
         cx.bind_keys([KeyBinding::new("escape", Escape, Some(CONTEXT))]);
     }
 }

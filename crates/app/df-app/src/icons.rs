@@ -2,13 +2,14 @@
 
 use std::borrow::Cow;
 
-use df_core::keymap::{Action, Keymap};
+use df_core::keymap::Action;
 use gpui_kit::assets::{Assets, IconName, icon_assets};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::*;
 
 use crate::engine_icon::LOGOS;
+use crate::preferences;
 
 const BADGE: Pixels = px(16.);
 
@@ -128,10 +129,11 @@ pub fn action_button(
     icon: IconName,
     name: &'static str,
     action: Action,
+    cx: &App,
 ) -> Button {
     let button = icon_button(id, icon, name);
-    match Keymap::base().chord(action) {
-        Some(chord) => button.tooltip(format!("{name} ({chord})")),
+    match preferences::keymap(cx).shortcut(action) {
+        Some(keys) => button.tooltip(format!("{name} ({keys})")),
         None => button,
     }
 }
