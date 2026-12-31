@@ -43,7 +43,7 @@ impl Fields {
             match setting.kind {
                 Kind::Number(..) | Kind::Text => fields.add_input(setting, window, cx),
                 Kind::Font => fields.add_font(setting, window, cx),
-                Kind::Toggle | Kind::Choice(_) | Kind::CsvFormats => {}
+                Kind::Toggle | Kind::Choice(_) | Kind::CsvFormats | Kind::Shortcuts => {}
             }
         }
         fields
@@ -207,7 +207,7 @@ impl SettingsPanel {
                 row(setting.label).children(choice)
             }
             // A page of its own.
-            Kind::CsvFormats => return div().into_any_element(),
+            Kind::CsvFormats | Kind::Shortcuts => return div().into_any_element(),
         };
         let reset = changed.then(|| {
             icon_button(

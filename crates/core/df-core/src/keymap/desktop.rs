@@ -27,6 +27,27 @@ impl Desktop {
         Self::ALL.into_iter().find(|desktop| desktop.id() == id)
     }
 
+    /// The desktop the app runs on; none on macOS, which has no scheme of its own.
+    pub fn current() -> Option<Self> {
+        match std::env::consts::OS {
+            "macos" => None,
+            "windows" => Some(Self::Windows),
+            _ => Some(Self::named(
+                &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
+            )),
+        }
+    }
+
+    /// The desktop among `names`, separated by colons as in `ubuntu:GNOME`.
+    fn named(names: &str) -> Self {
+        let is = |desktop: &Self| {
+            let mut names = names.split(':');
+            names.any(|name| name.eq_ignore_ascii_case(desktop.id()))
+        };
+        let known = [Self::Gnome, Self::Kde].into_iter().find(is);
+        known.unwrap_or(Self::Xwin)
+    }
+
     /// The desktop's name as people write it.
     pub fn label(self) -> &'static str {
         match self {
@@ -68,6 +89,24 @@ impl Desktop {
             }
             Self::Xwin => &[],
             Self::Windows => const { &[alt_f(4)] },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_desktop_is_known_by_any_of_its_names() {
+        for (names, desktop) in [
+            ("GNOME", Desktop::Gnome),
+            ("ubuntu:GNOME", Desktop::Gnome),
+            ("KDE", Desktop::Kde),
+            ("XFCE", Desktop::Xwin),
+            ("", Desktop::Xwin),
+        ] {
+            assert_eq!(Desktop::named(names), desktop, "{names}");
         }
     }
 }

@@ -8,7 +8,7 @@ use gpui_kit::{Entity, Focusable, TestAppContext, VisualTestContext};
 
 use super::reformat_tests::{console_with, press, select, selection, text};
 use crate::explorer::tests::label;
-use crate::shortcuts::keystroke;
+use crate::shortcuts::keystrokes;
 use crate::workspace::tests::click;
 
 /// Four matches of `as`, in any case.
@@ -17,9 +17,9 @@ const MATCHES: [Range<usize>; 4] = [9..11, 17..19, 25..27, 33..35];
 
 fn open(action: Action, cx: &mut VisualTestContext) {
     let chord = Keymap::base()
-        .chord(action)
+        .shortcut(action)
         .expect("the action has a chord");
-    press(&keystroke(chord), cx);
+    press(&keystrokes(chord), cx);
 }
 
 fn type_in(typed: &str, cx: &mut VisualTestContext) {

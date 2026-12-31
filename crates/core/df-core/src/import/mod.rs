@@ -346,6 +346,7 @@ mod tests {
     #[tokio::test]
     async fn refuses_the_export_only_formats_before_sending_anything() {
         for format in [
+            Format::Xlsx(Engine::Postgres),
             Format::Markdown,
             Format::Insert(Engine::Postgres),
             Format::Update(Engine::Postgres),

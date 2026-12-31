@@ -62,7 +62,7 @@ fn item(
 ) -> PopupMenuItem {
     let enabled = palette.read(cx).can_run(command, grid, cx);
     let palette = palette.clone();
-    popup::command_item(command)
+    popup::command_item(command, cx)
         .disabled(!enabled)
         .on_click(move |_, window, cx| {
             let palette = palette.clone();
