@@ -10,8 +10,8 @@ use crate::editor_area::EditorArea;
 use crate::icons::project_badge;
 use crate::main_menu::main_menu;
 use crate::palette::PaletteHost;
-use crate::saved_tabs::MayClose;
 use crate::toolbar::{search, settings, toolbar};
+use crate::windows::Windows;
 
 /// The window without the system's title bar, except on macOS, whose buttons stay.
 pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
@@ -40,13 +40,32 @@ pub fn system_draws_title(window: &Window) -> bool {
     cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Server)
 }
 
-/// The close button asks `may_close` first, as the system does when it closes the window.
+/// The bar of a window that has its name and nothing else in it; none where the system
+/// draws one.
+pub fn plain_title_bar(
+    title: SharedString,
+    close: impl Fn(&mut Window, &mut App) + 'static,
+    window: &Window,
+    cx: &App,
+) -> Option<impl IntoElement> {
+    (!system_draws_title(window)).then(|| {
+        TitleBar::new()
+            .pl_2()
+            .bg(cx.theme().title_bar)
+            .on_close_window(move |_, window, cx| close(window, cx))
+            .child(div().text_sm().child(title))
+    })
+}
+
+/// The main window's; its close button calls `close`.
+#[expect(clippy::too_many_arguments, reason = "each part acts on its own")]
 pub fn title_bar(
     project: &SharedString,
     palette: &Entity<PaletteHost>,
     dock_area: &Entity<DockArea>,
     editors: &Entity<EditorArea>,
-    may_close: Option<MayClose>,
+    windows: &Entity<Windows>,
+    close: impl Fn(&mut Window, &mut App) + 'static,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
@@ -55,7 +74,7 @@ pub fn title_bar(
         .justify_end()
         .pr_1()
         .child(search(palette))
-        .child(settings(editors));
+        .child(settings(windows));
     if system_draws_title(window) {
         // The system's bar names the project and moves the window: this is a toolbar.
         return h_flex()
@@ -66,23 +85,16 @@ pub fn title_bar(
             .border_b_1()
             .border_color(cx.theme().title_bar_border)
             .child(side().child(main_menu(palette, Empty.into_any_element())))
-            .child(toolbar(dock_area, editors, cx))
+            .child(toolbar(dock_area, editors, windows, cx))
             .child(end)
             .into_any_element();
     }
     TitleBar::new()
         .pl_2()
         .bg(cx.theme().title_bar)
-        .on_close_window(move |_, window, cx| {
-            if may_close
-                .as_ref()
-                .is_none_or(|may_close| may_close(window, cx))
-            {
-                window.remove_window();
-            }
-        })
+        .on_close_window(move |_, window, cx| close(window, cx))
         .child(side().child(main_menu(palette, project_name(project, cx))))
-        .child(toolbar(dock_area, editors, cx))
+        .child(toolbar(dock_area, editors, windows, cx))
         .child(end)
         .into_any_element()
 }

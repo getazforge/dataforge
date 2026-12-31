@@ -96,7 +96,7 @@ impl EditorArea {
     }
 
     /// What is open on the source and would be lost with its sessions, a sentence each.
-    pub(super) fn lost_with(&self, key: SourceKey, cx: &App) -> Vec<String> {
+    pub fn lost_with(&self, key: SourceKey, cx: &App) -> Vec<String> {
         let mut lost = Vec::new();
         for console in self.consoles.values() {
             let panel = console.panel.read(cx);

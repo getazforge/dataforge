@@ -19,6 +19,7 @@ use crate::files::FilesPanel;
 use crate::grid::Takes;
 use crate::layouts::Layouts;
 use crate::popup;
+use crate::windows::Windows;
 pub use keys::{CONTEXT, OpenCommands, OpenObjects, OpenSettings, Quit, bind_keys};
 pub use results::kind_name;
 use results::{AppCommand, Available, Targets};
@@ -35,6 +36,7 @@ pub struct QuitRequested;
 pub struct PaletteHost {
     explorer: Entity<ExplorerPanel>,
     editors: Entity<EditorArea>,
+    windows: Entity<Windows>,
     layouts: Entity<Layouts>,
     /// `None` without a configuration folder, which query files need.
     files: Option<Entity<FilesPanel>>,
@@ -49,6 +51,7 @@ impl PaletteHost {
     pub fn new(
         explorer: Entity<ExplorerPanel>,
         editors: Entity<EditorArea>,
+        windows: Entity<Windows>,
         layouts: Entity<Layouts>,
         files: Option<Entity<FilesPanel>>,
         can_close_project: bool,
@@ -56,6 +59,7 @@ impl PaletteHost {
         Self {
             explorer,
             editors,
+            windows,
             layouts,
             files,
             can_close_project,
@@ -160,11 +164,11 @@ impl PaletteHost {
                     .update(cx, |explorer, cx| explorer.open_new(window, cx));
             }
             Some(AppCommand::Settings) => self
-                .editors
-                .update(cx, |editors, cx| editors.open_settings(window, cx)),
+                .windows
+                .update(cx, |windows, cx| windows.open_settings(cx)),
             Some(AppCommand::DataSources) => self
-                .editors
-                .update(cx, |editors, cx| editors.open_data_sources(window, cx)),
+                .windows
+                .update(cx, |windows, cx| windows.open_data_sources(cx)),
             Some(AppCommand::NewQueryFile) => self
                 .editors
                 .update(cx, |editors, cx| editors.new_query_file(window, cx)),

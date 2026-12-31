@@ -17,6 +17,7 @@ use gpui_kit::{TestAppContext, VisualTestContext};
 use super::engine_of;
 use crate::backend::tests::profile;
 use crate::backend::{Backend, Command, Sources, profile_store};
+use crate::data_sources::tests::{sources_window, type_text};
 use crate::main_menu::tests::open_menu;
 use crate::palette::tests::{chord, keys};
 use crate::saved_tabs::DEFAULT_PROJECT;
@@ -227,17 +228,15 @@ fn the_file_menu_closes_the_project(cx: &mut TestAppContext) {
 fn unsaved_data_sources_are_asked_about_first(cx: &mut TestAppContext) {
     let folder = saved("start-unsaved", &[tab("select 1")]);
     let (_, cx) = open_in(Backend::disconnected(), Some(folder.0.clone()), cx);
-    for id in ["open-data-sources", "source-add"] {
-        click(id, cx);
-        cx.run_until_parked();
-    }
-    cx.update(|window, cx| window.input("postg", cx));
-    cx.run_until_parked();
-    keys("enter", cx);
+    click("open-data-sources", cx);
+    let sources = sources_window(cx);
+    click("source-add", sources);
+    type_text("postg", sources);
+    keys("enter", sources);
 
     close_from_the_palette(cx);
     assert_eq!(listed(cx), None);
-    click("close-sources-discard", cx);
+    click("close-sources-discard", sources);
 
     assert_eq!(listed(cx).map(|rows| rows.len()), Some(1));
 }

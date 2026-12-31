@@ -103,7 +103,7 @@ impl TableDesigner {
             let Ok(answer) = answer.await else {
                 return;
             };
-            // Fails only once the tab is gone.
+            // Fails only once the window is gone.
             let _ = this.update_in(cx, |this, window, cx| {
                 keep(&mut this.catalog, answer);
                 this.offer(window, cx);

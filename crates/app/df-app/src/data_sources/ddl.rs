@@ -148,7 +148,7 @@ impl DataSourcesPanel {
                 Ok(Err(error)) => Err(error.to_string()),
                 Ok(Ok(None)) | Err(_) => return,
             };
-            // The tab may be gone, or show another data source.
+            // The window may be gone, or show another data source.
             let _ = this.update_in(cx, |this, _, cx| match chosen {
                 Ok(paths) if this.selected == asked_for => {
                     this.edit_ddl(cx, |ddl| {
@@ -197,7 +197,7 @@ impl DataSourcesPanel {
                     .ok_variant(ButtonVariant::Danger)
                     .show_cancel(true)
                     .on_ok(move |_, window, cx| {
-                        // Nothing to delete once the tab is gone.
+                        // Nothing to delete once the window is gone.
                         let _ = panel.update(cx, |this, cx| {
                             if this.selected == asked_for {
                                 this.delete(window, cx);

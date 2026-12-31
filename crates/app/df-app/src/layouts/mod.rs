@@ -17,6 +17,7 @@ use gpui_kit::*;
 
 use crate::dialog::{DialogBody, open_dialog};
 use crate::editor_area::EditorArea;
+use crate::saved_tabs::docks;
 use list::{ListEvent, ListView};
 use prompt::{PromptView, Submitted};
 
@@ -157,8 +158,7 @@ impl Layouts {
         // A zoomed panel covers the docks.
         self.dock_area
             .update(cx, |area, cx| area.set_zoomed_out(window, cx));
-        self.editors
-            .update(cx, |editors, cx| editors.apply_docks(saved, window, cx));
+        docks::apply(saved, &self.dock_area, window, cx);
         Ok(())
     }
 

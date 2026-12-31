@@ -1,4 +1,4 @@
-//! "New table", "Edit table" and what a table's "+" adds ask for a designer tab.
+//! "New table", "Edit table" and what a table's "+" adds ask for a designer.
 
 use df_core::Part;
 use gpui_kit::*;

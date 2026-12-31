@@ -1,6 +1,6 @@
-//! Making a console and what it is listened to for, and docking a tab in the active group.
+//! Making a console and what it is listened to for, and docking it in the active group.
 
-use gpui_kit::component::dock::{DockPlacement, InsertTarget, Panel, PanelId, panel_handle};
+use gpui_kit::component::dock::{DockPlacement, InsertTarget, PanelId, panel_handle};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::*;
 
@@ -27,9 +27,9 @@ impl EditorArea {
     }
 
     /// Adds `panel` as the last tab of the active group.
-    pub(super) fn dock_tab<P: Panel>(
+    fn dock_tab(
         &mut self,
-        panel: Entity<P>,
+        panel: Entity<ConsolePanel>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

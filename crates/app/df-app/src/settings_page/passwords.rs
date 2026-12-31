@@ -37,7 +37,7 @@ impl Passwords {
         passwords
     }
 
-    /// Reads the data sources again: they are added and changed in a tab of their own.
+    /// Reads the data sources again: they are added and changed in a window of their own.
     pub fn load(&mut self) {
         let Some(store) = &self.store else {
             return;
@@ -117,7 +117,7 @@ impl SettingsPanel {
             let Some(password) = password else {
                 return;
             };
-            // The tab may be closed by now.
+            // The window may be closed by now.
             let _ = this.update(cx, |this, cx| {
                 this.try_storage(&source, PasswordStorage::Keychain, Some(password), cx);
             });

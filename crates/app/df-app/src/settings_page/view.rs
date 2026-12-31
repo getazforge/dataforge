@@ -1,20 +1,14 @@
-//! How the tab looks.
+//! How the window looks.
 
 use df_core::settings::{CODE_STYLE, CSV_FORMATS};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
 use gpui_kit::component::input::{Escape, Input, InputState};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::{
-    AI_ACCESS, CloseRequested, PASSWORDS, SHORTCUTS, SettingsPanel, StorageChanged, found_on,
-};
-use crate::editor_area::{TabTitle, tab_list};
+use super::{AI_ACCESS, PASSWORDS, SHORTCUTS, SettingsPanel, StorageChanged, found_on};
 use crate::form_layout::{PAGE_WIDTH, group, list_pane, list_row};
-
-/// The name the tab goes by in a captured layout.
-pub const PANEL_NAME: &str = "SettingsPanel";
+use crate::windows::{CloseRequested, WindowView};
 
 impl SettingsPanel {
     fn pages(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -86,6 +80,11 @@ pub(super) fn search_field(
         .test_support()
         .w_full()
         .capture_action(cx.listener(move |_, _: &Escape, window, cx| {
+            if searched.read(cx).value().is_empty() {
+                return;
+            }
+            // It would close the window too.
+            cx.stop_propagation();
             searched.update(cx, |search, cx| search.set_value("", window, cx));
             cx.notify();
         }))
@@ -102,8 +101,6 @@ pub(super) fn search_field(
         )
 }
 
-impl EventEmitter<PanelEvent> for SettingsPanel {}
-
 impl EventEmitter<CloseRequested> for SettingsPanel {}
 
 impl EventEmitter<StorageChanged> for SettingsPanel {}
@@ -114,45 +111,12 @@ impl Focusable for SettingsPanel {
     }
 }
 
-impl BasePanel for SettingsPanel {
-    fn panel_name(&self) -> &'static str {
-        PANEL_NAME
-    }
+impl WindowView for SettingsPanel {
+    const NAME: &'static str = "settings";
+    const SIZE: Size<Pixels> = size(px(900.), px(680.));
 
-    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
-        self.shown = active;
-        if active {
-            self.passwords.load();
-            self.ai_sources.load();
-        }
-        cx.notify();
-    }
-
-    fn dump(&self, _: &App) -> PanelState {
-        PanelState::new(PANEL_NAME)
-    }
-}
-
-impl Panel for SettingsPanel {
-    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = TabTitle {
-            icon: Icon::new(IconName::Settings).small().into_any_element(),
-            name: "Settings".into(),
-            source: None,
-            mark: None,
-            shown: self.shown,
-            tint: None,
-        };
-        title.render("close-settings".into(), |cx| cx.emit(CloseRequested), cx)
-    }
-
-    /// The list and its border reach the edges.
-    fn inner_padding(&self, _: &App) -> bool {
-        false
-    }
-
-    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        tab_list(cx)
+    fn title(&self) -> SharedString {
+        "Settings".into()
     }
 }
 

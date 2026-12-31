@@ -16,7 +16,7 @@ struct Labels(HashMap<String, SourceLabel>);
 impl Global for Labels {}
 
 /// Takes the labels as they are saved now, and draws every window with them. Profiles
-/// that cannot be read keep the labels they had: the data sources tab says why.
+/// that cannot be read keep the labels they had: the data sources window says why.
 pub fn reload(store: &ProfileStore, cx: &mut App) {
     if let Ok(listed) = store.load_listed() {
         let labels = listed

@@ -1,4 +1,4 @@
-//! The layout the data sources, settings and designer tabs share: a list beside a page,
+//! The layout the data sources, settings and designer windows share: a list beside a page,
 //! pages of labelled rows, and the script a form makes.
 
 use gpui_kit::component::checkbox::Checkbox;
@@ -19,7 +19,7 @@ const ROW: Pixels = px(24.);
 /// Wider, an input is only harder to read.
 pub const PAGE_WIDTH: Pixels = px(620.);
 
-/// `tools` over `rows`, on the left of a tab.
+/// `tools` over `rows`, on the left of the window.
 pub fn list_pane(
     id: &'static str,
     tools: impl IntoElement,
