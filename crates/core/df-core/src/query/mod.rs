@@ -3,6 +3,7 @@
 mod close;
 mod current_schema;
 mod results;
+mod run;
 mod script;
 #[cfg(test)]
 mod script_tx_tests;
