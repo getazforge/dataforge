@@ -9,7 +9,6 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use df_core::transfer::TableId;
-use df_driver_api::Engine;
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::dialog::DialogId;
 use gpui_kit::*;
@@ -23,14 +22,6 @@ use crate::production::{self, Question};
 use crate::transfer::{self, Transfer};
 pub(super) use import_dialog::ImportInto;
 use import_dialog::{ImportRequested, ImportView};
-
-/// Whether the core imports into the engine's tables.
-pub(super) fn can_import(engine: Engine) -> bool {
-    matches!(
-        engine,
-        Engine::Postgres | Engine::Sqlite | Engine::SqlServer
-    )
-}
 
 /// Asks how, then writes every row of `node`.
 pub(super) fn export(node: &Node, source: Backend, window: &mut Window, cx: &mut App) {
@@ -138,11 +129,12 @@ fn start_import(
                     let _ = cx.update(|window, cx| {
                         window.close_dialog_by_id(dialog, cx);
                         let rows = cx.spawn(async move |cx| {
-                            let rows = imported.await?;
+                            let rows = imported.await;
+                            // Also when it failed: the table may be left there.
                             if is_new {
                                 cx.update(|cx| created(source.key(), schema, cx));
                             }
-                            Ok(rows)
+                            rows
                         });
                         transfer::follow(Transfer::Import, file, cancel, rows, cx).detach();
                     });

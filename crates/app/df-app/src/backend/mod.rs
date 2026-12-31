@@ -35,6 +35,7 @@ mod staging_tests;
 mod stop;
 #[cfg(test)]
 pub(crate) mod tests;
+mod value;
 mod worker;
 
 use std::cell::RefCell;
@@ -62,6 +63,7 @@ pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
 pub use source::{ActiveSource, DataSource, SourceKey, profile_store};
 pub use sources::{SourceEvent, Sources};
 pub use staging::{Changed, NewRow, Original, Place, RowAt, Staging};
+pub use value::ValueAt;
 use worker::{Core, answer, get_or_open};
 
 /// Rows the table grid reads per page, until another size is chosen.

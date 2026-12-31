@@ -16,6 +16,7 @@ use super::delegate::GridDelegate;
 use super::editor::{Surface, focus_cells};
 use super::range::selectable;
 use super::related::related_entry;
+use super::value::value_entry;
 use super::views::{View, option};
 use crate::popup::menu_icon;
 
@@ -113,6 +114,7 @@ fn fill(
         state.delegate_mut().context_menu(row, menu, window, cx)
     });
     let delegate = table.read(cx).delegate();
+    let menu = menu.separator().item(value_entry((row, position), table));
     let column = delegate.layout.source(position);
     let Some(column) = column.filter(|_| delegate.can_order()) else {
         return menu;

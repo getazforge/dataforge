@@ -41,6 +41,7 @@ impl GridPanel {
             .when(self.has_columns(cx), |bar| {
                 bar.child(self.columns_control(cx))
                     .child(self.record_toggle(cx))
+                    .child(self.value_toggle(cx))
                     .child(self.views_control(cx))
             })
             .child(self.export_control(cx))
