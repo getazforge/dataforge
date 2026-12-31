@@ -272,7 +272,7 @@ impl Workspace {
     }
 
     /// The dock sizes, which docks are open, and the editor area's tabs and splits.
-    // Only the dock sizes and open state are saved so far, by `saved_tabs`.
+    // `saved_tabs` saves the docks and the panes in a format of its own.
     #[cfg_attr(not(test), expect(dead_code))]
     pub fn layout(&self, cx: &App) -> DockAreaState {
         self.dock_area.read(cx).dump(cx)

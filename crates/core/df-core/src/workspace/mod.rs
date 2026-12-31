@@ -75,6 +75,15 @@ impl From<SavedTab> for OpenTab {
     }
 }
 
+/// How the open tabs are divided between two panes. A tab that both show is in both lists.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedSplit {
+    /// The second pane is under the first, and not at its right.
+    pub down: bool,
+    /// The places in the list of tabs of those each pane has, in the pane's order.
+    pub panes: [Vec<usize>; 2],
+}
+
 /// The range a loaded dock size is brought into: under the first a dock cannot be
 /// used, and the second is past any screen.
 const DOCK_SIZES: (f32, f32) = (100., 4000.);
@@ -162,10 +171,10 @@ impl WorkspaceStore {
         }
     }
 
-    /// Replaces the project's open tabs, given in their order. A file that cannot be
+    /// Replaces the project's open tabs, given in their order, in one pane. A file that cannot be
     /// loaded is left as it is and reported: replacing it would lose its content.
     pub fn save_tabs(&self, project: &str, tabs: &[OpenTab]) -> Result<(), WorkspaceError> {
-        self.update(project, |file| file.set_tabs(tabs))
+        self.update(project, |file| file.set_tabs(tabs, None))
     }
 
     /// [`Self::save_tabs`] for tabs that edit no query file.
@@ -183,6 +192,12 @@ impl WorkspaceStore {
     pub fn load_tabs(&self, project: &str) -> Result<Vec<OpenTab>, WorkspaceError> {
         let file: file::WorkspaceFile = file::read(&file::path(&self.directory, project))?;
         Ok(file.tabs())
+    }
+
+    /// How those tabs are divided between two panes; `None` when they are in one.
+    pub fn load_split(&self, project: &str) -> Result<Option<SavedSplit>, WorkspaceError> {
+        let file: file::WorkspaceFile = file::read(&file::path(&self.directory, project))?;
+        Ok(file.split)
     }
 
     /// [`Self::load_tabs`] without the query files they edit.
@@ -229,17 +244,18 @@ impl WorkspaceStore {
         self.update(project, |file| file.history = history.clone())
     }
 
-    /// Replaces the open tabs, the docks when there are any, and the history when it is
-    /// given, in one write and with the same care as [`Self::save_tabs`].
+    /// Replaces the open tabs and their split, the docks when there are any, and the
+    /// history when it is given, in one write and with the same care as [`Self::save_tabs`].
     pub fn save_open(
         &self,
         project: &str,
         tabs: &[OpenTab],
+        split: Option<SavedSplit>,
         docks: Option<SavedLayout>,
         history: Option<&QueryHistory>,
     ) -> Result<(), WorkspaceError> {
         self.update(project, |file| {
-            file.set_tabs(tabs);
+            file.set_tabs(tabs, split);
             if docks.is_some() {
                 file.docks = docks;
             }

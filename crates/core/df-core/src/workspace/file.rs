@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::columns::TableColumns;
 use super::{
     Caret, ExplorerLayout, ExportChoice, LocalHistory, OpenTab, QueryFile, QueryHistory, SavedDock,
-    SavedLayout, SavedTab, WorkspaceError,
+    SavedLayout, SavedSplit, SavedTab, WorkspaceError,
 };
 use crate::json_file;
 
@@ -21,6 +21,9 @@ use crate::json_file;
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct WorkspaceFile {
     tabs: Vec<TabShape>,
+    /// Absent while the tabs are in one pane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) split: Option<SavedSplit>,
     /// Absent in files written before there was a history.
     #[serde(default)]
     pub(super) history: QueryHistory,
@@ -70,7 +73,9 @@ impl WorkspaceFile {
             .collect()
     }
 
-    pub(super) fn set_tabs(&mut self, tabs: &[OpenTab]) {
+    /// Replaces the tabs, and the split, which names them by their places.
+    pub(super) fn set_tabs(&mut self, tabs: &[OpenTab], split: Option<SavedSplit>) {
+        self.split = split;
         self.tabs = tabs
             .iter()
             .map(|OpenTab { tab, file, dialect }| TabShape {

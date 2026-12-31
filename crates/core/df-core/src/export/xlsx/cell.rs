@@ -193,6 +193,7 @@ mod tests {
     fn a_moment_no_cell_holds_is_text() {
         for text in [
             "infinity",
+            "-infinity",
             "0044-03-15 BC",
             "1899-12-31",
             "0000-00-00",
