@@ -8,7 +8,7 @@ use df_core::editor::{Buffer, Matches};
 use df_core::keymap::Action;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::input::{
-    Escape, InputEvent, InputState, RangeDecoration, RangeDecorationCollection,
+    EditorState, Escape, InputEvent, InputState, RangeDecoration, RangeDecorationCollection,
     RangeDecorationStyle,
 };
 use gpui_kit::*;
@@ -32,6 +32,8 @@ pub(super) fn bind_keys(cx: &mut App) {
 
 /// The open bar.
 pub(super) struct FindBar {
+    /// The view it is over, and searches.
+    editor: Entity<EditorState>,
     query: Entity<InputState>,
     replacement: Entity<InputState>,
     /// Whether the replacement field shows.
@@ -40,6 +42,12 @@ pub(super) struct FindBar {
     matches: Matches,
     highlights: RangeDecorationCollection,
     _subscriptions: [Subscription; 3],
+}
+
+impl FindBar {
+    pub(super) fn is_on(&self, view: &Entity<EditorState>) -> bool {
+        self.editor == *view
+    }
 }
 
 impl ConsolePanel {
@@ -61,8 +69,13 @@ impl ConsolePanel {
         .filter(|selected| !selected.contains('\n'));
 
         let mut bar = match self.find.take() {
-            Some(bar) => bar,
-            None => self.new_find_bar(window, cx),
+            Some(bar) if bar.is_on(&self.editor) => bar,
+            other => {
+                if let Some(bar) = other {
+                    bar.highlights.dispose(cx);
+                }
+                self.new_find_bar(window, cx)
+            }
         };
         bar.replacing = replacing;
         bar.query.update(cx, |query, cx| {
@@ -107,6 +120,7 @@ impl ConsolePanel {
             }),
         ];
         FindBar {
+            editor: self.editor.clone(),
             query,
             replacement,
             replacing: false,
@@ -117,7 +131,7 @@ impl ConsolePanel {
     }
 
     pub(super) fn close_find(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(bar) = self.find.take() else {
+        let Some(bar) = self.find.take_if(|bar| bar.is_on(&self.editor)) else {
             cx.propagate();
             return;
         };
@@ -131,7 +145,7 @@ impl ConsolePanel {
         let Some(bar) = &mut self.find else {
             return;
         };
-        let editor = self.editor.read(cx);
+        let editor = bar.editor.read(cx);
         let mut buffer = Buffer::new(editor.value().to_string());
         // The editor's selection is always a range of its own text.
         let _ = buffer.select(editor.selected_range());

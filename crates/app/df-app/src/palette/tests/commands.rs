@@ -44,6 +44,8 @@ fn commands_are_enabled_as_the_selection_allows(cx: &mut TestAppContext) {
             "Duplicate line or selection",
             "Join lines",
             "Toggle case",
+            "Split right",
+            "Split down",
             "Data sources",
             "Settings",
             "Quit",
