@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 use df_driver_api::{Canceller, ConnectionConfig, DriverError, Engine, ExecOutcome, Session};
 
 use super::close::{CloseAnswer, CloseOutcome, ClosePrompt};
+use super::current_schema::home_schema;
 use super::statements::mask_secrets;
 use super::transaction::{
     TxEffect, TxMode, TxState, after_failed_commit, begin_statement, effect_of, is_commit,
@@ -63,9 +64,7 @@ impl QueryTab {
             read_only: connection.read_only,
             mode,
             state: TxState::Idle,
-            // A MySQL session starts in the database it connects to.
-            current_schema: Some(connection.database.clone())
-                .filter(|name| connection.engine.speaks_mysql() && !name.is_empty()),
+            current_schema: home_schema(connection),
         }
     }
 

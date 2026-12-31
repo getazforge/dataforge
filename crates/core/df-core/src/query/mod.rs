@@ -16,6 +16,7 @@ mod tx_end_tests;
 mod tx_words;
 
 pub use close::{CloseAnswer, CloseOutcome, ClosePrompt};
+pub use current_schema::home_schema;
 pub use results::{ResultTab, ResultTabs};
 pub use script::{OnError, ScriptMode, ScriptRun, TxEnd};
 pub(crate) use statements::mask_secrets;

@@ -2,12 +2,11 @@
 
 use df_driver_api::ForeignKey;
 use df_sql::Dialect;
+use df_sql::quote::ident_for;
 use df_sql::references::{JoinSite, TableReference};
 
-use super::resolve::{CurrentSchema, listed_schema, named, schema_of};
+use super::resolve::{CurrentSchema, listed_schema, named, offered_name, qualified, schema_of};
 use super::{Suggestion, SuggestionKind, outside};
-use crate::grid::quoting::{qualified, quote_for};
-use crate::schema::engine_of;
 use crate::{CoreError, Explorer};
 
 struct Table {
@@ -77,8 +76,6 @@ fn offer(
     current_schema: Option<&str>,
     tables: &[Table],
 ) -> Vec<Suggestion> {
-    let engine = engine_of(dialect);
-    let quote = quote_for(engine);
     let current = current_schema.map(|schema| {
         let names = tables.iter().filter(|t| t.schema == schema);
         CurrentSchema::new(dialect, schema, names.map(|t| t.name.clone()), statement)
@@ -95,9 +92,11 @@ fn offer(
                 &reference.table.name,
             )?;
             let qualifier = match &reference.alias {
-                Some(alias) => quote(&alias.name).into_owned(),
-                None if reference.schema.is_some() => qualified(engine, &table.schema, &table.name),
-                None => quote(&table.name).into_owned(),
+                Some(alias) => ident_for(dialect, &alias.name).into_owned(),
+                None if reference.schema.is_some() => {
+                    qualified(dialect, &table.schema, &table.name)
+                }
+                None => ident_for(dialect, &table.name).into_owned(),
             };
             Some(Source { table, qualifier })
         })
@@ -108,11 +107,9 @@ fn offer(
         for key in &source.table.foreign_keys {
             let (schema, name) = (&key.referenced_schema, &key.referenced_table);
             let columns = key.columns.iter().zip(&key.referenced_columns);
-            joins.push((
-                schema,
-                name,
-                join_text(dialect, site, source, schema, name, columns),
-            ));
+            let target = offered_name(dialect, current.as_ref(), schema, name);
+            let text = join_text(dialect, site, source, name, &target, columns);
+            joins.push((schema, name, text));
         }
         for other in tables {
             for key in &other.foreign_keys {
@@ -122,7 +119,8 @@ fn offer(
                     continue;
                 }
                 let columns = key.referenced_columns.iter().zip(&key.columns);
-                let text = join_text(dialect, site, source, &other.schema, &other.name, columns);
+                let target = offered_name(dialect, current.as_ref(), &other.schema, &other.name);
+                let text = join_text(dialect, site, source, &other.name, &target, columns);
                 joins.push((&other.schema, &other.name, text));
             }
         }
@@ -150,7 +148,7 @@ fn offer(
         .map(|table| Suggestion {
             name: table.name.clone(),
             kind: SuggestionKind::Table,
-            insert: qualified(engine, &table.schema, &table.name),
+            insert: offered_name(dialect, current.as_ref(), &table.schema, &table.name),
         })
         .collect();
     joins
@@ -164,17 +162,17 @@ fn offer(
         .collect()
 }
 
-/// `schema.table alias on source.a = alias.b and ...`, from `(source, joined)` columns.
+/// `target alias on source.a = alias.b and ...`, from `(source, joined)` columns, where
+/// `target` is how the statement names `table`.
 fn join_text<'a>(
     dialect: Dialect,
     site: &JoinSite,
     source: &Source<'_>,
-    schema: &str,
     table: &str,
+    target: &str,
     columns: impl Iterator<Item = (&'a String, &'a String)>,
 ) -> String {
-    let engine = engine_of(dialect);
-    let quote = quote_for(engine);
+    let quote = |name| ident_for(dialect, name);
     let alias = new_alias(dialect, table, &site.names_in_use);
     let alias = quote(&alias);
     let condition: Vec<String> = columns
@@ -187,11 +185,7 @@ fn join_text<'a>(
             )
         })
         .collect();
-    format!(
-        "{} {alias} on {}",
-        qualified(engine, schema, table),
-        condition.join(" and ")
-    )
+    format!("{target} {alias} on {}", condition.join(" and "))
 }
 
 /// The table's first letter, with a number when the statement already uses it.
