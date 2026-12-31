@@ -152,6 +152,7 @@ pub fn command_icon(command: &Command) -> Option<IconName> {
         "export" => IconName::Upload,
         "import" => IconName::Download,
         "dump" => IconName::HardDriveDownload,
+        "restore" => IconName::HardDriveUpload,
         "copy_table" => IconName::Copy,
         "compare_data" => IconName::Columns2,
         "compare_structure" => IconName::ArrowLeftRight,

@@ -16,7 +16,7 @@ use gpui_kit::*;
 
 use super::DumpOf;
 use super::names::{NamesChanged, NamesField};
-use crate::backend::Backend;
+use crate::backend::{Backend, ToolJob};
 use crate::data_transfer::{dialog_buttons, discard_buttons};
 use crate::dialog::{DialogBody, message};
 use crate::explorer::relations;
@@ -256,7 +256,7 @@ impl DumpView {
 
     /// Asks for the command line of what is chosen now.
     fn changed(&mut self, cx: &mut Context<Self>) {
-        let command = self.source.dump_command(self.options(cx));
+        let command = self.source.tool_command(ToolJob::Dump(self.options(cx)));
         self.asking = cx.spawn(async move |this, cx| {
             let command = command.await;
             // The view goes with its dialog.
@@ -290,17 +290,10 @@ impl DumpView {
     /// What only `pg_dump` takes.
     fn postgres_rows(&self, cx: &mut Context<Self>) -> [Div; 4] {
         let view = cx.entity();
-        let format = transfer::format_menu(
-            "dump-format",
-            vec![
-                ("Plain SQL".into(), DumpFormat::Plain),
-                ("Custom".into(), DumpFormat::Custom),
-            ],
-            &self.format,
-            move |format, window, cx| {
+        let format =
+            transfer::dump_format_menu("dump-format", self.format, move |format, window, cx| {
                 view.update(cx, |view, cx| view.choose_format(format, window, cx));
-            },
-        );
+            });
         let plain = self.format == DumpFormat::Plain;
         let ticked = self.ticked();
         [
