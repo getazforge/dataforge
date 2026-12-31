@@ -2,7 +2,9 @@
 //! runs and at its end.
 
 mod form;
+mod path_field;
 mod refused_rows;
+mod tool_output;
 
 use std::fmt;
 use std::future::Future;
@@ -18,7 +20,9 @@ use gpui_kit::*;
 use crate::notifications::{Level, Notice, notify};
 use crate::{preferences, tasks};
 pub use form::{PREVIEW_HEIGHT, format_menu, one_line, preview, preview_lines};
+pub use path_field::{PathChanged, PathField, PathFor, Place};
 pub use refused_rows::RefusedRows;
+pub use tool_output::{Tool, ToolOutput, run_tool};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transfer {
@@ -27,6 +31,8 @@ pub enum Transfer {
     Copy,
     /// An export to the clipboard.
     Clipboard,
+    /// With the engine's own tool.
+    Dump,
 }
 
 impl Transfer {
@@ -36,6 +42,7 @@ impl Transfer {
             Self::Export => ["Export", "Exported", "Export failed"],
             Self::Import => ["Import", "Imported", "Import failed"],
             Self::Copy | Self::Clipboard => ["Copy", "Copied", "Copy failed"],
+            Self::Dump => ["Dump", "Dumped", "Dump failed"],
         }
     }
 
@@ -106,10 +113,10 @@ pub fn formats(engine: Engine, cx: &App) -> Vec<(SharedString, Format)> {
 }
 
 /// Asks where to write a file, proposing `path`; `None` when there is nowhere to.
-pub fn new_file(path: &Path, cx: &mut App) -> impl Future<Output = Option<PathBuf>> + use<> {
+pub fn new_file(transfer: Transfer, path: &Path, cx: &mut App) -> Task<Option<PathBuf>> {
     let folder = path.parent().unwrap_or(path);
     let chosen = cx.prompt_for_new_path(folder, Some(&file_name(path)));
-    chosen_in(Transfer::Export, cx, async move {
+    chosen_in(transfer, cx, async move {
         match chosen.await {
             Ok(Ok(path)) => Ok(path),
             Ok(Err(error)) => Err(error.to_string()),
@@ -119,14 +126,14 @@ pub fn new_file(path: &Path, cx: &mut App) -> impl Future<Output = Option<PathBu
 }
 
 /// Asks which file to read.
-pub fn existing_file(cx: &mut App) -> impl Future<Output = Option<PathBuf>> + use<> {
+pub fn existing_file(transfer: Transfer, cx: &mut App) -> Task<Option<PathBuf>> {
     let chosen = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,
         multiple: false,
         prompt: None,
     });
-    chosen_in(Transfer::Import, cx, async move {
+    chosen_in(transfer, cx, async move {
         match chosen.await {
             Ok(Ok(paths)) => Ok(paths.and_then(|paths| paths.into_iter().next())),
             Ok(Err(error)) => Err(error.to_string()),
@@ -147,6 +154,12 @@ fn chosen_in(
             None
         })
     })
+}
+
+/// Where a file named after `name` is proposed, without what a path gives a meaning to.
+pub fn proposed_file(name: &str, extension: &str) -> PathBuf {
+    let file = format!("{}.{extension}", name.replace(['/', '\\'], "_"));
+    std::env::home_dir().unwrap_or_default().join(file)
 }
 
 pub fn file_name(path: &Path) -> String {

@@ -1,8 +1,7 @@
-//! What the import and export dialogs share: the choice of a format and the preview.
+//! What the import, export and dump dialogs share: the choice of a format and the preview.
 
 use std::rc::Rc;
 
-use df_core::Format;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
@@ -18,11 +17,11 @@ const LINE_CHARACTERS: usize = 500;
 const LINES: usize = 1_000;
 
 /// The one of `formats` that is `chosen`, and the others under it.
-pub fn format_menu(
+pub fn format_menu<F: Clone + PartialEq + 'static>(
     id: &'static str,
-    formats: Vec<(SharedString, Format)>,
-    chosen: &Format,
-    choose: impl Fn(Format, &mut Window, &mut App) + 'static,
+    formats: Vec<(SharedString, F)>,
+    chosen: &F,
+    choose: impl Fn(F, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let name = formats.iter().find(|(_, format)| format == chosen);
     let label = name.map_or_else(SharedString::default, |(name, _)| name.clone());
