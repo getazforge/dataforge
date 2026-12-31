@@ -37,14 +37,15 @@ impl LogCapture {
         })
     }
 
-    /// Passes when the log has the event of `statement` and no file in the log
-    /// directory has a bound value or the password.
+    /// Passes when the log has the event of a run and no file in the log directory has
+    /// the text of `statement`, a bound value or the password.
     pub fn keeps_out(&self, statement: &str, values: &ParamValues) -> Result<Check> {
         let mut log = String::new();
         for entry in fs::read_dir(self.directory)? {
             log.push_str(&String::from_utf8_lossy(&fs::read(entry?.path())?));
         }
-        let logged = log.contains(&format!("statement={statement:?}"));
+        let logged = log.contains("statement run");
+        let leaked_statement = log.contains(statement);
         let leaked_values = values
             .values()
             .flatten()
@@ -52,10 +53,10 @@ impl LogCapture {
             .count();
         let leaked_password = log.contains(&self.password);
         Ok(Check::new(
-            logged && leaked_values == 0 && !leaked_password,
+            logged && !leaked_statement && leaked_values == 0 && !leaked_password,
             format!(
-                "statement logged: {logged}; bound values in the log: {leaked_values}; \
-                 password in the log: {leaked_password}"
+                "run logged: {logged}; statement text in the log: {leaked_statement}; \
+                 bound values in the log: {leaked_values}; password in the log: {leaked_password}"
             ),
         ))
     }
