@@ -271,3 +271,35 @@ fn a_sqlite_source_offers_keywords_only(cx: &mut TestAppContext) {
     let mut sent = std::iter::from_fn(|| commands.try_recv().ok());
     assert!(!sent.any(|command| matches!(command, Command::Browse(BrowseCommand::Complete(_)))));
 }
+
+#[gpui_kit::test]
+fn a_column_without_a_dot_waits_for_a_word(cx: &mut TestAppContext) {
+    let (editor, mut commands, cx) = open(cx);
+    type_text("select * from orders o join customers c on true where ", cx);
+    let columns = vec![
+        Suggestion {
+            insert: "o.id".to_owned(),
+            ..column("id", "integer")
+        },
+        column("note", "text"),
+    ];
+    let (_, reply) = asked(&mut commands, cx);
+    answer(reply, columns.clone(), cx);
+    assert_eq!(offered(&editor, cx), Vec::<String>::new());
+
+    type_text("i", cx);
+    let (_, reply) = asked(&mut commands, cx);
+    answer(reply, columns.clone(), cx);
+    assert_eq!(offered(&editor, cx)[0], "o.id: integer");
+    assert_eq!(
+        accept(&editor, cx),
+        "select * from orders o join customers c on true where o.id"
+    );
+
+    // No space is needed after an operator.
+    type_text("=no", cx);
+    let (text, reply) = asked(&mut commands, cx);
+    assert!(text.ends_with("o.id=|"), "{text}");
+    answer(reply, columns, cx);
+    assert_eq!(offered(&editor, cx)[0], "note: text");
+}
