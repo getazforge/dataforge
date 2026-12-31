@@ -110,18 +110,22 @@ impl StatementMarks {
 
     fn draw(&self, editor: &Entity<EditorState>, cx: &mut App) {
         let text = editor.read(cx).text();
-        let rows = self
-            .marks
-            .iter()
-            .map(|mark| (text.offset_to_point(mark.span.start).row, mark.failed))
-            .collect();
-        self.gutter.set_provider(Rc::new(Gutter(rows)), cx);
+        self.gutter
+            .set_provider(Rc::new(Gutter(self.rows(text))), cx);
     }
 
-    /// Whether each marked statement failed, in the text's order.
-    #[cfg(test)]
-    pub(super) fn failed(&self) -> Vec<bool> {
-        self.marks.iter().map(|mark| mark.failed).collect()
+    /// Each row where a marked statement starts, and whether one of those failed: the
+    /// gutter has room for one icon.
+    pub(super) fn rows(&self, text: &Rope) -> Vec<(usize, bool)> {
+        let mut rows: Vec<(usize, bool)> = Vec::new();
+        for mark in &self.marks {
+            let row = text.offset_to_point(mark.span.start).row;
+            match rows.last_mut() {
+                Some((last, failed)) if *last == row => *failed |= mark.failed,
+                _ => rows.push((row, mark.failed)),
+            }
+        }
+        rows
     }
 
     /// The byte where each marked line ends, and the times of the statements that end

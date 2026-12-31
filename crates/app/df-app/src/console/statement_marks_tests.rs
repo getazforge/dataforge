@@ -54,9 +54,11 @@ fn answer(sql: &str, reply: Reply, failing: Option<usize>, cx: &mut VisualTestCo
     cx.run_until_parked();
 }
 
-/// The failure of each mark, in order.
-fn failed(console: &Entity<ConsolePanel>, cx: &mut VisualTestContext) -> Vec<bool> {
-    console.read_with(cx, |console, _| console.statement_marks.failed())
+/// The rows with an icon in the gutter, and whether it is the one of a failure.
+fn rows(console: &Entity<ConsolePanel>, cx: &mut VisualTestContext) -> Vec<(usize, bool)> {
+    console.read_with(cx, |console, cx| {
+        console.statement_marks.rows(console.editor.read(cx).text())
+    })
 }
 
 fn type_at(at: usize, typed: &str, editor: &Entity<EditorState>, cx: &mut VisualTestContext) {
@@ -78,26 +80,30 @@ fn the_statement_that_ran_has_its_result_and_time(cx: &mut TestAppContext) {
 
     let line_end = text.find('\n').expect("two lines");
     assert_eq!(times(&console, cx), [(line_end, "1 ms".into())]);
-    assert_eq!(failed(&console, cx), [false]);
+    assert_eq!(rows(&console, cx), [(0, false)]);
 }
 
 #[gpui_kit::test]
 fn a_script_marks_each_statement_that_ran(cx: &mut TestAppContext) {
     let (console, mut commands, cx) = open_console(cx);
     let editor = console.read_with(cx, |console, _| console.editor().clone());
-    let text = "select 1; select 2;\nselect x;\nselect 4;";
+    let text = "select 1; select 2;\nselect 3; select x;\nselect 5;";
     write(text, &editor, cx);
 
     let (sql, reply) = start("run-script", &mut commands, cx);
-    answer(&sql, reply, Some(2), cx);
+    answer(&sql, reply, Some(3), cx);
 
     let first = text.find('\n').expect("three lines");
-    let second = first + 1 + "select x;".len();
+    let second = text.rfind('\n').expect("three lines");
     assert_eq!(
         times(&console, cx),
-        [(first, "1 ms · 2 ms".into()), (second, "3 ms".into())]
+        [
+            (first, "1 ms · 2 ms".into()),
+            (second, "3 ms · 4 ms".into())
+        ]
     );
-    assert_eq!(failed(&console, cx), [false, false, true]);
+    // A failure is its line's icon, and what did not run has none.
+    assert_eq!(rows(&console, cx), [(0, false), (1, true)]);
 }
 
 #[gpui_kit::test]
