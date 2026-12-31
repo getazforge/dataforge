@@ -6,7 +6,7 @@ use df_core::compare::data::DataDiff;
 use df_core::grid::Dml;
 use df_core::grid::full_text::{TextFound, TextQuery};
 use df_core::grid::related::Relation;
-use df_core::import::Sample;
+use df_core::import::{ImportReport, Sample};
 use df_core::usages::Usages;
 use df_core::value_panel::Part;
 use df_core::{Comparison, Confirmation, CoreError, Format, ObjectPath, ScriptConfirmation};
@@ -62,7 +62,7 @@ pub enum BrowseCommand {
     ExportText(ExportText, Reply<(String, u64)>),
     /// Reads the first rows an export writes.
     SampleTable(TableRows, Reply<RowSet>),
-    Import(Import, Reply<u64>),
+    Import(Import, Reply<ImportReport>),
     /// Reads the first rows of a file; the flag says whether its first line is a header.
     SampleFile(PathBuf, Format, bool, Reply<Sample>),
     LendSession(Reply<Lent>),

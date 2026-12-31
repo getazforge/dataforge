@@ -60,8 +60,7 @@ pub async fn run(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
     let rejected: Vec<String> = report.rejected.iter().map(ToString::to_string).collect();
     let mut summary = format!(
         "{} rows imported, {} rejected",
-        report.imported,
-        rejected.len()
+        report.imported, report.total_rejected
     );
     if !rejected.is_empty() {
         summary = format!("{summary}: {}", rejected.join("; "));

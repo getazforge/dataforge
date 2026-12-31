@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::GridPanel;
+use super::column::Holds;
 use super::delegate::{GridDelegate, Source};
 use super::editor::Surface;
 use super::views::View;
@@ -57,13 +58,27 @@ impl Area {
 }
 
 /// The selected cells in numbers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SelectionSummary {
     pub cells: usize,
     /// Cells that are not NULL.
     pub count: usize,
     /// `None` when a cell is not a number.
     pub sum: Option<String>,
+    /// Over the cells that are numbers.
+    pub average: Option<String>,
+    pub median: Option<String>,
+    /// Of text or of dates when every selected column holds that, else of the numbers.
+    pub min: Option<String>,
+    pub max: Option<String>,
+}
+
+/// A `TIME` of MySQL also holds spans, which do not compare as they are written:
+/// `-01:00:00`, `100:00:00`. No date or time of day looks like that.
+fn is_span(value: &str) -> bool {
+    value
+        .find(':')
+        .is_some_and(|colon| colon == 3 || value.starts_with('-'))
 }
 
 /// The last summary, and the rows, the columns and the state of their values it is of.
@@ -157,12 +172,43 @@ impl GridDelegate {
                 values.push(self.value(row, column)?.as_deref());
             }
         }
-        let total = aggregate(values);
-        Some(SelectionSummary {
+        let total = aggregate(values.iter().copied());
+        let mut summary = SelectionSummary {
             cells: area.cells(),
             count: total.count as usize,
             sum: total.sum,
-        })
+            ..SelectionSummary::default()
+        };
+        let mut numbers = 0;
+        if let Some(of) = total.numbers {
+            numbers = of.count;
+            (summary.average, summary.median) = (of.average, of.median);
+            (summary.min, summary.max) = (Some(of.min), Some(of.max));
+        }
+        // Numbers in a text column are still compared as numbers.
+        let filled = values.iter().flatten().filter(|value| !value.is_empty());
+        if let Some(holds) = self.ordered_as_text(columns)
+            && filled.clone().count() as u64 > numbers
+            && !filled.clone().any(|value| is_span(value))
+        {
+            let shown = |value: &&str| self.look.line(value, holds).into_owned();
+            summary.min = filled.clone().min().map(shown);
+            summary.max = filled.max().map(shown);
+        }
+        Some(summary)
+    }
+
+    /// What all the columns hold, when that is text or dates: values that compare as they
+    /// are written. An interval does not.
+    fn ordered_as_text(&self, columns: &[usize]) -> Option<Holds> {
+        let holds = |&column: &usize| {
+            let type_name = &self.schema.get(column)?.type_name;
+            let interval = type_name.to_lowercase().starts_with("interval");
+            (!interval).then(|| Holds::of(type_name))
+        };
+        let first = holds(columns.first()?)?;
+        let same = columns.iter().all(|column| holds(column) == Some(first));
+        (same && matches!(first, Holds::Text | Holds::Time)).then_some(first)
     }
 
     /// The columns and rows of the area; `None` unless every row is held.
