@@ -8,8 +8,9 @@ pub(super) const MIN_SIZE: Size<Pixels> = size(px(520.), px(360.));
 const STEP: Pixels = px(24.);
 
 pub(super) fn of(window: &Window) -> WindowPlace {
-    // Without the shadow the window may draw around itself.
-    let bounds = window.inner_window_bounds().get_bounds();
+    // With the shadow it may draw around itself, as it is opened: without, it would open
+    // smaller each time.
+    let bounds = window.window_bounds().get_bounds();
     WindowPlace {
         x: bounds.origin.x.into(),
         y: bounds.origin.y.into(),
