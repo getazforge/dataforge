@@ -8,6 +8,7 @@ use gpui_kit::TestAppContext;
 use super::*;
 use crate::backend::profile_store;
 use crate::backend::tests::profile;
+use crate::data_sources::tests::sources_window;
 
 /// A folder with the data source `shop`, whose password is in the keychain given.
 fn with_source(test: &str) -> (Folder, Arc<MemoryStore>, ProfileStore, SecretRef) {
@@ -82,15 +83,15 @@ fn storing_again_asks_for_the_password(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_open_data_sources_tab_does_not_undo_the_choice(cx: &mut TestAppContext) {
+fn the_open_data_sources_window_does_not_undo_the_choice(cx: &mut TestAppContext) {
     let (folder, keychain, store, _) = with_source("settings-password-tab");
     let (_workspace, mut cx, mut settings) = open_passwords(&folder, &keychain, cx);
     let cx = &mut cx;
     click("open-data-sources", cx);
+    let cx = sources_window(cx);
     click(("password-never", 0_usize), &mut settings);
     click("layout-submit", &mut settings);
 
-    click("open-data-sources", cx);
     click("source-section-options", cx);
     click("source-read-only", cx);
     click("source-apply", cx);

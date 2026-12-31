@@ -75,10 +75,7 @@ impl EditorArea {
     fn tab_mark(&self, id: PanelId, cx: &App) -> Mark {
         let console = self.number_of(id).and_then(|n| self.consoles.get(&n));
         let Some(console) = console else {
-            if self.designer(id).is_some() {
-                return Mark::Icon(IconName::Grid2x2Plus);
-            }
-            return Mark::Icon(IconName::Database);
+            return Mark::Icon(IconName::Grid2x2Plus);
         };
         match console.panel.read(cx).backend().source() {
             Ok(source) => Mark::Engine(source.engine),
@@ -88,10 +85,7 @@ impl EditorArea {
 
     fn tab_name(&self, id: PanelId, cx: &App) -> Option<SharedString> {
         let Some(number) = self.number_of(id) else {
-            if let Some(designer) = self.designer(id) {
-                return Some(designer.read(cx).name());
-            }
-            return Some("Data sources".into());
+            return Some(self.designer(id)?.read(cx).name());
         };
         Some(self.consoles.get(&number)?.panel.read(cx).name())
     }
@@ -102,8 +96,7 @@ impl EditorArea {
             .update(cx, |area, cx| area.select_panel(id, window, cx));
         match self.number_of(id) {
             Some(number) => self.focus(number, window, cx),
-            None if self.designer(id).is_some() => self.show_designer(id, window, cx),
-            None => self.open_data_sources(window, cx),
+            None => self.show_designer(id, window, cx),
         }
     }
 }

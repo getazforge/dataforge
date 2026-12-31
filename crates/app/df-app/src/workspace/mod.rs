@@ -121,7 +121,6 @@ impl Workspace {
                 sources.clone(),
                 output.clone(),
                 explorer.clone(),
-                config_dir.clone(),
                 history,
                 cx,
             )
@@ -151,10 +150,9 @@ impl Workspace {
         let add_data_source = cx.subscribe_in(
             &explorer,
             window,
-            |this, _, request: &AddDataSourceRequested, window, cx| {
-                this.editors.update(cx, |editors, cx| {
-                    editors.add_data_source(request.0, window, cx)
-                });
+            |this, _, request: &AddDataSourceRequested, _, cx| {
+                this.windows
+                    .update(cx, |windows, cx| windows.add_data_source(request.0, cx));
             },
         );
         let ddl = cx.subscribe_in(&explorer, window, Self::show_ddl);

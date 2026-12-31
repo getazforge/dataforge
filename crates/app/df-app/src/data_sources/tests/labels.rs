@@ -3,7 +3,9 @@
 use df_core::connection::{Environment, SourceColor, SourceLabel};
 use gpui_kit::{TestAppContext, VisualTestContext};
 
-use super::{click, label, open, panel, save, shows, store};
+use super::{
+    click, close, label, main_window, open, panel, save, sources_open, sources_window, store,
+};
 use crate::data_sources::choices::Section;
 use crate::source_label;
 use crate::workspace::tests::Folder;
@@ -40,9 +42,11 @@ fn a_color_and_an_environment_are_applied_and_still_there_when_reopened(cx: &mut
     assert_eq!(cx.update(|_, cx| source_label::of("a", cx)), LABEL);
 
     // Nothing is unsaved, so it closes without asking.
-    click("close-data-sources", cx);
-    assert!(!shows("data-sources", cx));
-    click("open-data-sources", cx);
+    let main = main_window(cx);
+    close(cx);
+    assert!(!sources_open(main));
+    click("open-data-sources", main);
+    let cx = sources_window(main);
     assert_eq!(dot(cx).as_deref(), Some("Yellow"));
     let shown = panel(&workspace, cx).read_with(cx, |panel, _| panel.shown_label());
     assert_eq!(shown, LABEL);

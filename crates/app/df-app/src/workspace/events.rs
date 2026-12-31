@@ -46,10 +46,9 @@ pub(super) fn watch(
     let data_sources = cx.subscribe_in(
         explorer,
         window,
-        |this, _, requested: &DataSourcesRequested, window, cx| {
-            this.editors.update(cx, |editors, cx| {
-                editors.edit_data_source(&requested.0, window, cx)
-            });
+        |this, _, requested: &DataSourcesRequested, _, cx| {
+            this.windows
+                .update(cx, |windows, cx| windows.edit_data_source(&requested.0, cx));
         },
     );
     let disconnect = cx.subscribe_in(

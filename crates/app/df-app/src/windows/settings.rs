@@ -23,7 +23,9 @@ impl Windows {
                             window.close(this.config_dir.as_deref(), cx);
                         }
                     }),
-                    cx.subscribe(panel, Self::storage_changed),
+                    cx.subscribe(panel, |this, _, changed: &StorageChanged, cx| {
+                        this.storage_changed(changed, cx);
+                    }),
                 ]
             },
             self.config_dir.as_deref(),
@@ -34,22 +36,5 @@ impl Windows {
     #[cfg(test)]
     pub fn settings(&self) -> Option<&Entity<SettingsPanel>> {
         self.settings.as_ref()?.view()
-    }
-
-    fn storage_changed(
-        &mut self,
-        _: Entity<SettingsPanel>,
-        changed: &StorageChanged,
-        cx: &mut Context<Self>,
-    ) {
-        let (main, editors, changed) = (self.main, self.editors.clone(), changed.clone());
-        cx.defer(move |cx| {
-            // Fails only while the main window goes.
-            let _ = main.update(cx, |_, window, cx| {
-                editors.update(cx, |editors, cx| {
-                    editors.storage_changed(&changed, window, cx)
-                });
-            });
-        });
     }
 }

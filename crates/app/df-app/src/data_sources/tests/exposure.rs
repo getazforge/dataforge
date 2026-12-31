@@ -3,7 +3,7 @@
 use df_driver_api::Engine;
 use gpui_kit::{TestAppContext, VisualTestContext};
 
-use super::{add, click, dialog_open, fill, label, open, panel, save, store};
+use super::{add, click, dialog_open, fill, label, main_window, open, panel, save, store};
 use crate::data_sources::choices::Section;
 use crate::data_sources::form::Field;
 use crate::workspace::tests::Folder;
@@ -15,7 +15,7 @@ fn in_form(cx: &mut VisualTestContext) -> Option<String> {
 }
 
 fn in_explorer(cx: &mut VisualTestContext) -> Option<String> {
-    label("source-exposure", cx)
+    label("source-exposure", main_window(cx))
 }
 
 #[gpui_kit::test]

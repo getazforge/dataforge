@@ -298,18 +298,3 @@ fn a_fresh_window_restores_the_tabs_and_the_groups(cx: &mut TestAppContext) {
     press("new-console", cx);
     assert_eq!(shape(&second, cx), Tabs(vec![1, 2, 4], 4));
 }
-
-#[gpui_kit::test]
-fn a_click_on_the_tab_under_the_data_sources_activates_its_console(cx: &mut TestAppContext) {
-    let (workspace, cx) = open(cx);
-    press("open-data-sources", cx);
-    assert_eq!(active(&workspace, cx), None);
-
-    let tab = cx.debug_bounds("dock-tab-0").expect("the console's tab");
-    cx.simulate_click(tab.center(), Modifiers::default());
-    assert_eq!(active(&workspace, cx), status("Console 1", "1:1"));
-    let shows_output = workspace.read_with(cx, |workspace, cx| {
-        workspace.output().read(cx).console().is_some()
-    });
-    assert!(shows_output);
-}

@@ -82,7 +82,9 @@ fn a_layout_with_tabs_that_are_windows_now_opens_without_them(cx: &mut TestAppCo
     click("new-console", cx);
     let layout = workspace.read_with(cx, |workspace, cx| workspace.layout(cx));
     let mut old = layout.clone();
-    assert!(add_tab("SettingsPanel", &mut old.center));
+    for name in ["SettingsPanel", "DataSourcesPanel"] {
+        assert!(add_tab(name, &mut old.center));
+    }
 
     cx.update(|window, cx| {
         workspace

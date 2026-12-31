@@ -10,7 +10,6 @@ use gpui_kit::*;
 
 use super::EditorArea;
 use crate::console::PANEL_NAME;
-use crate::data_sources;
 
 impl EditorArea {
     /// Loads `layout` into the dock area. A console that is still open is reused,
@@ -33,9 +32,6 @@ impl EditorArea {
                 let source = self.explorer.read(cx).current(cx);
                 self.create(number, None, source, window, cx);
             }
-        }
-        if holds(&layout.center, data_sources::PANEL_NAME) {
-            self.register_data_sources(window, cx);
         }
         self.consoles.retain(|&number, console| {
             let kept = numbers.contains(&number);
@@ -86,7 +82,7 @@ impl EditorArea {
 }
 
 /// The tabs of version 0.1 that are windows now.
-const WINDOWS: [&str; 1] = ["SettingsPanel"];
+const WINDOWS: [&str; 2] = ["SettingsPanel", "DataSourcesPanel"];
 
 /// Takes the tabs that are windows now out of the layout. The tab shown stays so, or the
 /// one that takes its place is.
@@ -100,10 +96,6 @@ fn skip_windows(state: &mut PanelState) {
     }
     state.children.retain(|child| !is_window(child));
     state.children.iter_mut().for_each(skip_windows);
-}
-
-fn holds(state: &PanelState, name: &str) -> bool {
-    state.panel_name == name || state.children.iter().any(|child| holds(child, name))
 }
 
 fn number_of(info: &PanelInfo) -> Option<u64> {

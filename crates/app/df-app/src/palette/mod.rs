@@ -167,8 +167,8 @@ impl PaletteHost {
                 .windows
                 .update(cx, |windows, cx| windows.open_settings(cx)),
             Some(AppCommand::DataSources) => self
-                .editors
-                .update(cx, |editors, cx| editors.open_data_sources(window, cx)),
+                .windows
+                .update(cx, |windows, cx| windows.open_data_sources(cx)),
             Some(AppCommand::NewQueryFile) => self
                 .editors
                 .update(cx, |editors, cx| editors.new_query_file(window, cx)),

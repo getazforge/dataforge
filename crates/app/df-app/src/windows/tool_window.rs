@@ -29,6 +29,25 @@ pub trait WindowView: Render + Focusable + EventEmitter<CloseRequested> {
     }
 }
 
+/// Runs `on_event` in `window`. GPUI's own `subscribe_in` would take the one window that it
+/// knows an entity by, and `Windows` has several.
+pub(super) fn subscribe_in<E: EventEmitter<Event>, Event: 'static>(
+    emitter: &Entity<E>,
+    window: &Window,
+    on_event: impl Fn(&mut Windows, &Entity<E>, &Event, &mut Window, &mut Context<Windows>) + 'static,
+    cx: &mut Context<Windows>,
+) -> Subscription {
+    let (window, windows) = (window.window_handle(), cx.weak_entity());
+    App::subscribe(cx, emitter, move |emitter, event, cx| {
+        // Fails only while the window or the main one goes.
+        let _ = window.update(cx, |_, window, cx| {
+            windows.update(cx, |windows, cx| {
+                on_event(windows, &emitter, event, window, cx);
+            })
+        });
+    })
+}
+
 type Act<V> = Box<dyn FnOnce(&Entity<V>, &mut Window, &mut App)>;
 
 pub(super) struct ToolWindow<V> {
@@ -110,7 +129,6 @@ impl<V: WindowView> ToolWindow<V> {
         }
     }
 
-    #[cfg(test)]
     pub fn view(&self) -> Option<&Entity<V>> {
         self.open.as_ref().map(|(_, view)| view)
     }

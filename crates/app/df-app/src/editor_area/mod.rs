@@ -1,12 +1,11 @@
 //! The consoles open as tabs in the editor area, the centre of the dock area, and
-//! the tab groups they are split into. The data sources and table designer tabs
-//! sit among them.
+//! the tab groups they are split into. The table designer tabs sit among
+//! them.
 
 mod active;
 mod batch;
 mod closing;
 mod closing_window;
-mod data_sources;
 mod designer_tabs;
 mod file_dialog;
 mod files;
@@ -31,7 +30,6 @@ mod tests;
 mod usages;
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use df_core::workspace::{QueryFileStore, QueryHistory};
 use gpui_kit::component::dock::{DockArea, DockPlacement, InsertTarget, NodeId, PaneRef, PanelId};
@@ -44,6 +42,7 @@ use crate::explorer::{ExplorerPanel, Node};
 use crate::output::{ConsoleOutput, OutputPanel};
 use crate::usages::UsagesDialog;
 
+pub(crate) use closing_window::ask_about_pending;
 pub use files::FilesChanged;
 pub(crate) use tab_list::tab_list;
 pub(crate) use tab_title::TabTitle;
@@ -65,15 +64,12 @@ pub struct EditorArea {
     closing: Option<Subscription>,
     /// Listens to the dialog asking whether to disconnect a source.
     disconnecting: Option<Subscription>,
-    /// Where the data sources are saved; without it they are read-only.
-    config_dir: Option<PathBuf>,
-    data_sources: Option<data_sources::Tab>,
     /// Whether the output dock was open, while the tabs on screen hide it.
     output_before: Option<bool>,
     designers: Vec<designer_tabs::Tab>,
     /// The tabs being closed together.
     batch: batch::Batch,
-    closed: Vec<reopen::ClosedTab>,
+    closed: Vec<reopen::ClosedConsole>,
     /// The last list of usages opened.
     usages: Option<UsagesDialog>,
     /// The project's query files; `None` without a configuration folder.
@@ -107,7 +103,6 @@ impl EditorArea {
         sources: Entity<Sources>,
         output: Entity<OutputPanel>,
         explorer: Entity<ExplorerPanel>,
-        config_dir: Option<PathBuf>,
         history: Entity<QueryHistory>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -123,8 +118,6 @@ impl EditorArea {
             next_number: 1,
             closing: None,
             disconnecting: None,
-            config_dir,
-            data_sources: None,
             output_before: None,
             designers: Vec::new(),
             batch: Default::default(),

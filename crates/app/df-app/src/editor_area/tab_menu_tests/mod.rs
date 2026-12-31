@@ -4,9 +4,7 @@ use std::time::UNIX_EPOCH;
 
 use df_core::{ScriptRun, TxState};
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{
-    ElementId, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
-};
+use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::backend::{Backend, Command, QueryCommand, RunReport, TxReport, TxRequest};
@@ -26,21 +24,6 @@ const CLOSE_ALL: usize = 2;
 const CLOSE_RIGHT: usize = 3;
 const REOPEN: usize = 5;
 
-#[derive(Clone, Copy)]
-enum Tab {
-    Console(u64),
-    DataSources,
-}
-
-impl Tab {
-    fn close_button(self) -> ElementId {
-        match self {
-            Tab::Console(number) => ("close-console", number).into(),
-            Tab::DataSources => "close-data-sources".into(),
-        }
-    }
-}
-
 fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &mut VisualTestContext) {
     let (backend, commands) = Backend::fake();
     let (workspace, cx) = open_in(backend, None, cx);
@@ -53,22 +36,22 @@ fn press(id: &'static str, cx: &mut VisualTestContext) {
 }
 
 /// A point of the tab's name, just left of its close button.
-fn name_of(tab: Tab, cx: &mut VisualTestContext) -> gpui_kit::Point<gpui_kit::Pixels> {
+fn name_of(tab: u64, cx: &mut VisualTestContext) -> gpui_kit::Point<gpui_kit::Pixels> {
     cx.run_until_parked();
     let button = cx.update(|window, cx| {
         window.render_frame(cx);
-        window.find(tab.close_button()).bounds()
+        window.find(("close-console", tab)).bounds()
     });
     point(button.left() - px(12.), button.center().y)
 }
 
-fn select(tab: Tab, cx: &mut VisualTestContext) {
+fn select(tab: u64, cx: &mut VisualTestContext) {
     let name = name_of(tab, cx);
     cx.simulate_click(name, Modifiers::default());
     cx.run_until_parked();
 }
 
-fn open_menu(tab: Tab, cx: &mut VisualTestContext) {
+fn open_menu(tab: u64, cx: &mut VisualTestContext) {
     let name = name_of(tab, cx);
     cx.simulate_mouse_down(name, MouseButton::Right, Modifiers::default());
     cx.simulate_mouse_up(name, MouseButton::Right, Modifiers::default());
@@ -76,7 +59,7 @@ fn open_menu(tab: Tab, cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.render_frame(cx));
 }
 
-fn choose(tab: Tab, entry: usize, cx: &mut VisualTestContext) {
+fn choose(tab: u64, entry: usize, cx: &mut VisualTestContext) {
     open_menu(tab, cx);
     cx.update(|window, cx| {
         window.within("popup-menu").click(entry, cx);
@@ -98,7 +81,7 @@ fn answer_dialog(button: &'static str, cx: &mut VisualTestContext) {
 }
 
 /// Which entries of the tab's menu can be chosen, then the menu is closed.
-fn enabled(tab: Tab, cx: &mut VisualTestContext) -> [bool; 5] {
+fn enabled(tab: u64, cx: &mut VisualTestContext) -> [bool; 5] {
     open_menu(tab, cx);
     let enabled = cx.update(|window, _| {
         let menu = window.within("popup-menu");
@@ -118,13 +101,9 @@ fn tabs(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<Vec<St
         let groups = editors.groups(cx).into_iter();
         groups
             .map(|group| {
-                let name = |id| match editors.number_of(id) {
-                    Some(number) => editors.consoles[&number].panel.read(cx).name().to_string(),
-                    None => {
-                        let area = editors.dock_area.read(cx);
-                        let panel = area.panel(id).expect("a docked panel");
-                        panel.panel_name(cx).to_owned()
-                    }
+                let name = |id| {
+                    let number = editors.number_of(id).expect("a console");
+                    editors.consoles[&number].panel.read(cx).name().to_string()
                 };
                 group.tabs.into_iter().map(name).collect()
             })
@@ -198,7 +177,7 @@ fn close_closes_the_tab_it_was_opened_on(cx: &mut TestAppContext) {
     press("new-console", cx);
     press("new-console", cx);
 
-    choose(Tab::Console(2), CLOSE, cx);
+    choose(2, CLOSE, cx);
 
     assert_eq!(tabs(&workspace, cx), consoles(&[1, 3]));
     assert_eq!(closed_sessions(&mut commands, cx), [2]);
@@ -208,21 +187,19 @@ fn close_closes_the_tab_it_was_opened_on(cx: &mut TestAppContext) {
 fn close_other_tabs_keeps_that_one(cx: &mut TestAppContext) {
     let (workspace, _commands, cx) = open(cx);
     press("new-console", cx);
-    press("open-data-sources", cx);
     press("new-console", cx);
 
-    choose(Tab::Console(2), CLOSE_OTHERS, cx);
+    choose(2, CLOSE_OTHERS, cx);
 
     assert_eq!(tabs(&workspace, cx), consoles(&[2]));
 }
 
 #[gpui_kit::test]
-fn close_all_tabs_takes_every_kind_of_tab(cx: &mut TestAppContext) {
+fn close_all_tabs_leaves_none(cx: &mut TestAppContext) {
     let (workspace, mut commands, cx) = open(cx);
-    press("open-data-sources", cx);
     press("new-console", cx);
 
-    choose(Tab::DataSources, CLOSE_ALL, cx);
+    choose(1, CLOSE_ALL, cx);
 
     assert_eq!(tabs(&workspace, cx).concat(), [""; 0]);
     // A running query goes with its session, as with one tab.
@@ -233,10 +210,10 @@ fn close_all_tabs_takes_every_kind_of_tab(cx: &mut TestAppContext) {
 fn close_tabs_to_the_right_leaves_those_before(cx: &mut TestAppContext) {
     let (workspace, _commands, cx) = open(cx);
     press("new-console", cx);
-    press("open-data-sources", cx);
+    press("new-console", cx);
     press("new-console", cx);
 
-    choose(Tab::Console(2), CLOSE_RIGHT, cx);
+    choose(2, CLOSE_RIGHT, cx);
 
     assert_eq!(tabs(&workspace, cx), consoles(&[1, 2]));
 }
@@ -248,7 +225,7 @@ fn the_menu_acts_on_the_group_of_the_tab(cx: &mut TestAppContext) {
     press("new-console", cx);
     press("split-right", cx);
 
-    choose(Tab::Console(2), CLOSE_OTHERS, cx);
+    choose(2, CLOSE_OTHERS, cx);
 
     let mut left = consoles(&[2]);
     left.extend(consoles(&[3]));
@@ -259,33 +236,21 @@ fn the_menu_acts_on_the_group_of_the_tab(cx: &mut TestAppContext) {
 fn entries_with_nothing_to_do_are_disabled(cx: &mut TestAppContext) {
     let (_, _commands, cx) = open(cx);
     // Close, others, all, right, reopen.
-    assert_eq!(
-        enabled(Tab::Console(1), cx),
-        [true, false, true, false, false]
-    );
+    assert_eq!(enabled(1, cx), [true, false, true, false, false]);
 
     press("new-console", cx);
-    assert_eq!(
-        enabled(Tab::Console(1), cx),
-        [true, true, true, true, false]
-    );
-    assert_eq!(
-        enabled(Tab::Console(2), cx),
-        [true, true, true, false, false]
-    );
+    assert_eq!(enabled(1, cx), [true, true, true, true, false]);
+    assert_eq!(enabled(2, cx), [true, true, true, false, false]);
 
-    choose(Tab::Console(2), CLOSE, cx);
-    assert_eq!(
-        enabled(Tab::Console(1), cx),
-        [true, false, true, false, true]
-    );
+    choose(2, CLOSE, cx);
+    assert_eq!(enabled(1, cx), [true, false, true, false, true]);
 }
 
 #[gpui_kit::test]
 fn cancel_stops_the_batch_at_the_open_transaction(cx: &mut TestAppContext) {
     let (workspace, mut commands, cx) = three_with_a_transaction(cx);
 
-    choose(Tab::Console(1), CLOSE_ALL, cx);
+    choose(1, CLOSE_ALL, cx);
     assert!(dialog_open(cx));
     assert_eq!(tabs(&workspace, cx), consoles(&[2, 3]));
     answer_dialog("close-cancel", cx);
@@ -295,8 +260,8 @@ fn cancel_stops_the_batch_at_the_open_transaction(cx: &mut TestAppContext) {
     assert_eq!(closed_sessions(&mut commands, cx), [1]);
 
     // The batch is over: closing that console later closes nothing else.
-    select(Tab::Console(2), cx);
-    choose(Tab::Console(2), CLOSE, cx);
+    select(2, cx);
+    choose(2, CLOSE, cx);
     answer_dialog("close-rollback", cx);
     reply_to_close(
         TxRequest::Close(df_core::CloseAnswer::Rollback),
@@ -310,7 +275,7 @@ fn cancel_stops_the_batch_at_the_open_transaction(cx: &mut TestAppContext) {
 fn escape_stops_the_batch_too(cx: &mut TestAppContext) {
     let (workspace, mut commands, cx) = three_with_a_transaction(cx);
 
-    choose(Tab::Console(3), CLOSE_OTHERS, cx);
+    choose(3, CLOSE_OTHERS, cx);
     cx.simulate_keystrokes("escape");
     settle(cx);
 
@@ -340,7 +305,7 @@ fn reply_to_close(expected: TxRequest, commands: &mut Commands, cx: &mut VisualT
 fn an_answered_transaction_lets_the_batch_go_on(cx: &mut TestAppContext) {
     let (workspace, mut commands, cx) = three_with_a_transaction(cx);
 
-    choose(Tab::Console(1), CLOSE_ALL, cx);
+    choose(1, CLOSE_ALL, cx);
     // The dialog loses the keyboard with the window, and has not gone.
     cx.deactivate_window();
     settle(cx);
@@ -355,28 +320,5 @@ fn an_answered_transaction_lets_the_batch_go_on(cx: &mut TestAppContext) {
     );
 
     assert!(!dialog_open(cx));
-    assert_eq!(tabs(&workspace, cx).concat(), [""; 0]);
-}
-
-#[gpui_kit::test]
-fn unsaved_data_sources_are_asked_about_in_a_batch(cx: &mut TestAppContext) {
-    let folder = Folder::new("tab-menu-sources");
-    let (backend, _commands) = Backend::fake();
-    let (workspace, cx) = open_in(backend, Some(folder.0.clone()), cx);
-    press("open-data-sources", cx);
-    press("source-add", cx);
-    cx.update(|window, cx| window.input("postg", cx));
-    cx.simulate_keystrokes("enter");
-    press("new-console", cx);
-    let all = tabs(&workspace, cx);
-
-    choose(Tab::DataSources, CLOSE_ALL, cx);
-    assert!(dialog_open(cx));
-    answer_dialog("close-sources-cancel", cx);
-    // The first tab is the console that was there before the data sources.
-    assert_eq!(tabs(&workspace, cx)[0], all[0][1..]);
-
-    choose(Tab::DataSources, CLOSE_ALL, cx);
-    answer_dialog("close-sources-discard", cx);
     assert_eq!(tabs(&workspace, cx).concat(), [""; 0]);
 }

@@ -46,7 +46,6 @@ impl EditorArea {
     ) {
         let id = PanelId::from(panel.entity_id());
         let group = self.groups(cx).into_iter().find(|g| g.tabs.contains(&id));
-        self.remember_tab(panel.read(cx).panel_name());
         self.dock_area
             .update(cx, |area, cx| area.remove_panel(panel, window, cx));
         self.activate_displayed(group.map(|group| group.node), cx);

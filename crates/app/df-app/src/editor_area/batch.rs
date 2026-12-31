@@ -8,7 +8,6 @@ use gpui_kit::component::dock::PanelId;
 use gpui_kit::*;
 
 use super::EditorArea;
-use crate::data_sources;
 use crate::table_designer::DesignerEvent;
 
 #[derive(Default)]
@@ -59,15 +58,7 @@ impl EditorArea {
             panel.update(cx, |_, cx| cx.emit(DesignerEvent::CloseRequested));
             return true;
         }
-        let area = self.dock_area.read(cx);
-        let Some(view) = area.panel(id).map(|panel| panel.view()) else {
-            return false;
-        };
-        let Ok(panel) = view.downcast::<data_sources::DataSourcesPanel>() else {
-            return false;
-        };
-        panel.update(cx, |_, cx| cx.emit(data_sources::CloseRequested));
-        true
+        false
     }
 
     /// Goes on at once, or once the dialog the tab asks with has gone.

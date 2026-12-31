@@ -1,17 +1,16 @@
-//! The tabs closed in this session, last first to come back.
+//! The consoles closed in this session, last first to come back.
 
 use df_core::workspace::OpenTab;
 use gpui_kit::*;
 
 use super::EditorArea;
-use crate::data_sources;
 
-/// How many closed tabs are remembered.
+/// How many closed consoles are remembered.
 const KEPT: usize = 20;
 
-pub(super) enum ClosedTab {
-    Console { title: SharedString, saved: OpenTab },
-    DataSources,
+pub(super) struct ClosedConsole {
+    title: SharedString,
+    saved: OpenTab,
 }
 
 impl EditorArea {
@@ -19,57 +18,32 @@ impl EditorArea {
         let Some(console) = self.consoles.get(&number) else {
             return;
         };
-        let panel = console.panel.read(cx);
-        self.remember(ClosedTab::Console {
-            title: panel.name(),
+        let closed = ClosedConsole {
+            title: console.panel.read(cx).name(),
             saved: console.saved(cx),
-        });
-    }
-
-    /// Remembers a tab that is not a console, by its panel's name.
-    pub(super) fn remember_tab(&mut self, panel_name: &str) {
-        if panel_name == data_sources::PANEL_NAME {
-            self.remember(ClosedTab::DataSources);
-        }
-    }
-
-    fn remember(&mut self, tab: ClosedTab) {
+        };
         if self.closed.len() == KEPT {
             self.closed.remove(0);
         }
-        self.closed.push(tab);
+        self.closed.push(closed);
     }
 
     pub(super) fn can_reopen(&self) -> bool {
-        self.last_reopenable().is_some()
-    }
-
-    /// The data sources tab opened again meanwhile has nothing to bring
-    /// back.
-    fn last_reopenable(&self) -> Option<usize> {
-        self.closed.iter().rposition(|tab| match tab {
-            ClosedTab::Console { .. } => true,
-            ClosedTab::DataSources => self.data_sources.is_none(),
-        })
+        !self.closed.is_empty()
     }
 
     /// A console comes back with its name, text, caret and data source, on a session
     /// of its own, and one that edited a query file edits it again.
     pub(super) fn reopen_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(index) = self.last_reopenable() else {
+        let Some(ClosedConsole { title, saved }) = self.closed.pop() else {
             return;
         };
-        match self.closed.remove(index) {
-            ClosedTab::Console { title, saved } => {
-                // Its file may have been opened again meanwhile.
-                let open = saved.file.as_ref().and_then(|file| self.console_of(file));
-                if let Some(number) = open {
-                    return self.show_console(number, window, cx);
-                }
-                let number = self.open_tab(Some(title), saved, window, cx);
-                self.focus(number, window, cx);
-            }
-            ClosedTab::DataSources => self.open_data_sources(window, cx),
+        // Its file may have been opened again meanwhile.
+        let open = saved.file.as_ref().and_then(|file| self.console_of(file));
+        if let Some(number) = open {
+            return self.show_console(number, window, cx);
         }
+        let number = self.open_tab(Some(title), saved, window, cx);
+        self.focus(number, window, cx);
     }
 }

@@ -85,7 +85,7 @@ pub fn title_bar(
             .border_b_1()
             .border_color(cx.theme().title_bar_border)
             .child(side().child(main_menu(palette, Empty.into_any_element())))
-            .child(toolbar(dock_area, editors, cx))
+            .child(toolbar(dock_area, editors, windows, cx))
             .child(end)
             .into_any_element();
     }
@@ -94,7 +94,7 @@ pub fn title_bar(
         .bg(cx.theme().title_bar)
         .on_close_window(move |_, window, cx| close(window, cx))
         .child(side().child(main_menu(palette, project_name(project, cx))))
-        .child(toolbar(dock_area, editors, cx))
+        .child(toolbar(dock_area, editors, windows, cx))
         .child(end)
         .into_any_element()
 }

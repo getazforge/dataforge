@@ -1,6 +1,5 @@
 //! Closing the window, or its project. What would be lost is asked about first, one
-//! question at a time: unsaved data sources, open transactions, pending changes, tables
-//! being designed.
+//! question at a time: open transactions, pending changes, tables being designed.
 
 use std::rc::Rc;
 
@@ -12,7 +11,7 @@ use gpui_kit::*;
 
 use super::EditorArea;
 use super::closing::After;
-use super::data_sources::Then;
+use crate::data_sources::Then;
 use crate::dialog::{DialogBody, open_dialog};
 
 /// What to do with the work that would be lost.
@@ -22,7 +21,7 @@ struct PendingView {
 }
 
 /// Says in `question` what would be lost, and goes on with `discard` if that is the answer.
-pub(super) fn ask_about_pending(
+pub(crate) fn ask_about_pending(
     question: impl Into<SharedString>,
     discard: Then,
     window: &mut Window,
@@ -42,17 +41,7 @@ impl EditorArea {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let close: Then = Rc::new(close);
-        let editors = cx.entity();
-        let rest = {
-            let close = close.clone();
-            move |window: &mut Window, cx: &mut App| {
-                editors.update(cx, |editors, cx| {
-                    editors.close_window(close.clone(), window, cx);
-                });
-            }
-        };
-        self.sources_let_close(Rc::new(rest), window, cx) && self.work_lets_close(close, window, cx)
+        self.work_lets_close(Rc::new(close), window, cx)
     }
 
     /// Closes the window, or asks about the next thing that would be lost.
