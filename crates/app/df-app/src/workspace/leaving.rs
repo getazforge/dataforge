@@ -7,7 +7,7 @@ use gpui_kit::*;
 
 use super::Workspace;
 use crate::data_sources::Then;
-use crate::palette::{CloseProjectRequested, PaletteHost};
+use crate::palette::{CloseProjectRequested, PaletteHost, QuitRequested};
 use crate::start_window;
 
 /// How the project is left, once nothing would be lost by it.
@@ -27,6 +27,16 @@ impl Workspace {
 
     pub(super) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_by(Self::finish_and_close, window, cx);
+    }
+
+    pub(super) fn quit_requested<E>(
+        &mut self,
+        _: &Entity<E>,
+        _: &QuitRequested,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.quit(window, cx);
     }
 
     /// Closes the window as its own button does, and the app with it: macOS would keep it
@@ -61,11 +71,11 @@ impl Workspace {
             return false;
         }
         let workspace = cx.entity();
-        let then = move |window: &mut Window, cx: &mut App| {
+        let then: Then = Rc::new(move |window, cx| {
             workspace.update(cx, |workspace, cx| {
                 workspace.leave_unless_changed(leave, window, cx);
             });
-        };
+        });
         self.editors
             .update(cx, |editors, cx| editors.may_close_window(then, window, cx))
     }

@@ -1,8 +1,6 @@
 //! Closing the window, or its project. What would be lost is asked about first, one
 //! question at a time: open transactions and pending changes.
 
-use std::rc::Rc;
-
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::InputState;
@@ -33,17 +31,6 @@ pub(crate) fn ask_about_pending(
 }
 
 impl EditorArea {
-    /// Whether the window may close now. When something would be lost it may not: that is
-    /// asked about first, and `close` runs when the answers let the window go.
-    pub fn may_close_window(
-        &mut self,
-        close: impl Fn(&mut Window, &mut App) + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.work_lets_close(Rc::new(close), window, cx)
-    }
-
     /// Closes the window, or asks about the next thing that would be lost.
     pub(super) fn close_window(
         &mut self,
@@ -51,13 +38,15 @@ impl EditorArea {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.work_lets_close(close.clone(), window, cx) {
+        if self.may_close_window(close.clone(), window, cx) {
             // It reads the editor area, which is being updated.
             window.defer(cx, move |window, cx| close(window, cx));
         }
     }
 
-    fn work_lets_close(
+    /// Whether the window may close now. When something would be lost it may not: that is
+    /// asked about first, and `close` runs when the answers let the window go.
+    pub fn may_close_window(
         &mut self,
         close: Then,
         window: &mut Window,

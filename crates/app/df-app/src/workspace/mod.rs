@@ -23,9 +23,7 @@ use crate::explorer::{self, DdlAnswered, EditTable, ExplorerPanel, SearchText};
 use crate::files::{self, FilesPanel};
 use crate::layouts::Layouts;
 use crate::output::OutputPanel;
-use crate::palette::{
-    self, OpenCommands, OpenObjects, OpenSettings, PaletteHost, Quit, QuitRequested,
-};
+use crate::palette::{self, OpenCommands, OpenObjects, OpenSettings, PaletteHost, Quit};
 use crate::production;
 use crate::project_store;
 use crate::query_history;
@@ -167,20 +165,8 @@ impl Workspace {
         });
         let close_project = cx.subscribe_in(&palette, window, Self::close_project);
         let quit = [
-            cx.subscribe_in(
-                &palette,
-                window,
-                |this, _, _: &QuitRequested, window, cx| {
-                    this.quit(window, cx);
-                },
-            ),
-            cx.subscribe_in(
-                &windows,
-                window,
-                |this, _, _: &QuitRequested, window, cx| {
-                    this.quit(window, cx);
-                },
-            ),
+            cx.subscribe_in(&palette, window, Self::quit_requested),
+            cx.subscribe_in(&windows, window, Self::quit_requested),
         ];
         let this = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {

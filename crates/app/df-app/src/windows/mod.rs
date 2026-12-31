@@ -1,5 +1,5 @@
-//! The windows beside the main one, one of each kind, and a designer for each
-//! table. They are the main window's: it asks about what is unsaved in them before it goes, and takes them with it.
+//! The windows beside the main one: one of each kind, and a designer for each table. The
+//! main window asks about what is unsaved in them before it goes, and takes them with it.
 
 mod data_sources;
 mod designer;
