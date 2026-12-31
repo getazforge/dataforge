@@ -1,18 +1,5 @@
 use df_driver_api::{DriverError, ErrorKind};
-use redis::aio::MultiplexedConnection;
-use redis::{AsyncConnectionConfig, Client, RedisError, ServerError};
-
-/// Commands run as long as they need, as a blocking one does; the user stops them.
-/// Connecting is bounded by the caller.
-pub(crate) async fn connected(client: &Client) -> Result<MultiplexedConnection, DriverError> {
-    let config = AsyncConnectionConfig::new()
-        .set_response_timeout(None)
-        .set_connection_timeout(None);
-    client
-        .get_multiplexed_async_connection_with_config(&config)
-        .await
-        .map_err(|err| from_redis(&err))
-}
+use redis::{RedisError, ServerError};
 
 pub(crate) fn from_redis(err: &RedisError) -> DriverError {
     match err.code() {
