@@ -3,7 +3,7 @@
 
 use df_core::{
     Column, Constraint, ForeignKey, Index, Part, ScriptConfirmation, TableChange, TableDesign,
-    TableDraft,
+    TableDraft, TableKey,
 };
 use df_driver_api::{Engine, Session};
 
@@ -33,13 +33,14 @@ async fn creates_the_table_with_its_keys_index_and_check() {
             column("parent_id", "integer", true),
             column("qty", "integer", false),
         ],
-        primary_key: vec!["id".to_owned()],
+        primary_key: TableKey::unnamed(vec!["id".to_owned()]),
         unique_keys: Vec::new(),
         foreign_keys: vec![ForeignKey {
             columns: vec!["parent_id".to_owned()],
             ref_schema: "main".to_owned(),
             ref_table: "cf_parent".to_owned(),
             ref_columns: vec!["id".to_owned()],
+            ..ForeignKey::default()
         }],
         indexes: vec![Index {
             name: "cf_child_parent_idx".to_owned(),
@@ -132,13 +133,14 @@ async fn creates_and_alters_a_table_named_with_sqlite_keywords() {
             column("unique\"d", "integer", false),
             column("parent", "integer", false),
         ],
-        primary_key: vec!["set".to_owned()],
+        primary_key: TableKey::unnamed(vec!["set".to_owned()]),
         unique_keys: Vec::new(),
         foreign_keys: vec![ForeignKey {
             columns: vec!["parent".to_owned()],
             ref_schema: "main".to_owned(),
             ref_table: "transaction".to_owned(),
             ref_columns: vec!["id".to_owned()],
+            ..ForeignKey::default()
         }],
         indexes: vec![Index {
             name: "add".to_owned(),

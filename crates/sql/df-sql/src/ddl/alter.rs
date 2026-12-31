@@ -1,10 +1,8 @@
 //! Statements that change the columns and constraints of an existing table, one change
 //! each. Column types and check expressions pass through unchanged, as in `create`.
 
-use super::create::{
-    Column, Constraint, ForeignKey, column_definition, constraint_definition, foreign_key_element,
-    primary_key_element, unique_element,
-};
+use super::create::{Column, Constraint, column_definition, constraint_definition};
+use super::key::{ForeignKey, TableKey, foreign_key_element, primary_key_element, unique_element};
 use crate::quote::{Quote, ident, qualified, qualified_with};
 
 pub fn rename_column(schema: &str, table: &str, name: &str, new_name: &str) -> String {
@@ -83,18 +81,24 @@ pub(super) fn add_constraint_with(
     alter_table(quote, schema, table, &change)
 }
 
-pub fn add_primary_key(schema: &str, table: &str, columns: &[String]) -> String {
-    add_element_with(ident, schema, table, &primary_key_element(columns, ident))
+pub fn add_primary_key(schema: &str, table: &str, key: &TableKey) -> String {
+    add_element_with(ident, schema, table, &primary_key_element(key, ident))
 }
 
-pub fn add_unique(schema: &str, table: &str, columns: &[String]) -> String {
-    add_element_with(ident, schema, table, &unique_element(columns, ident))
+pub fn add_unique(schema: &str, table: &str, key: &TableKey) -> String {
+    add_element_with(ident, schema, table, &unique_element(key, ident))
 }
 
 pub fn add_foreign_key(schema: &str, table: &str, key: &ForeignKey) -> String {
     let referenced = qualified(&key.ref_schema, &key.ref_table);
     let element = foreign_key_element(key, &referenced, ident);
     add_element_with(ident, schema, table, &element)
+}
+
+/// Gives a key, a foreign key or a check another name.
+pub fn rename_constraint(schema: &str, table: &str, name: &str, new_name: &str) -> String {
+    let change = format!("rename constraint {} to {}", ident(name), ident(new_name));
+    alter_table(ident, schema, table, &change)
 }
 
 /// Drops a key, a foreign key or a check by its name.
@@ -124,6 +128,7 @@ fn alter_table(quote: Quote, schema: &str, table: &str, change: &str) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ddl::ReferentialAction;
 
     fn column(name: &str, data_type: &str, not_null: bool) -> Column {
         Column {
@@ -228,6 +233,45 @@ mod tests {
             add_constraint("s", "t", &constraint),
             "alter table s.t add constraint t_a_fkey FOREIGN KEY (a) REFERENCES s.u(id)"
         );
+    }
+
+    #[test]
+    fn adds_named_keys_with_their_actions_and_renames_them() {
+        let unique = TableKey {
+            name: "One".to_owned(),
+            columns: vec!["a".to_owned(), "b".to_owned()],
+        };
+        let foreign = ForeignKey {
+            name: "t_f".to_owned(),
+            columns: vec!["a".to_owned()],
+            ref_schema: "s".to_owned(),
+            ref_table: "p".to_owned(),
+            ref_columns: vec!["id".to_owned()],
+            on_delete: Some(ReferentialAction::Cascade),
+            on_update: Some(ReferentialAction::SetDefault),
+        };
+        let cases = [
+            (
+                add_primary_key("s", "t", &unique),
+                "alter table s.t add constraint \"One\" primary key (a, b)",
+            ),
+            (
+                add_unique("s", "t", &unique),
+                "alter table s.t add constraint \"One\" unique (a, b)",
+            ),
+            (
+                add_foreign_key("s", "t", &foreign),
+                "alter table s.t add constraint t_f foreign key (a) references s.p (id) \
+                 on delete cascade on update set default",
+            ),
+            (
+                rename_constraint("s", "t", "t_f", "One"),
+                "alter table s.t rename constraint t_f to \"One\"",
+            ),
+        ];
+        for (statement, expected) in cases {
+            assert_eq!(statement, expected);
+        }
     }
 
     #[test]
