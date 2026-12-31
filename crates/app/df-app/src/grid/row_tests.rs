@@ -43,6 +43,7 @@ pub(super) fn open(
     let mut commands = Commands {
         received,
         pages: Vec::new(),
+        referencing: Vec::new(),
     };
     cx.update(gpui_kit::init);
     let mut panel = None;

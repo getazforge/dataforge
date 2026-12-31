@@ -79,6 +79,11 @@ pub(super) fn table_of(
     };
     reply.send(Ok(page())).expect("the grid waits");
     cx.run_until_parked();
+    let related = received.try_recv();
+    assert!(matches!(
+        related,
+        Ok(Command::Browse(BrowseCommand::Referencing(..)))
+    ));
     (panel, received, cx)
 }
 

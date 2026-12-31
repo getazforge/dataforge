@@ -181,6 +181,7 @@ pub fn command_icon(command: &Command) -> Option<IconName> {
         "submit" => IconName::Check,
         "manage_columns" => IconName::Columns3,
         "order_by_column" => IconName::ArrowUpDown,
+        "go_to_related" => IconName::Link2,
         "record_view" => IconName::LayoutList,
         _ => return None,
     })

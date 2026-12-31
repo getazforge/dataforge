@@ -125,6 +125,9 @@ impl Core {
             BrowseCommand::OpenTable(schema, table, reply) => {
                 answer(reply, self.open_table(&schema, &table).await)
             }
+            BrowseCommand::Referencing(schema, table, reply) => {
+                answer(reply, self.referencing(&schema, &table).await)
+            }
             BrowseCommand::ResizePages(size, rows, reply) => {
                 answer(reply, self.resize_pages(size, &rows).await)
             }

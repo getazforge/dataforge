@@ -7,6 +7,7 @@
 
 mod connect;
 mod databases;
+mod dial;
 mod error;
 mod keys;
 mod link;

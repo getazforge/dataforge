@@ -1,7 +1,8 @@
 //! What `information_schema` says one table is made of, one query per piece.
 
 use df_driver_api::{
-    ColumnInfo, DriverError, ForeignKey, IndexInfo, KeyInfo, Param, Row, TableDetails,
+    ColumnInfo, DriverError, ForeignKey, IndexInfo, KeyInfo, Param, ReferencingKey, Row,
+    TableDetails,
 };
 
 use crate::MySqlSession;
@@ -31,16 +32,18 @@ const KEYS: &str = "select c.constraint_name, c.constraint_type = 'PRIMARY KEY',
        and c.constraint_type in ('PRIMARY KEY', 'UNIQUE') \
      order by c.constraint_name, k.ordinal_position";
 
-/// The rules, last, are read only for a table's definition.
+/// The rules are read only for a table's definition. A `where` on the table at one end
+/// follows, and [`FOREIGN_KEYS_ORDER`].
 const FOREIGN_KEYS: &str = "select k.constraint_name, k.column_name, \
        k.referenced_table_schema, k.referenced_table_name, k.referenced_column_name, \
-       r.delete_rule, r.update_rule \
+       r.delete_rule, r.update_rule, k.table_schema, k.table_name \
      from information_schema.key_column_usage k \
      join information_schema.referential_constraints r \
        on r.constraint_schema = k.constraint_schema and r.table_name = k.table_name \
-       and r.constraint_name = k.constraint_name \
-     where k.table_schema = ? and k.table_name = ? and k.referenced_table_name is not null \
-     order by k.constraint_name, k.ordinal_position";
+       and r.constraint_name = k.constraint_name";
+
+const FOREIGN_KEYS_ORDER: &str =
+    "order by k.table_schema, k.table_name, k.constraint_name, k.ordinal_position";
 
 /// One row per part of each index. What follows the second column is read only for a
 /// table's definition.
@@ -122,7 +125,36 @@ pub(crate) async fn foreign_keys(
     session: &mut MySqlSession,
     params: &[Option<Param>],
 ) -> Result<Vec<Row>, DriverError> {
-    query(session, FOREIGN_KEYS, params).await
+    let sql = format!(
+        "{FOREIGN_KEYS} where k.table_schema = ? and k.table_name = ? \
+           and k.referenced_table_name is not null {FOREIGN_KEYS_ORDER}"
+    );
+    query(session, &sql, params).await
+}
+
+pub(crate) async fn referencing_keys(
+    session: &mut MySqlSession,
+    schema: &str,
+    table: &str,
+) -> Result<Vec<ReferencingKey>, DriverError> {
+    let sql = format!(
+        "{FOREIGN_KEYS} where k.referenced_table_schema = ? and k.referenced_table_name = ? \
+         {FOREIGN_KEYS_ORDER}"
+    );
+    let rows = query(session, &sql, &params(schema, table)).await?;
+    let by_table = rows.chunk_by(|a, b| [7, 8].iter().all(|&at| text(a, at) == text(b, at)));
+    let keys = by_table.flat_map(|rows| {
+        let mut keys = Vec::new();
+        for row in rows {
+            add_foreign_key_column(&mut keys, row);
+        }
+        keys.into_iter().map(|key| ReferencingKey {
+            schema: text(&rows[0], 7),
+            table: text(&rows[0], 8),
+            key,
+        })
+    });
+    Ok(keys.collect())
 }
 
 /// The rows of [`indexes_query`], those of one index together and in its order.

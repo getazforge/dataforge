@@ -10,15 +10,14 @@ mod error;
 mod execute;
 mod params;
 mod server_info;
-mod tls;
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, DriverError, ExecOutcome, IndexDefinition, Param, RowStream, SchemaDefaults,
-    SchemaObjects, SequenceDefinition, ServerInfo, Session, TableDefinition, TableDetails,
-    TypeDefinition, ViewDefinition,
+    Canceller, Closer, DriverError, ExecOutcome, IndexDefinition, Param, ReferencingKey, RowStream,
+    SchemaDefaults, SchemaObjects, SequenceDefinition, ServerInfo, Session, TableDefinition,
+    TableDetails, TypeDefinition, ViewDefinition,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_postgres::Client;
@@ -90,6 +89,14 @@ impl Session for PgSession {
         table: &str,
     ) -> Result<TableDetails, DriverError> {
         catalog::describe_table(self, schema, table).await
+    }
+
+    async fn referencing_keys(
+        &mut self,
+        schema: &str,
+        table: &str,
+    ) -> Result<Vec<ReferencingKey>, DriverError> {
+        catalog::referencing_keys(self, schema, table).await
     }
 
     async fn table_definition(

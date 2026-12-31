@@ -1,9 +1,11 @@
 //! The mark of a connection that is not protected, in the form and in the explorer.
 
-use df_driver_api::Engine;
+use df_driver_api::{Engine, SslMode};
 use gpui_kit::{TestAppContext, VisualTestContext};
 
-use super::{add, click, dialog_open, fill, label, main_window, open, panel, save, store};
+use super::{
+    add, click, dialog_open, fill, label, main_window, on_disk, open, panel, save, shows, store,
+};
 use crate::data_sources::choices::Section;
 use crate::data_sources::form::Field;
 use crate::workspace::tests::Folder;
@@ -57,4 +59,19 @@ fn an_engine_without_tls_is_marked_in_the_explorer_when_remote(cx: &mut TestAppC
     fill(Field::Host, "db.example.test", cx);
     click("source-apply", cx);
     assert_eq!(in_explorer(cx).as_deref(), NOT_ENCRYPTED);
+}
+
+#[gpui_kit::test]
+fn a_remote_redis_is_verified_and_takes_a_ca_file(cx: &mut TestAppContext) {
+    let folder = Folder::new("exposure-redis");
+    let (_, cx) = open(&folder, cx);
+    add("redis", cx);
+    fill(Field::Host, "cache.example.test", cx);
+    click("source-apply", cx);
+    let verified = SslMode::VerifyFull { root_cert: None };
+    assert_eq!(on_disk(&folder)[0].ssl_mode, verified);
+    assert_eq!(in_explorer(cx), None);
+
+    click(Section::Ssl.id(), cx);
+    assert!(shows(Field::RootCert.id(), cx));
 }

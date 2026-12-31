@@ -62,7 +62,7 @@ fn every_engine_s_uri_fills_the_form() {
             "MongoDB ann:pw@db:27017/shop default",
         ),
         ("redis://:pw@cache/2", "Redis -:pw@cache:6379/2 default"),
-        ("rediss://cache:6380", "Redis -:-@cache:6380/ require"),
+        ("rediss://cache:6380", "Redis -:-@cache:6380/ verify-full"),
         (
             "sqlite:///data/my%20shop.db?mode=ro",
             "SQLite -:-@:0//data/my shop.db default",
@@ -128,6 +128,9 @@ fn a_uri_without_a_mode_leaves_it_to_the_default_of_its_host() {
         // Asking for encryption gives no less than asking for nothing.
         ("postgres://db/shop?ssl=true", verified(None)),
         ("postgres://localhost/shop?ssl=true", Some(SslMode::Require)),
+        ("redis://cache", None),
+        ("rediss://cache", verified(None)),
+        ("rediss://localhost", Some(SslMode::Require)),
         (
             "postgres://db/shop?sslrootcert=/ca.pem",
             verified(Some("/ca.pem".into())),

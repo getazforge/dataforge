@@ -21,8 +21,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, DriverError, ExecOutcome, Param, RowStream, SchemaDefaults, SchemaObjects,
-    SequenceDefinition, ServerInfo, Session, TableDefinition, TableDetails, ViewDefinition,
+    Canceller, Closer, DriverError, ExecOutcome, Param, ReferencingKey, RowStream, SchemaDefaults,
+    SchemaObjects, SequenceDefinition, ServerInfo, Session, TableDefinition, TableDetails,
+    ViewDefinition,
 };
 use mysql_async::Conn;
 
@@ -128,6 +129,14 @@ impl Session for MySqlSession {
         table: &str,
     ) -> Result<TableDetails, DriverError> {
         describe::describe_table(self, schema, table).await
+    }
+
+    async fn referencing_keys(
+        &mut self,
+        schema: &str,
+        table: &str,
+    ) -> Result<Vec<ReferencingKey>, DriverError> {
+        describe::referencing_keys(self, schema, table).await
     }
 
     async fn table_definition(

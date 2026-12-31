@@ -99,21 +99,9 @@ pub(crate) fn mssql_continued(text: &str) -> String {
         .replace("\\\n", "\\\\\n\n")
 }
 
-/// The literal to compare a column of type `type_name` (as the catalog writes it) with
-/// `value`, the server's text for it. Integer and `numeric` values are written bare.
-/// Everything else is a string literal, which the server reads as the column's type:
-/// that includes floating point, where a bare `0.1` compares as `double precision`
-/// and misses a `real` 0.1, and `NaN`, which has no bare form.
-pub fn typed_literal(value: &str, type_name: &str) -> String {
-    if is_exact_number(value, type_name) {
-        value.to_owned()
-    } else {
-        literal(value)
-    }
-}
-
 /// Whether `value` is a number that a column of type `type_name`, as any engine's catalog
-/// or results write it, holds exactly.
+/// or results write it, holds exactly. Not floating point, where a bare `0.1` compares as
+/// `double precision` and misses a `real` 0.1, nor `NaN`, which has no bare form.
 pub fn is_exact_number(value: &str, type_name: &str) -> bool {
     is_exact_numeric_type(type_name) && is_decimal_number(value)
 }
@@ -231,28 +219,32 @@ mod tests {
     }
 
     #[test]
-    fn writes_only_exact_numbers_bare() {
+    fn tells_the_numbers_a_type_holds_exactly() {
         let cases = [
-            ("7920", "bigint", "7920"),
-            ("-3", "smallint", "-3"),
-            ("42", "integer", "42"),
-            ("12.50", "numeric(14,2)", "12.50"),
-            ("0.5", "numeric", "0.5"),
-            ("NaN", "numeric", "'NaN'"),
-            ("0.1", "real", "'0.1'"),
-            ("7920", "text", "'7920'"),
-            ("7920", "integer[]", "'7920'"),
-            ("7.5", "numeric(9,2)[]", "'7.5'"),
-            ("7920", "int8", "7920"),
-            ("7920", "BIGINT unsigned", "7920"),
-            ("1 or true", "integer", "'1 or true'"),
-            ("", "integer", "''"),
-            ("-", "integer", "'-'"),
-            ("1.", "numeric", "'1.'"),
-            ("--1", "integer", "'--1'"),
+            ("7920", "bigint", true),
+            ("-3", "smallint", true),
+            ("42", "integer", true),
+            ("12.50", "numeric(14,2)", true),
+            ("0.5", "numeric", true),
+            ("NaN", "numeric", false),
+            ("0.1", "real", false),
+            ("7920", "text", false),
+            ("7920", "integer[]", false),
+            ("7.5", "numeric(9,2)[]", false),
+            ("7920", "int8", true),
+            ("7920", "BIGINT unsigned", true),
+            ("1 or true", "integer", false),
+            ("", "integer", false),
+            ("-", "integer", false),
+            ("1.", "numeric", false),
+            ("--1", "integer", false),
         ];
         for (value, type_name, expected) in cases {
-            assert_eq!(typed_literal(value, type_name), expected, "{type_name}");
+            assert_eq!(
+                is_exact_number(value, type_name),
+                expected,
+                "{value} {type_name}"
+            );
         }
     }
 }

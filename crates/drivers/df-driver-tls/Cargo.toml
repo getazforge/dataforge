@@ -1,0 +1,17 @@
+[package]
+name = "df-driver-tls"
+description = "How DataForge's drivers check a server's certificate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+df-driver-api.workspace = true
+rustls.workspace = true
+rustls-platform-verifier.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

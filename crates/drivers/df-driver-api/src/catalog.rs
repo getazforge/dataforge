@@ -81,6 +81,15 @@ pub struct ForeignKey {
     pub referenced_columns: Vec<String>,
 }
 
+/// A foreign key as the table it points to sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReferencingKey {
+    /// The table that has the key.
+    pub schema: String,
+    pub table: String,
+    pub key: ForeignKey,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IndexInfo {
     pub name: String,

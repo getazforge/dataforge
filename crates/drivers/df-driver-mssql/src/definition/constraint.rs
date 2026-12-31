@@ -21,19 +21,22 @@ pub(super) const KEYS: &str = "select k.name, \
 const CHECKS: &str = "select name, definition, is_not_for_replication \
      from sys.check_constraints where parent_object_id = ? order by name";
 
-/// One row per column of each foreign key.
-pub(super) const FOREIGN_KEYS: &str = "select f.name, c.name, schema_name(r.schema_id), r.name, rc.name, \
+/// One row per column of each foreign key. A `where` on the table at one end follows, and
+/// [`FOREIGN_KEYS_ORDER`].
+const FOREIGN_KEYS: &str = "select f.name, c.name, schema_name(r.schema_id), r.name, rc.name, \
        f.delete_referential_action_desc, f.update_referential_action_desc, \
-       f.is_not_for_replication \
+       f.is_not_for_replication, schema_name(f.schema_id), object_name(f.parent_object_id) \
      from sys.foreign_keys f \
      join sys.foreign_key_columns fc on fc.constraint_object_id = f.object_id \
      join sys.columns c \
        on c.object_id = fc.parent_object_id and c.column_id = fc.parent_column_id \
      join sys.objects r on r.object_id = fc.referenced_object_id \
      join sys.columns rc \
-       on rc.object_id = fc.referenced_object_id and rc.column_id = fc.referenced_column_id \
-     where f.parent_object_id = ? \
-     order by f.name, fc.constraint_column_id";
+       on rc.object_id = fc.referenced_object_id and rc.column_id = fc.referenced_column_id";
+
+/// A name is given once in a schema.
+const FOREIGN_KEYS_ORDER: &str = "order by schema_name(f.schema_id), object_name(f.parent_object_id), f.name, \
+     fc.constraint_column_id";
 
 const NOT_FOR_REPLICATION: &str = " NOT FOR REPLICATION";
 
@@ -56,9 +59,28 @@ pub(super) async fn read(
             references: None,
         });
     }
-    let foreign_keys = query(session, FOREIGN_KEYS, object).await?;
+    let foreign_keys = foreign_keys(session, object).await?;
     constraints.extend(by_name(&foreign_keys).map(foreign_key));
     Ok(constraints)
+}
+
+/// The rows of the table's foreign keys.
+pub(super) async fn foreign_keys(
+    session: &mut MssqlSession,
+    object: &[Option<Param>],
+) -> Result<Vec<Row>, DriverError> {
+    let sql = format!("{FOREIGN_KEYS} where f.parent_object_id = ? {FOREIGN_KEYS_ORDER}");
+    query(session, &sql, object).await
+}
+
+/// The rows of the foreign keys that point to the table, with the schema and the name of
+/// their own last.
+pub(super) async fn referencing_keys(
+    session: &mut MssqlSession,
+    object: &[Option<Param>],
+) -> Result<Vec<Row>, DriverError> {
+    let sql = format!("{FOREIGN_KEYS} where f.referenced_object_id = ? {FOREIGN_KEYS_ORDER}");
+    query(session, &sql, object).await
 }
 
 /// The rows of each constraint, which is named in the first cell.
