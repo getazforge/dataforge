@@ -74,12 +74,12 @@ async fn round_trip(
     env.native
         .batch(&format!("create database {}", quote::mysql_ident(target)))
         .await?;
-    let dump = dump::dump(&profile, secrets, dump_options).await?;
+    let dump = dump::dump(&profile, secrets, dump_options, &mut |_| {}).await?;
     let restore = dump::restore(&profile, secrets, restore_options).await?;
     Ok(RoundTrip {
         dump,
         restore,
-        source: counts(env, &dump_options.schema).await?,
+        source: counts(env, &dump_options.schemas[0]).await?,
         target: counts(env, target).await?,
     })
 }
