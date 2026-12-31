@@ -9,26 +9,28 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use df_core::import::Sample;
+use df_core::import::{OnError, Sample};
 use df_core::{Format, Problem, TableDraft};
 use gpui_kit::component::input::InputState;
 use gpui_kit::*;
 
 use crate::backend::Backend;
 use crate::dialog::DialogBody;
+use crate::output::OutputPanel;
 use crate::transfer;
 use new_table::NewTable;
 
 /// Import was pressed.
 pub(super) struct ImportRequested;
 
-/// Where a file's rows go.
+/// Where a file's rows go, and where those refused are listed.
 #[derive(Clone)]
 pub(in crate::explorer) struct ImportInto {
     pub source: Backend,
     pub schema: String,
     /// `None` for a new one.
     pub table: Option<String>,
+    pub output: Entity<OutputPanel>,
 }
 
 /// What is imported and how, once it is decided.
@@ -42,6 +44,7 @@ pub(super) struct Reading {
     pub create: Option<Box<TableDraft>>,
     /// The table's column for each of the file's.
     pub columns: Vec<Option<String>>,
+    pub on_error: OnError,
 }
 
 /// What the lower half shows.
@@ -57,6 +60,7 @@ pub(super) struct ImportView {
     format: Format,
     /// Of CSV and TSV: a described format has its own.
     header: bool,
+    on_error: OnError,
     new: Option<NewTable>,
     /// The columns of a table that exists, once read.
     targets: Vec<String>,
@@ -88,6 +92,7 @@ impl ImportView {
             path,
             into,
             header: true,
+            on_error: OnError::default(),
             new: None,
             targets: Vec::new(),
             columns: Vec::new(),
@@ -189,6 +194,14 @@ impl ImportView {
             self.changed = true;
             self.header = header;
             self.read_file(window, cx);
+        }
+    }
+
+    pub fn set_on_error(&mut self, on_error: OnError, cx: &mut Context<Self>) {
+        if self.running.is_none() {
+            self.changed = true;
+            self.on_error = on_error;
+            cx.notify();
         }
     }
 
@@ -299,6 +312,7 @@ impl ImportView {
             table,
             create,
             columns,
+            on_error: self.on_error,
         })
     }
 

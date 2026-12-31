@@ -12,6 +12,8 @@ use df_driver_api::{Engine, Row};
 use df_driver_mssql::MssqlSession;
 use tokio::sync::MutexGuard;
 
+use crate::import::skipped::skips_many;
+
 /// `dbo.{name}` of this process, the session that imports into it and one that looks.
 struct Table {
     name: String,
@@ -323,6 +325,15 @@ async fn skips_and_reports_bad_rows() {
         table.stored("id").await,
         [row(&[Some("1")]), row(&[Some("11")])]
     );
+}
+
+#[tokio::test]
+async fn refused_rows_are_counted_past_those_kept() {
+    let Some(mut table) = Table::new("many", Some("(id int primary key)")).await else {
+        return;
+    };
+    skips_many(async |csv| table.import(csv, true, false, OnError::SkipAndReport).await).await;
+    assert_eq!(table.stored("count(*)").await, [row(&[Some("600")])]);
 }
 
 /// A trigger that rolls back takes the rows stored before it with it.

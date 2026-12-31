@@ -6,10 +6,29 @@ use df_driver_api::{DriverError, ErrorKind};
 
 use super::reader::Record;
 
+/// Rejections a report keeps: a whole file can be refused, and memory has to hold them.
+pub const REJECTIONS_KEPT: usize = 1_000;
+
 #[derive(Debug, Default)]
 pub struct ImportReport {
     pub imported: u64,
+    /// The first [`REJECTIONS_KEPT`], by line.
     pub rejected: Vec<Rejection>,
+    /// How many there were.
+    pub total_rejected: u64,
+}
+
+impl ImportReport {
+    pub(super) fn reject(&mut self, rejection: Rejection) {
+        self.total_rejected += 1;
+        self.rejected.push(rejection);
+    }
+
+    /// Called after each batch, which rejects its rows in any order.
+    pub(super) fn keep_first(&mut self) {
+        self.rejected.sort_by_key(|rejection| rejection.line);
+        self.rejected.truncate(REJECTIONS_KEPT);
+    }
 }
 
 /// A row the server refused, with the value and column it blamed when it said.

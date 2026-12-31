@@ -19,7 +19,7 @@ use crate::backend::{Backend, Import, SourceKey, TableRows};
 use crate::data_transfer::{self, ExportSource, start_export};
 use crate::dialog::open_dialog;
 use crate::production::{self, Question};
-use crate::transfer::{self, Transfer};
+use crate::transfer::{self, Moved, Transfer};
 pub(super) use import_dialog::ImportInto;
 use import_dialog::{ImportRequested, ImportView};
 
@@ -101,7 +101,12 @@ fn start_import(
     let Some(reading) = view.read(cx).reading(cx) else {
         return;
     };
-    let ImportInto { source, schema, .. } = view.read(cx).into().clone();
+    let ImportInto {
+        source,
+        schema,
+        output,
+        ..
+    } = view.read(cx).into().clone();
     let file = transfer::file_name(&reading.path);
     let is_new = reading.create.is_some();
     let cancel = Arc::new(AtomicBool::new(false));
@@ -116,6 +121,7 @@ fn start_import(
         header: reading.header,
         create: reading.create,
         columns: reading.columns,
+        on_error: reading.on_error,
         cancel: cancel.clone(),
         started,
     });
@@ -128,13 +134,24 @@ fn start_import(
                     // The window may be gone.
                     let _ = cx.update(|window, cx| {
                         window.close_dialog_by_id(dialog, cx);
-                        let rows = cx.spawn(async move |cx| {
-                            let rows = imported.await;
-                            // Also when it failed: the table may be left there.
-                            if is_new {
-                                cx.update(|cx| created(source.key(), schema, cx));
-                            }
-                            rows
+                        let name = file.clone();
+                        let rows = window.spawn(cx, async move |cx| {
+                            let report = imported.await;
+                            // The window may be gone.
+                            let _ = cx.update(|window, cx| {
+                                // Also when it failed: the table may be left there.
+                                if is_new {
+                                    created(source.key(), schema, cx);
+                                }
+                                if let Ok(report) = &report
+                                    && report.total_rejected > 0
+                                {
+                                    output.update(cx, |output, cx| {
+                                        output.show_refused(&name, report, window, cx);
+                                    });
+                                }
+                            });
+                            report.map(|report| Moved::from(&report))
                         });
                         transfer::follow(Transfer::Import, file, cancel, rows, cx).detach();
                     });

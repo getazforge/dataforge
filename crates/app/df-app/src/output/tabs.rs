@@ -6,13 +6,13 @@ use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{Selectable, Sizable, h_flex};
 use gpui_kit::*;
 
-use super::{ConsoleOutput, OutputPanel, Shown, View, compare, tab};
+use super::{ConsoleOutput, OutputPanel, Shown, View, tab};
 use crate::backend::Backend;
 use crate::engine_icon::engine_icon;
 
 impl OutputPanel {
-    /// Messages, each result and the plan of the console, then the table, the key and the
-    /// compare.
+    /// Messages, each result and the plan of the console, then the table, the key, the
+    /// compare and the rows an import skipped.
     pub(super) fn tabs(&self, cx: &mut Context<Self>) -> TabBar {
         let mut tabs = Vec::new();
         let mut selected = None;
@@ -58,12 +58,20 @@ impl OutputPanel {
             after_console.push((tabs.len(), shown));
             tabs.push(source_tab(name, source, cx));
         }
-        if let Some(diff) = &self.diff {
-            if self.shown == Shown::Diff {
+        let diff = self.diff.as_ref().map(|diff| diff.read(cx).title());
+        let refused = self.refused.as_ref().map(|rows| rows.read(cx).title());
+        for (shown, icon, title) in [
+            (Shown::Diff, IconName::Columns2, diff),
+            (Shown::Refused, IconName::TriangleAlert, refused),
+        ] {
+            let Some(title) = title else {
+                continue;
+            };
+            if self.shown == shown {
                 selected = Some(tabs.len());
             }
-            after_console.push((tabs.len(), Shown::Diff));
-            tabs.push(compare::diff_tab(diff, cx));
+            after_console.push((tabs.len(), shown));
+            tabs.push(tab(icon, title).suffix(close_shown_button(shown, cx)));
         }
         let mut bar = TabBar::new("output-tabs")
             .underline()
@@ -108,6 +116,21 @@ fn source_tab(name: SharedString, source: &Backend, cx: &App) -> Tab {
     Tab::new()
         .prefix(div().mr_1p5().child(engine_icon(source.engine(), cx)))
         .label(label)
+}
+
+/// Closes the last compare, or the rows the last import skipped.
+fn close_shown_button(shown: Shown, cx: &mut Context<OutputPanel>) -> Button {
+    Button::new(("close-shown", shown as usize))
+        .icon(IconName::Close)
+        .tooltip("Close")
+        .xsmall()
+        .ghost()
+        .tab_stop(false)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            // The click would otherwise also select the tab being closed.
+            cx.stop_propagation();
+            this.close(shown, cx);
+        }))
 }
 
 fn close_button(

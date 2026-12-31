@@ -2,12 +2,15 @@
 //! runs and at its end.
 
 mod form;
+mod refused_rows;
 
+use std::fmt;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use df_core::import::ImportReport;
 use df_core::{CoreError, Format};
 use df_driver_api::Engine;
 use gpui_kit::*;
@@ -15,6 +18,7 @@ use gpui_kit::*;
 use crate::notifications::{Level, Notice, notify};
 use crate::{preferences, tasks};
 pub use form::{PREVIEW_HEIGHT, format_menu, one_line, preview, preview_lines};
+pub use refused_rows::RefusedRows;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transfer {
@@ -38,6 +42,37 @@ impl Transfer {
     pub fn failed(self, error: String) -> Notice {
         let [_, _, failed] = self.titles();
         Notice::new(Level::Error, failed).detail(error)
+    }
+}
+
+/// What became of the rows of a transfer that went well.
+pub struct Moved {
+    pub stored: u64,
+    pub refused: u64,
+}
+
+impl From<u64> for Moved {
+    fn from(stored: u64) -> Self {
+        Self { stored, refused: 0 }
+    }
+}
+
+impl From<&ImportReport> for Moved {
+    fn from(report: &ImportReport) -> Self {
+        Self {
+            stored: report.imported,
+            refused: report.total_rejected,
+        }
+    }
+}
+
+impl fmt::Display for Moved {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&row_count(self.stored))?;
+        match self.refused {
+            0 => Ok(()),
+            refused => write!(f, " stored, {} refused", digits(refused)),
+        }
     }
 }
 
@@ -122,7 +157,7 @@ pub fn follow(
     transfer: Transfer,
     file: String,
     cancel: Arc<AtomicBool>,
-    rows: impl Future<Output = Result<u64, String>> + 'static,
+    rows: impl Future<Output = Result<impl Into<Moved> + 'static, String>> + 'static,
     cx: &mut App,
 ) -> Task<()> {
     let [running, done, _] = transfer.titles();
@@ -135,9 +170,8 @@ pub fn follow(
     );
     cx.spawn(async move |cx| {
         let notice = match rows.await {
-            Ok(rows) => {
-                Notice::new(Level::Success, format!("{done} {file}")).detail(row_count(rows))
-            }
+            Ok(rows) => Notice::new(Level::Success, format!("{done} {file}"))
+                .detail(rows.into().to_string()),
             // What became of the target is said only when the core knows: a commit that
             // failed while stopping is told as the failure it is.
             Err(error)
@@ -163,7 +197,16 @@ pub fn follow(
 
 /// `1 row`, `1,234 rows`.
 pub fn row_count(rows: u64) -> String {
-    let digits = rows.to_string();
+    format!(
+        "{} {}",
+        digits(rows),
+        if rows == 1 { "row" } else { "rows" }
+    )
+}
+
+/// `1,234`.
+fn digits(number: u64) -> String {
+    let digits = number.to_string();
     let mut count = String::new();
     for (position, digit) in digits.chars().enumerate() {
         if position > 0 && (digits.len() - position).is_multiple_of(3) {
@@ -171,5 +214,5 @@ pub fn row_count(rows: u64) -> String {
         }
         count.push(digit);
     }
-    format!("{count} {}", if rows == 1 { "row" } else { "rows" })
+    count
 }
