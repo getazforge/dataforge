@@ -24,8 +24,8 @@ impl Exposure {
             return None;
         }
         match (config.engine, &config.ssl_mode) {
-            // Their drivers have no TLS.
-            (Engine::MySql | Engine::MariaDb | Engine::Redis, _) | (_, SslMode::Disable) => {
+            // Their driver has no TLS.
+            (Engine::MySql | Engine::MariaDb, _) | (_, SslMode::Disable) => {
                 Some(Self::NotEncrypted)
             }
             (_, SslMode::Require) => Some(Self::CertificateNotChecked),
@@ -107,7 +107,7 @@ mod tests {
             (SslMode::VerifyFull { root_cert: None }, None),
         ] {
             for engine in NETWORKED {
-                let has_tls = !engine.speaks_mysql() && engine != Engine::Redis;
+                let has_tls = !engine.speaks_mysql();
                 let expected = if has_tls {
                     exposure
                 } else {

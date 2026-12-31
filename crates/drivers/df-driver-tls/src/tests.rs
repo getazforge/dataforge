@@ -11,8 +11,8 @@ use rustls::crypto::aws_lc_rs;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 
+use super::client_config;
 use super::common_name::common_name;
-use super::connector;
 use super::verify::{NameCheck, RootsVerifier};
 
 fn fixture(name: &str) -> PathBuf {
@@ -166,7 +166,7 @@ fn types_the_errors_of_the_ca_file() {
             root_cert: root_cert.clone(),
         };
         for mode in [verify_ca, SslMode::VerifyFull { root_cert }] {
-            let err = connector(&mode).err().expect("a refusal");
+            let err = client_config(&mode).expect_err("a refusal");
             assert_eq!(err.kind, ErrorKind::Connection, "{err}");
             assert!(err.message.contains(message), "{err}");
         }

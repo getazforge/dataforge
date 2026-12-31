@@ -1986,11 +1986,9 @@ dependencies = [
  "async-trait",
  "bytes",
  "df-driver-api",
+ "df-driver-tls",
  "futures-util",
  "jiff 1.1.1",
- "rustls",
- "rustls-platform-verifier",
- "thiserror 2.0.21",
  "tokio",
  "tokio-postgres",
  "tokio-postgres-rustls",
@@ -2003,11 +2001,13 @@ version = "0.1.1"
 dependencies = [
  "async-trait",
  "df-driver-api",
+ "df-driver-tls",
  "df-sql",
  "futures-util",
  "redis",
  "serde_json",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -2019,6 +2019,16 @@ dependencies = [
  "df-sql",
  "rusqlite",
  "tokio",
+]
+
+[[package]]
+name = "df-driver-tls"
+version = "0.1.1"
+dependencies = [
+ "df-driver-api",
+ "rustls",
+ "rustls-platform-verifier",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

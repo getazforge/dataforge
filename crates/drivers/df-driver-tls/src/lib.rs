@@ -1,4 +1,5 @@
-//! TLS through rustls, with the `aws-lc-rs` provider (P-02).
+//! TLS through rustls, with the `aws-lc-rs` provider (P-02): how every driver checks the
+//! server's certificate, and how it says why it refused one.
 
 mod common_name;
 mod error;
@@ -13,15 +14,15 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::crypto::{self, CryptoProvider};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
-use tokio_postgres_rustls::MakeRustlsConnect;
 
-pub(crate) use error::from_handshake;
+pub use error::from_handshake;
 
 use verify::{NameCheck, RootsVerifier};
 
-/// The connector for every connection to the server. Whether it is used at all is up to
-/// the session's SSL mode, which also decides how the server's certificate is checked.
-pub(crate) fn connector(mode: &SslMode) -> Result<MakeRustlsConnect, DriverError> {
+/// The configuration of every TLS connection to the server. Whether TLS is used at all is
+/// up to the session's SSL mode, which also decides how the server's certificate is
+/// checked.
+pub fn client_config(mode: &SslMode) -> Result<ClientConfig, DriverError> {
     let provider = Arc::new(crypto::aws_lc_rs::default_provider());
     let verifier: Arc<dyn ServerCertVerifier> = match mode {
         SslMode::Disable | SslMode::Require => Arc::new(AcceptAnyCertificate(provider.clone())),
@@ -43,7 +44,7 @@ pub(crate) fn connector(mode: &SslMode) -> Result<MakeRustlsConnect, DriverError
         .dangerous()
         .with_custom_certificate_verifier(verifier)
         .with_no_client_auth();
-    Ok(MakeRustlsConnect::new(config))
+    Ok(config)
 }
 
 /// libpq's `require`: any certificate is accepted, so the server's identity is not
