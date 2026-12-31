@@ -7,25 +7,28 @@ mod infer;
 mod insert;
 mod mapping;
 mod mssql;
+mod mysql;
 mod reader;
+mod report;
 mod rows;
 
-use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use df_driver_api::{DriverError, Engine, ErrorKind, Session};
+use df_driver_api::{Engine, ErrorKind, Session};
 
-pub use infer::SqlType;
+use infer::propose;
+pub use infer::{ProposedColumn, SqlType};
 use insert::ident;
 pub(crate) use insert::{Insert, STATEMENT_BYTES, Written};
 use mapping::Mapping;
 use reader::Reader;
 pub(crate) use reader::Record;
+pub use report::{ImportReport, Rejection};
 use rows::Target;
 
 use crate::query::{begin_statement, rollback_statement};
-use crate::transfer::TableId;
+use crate::transfer::{TableId, use_exact_values};
 use crate::{CoreError, Format, TableDraft};
 
 /// Rows per INSERT, at most.
@@ -65,54 +68,6 @@ pub enum OnError {
     SkipAndReport,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProposedColumn {
-    pub name: String,
-    pub sql_type: SqlType,
-}
-
-#[derive(Debug, Default)]
-pub struct ImportReport {
-    pub imported: u64,
-    pub rejected: Vec<Rejection>,
-}
-
-/// A row the server refused, with the value and column it blamed when it said.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Rejection {
-    /// Where the record starts: the line, or for JSON the object's position.
-    pub line: u64,
-    pub column: Option<String>,
-    pub value: Option<String>,
-    pub error: DriverError,
-}
-
-impl Rejection {
-    /// The server's reason, shortened when it is a failed conversion: `invalid integer `x``.
-    pub fn reason(&self) -> String {
-        let type_name = self
-            .error
-            .message
-            .strip_prefix("invalid input syntax for type ")
-            .and_then(|rest| rest.split_once(':'))
-            .map(|(type_name, _)| type_name);
-        match (type_name, &self.value) {
-            (Some(type_name), Some(value)) => format!("invalid {type_name} `{value}`"),
-            _ => self.error.message.clone(),
-        }
-    }
-}
-
-impl fmt::Display for Rejection {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "line {}", self.line)?;
-        if let Some(column) = &self.column {
-            write!(f, ", column {column}")?;
-        }
-        write!(f, ", {}", self.reason())
-    }
-}
-
 /// The start of a file, as it is imported.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sample {
@@ -141,11 +96,19 @@ pub async fn sample(
     })
 }
 
+/// Whether files are imported into the tables of `engine`.
+pub fn supports(engine: Engine) -> bool {
+    !matches!(engine, Engine::MongoDb | Engine::Redis)
+}
+
 /// Imports `path` into `table` and returns what was stored and rejected. `progress` hears
 /// the running total of imported rows: zero once the table is there to take them, and then
 /// after each batch. Setting `cancel` stops it. Once it
 /// started, [`CoreError::NothingImported`] and [`CoreError::ImportCancelled`] leave the
-/// table as it was, or without it when the import was to create it.
+/// table as it was, or without it when the import was to create it. MySQL and MariaDB
+/// commit `create table` by itself, so there the new table is dropped, and
+/// [`CoreError::NewTableLeft`] says when it could not be. On their engines without
+/// transactions [`CoreError::PartlyImported`] counts the rows that stay.
 pub async fn to_table(
     session: &mut dyn Session,
     engine: Engine,
@@ -155,55 +118,89 @@ pub async fn to_table(
     cancel: &AtomicBool,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<ImportReport, CoreError> {
-    if engine.speaks_mysql() {
+    if !supports(engine) {
         return Err(CoreError::UnsupportedImport(engine));
     }
     let (reader, names) = Reader::open(path, &options.format, options.header).await?;
-    session.execute(begin_statement(engine), 0).await?;
-    let target = Target::new(engine, &table.schema, &table.table);
-    let loaded = load(session, (reader, names), target, options, cancel, progress).await;
+    use_exact_values(session, engine).await?;
+    if !engine.speaks_mysql() {
+        session.execute(begin_statement(engine), 0).await?;
+    }
+    let mut target = Target::new(engine, &table.schema, &table.table);
+    let mut report = ImportReport::default();
+    let loaded = load(
+        session,
+        (reader, names),
+        &mut target,
+        options,
+        cancel,
+        progress,
+        &mut report,
+    )
+    .await;
     let failure = match loaded {
-        Ok(report) if !cancel.load(Ordering::Relaxed) => match session.execute("commit", 0).await {
+        Ok(()) if !cancel.load(Ordering::Relaxed) => match session.execute("commit", 0).await {
             Ok(_) => return Ok(report),
             Err(err) if err.kind == ErrorKind::Server => err.into(),
             Err(err) => return Err(CoreError::ImportUnconfirmed(Box::new(err))),
         },
-        Ok(_) => CoreError::ImportCancelled,
+        Ok(()) => CoreError::ImportCancelled,
         Err(err) => err,
     };
+    let cancelled = cancel.load(Ordering::Relaxed);
+    Err(undo(session, &target, report.imported, failure, cancelled).await)
+}
+
+/// Takes back what an import that ended with `failure` did, and tells what is left of it.
+async fn undo(
+    session: &mut dyn Session,
+    target: &Target,
+    rows: u64,
+    failure: CoreError,
+    cancelled: bool,
+) -> CoreError {
     // Best effort: the import error matters more than a failed rollback.
-    let _ = session.execute(rollback_statement(engine), 0).await;
+    let _ = session.execute(rollback_statement(target.engine), 0).await;
     // A cancelled statement fails in whatever words the server has for it.
-    Err(if cancel.load(Ordering::Relaxed) {
-        CoreError::ImportCancelled
-    } else {
-        CoreError::NothingImported(Box::new(failure))
-    })
+    let failure = (!cancelled).then(|| Box::new(failure));
+    if target.stays {
+        if let Err(source) = mysql::drop_created(session, &target.name).await {
+            return CoreError::NewTableLeft {
+                table: target.name.clone(),
+                failure,
+                source: Box::new(source),
+            };
+        }
+    } else if !target.has_transactions && rows > 0 {
+        return CoreError::PartlyImported { rows, failure };
+    }
+    failure.map_or(CoreError::ImportCancelled, CoreError::NothingImported)
 }
 
 async fn load(
     session: &mut dyn Session,
     (mut reader, names): (Reader, Option<Vec<String>>),
-    mut target: Target,
+    target: &mut Target,
     options: ImportOptions,
     cancel: &AtomicBool,
     progress: &mut (dyn FnMut(u64) + Send),
-) -> Result<ImportReport, CoreError> {
+    report: &mut ImportReport,
+) -> Result<(), CoreError> {
     let mut batch = Vec::new();
     let mapping;
     if let Some(NewTable::Proposed) = options.create {
         batch = read_up_to(&mut reader, SAMPLE_ROWS, usize::MAX).await?;
         let proposed = propose(target.engine, names, &batch);
         mapping = Mapping::all(Some(proposed.len()));
-        session
-            .execute(&create_table(&target, &proposed), 0)
-            .await?;
+        session.execute(&create_table(target, &proposed), 0).await?;
+        target.stays = target.engine.speaks_mysql();
         target.created(proposed);
     } else {
         if let Some(NewTable::Designed(draft)) = &options.create {
             session
                 .execute(draft.script(target.engine)?.script(), 0)
                 .await?;
+            target.stays = target.engine.speaks_mysql();
         }
         if options.columns.is_empty() {
             mapping = Mapping::all(names.as_ref().map(Vec::len));
@@ -214,36 +211,52 @@ async fn load(
             target.existing(session, Some(names)).await?;
         }
     }
+    target.begin_after_ddl(session).await?;
+    // A row that cannot be taken back goes alone, so that a refused one leaves no part of
+    // its batch behind.
+    let chunk_rows = if target.has_transactions {
+        BATCH_ROWS
+    } else {
+        1
+    };
     progress(0);
-    let mut report = ImportReport::default();
     loop {
         if batch.is_empty() {
             batch = read_up_to(&mut reader, BATCH_ROWS, STATEMENT_BYTES).await?;
         }
         if batch.is_empty() {
             report.rejected.sort_by_key(|rejection| rejection.line);
-            return Ok(report);
+            return Ok(());
         }
         let mut records = Vec::with_capacity(batch.len());
+        let mut stopped = None;
         for record in batch.drain(..) {
-            match mapping.place(record) {
+            match mapping.place(record).and_then(|r| target.fit(r)) {
                 Ok(record) => records.push(record),
                 Err(refused) if options.on_error == OnError::SkipAndReport => {
                     report.rejected.push(*refused);
                 }
-                Err(refused) => return Err(CoreError::ImportRejected(refused)),
+                Err(refused) => {
+                    stopped = Some(refused);
+                    break;
+                }
             }
         }
-        for chunk in records.chunks(BATCH_ROWS) {
+        // Also those before the row that stops it: the server may refuse one first.
+        for chunk in records.chunks(chunk_rows) {
             if cancel.load(Ordering::Relaxed) {
                 return Err(CoreError::ImportCancelled);
             }
             target
-                .insert(session, chunk, options.on_error, &mut report)
+                .insert(session, chunk, options.on_error, report)
                 .await?;
             // A session keeps what it sends until asked: here, every row of the file.
             session.take_sent();
+            session.take_notices();
             progress(report.imported);
+        }
+        if let Some(refused) = stopped {
+            return Err(CoreError::ImportRejected(refused));
         }
     }
 }
@@ -269,28 +282,6 @@ async fn read_up_to(
         records.push(record);
     }
     Ok(records)
-}
-
-/// Those the file gives, or `column1`, ... for its widest record.
-fn column_names(names: Option<Vec<String>>, records: &[Record]) -> Vec<String> {
-    names.unwrap_or_else(|| {
-        let width = records.iter().map(|r| r.fields.len()).max().unwrap_or(0);
-        (1..=width).map(|ix| format!("column{ix}")).collect()
-    })
-}
-
-fn propose(engine: Engine, names: Option<Vec<String>>, sample: &[Record]) -> Vec<ProposedColumn> {
-    column_names(names, sample)
-        .into_iter()
-        .enumerate()
-        .map(|(ix, name)| ProposedColumn {
-            sql_type: SqlType::of(
-                engine,
-                sample.iter().filter_map(|r| r.fields.get(ix)?.as_deref()),
-            ),
-            name,
-        })
-        .collect()
 }
 
 fn create_table(target: &Target, columns: &[ProposedColumn]) -> String {
@@ -324,8 +315,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn refuses_mysql_and_mariadb_before_sending_anything() {
-        for engine in [Engine::MySql, Engine::MariaDb] {
+    async fn refuses_an_engine_without_tables_before_sending_anything() {
+        for engine in [Engine::MongoDb, Engine::Redis] {
             let mut session = Scripted::default();
             let options = ImportOptions {
                 format: Format::Csv,

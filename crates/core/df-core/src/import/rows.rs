@@ -5,11 +5,13 @@ use df_driver_api::{DriverError, Engine, ErrorKind, Session};
 
 use super::insert::{Insert, ident};
 use super::mssql::{self, TypedColumns};
+use super::mysql;
 use super::reader::Record;
 use super::{ImportReport, OnError, ProposedColumn, Rejection};
 use crate::CoreError;
 use crate::query::{
-    TxState, release_statement, rollback_to_statement, savepoint_statement, state_after_failure,
+    TxState, begin_statement, release_statement, rollback_to_statement, savepoint_statement,
+    state_after_failure,
 };
 
 const SAVEPOINT: &str = "df_import";
@@ -26,6 +28,19 @@ pub(super) struct Target {
     columns: Option<Vec<String>>,
     /// SQL Server only: the type of each value, to find the rows it cannot convert.
     typed: TypedColumns,
+    /// MySQL and MariaDB only: what each value has to be to be kept as it is.
+    exact: mysql::Columns,
+    /// Whether a rollback takes the rows back.
+    pub has_transactions: bool,
+    /// The import made the table, and a rollback leaves it there.
+    pub stays: bool,
+}
+
+/// A value of a statement, as far as an error says which.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Cell {
+    pub row: Option<usize>,
+    pub column: Option<usize>,
 }
 
 impl Target {
@@ -37,6 +52,9 @@ impl Target {
             table: table.to_owned(),
             columns: None,
             typed: TypedColumns::default(),
+            exact: mysql::Columns::default(),
+            has_transactions: true,
+            stays: false,
         }
     }
 
@@ -44,6 +62,8 @@ impl Target {
     pub fn created(&mut self, proposed: Vec<ProposedColumn>) {
         if self.engine == Engine::SqlServer {
             self.typed = TypedColumns::proposed(&proposed);
+        } else if self.engine.speaks_mysql() {
+            self.exact = mysql::Columns::proposed(self.engine, &proposed);
         }
         self.columns = Some(proposed.into_iter().map(|c| c.name).collect());
     }
@@ -55,6 +75,11 @@ impl Target {
         session: &mut dyn Session,
         names: Option<Vec<String>>,
     ) -> Result<(), CoreError> {
+        if self.engine.speaks_mysql() {
+            let table = (self.schema.as_str(), self.table.as_str());
+            self.exact =
+                mysql::Columns::read(session, self.engine, table, names.as_deref()).await?;
+        }
         if self.engine != Engine::SqlServer {
             self.columns = names;
             return Ok(());
@@ -63,6 +88,21 @@ impl Target {
             TypedColumns::read(session, &self.schema, &self.table, names.as_deref()).await?;
         self.columns = names.or_else(|| self.typed.names());
         Ok(())
+    }
+
+    /// Opens the transaction on MySQL and MariaDB, where creating a table ends one.
+    pub async fn begin_after_ddl(&mut self, session: &mut dyn Session) -> Result<(), CoreError> {
+        if self.engine.speaks_mysql() {
+            let table = (self.schema.as_str(), self.table.as_str());
+            self.has_transactions = mysql::has_transactions(session, self.engine, table).await?;
+            session.execute(begin_statement(self.engine), 0).await?;
+        }
+        Ok(())
+    }
+
+    /// `record` as it is sent, or why its table would not keep it as it is.
+    pub fn fit(&self, record: Record) -> Result<Record, Box<Rejection>> {
+        self.exact.fit(record)
     }
 
     pub async fn insert(
@@ -116,7 +156,9 @@ impl Target {
                 return Ok(());
             }
             Attempt::RolledBack(err) => return Err(CoreError::RolledBackByServer(Box::new(err))),
-            Attempt::Refused(err) if on_error == OnError::Abort && blames(&statement, &err) => {
+            Attempt::Refused(err)
+                if on_error == OnError::Abort && self.blamed(&statement, &err).row.is_some() =>
+            {
                 let refused = self.rejected(&statement, records, err);
                 return Err(CoreError::ImportRejected(Box::new(refused)));
             }
@@ -147,7 +189,7 @@ impl Target {
             &self.name,
             self.columns.as_deref(),
             records,
-            &[],
+            &self.exact.written(),
         )
     }
 
@@ -177,23 +219,21 @@ impl Target {
                 {
                     return Ok(Attempt::RolledBack(err));
                 }
-                session
-                    .execute(&rollback_to_statement(engine, SAVEPOINT), 0)
-                    .await?;
-                Ok(Attempt::Refused(err))
+                let undo = rollback_to_statement(engine, SAVEPOINT);
+                match session.execute(&undo, 0).await {
+                    Ok(_) => Ok(Attempt::Refused(err)),
+                    // A deadlock on MySQL takes the savepoint with the transaction.
+                    Err(gone) if gone.kind == ErrorKind::Server => Ok(Attempt::RolledBack(err)),
+                    Err(lost) => Err(lost.into()),
+                }
             }
             Err(err) => Err(err.into()),
         }
     }
 
     fn rejected(&self, statement: &Insert, records: &[Record], error: DriverError) -> Rejection {
-        let cell = error.position.and_then(|p| statement.cell_at(p));
-        let row = cell.map_or(0, |(row, _)| row);
-        let column = match self.engine {
-            Engine::SqlServer => mssql::blamed_column(&error, &self.typed),
-            _ => cell.map(|(_, col)| col),
-        };
-        let record = &records[row];
+        let Cell { row, column } = self.blamed(statement, &error);
+        let record = &records[row.unwrap_or(0)];
         Rejection {
             line: record.line,
             column: column.map(|col| self.column_name(col)),
@@ -202,16 +242,30 @@ impl Target {
         }
     }
 
+    /// The value of `statement` that `error` is about.
+    fn blamed(&self, statement: &Insert, error: &DriverError) -> Cell {
+        let nothing = Cell {
+            row: None,
+            column: None,
+        };
+        if self.engine == Engine::SqlServer {
+            let column = mssql::blamed_column(error, &self.typed);
+            return Cell { column, ..nothing };
+        }
+        if self.engine.speaks_mysql() {
+            return self.exact.blamed(error).unwrap_or(nothing);
+        }
+        let cell = error.position.and_then(|p| statement.cell_at(p));
+        cell.map_or(nothing, |(row, column)| Cell {
+            row: Some(row),
+            column: Some(column),
+        })
+    }
+
     fn column_name(&self, col: usize) -> String {
         let named = self.columns.as_ref().and_then(|c| c.get(col).cloned());
         named.unwrap_or_else(|| format!("column{}", col + 1))
     }
-}
-
-/// Whether `error` points at one of the values.
-fn blames(statement: &Insert, error: &DriverError) -> bool {
-    let cell = error.position.and_then(|p| statement.cell_at(p));
-    cell.is_some()
 }
 
 /// What became of one INSERT.
