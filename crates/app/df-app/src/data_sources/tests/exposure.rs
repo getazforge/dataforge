@@ -63,10 +63,19 @@ fn an_engine_without_tls_is_marked_in_the_explorer_when_remote(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn a_remote_redis_is_verified_and_takes_a_ca_file(cx: &mut TestAppContext) {
-    let folder = Folder::new("exposure-redis");
+    verified_and_takes_a_ca_file("redis", cx);
+}
+
+#[gpui_kit::test]
+fn a_remote_sql_server_is_verified_and_takes_a_ca_file(cx: &mut TestAppContext) {
+    verified_and_takes_a_ca_file("sql server", cx);
+}
+
+fn verified_and_takes_a_ca_file(driver: &'static str, cx: &mut TestAppContext) {
+    let folder = Folder::new(&format!("exposure-{driver}"));
     let (_, cx) = open(&folder, cx);
-    add("redis", cx);
-    fill(Field::Host, "cache.example.test", cx);
+    add(driver, cx);
+    fill(Field::Host, "db.example.test", cx);
     click("source-apply", cx);
     let verified = SslMode::VerifyFull { root_cert: None };
     assert_eq!(on_disk(&folder)[0].ssl_mode, verified);

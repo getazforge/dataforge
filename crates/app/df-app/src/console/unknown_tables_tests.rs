@@ -69,16 +69,25 @@ pub(super) fn catalog_request(commands: &mut Commands) -> Listing {
 pub(super) fn open(
     cx: &mut TestAppContext,
 ) -> (Entity<EditorState>, Commands, &mut VisualTestContext) {
+    let (console, commands, cx) = open_console(cx);
+    let editor = console.read_with(cx, |console, _| console.editor().clone());
+    (editor, commands, cx)
+}
+
+/// An empty, focused console and what it sends.
+pub(super) fn open_console(
+    cx: &mut TestAppContext,
+) -> (Entity<ConsolePanel>, Commands, &mut VisualTestContext) {
     let (backend, mut commands) = Backend::fake();
     let (workspace, cx) = open_with(backend, cx);
     answer_schemas(&mut commands, cx);
     write(&workspace, "", cx);
-    let editor = workspace.read_with(cx, |workspace, cx| {
+    let console = workspace.read_with(cx, |workspace, cx| {
         let console = workspace.editors().read(cx).active_console();
-        console.expect("a console").read(cx).editor().clone()
+        console.expect("a console").clone()
     });
-    cx.update(|window, cx| editor.focus_handle(cx).focus(window, cx));
-    (editor, commands, cx)
+    cx.update(|window, cx| console.focus_handle(cx).focus(window, cx));
+    (console, commands, cx)
 }
 
 /// Types `text` at the caret.

@@ -8,9 +8,7 @@ use gpui_kit::component::highlighter::{Diagnostic, DiagnosticSet, DiagnosticSeve
 use gpui_kit::component::input::{EditorState, RopeExt};
 use gpui_kit::*;
 
-use super::ConsolePanel;
 use super::unknown_tables::escape;
-use crate::backend::RunReport;
 
 /// What tells the server's marks from the console's own.
 const SOURCE: &str = "server";
@@ -33,49 +31,8 @@ pub(super) fn replace_marks(
     diagnostics.extend(marks);
 }
 
-impl ConsolePanel {
-    /// `answer`, once the console has marked where it says `sql` failed. `sql` is what
-    /// is being run, from byte `offset` of the editor's text.
-    pub(super) fn marking(
-        &mut self,
-        sql: &str,
-        offset: usize,
-        answer: impl Future<Output = Result<RunReport, String>> + 'static,
-        cx: &mut Context<Self>,
-    ) -> impl Future<Output = Result<RunReport, String>> + 'static {
-        self.runs += 1;
-        let run = self.runs;
-        self.editor.update(cx, |editor, cx| show(editor, None, cx));
-        let text = self.editor.read(cx).value();
-        // Several selections are sent joined, which is nowhere in the text.
-        let in_text = text.get(offset..).is_some_and(|rest| rest.starts_with(sql));
-        let this = cx.weak_entity();
-        let mut cx = cx.to_async();
-        async move {
-            let answer = answer.await;
-            let failed = answer.as_ref().ok().and_then(|report| {
-                let mut statements = report.run.statements.iter();
-                statements.find_map(failure)
-            });
-            if let Some((range, message)) = failed.filter(|_| in_text) {
-                // A closed console has nothing left to mark.
-                let _ = this.update(&mut cx, |this, cx| {
-                    // The position is of no use in a text edited since, and a newer
-                    // run has its own.
-                    if this.runs == run && this.editor.read(cx).value() == text {
-                        let range = offset + range.start..offset + range.end;
-                        this.editor
-                            .update(cx, |editor, cx| show(editor, Some((range, message)), cx));
-                    }
-                });
-            }
-            answer
-        }
-    }
-}
-
 /// Makes `mark`, a byte range and its hover text, the server's only one.
-fn show(
+pub(super) fn show(
     editor: &mut EditorState,
     mark: Option<(Range<usize>, String)>,
     cx: &mut Context<EditorState>,
@@ -96,7 +53,7 @@ fn show(
 
 /// The bytes to underline, counted as the statement's span is, and the server's words,
 /// if the statement failed at a position the server gave.
-fn failure(result: &StatementResult) -> Option<(Range<usize>, String)> {
+pub(super) fn failure(result: &StatementResult) -> Option<(Range<usize>, String)> {
     let error = result.outcome.as_ref().err()?.driver_error()?;
     let range = token_at(&result.sql, error.position?)?;
     let start = result.span.start;

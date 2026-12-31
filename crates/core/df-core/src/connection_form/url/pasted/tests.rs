@@ -55,7 +55,7 @@ fn every_engine_s_uri_fills_the_form() {
         ),
         (
             "jdbc:sqlserver://db:1444;databaseName=shop;user=sa;password=p@w%;encrypt=true",
-            "SQL Server sa:p@w%@db:1444/shop require",
+            "SQL Server sa:p@w%@db:1444/shop verify-full",
         ),
         (
             "mongodb://ann:pw@db/shop?authSource=admin&retryWrites=true",
@@ -113,7 +113,16 @@ fn the_tls_mode_is_never_weaker_than_asked() {
         mongodb("tls=true&tlsCAFile=/ca.pem"),
         Some(SslMode::VerifyFull { root_cert: ca() })
     );
-    assert_eq!(mongodb("tls=true&tlsInsecure=true"), Some(SslMode::Require));
+    for url in [
+        "mongodb://db/?tls=true&tlsInsecure=true",
+        "mongodb://db/?tlsAllowInvalidCertificates=true",
+        "sqlserver://db?TrustServerCertificate=true",
+        "jdbc:sqlserver://db;encrypt=true;trustServerCertificate=true",
+    ] {
+        assert_eq!(read(url).ssl_mode, Some(SslMode::Require), "{url}");
+    }
+    let plain = read("sqlserver://db?encrypt=false&trustServerCertificate=true");
+    assert_eq!(plain.ssl_mode, Some(SslMode::Disable));
 }
 
 #[test]
@@ -128,6 +137,11 @@ fn a_uri_without_a_mode_leaves_it_to_the_default_of_its_host() {
         // Asking for encryption gives no less than asking for nothing.
         ("postgres://db/shop?ssl=true", verified(None)),
         ("postgres://localhost/shop?ssl=true", Some(SslMode::Require)),
+        ("sqlserver://db", None),
+        (
+            "sqlserver://db?encrypt=true&trustServerCertificate=false",
+            verified(None),
+        ),
         ("redis://cache", None),
         ("rediss://cache", verified(None)),
         ("rediss://localhost", Some(SslMode::Require)),

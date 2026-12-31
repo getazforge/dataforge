@@ -3,11 +3,13 @@
 //! import runs in one transaction: it is stored whole, or, with
 //! [`OnError::SkipAndReport`], without the rows the server rejected.
 
+mod exact;
 mod infer;
 mod insert;
 mod mapping;
 mod mssql;
 mod mysql;
+mod postgres;
 mod reader;
 mod report;
 mod rows;
