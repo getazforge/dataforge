@@ -2,12 +2,14 @@
 //! engine writes them and every value is a bound parameter, never part of the text.
 
 use df_driver_api::{ColumnInfo, Engine, Param};
+use df_sql::Dialect;
 
 use super::bytes;
 use super::documents;
 use super::edit::{Change, RowId, Seen, Value};
 use super::quoting::{PHYSLOC, Quote, quote_for};
 use crate::CoreError;
+use crate::schema::dialect;
 
 /// A statement ready to send: what the DML preview lists is exactly what is sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,26 +96,18 @@ struct Binder<'c> {
     /// Their types say which values are bytes.
     columns: &'c [ColumnInfo],
     quote: Quote,
-    /// What the engine writes before a placeholder's number.
-    sigil: char,
-    /// MySQL's placeholders take no number, and SQL Server's driver numbers them.
-    numbered: bool,
+    dialect: Dialect,
     params: Vec<Option<Param>>,
 }
 
 impl<'c> Binder<'c> {
     fn new(engine: Engine, columns: &'c [ColumnInfo]) -> Self {
-        let (sigil, numbered) = match engine {
-            Engine::Sqlite => ('?', true),
-            Engine::MySql | Engine::MariaDb | Engine::SqlServer => ('?', false),
-            _ => ('$', true),
-        };
         Self {
             engine,
             columns,
             quote: quote_for(engine),
-            sigil,
-            numbered,
+            // Only the SQL engines edit rows with statements.
+            dialect: dialect::of(engine).unwrap_or(Dialect::Postgres),
             params: Vec::new(),
         }
     }
@@ -132,11 +126,7 @@ impl<'c> Binder<'c> {
             }
         });
         self.params.push(param);
-        if self.numbered {
-            format!("{}{}", self.sigil, self.params.len())
-        } else {
-            self.sigil.to_string()
-        }
+        df_sql::placeholder(self.dialect, self.params.len())
     }
 
     /// The condition that finds the row `row` names.

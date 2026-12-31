@@ -30,7 +30,7 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 | In the desktop app | Engines and notes |
 |---|---|
 | Saved data sources, several connected at once, connection test, passwords in the OS keychain or not stored | all |
-| TLS | PostgreSQL, SQL Server, MongoDB. New PostgreSQL connections to another machine check the certificate. **Not MySQL, MariaDB or Redis** |
+| TLS | PostgreSQL, Redis, SQL Server, MongoDB. New PostgreSQL and Redis connections to another machine check the certificate. **Not MySQL or MariaDB** |
 | SSH tunnel | all server engines |
 | Data sources made from SQL files | their objects in the explorer |
 | Explorer: object tree, schema chooser, filter, find object | contents depend on the engine |
@@ -138,7 +138,7 @@ These are a baseline for our own goals, not a benchmark of DataGrip. The two col
 | Area | Done | Next |
 |---|---|---|
 | Engines | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB, Redis | ClickHouse, DuckDB, Oracle and others |
-| Connections | Several data sources at once, fields or URL, keychain, TLS, SSH tunnels | TLS for MySQL and Redis |
+| Connections | Several data sources at once, fields or URL, keychain, TLS, SSH tunnels | TLS for MySQL |
 | Editor | Highlighting, completion, run and stop, transactions, reformat, history | Completion of tables and columns on SQLite |
 | Data and schema | Grid editing, table editor, explain plans, export | Screens for dump and restore, schema comparison, diagrams, value panel; XLSX |
 | Distribution | Unsigned installers for Linux, Windows and macOS | Signed installers |

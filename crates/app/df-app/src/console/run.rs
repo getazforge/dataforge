@@ -2,10 +2,11 @@
 
 use gpui_kit::*;
 
+use df_core::ParamValues;
 use df_core::query;
 use df_core::workspace::HistoryEntry;
 
-use super::{ConsolePanel, ShowOutput};
+use super::{ConsolePanel, ShowOutput, parameters};
 use crate::backend::RunReport;
 use crate::production;
 use crate::source_label;
@@ -47,18 +48,51 @@ impl ConsolePanel {
         }
     }
 
-    /// Runs `sql`, which starts at byte `offset` of the editor's text; one that
-    /// [`production::question`] asks about, once the user agreed.
+    /// Runs `sql`, which starts at byte `offset` of the editor's text, once the user
+    /// gave the values of its parameters.
     fn run(&mut self, sql: String, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // Suggestions left open would be drawn over a dialog that asks about the run.
+        self.editor
+            .update(cx, |editor, cx| editor.dismiss_completion_overlay(cx));
+        let names = match query::parameters(self.engine(), &sql) {
+            Ok(names) => names,
+            Err(refused) => {
+                let answer = std::future::ready(Err(refused.to_string()));
+                return self.show_run(sql, answer, cx);
+            }
+        };
+        if names.is_empty() {
+            return self.confirm(sql, offset, ParamValues::new(), window, cx);
+        }
+        let console = cx.weak_entity();
+        let run = move |values: ParamValues, window: &mut Window, cx: &mut App| {
+            // A console closed meanwhile runs nothing.
+            let _ = console.update(cx, |console, cx| {
+                console.parameter_values.extend(values.clone());
+                console.confirm(sql, offset, values, window, cx);
+            });
+        };
+        parameters::ask(names, &self.parameter_values, run, window, cx);
+    }
+
+    /// Sends the run; one that [`production::question`] asks about, once the user agreed.
+    fn confirm(
+        &mut self,
+        sql: String,
+        offset: usize,
+        values: ParamValues,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let source = self.backend.source_name();
         let Some(question) = production::question(&source, self.engine(), &sql, cx) else {
-            return self.send(sql, offset, window, cx);
+            return self.send(sql, offset, values, window, cx);
         };
         let console = cx.weak_entity();
         let run = move |window: &mut Window, cx: &mut App| {
             // A console closed meanwhile runs nothing.
             let _ = console.update(cx, |console, cx| {
-                console.send(sql.clone(), offset, window, cx)
+                console.send(sql.clone(), offset, values.clone(), window, cx)
             });
         };
         production::ask(question, run, window, cx);
@@ -70,15 +104,31 @@ impl ConsolePanel {
             .update(cx, |explorer, cx| explorer.touch(self.backend.key(), cx));
     }
 
-    fn send(&mut self, sql: String, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn send(
+        &mut self,
+        sql: String,
+        offset: usize,
+        values: ParamValues,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.touch(cx);
-        let answer = self.backend.run(self.number, &sql);
+        let answer = self.backend.run(self.number, &sql, values);
         let answer = self.listing(&sql, answer, cx);
         let answer = self.learning_tx_state(answer, |report| report.tx_state, cx);
         let answer = self.noting_changes(answer, cx);
         let answer = self.recording(answer, cx);
         let answer = self.marking(&sql, offset, answer, cx);
         let answer = self.announcing(answer, window, cx);
+        self.show_run(sql, answer, cx);
+    }
+
+    fn show_run(
+        &self,
+        sql: String,
+        answer: impl Future<Output = Result<RunReport, String>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
         self.output
             .update(cx, |output, cx| output.await_run(sql, answer, cx));
         cx.emit(ShowOutput);

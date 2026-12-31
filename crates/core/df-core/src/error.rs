@@ -105,6 +105,8 @@ pub enum CoreError {
     ReadOnly(String),
     #[error("no value for parameter :{0}")]
     MissingParameter(String),
+    #[error("{0} cannot bind parameters: quote a :name to send it as text")]
+    CannotBind(Engine),
     #[error(
         "a transaction is already open: commit or roll it back before running a script in its own transaction"
     )]

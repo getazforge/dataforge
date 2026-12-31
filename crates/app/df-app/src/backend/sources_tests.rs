@@ -133,7 +133,7 @@ fn a_removed_source_refuses_what_is_asked_of_it(cx: &mut TestAppContext) {
 
     saved.delete("a").expect("it is saved");
     reload(&sources, &[], cx);
-    drop(removed.run(1, "select 1"));
+    drop(removed.run(1, "select 1", Default::default()));
 
     assert_eq!(removed.source_name(), "a");
     assert_eq!(
@@ -204,12 +204,14 @@ async fn a_server_that_never_answers_holds_up_no_other_source_nor_its_own_discon
 async fn ending_the_sessions_ends_the_consoles_and_the_next_run_opens_another() {
     let folder = Folder::new("sources-end");
     let source = served(Engine::Sqlite, &database_file(&folder), 0);
-    let ran = source.run(1, "create temp table t (a int)").await;
+    let ran = source
+        .run(1, "create temp table t (a int)", Default::default())
+        .await;
     assert!(ran.expect("it runs").run.first_error().is_none());
 
     source.end_sessions();
 
     // A temporary table goes with its session.
-    let ran = source.run(1, "select * from t").await;
+    let ran = source.run(1, "select * from t", Default::default()).await;
     assert!(ran.expect("it runs").run.first_error().is_some());
 }

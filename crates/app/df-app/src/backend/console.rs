@@ -2,20 +2,25 @@
 
 use std::future::Future;
 
+use df_core::ParamValues;
+
 use super::{Backend, Command, PlanReport, QueryCommand, RunReport, TxReport, TxRequest, tell};
 
 impl Backend {
-    /// Runs `sql` on the console's own session, stopping at the first failure.
+    /// Runs `sql` on the console's own session, stopping at the first failure. `values`
+    /// are bound to its parameters.
     pub fn run(
         &self,
         console: u64,
         sql: &str,
+        values: ParamValues,
     ) -> impl Future<Output = Result<RunReport, String>> + use<> {
         let sql = sql.to_owned();
         let answer = self.ask(move |reply| {
             Command::Query(QueryCommand::Run {
                 console,
                 sql,
+                values,
                 reply,
             })
         });
