@@ -7,6 +7,7 @@ use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::table::{Column, TableDelegate, TableState};
 use gpui_kit::*;
 
+use super::cell_menu;
 use super::column_menu;
 use super::copy;
 use super::delegate::{GridDelegate, Source};
@@ -71,7 +72,7 @@ impl TableDelegate for GridDelegate {
             let shown = self.cell(row_ix, column);
             self.render_cell(row_ix, column, shown, Surface::Cells, window, cx)
         });
-        copy::with_row_menu(row_ix, col_ix, cell, self, cx)
+        cell_menu::with_menu(row_ix, col_ix, cell, self, cx)
     }
 
     fn context_menu(

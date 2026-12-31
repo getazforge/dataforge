@@ -18,6 +18,9 @@ actions!(
         RevertSelected,
         PreviewChanges,
         ManageColumns,
+        OrderByColumn,
+        AddToOrder,
+        ClearOrder,
         RecordView
     ]
 );
@@ -32,6 +35,9 @@ pub enum GridCommand {
     Preview,
     Submit,
     ManageColumns,
+    OrderByColumn,
+    AddToOrder,
+    ClearOrder,
     RecordView,
 }
 
@@ -45,6 +51,9 @@ impl GridCommand {
             ("preview_changes", Self::Preview),
             (Action::Submit.id(), Self::Submit),
             (Action::ManageColumns.id(), Self::ManageColumns),
+            ("order_by_column", Self::OrderByColumn),
+            ("add_to_order", Self::AddToOrder),
+            ("clear_order", Self::ClearOrder),
             (Action::RecordView.id(), Self::RecordView),
         ]
         .into_iter()
@@ -61,17 +70,21 @@ impl GridCommand {
             Self::Preview => Box::new(PreviewChanges),
             Self::Submit => Box::new(SubmitChanges),
             Self::ManageColumns => Box::new(ManageColumns),
+            Self::OrderByColumn => Box::new(OrderByColumn),
+            Self::AddToOrder => Box::new(AddToOrder),
+            Self::ClearOrder => Box::new(ClearOrder),
             Self::RecordView => Box::new(RecordView),
         }
     }
 }
 
 /// Which commands the grid that has the focus takes. The columns of a console's result
-/// can be managed and its records shown too, but its rows cannot be changed.
+/// can be managed and its records shown too, but its rows cannot be changed or ordered.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Takes {
     rows: bool,
     columns: bool,
+    order: bool,
 }
 
 impl Takes {
@@ -83,12 +96,16 @@ impl Takes {
         Self {
             rows: window.is_action_available_in(&AddRow, focus, cx),
             columns: window.is_action_available_in(&ManageColumns, focus, cx),
+            order: window.is_action_available_in(&ClearOrder, focus, cx),
         }
     }
 
     pub fn accept(self, command: GridCommand) -> bool {
         match command {
             GridCommand::ManageColumns | GridCommand::RecordView => self.columns,
+            GridCommand::OrderByColumn | GridCommand::AddToOrder | GridCommand::ClearOrder => {
+                self.order
+            }
             _ => self.rows,
         }
     }

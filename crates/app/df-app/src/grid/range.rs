@@ -133,7 +133,7 @@ impl GridDelegate {
 
     /// The cell's value as shown, NULL for one of a new row left to its default; `None`
     /// while its page is not held.
-    fn value(&self, row: usize, column: usize) -> Option<&Value> {
+    pub(super) fn value(&self, row: usize, column: usize) -> Option<&Value> {
         if let Place::New(new) = self.place(row) {
             return Some(self.new_value(new, column).unwrap_or(&None));
         }

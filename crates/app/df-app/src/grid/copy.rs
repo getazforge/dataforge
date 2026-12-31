@@ -5,14 +5,13 @@ use df_core::Format;
 use df_core::export::{ExportOptions, to_insert, to_markdown, to_text};
 use df_driver_api::{Column, Engine, Row};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
-use gpui_kit::component::table::{TableDelegate, TableSelection, TableState};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::table::{TableSelection, TableState};
 use gpui_kit::*;
 
 use super::GridPanel;
 use super::column_copy::lines;
 use super::delegate::{GridDelegate, Source};
-use super::range::selectable;
 use crate::popup::{menu_icon, menu_item};
 use crate::preferences;
 
@@ -159,33 +158,5 @@ pub(super) fn row_menu(
                     }
                 });
             }))
-        })
-}
-
-/// The cell of the column shown at `column`, as it can be selected. It opens the row's menu
-/// too: the table keeps a right-click on a cell to itself, so its own row menu never hears it.
-pub(super) fn with_row_menu(
-    row: usize,
-    column: usize,
-    cell: Option<AnyElement>,
-    delegate: &GridDelegate,
-    cx: &mut Context<TableState<GridDelegate>>,
-) -> impl IntoElement + use<> {
-    let table = cx.weak_entity();
-    let cell = div()
-        .id(SharedString::from(format!("cell-{row}-{column}")))
-        .size_full()
-        .children(cell);
-    selectable(cell, (row, column), delegate, cx)
-        .test_support()
-        .context_menu(move |menu, window, cx| {
-            let Some(table) = table.upgrade() else {
-                return menu;
-            };
-            table.update(cx, |state, cx| {
-                // Outlines the row the menu is about.
-                state.set_right_clicked_row(Some(row), cx);
-                state.delegate_mut().context_menu(row, menu, window, cx)
-            })
         })
 }
