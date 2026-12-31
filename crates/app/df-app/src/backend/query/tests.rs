@@ -53,6 +53,7 @@ impl Console {
         let core = Arc::new(Core::new(container(Engine::Postgres, 55432)));
         tokio::spawn(work(
             core,
+            1,
             CancellerSlot::default(),
             Default::default(),
             received,
@@ -222,7 +223,7 @@ async fn a_live_explain_brings_the_text_and_the_tree() {
     let mut slot = None;
     let canceller = CancellerSlot::default();
 
-    let report = explain(&core, &mut slot, TxSettings::default(), &canceller, JOIN).await;
+    let report = explain(&core, 1, &mut slot, TxSettings::default(), &canceller, JOIN).await;
     let plan = report.expect("it connects").plan.expect("a plan");
     let tree = plan.tree.expect("a tree");
     println!("{}\n{tree:#?}", plan.text);
@@ -240,7 +241,7 @@ async fn a_live_mysql_explain_brings_the_text_without_a_tree() {
     let mut slot = None;
     let canceller = CancellerSlot::default();
 
-    let report = explain(&core, &mut slot, TxSettings::default(), &canceller, JOIN).await;
+    let report = explain(&core, 1, &mut slot, TxSettings::default(), &canceller, JOIN).await;
     let plan = report.expect("it connects").plan.expect("a plan");
     println!("{}", plan.text);
     assert!(plan.text.contains("fk_ord_cust"), "{}", plan.text);

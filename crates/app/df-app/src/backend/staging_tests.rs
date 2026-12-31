@@ -9,8 +9,8 @@ use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::MemoryStore;
 
 use super::{
-    ActiveSource, Changed, Core, Original, Page, Place, RowAt, Staging, SubmitFrom, Submitted,
-    TableRows,
+    ActiveSource, Changed, Core, Opener, Original, Page, Place, RowAt, Staging, SubmitFrom,
+    Submitted, TableRows,
 };
 use crate::workspace::tests::Folder;
 
@@ -56,7 +56,10 @@ async fn open_with(folder: &Folder, columns: &str) -> (Core, Page) {
         store: Arc::new(store),
         saved,
     });
-    let mut session = core.session().await.expect("the file opens");
+    let mut session = core
+        .session(Opener::Explorer)
+        .await
+        .expect("the file opens");
     for sql in [
         format!("create table t ({columns})"),
         "insert into t values (1, 'ann', 'sad'), (2, 'bob', 'ok')".to_owned(),

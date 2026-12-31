@@ -177,6 +177,9 @@ impl PaletteHost {
                     panel.update(cx, |panel, cx| panel.show(window, cx));
                 }
             }
+            Some(AppCommand::Sessions) => self
+                .editors
+                .update(cx, |editors, cx| editors.show_sessions(window, cx)),
             Some(AppCommand::MoveToFolder) => self
                 .explorer
                 .update(cx, |explorer, cx| explorer.move_selected(window, cx)),

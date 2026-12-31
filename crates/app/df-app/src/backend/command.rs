@@ -9,7 +9,9 @@ use df_core::grid::related::Relation;
 use df_core::import::{ImportReport, Sample};
 use df_core::usages::Usages;
 use df_core::value_panel::Part;
-use df_core::{Comparison, Confirmation, CoreError, Format, ObjectPath, ScriptConfirmation};
+use df_core::{
+    Comparison, Confirmation, CoreError, Format, ObjectPath, ScriptConfirmation, SessionId,
+};
 use df_driver_api::{
     Engine, HashFieldEdit, KeyPage, KeyValue, RowSet, SchemaObjects, TableDefinition, TableDetails,
 };
@@ -18,8 +20,9 @@ use tokio::sync::oneshot;
 use super::completion::CompletionRequest;
 use super::{
     ActiveSource, CellEdit, Changed, CompareRequest, CopyRequest, DdlRequest, DocumentRequest,
-    Documentation, Edited, Export, ExportText, Import, KeyAt, KeySearch, Lent, ListedSchemas, Page,
-    QueryCommand, Staging, StructureRequest, SubmitFrom, Submitted, TableRows, ValueAt,
+    Documentation, Edited, Export, ExportText, Import, KeyAt, KeySearch, Lent, ListedSchemas,
+    Opener, Page, QueryCommand, Staging, StructureRequest, SubmitFrom, Submitted, TableRows,
+    ValueAt,
 };
 
 pub(super) type Reply<T> = oneshot::Sender<Result<T, CoreError>>;
@@ -93,6 +96,7 @@ pub enum BrowseCommand {
     ReadValue(Option<ValueAt>, Reply<Part>),
     /// Drops the sessions a lost connection left behind; the next request opens others.
     Reconnect,
+    CloseSession(SessionId, Opener),
     Keys(KeySearch, Reply<KeyPage>),
     OpenKey(KeyAt, Reply<KeyValue>),
     /// Saves a hash field and reads the hash again.

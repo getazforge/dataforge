@@ -3,6 +3,7 @@
 mod catalog;
 mod drivers;
 mod exposure;
+mod holding;
 mod open_sessions;
 mod profiles;
 mod test_connection;

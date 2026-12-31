@@ -98,8 +98,10 @@ impl ConsolePanel {
         production::ask(question, run, window, cx);
     }
 
-    /// The explorer connects the source that something is sent to.
-    fn touch(&self, cx: &mut Context<Self>) {
+    /// Something is sent: the explorer connects its source, and the console has a session.
+    fn touch(&mut self, cx: &mut Context<Self>) {
+        self.disconnected = false;
+        cx.notify();
         self.explorer
             .update(cx, |explorer, cx| explorer.touch(self.backend.key(), cx));
     }

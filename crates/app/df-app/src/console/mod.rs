@@ -69,6 +69,7 @@ pub use find::{Find, Replace};
 pub use line_edits::{DuplicateLine, JoinLines, ToggleCase, ToggleLineComment};
 pub use source::SourceChosen;
 pub(crate) use toolbar::divider;
+pub(crate) use transaction::tx_tag;
 
 /// The name the console goes by in a captured layout. Its number, saved next to it,
 /// tells the consoles apart.
@@ -112,6 +113,8 @@ pub struct ConsolePanel {
     chosen: Option<Dialect>,
     /// Bumped when its session ends, so that what is still to be heard of it is dropped.
     session: u64,
+    /// The user closed its session, and nothing has run since.
+    disconnected: bool,
     output: Entity<ConsoleOutput>,
     /// As the output last said.
     running: bool,
@@ -184,6 +187,7 @@ impl ConsolePanel {
             backend,
             chosen: None,
             session: 0,
+            disconnected: false,
             output,
             running: false,
             mode: TxMode::Auto,
@@ -221,6 +225,10 @@ impl ConsolePanel {
     /// comments or layout, and no transaction the console could end.
     fn takes_sql(&self) -> bool {
         self.dialect().is_some()
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running
     }
 
     pub fn output(&self) -> &Entity<ConsoleOutput> {

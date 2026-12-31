@@ -12,7 +12,7 @@ use crate::engine_icon::engine_icon;
 
 impl OutputPanel {
     /// Messages, each result and the plan of the console, then the table, the key, the
-    /// compare and the rows an import skipped.
+    /// compare, the rows an import skipped and the open sessions.
     pub(super) fn tabs(&self, cx: &mut Context<Self>) -> TabBar {
         let mut tabs = Vec::new();
         let mut selected = None;
@@ -60,9 +60,11 @@ impl OutputPanel {
         }
         let diff = self.diff.as_ref().map(|diff| diff.read(cx).title());
         let refused = self.refused.as_ref().map(|rows| rows.read(cx).title());
+        let sessions = self.sessions.as_ref().map(|_| "Sessions".into());
         for (shown, icon, title) in [
             (Shown::Diff, IconName::Columns2, diff),
             (Shown::Refused, IconName::TriangleAlert, refused),
+            (Shown::Sessions, IconName::Plug, sessions),
         ] {
             let Some(title) = title else {
                 continue;
@@ -118,7 +120,7 @@ fn source_tab(name: SharedString, source: &Backend, cx: &App) -> Tab {
         .label(label)
 }
 
-/// Closes the last compare, or the rows the last import skipped.
+/// Closes the last compare, the rows the last import skipped or the open sessions.
 fn close_shown_button(shown: Shown, cx: &mut Context<OutputPanel>) -> Button {
     Button::new(("close-shown", shown as usize))
         .icon(IconName::Close)
