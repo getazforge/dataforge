@@ -97,3 +97,59 @@ async fn a_schemas_name_and_a_dot_offer_its_tables_and_views() {
 
     run(&mut s, &drop).await;
 }
+
+#[tokio::test]
+async fn a_queries_columns_are_offered_without_a_dot() {
+    let Some(mut s) = session().await else { return };
+    let schema = format!("df_it_columns_{}", std::process::id());
+    let drop = format!("drop schema if exists {schema} cascade");
+    run(&mut s, &drop).await;
+    for ddl in [
+        format!("create schema {schema}"),
+        format!("create table {schema}.orders (id int, \"Total Due\" int)"),
+        format!("create table {schema}.customers (id int, name text)"),
+    ] {
+        run(&mut s, &ddl).await;
+    }
+    let session = session().await.expect("the port is still set");
+    let mut explorer = Explorer::new(Box::new(session));
+    let both = format!("from {schema}.orders o join customers c on true");
+    let joined = "o.id \"Total Due\" c.id name";
+    // `|` marks the caret.
+    let cases = [
+        (format!("select | {both}"), joined),
+        (format!("select * {both} where |"), joined),
+        (format!("select * {both} group by name order by |"), joined),
+        // Before `from` there is no table yet.
+        ("select |".to_owned(), ""),
+        (
+            format!("select (select | from customers) {both}"),
+            "id name",
+        ),
+        // A CTE takes the name, and its columns are not the table's.
+        (
+            "with orders as (select 1) select | from orders".to_owned(),
+            "",
+        ),
+        (
+            "with t as (select | from orders) select 1".to_owned(),
+            "id \"Total Due\"",
+        ),
+        // The same name in one table twice.
+        (
+            "select | from customers, customers c2".to_owned(),
+            "customers.id customers.name c2.id c2.name",
+        ),
+    ];
+    for (marked, expected) in cases {
+        let caret = marked.find('|').expect("every case marks its caret");
+        let text = marked.replacen('|', "", 1);
+        let offered = complete(Engine::Postgres, &text, caret, Some(&schema), &mut explorer)
+            .await
+            .expect("completes");
+        let inserts: Vec<&str> = offered.iter().map(|s| s.insert.as_str()).collect();
+        assert_eq!(inserts.join(" "), expected, "{marked}");
+    }
+
+    run(&mut s, &drop).await;
+}
