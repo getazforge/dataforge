@@ -1,15 +1,17 @@
-//! Documentation, usages and full-text search against a real server.
+//! Documentation, usages, full-text search, and ordering and filtering a table, against
+//! a real server.
 
 use std::sync::Arc;
 
 use df_core::documentation::{definition, estimated_rows};
 use df_core::grid::full_text::TextQuery;
 use df_core::usages::usages;
-use df_core::{ObjectKind, ObjectPath, TxMode};
+use df_core::{ObjectKind, ObjectPath, TableGrid, TxMode};
 use df_driver_api::{Engine, Session};
 
 use super::plan_tree::tab;
 use super::view_ddl::{run, session};
+use crate::clauses;
 
 const ENGINE: Engine = Engine::Postgres;
 
@@ -132,4 +134,20 @@ async fn a_text_is_found_in_any_column() {
             None,
         ]
     );
+}
+
+#[tokio::test]
+async fn rows_are_ordered_and_filtered_from_the_grid() {
+    let Some(mut s) = session().await else { return };
+    let schema = format!("df_it_clauses_{}", std::process::id());
+    run(&mut s, &format!("create schema {schema}")).await;
+    for sql in clauses::script(&format!("{schema}.t"), "\"Full Name\"") {
+        run(&mut s, &sql).await;
+    }
+    let other = session().await.expect("connects again");
+    let grid = TableGrid::open(Box::new(other), ENGINE, &schema, "t", 10).await;
+    // The schema goes whatever the check finds.
+    let checked = tokio::spawn(clauses::check(ENGINE, grid.expect("opens"))).await;
+    run(&mut s, &format!("drop schema {schema} cascade")).await;
+    checked.expect("the check passes");
 }

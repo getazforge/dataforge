@@ -142,6 +142,8 @@ mod tests {
                     "clone_row",
                     "preview_changes",
                     "manage_columns",
+                    "order_by_column",
+                    "add_to_order",
                 ],
             ),
             // Recency orders equal matches and does not lift a worse one.

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
-use crate::full_text;
+use crate::{clauses, full_text};
 use df_core::export::ExportOptions;
 use df_core::{CoreError, Format, TableGrid};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, Session, SslMode};
@@ -185,5 +185,17 @@ async fn the_rows_a_grid_filters_are_exported_to_a_text() {
     assert_eq!(grid.count().await.unwrap(), 2);
 
     drop((grid, other));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn rows_are_ordered_and_filtered_from_the_grid() {
+    let (dir, path) = database("clauses");
+    let mut session = session(&path).await;
+    for sql in clauses::script("t", "\"Full Name\"") {
+        rows(&mut session, &sql).await;
+    }
+    clauses::check(Engine::Sqlite, open(&path, "t").await).await;
+    drop(session);
     fs::remove_dir_all(dir).unwrap();
 }

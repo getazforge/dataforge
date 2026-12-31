@@ -5,7 +5,7 @@
 use super::support::{DropOnExit, run, session, var};
 use super::table::table;
 use super::turn::shared_turn;
-use crate::full_text;
+use crate::{clauses, full_text};
 use df_core::TableGrid;
 use df_driver_api::{Engine, ExecOutcome, Row};
 use df_driver_mysql::MySqlSession;
@@ -149,4 +149,18 @@ async fn a_text_is_found_in_any_column() {
     .await;
     let database = var("DF_TEST_MYSQL_DB", "shop");
     full_text::check(Engine::MySql, &mut session, &database, &table).await;
+}
+
+#[tokio::test]
+async fn rows_are_ordered_and_filtered_from_the_grid() {
+    let _turn = shared_turn().await;
+    let Some(mut session) = session().await else {
+        return;
+    };
+    let table = format!("df_clauses_{}", std::process::id());
+    let _cleanup = DropOnExit::new([format!("table {table}")]);
+    for sql in clauses::script(&table, "`Full Name`") {
+        run(&mut session, &sql).await;
+    }
+    clauses::check(Engine::MySql, open(&table).await).await;
 }
