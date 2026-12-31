@@ -356,33 +356,51 @@ async fn a_new_table_has_the_types_chosen_and_is_gone_when_the_import_fails() {
     }
 }
 
+fn million_lines(format: &Format) -> String {
+    let rows = 1..=1_000_000;
+    if *format == Format::Json {
+        let row = |n| {
+            format!(
+                "{{\"id\":{n},\"note\":\"note {n:0>80}\",\"price\":{n}.50,\"born\":\"2025-01-02\"}}"
+            )
+        };
+        return format!("[{}]", rows.map(row).collect::<Vec<_>>().join(",\n"));
+    }
+    let row = |n| format!("{n},\"note {n:0>80}\",{n}.50,2025-01-02\n");
+    format!("id,note,price,born\n{}", rows.map(row).collect::<String>())
+}
+
 /// Run alone, in a release build, as [`peak_memory`] is the whole process's:
 /// `cargo test --release -p df-core --test it -- --ignored million_lines --nocapture`.
 #[tokio::test]
 #[ignore = "imports a million lines"]
 async fn a_million_lines_are_imported_in_bounded_memory() {
     for mut place in places("million").await {
-        let create = format!("create table {}.big (id integer, note text)", place.schema);
-        place.run(&create).await;
-        let lines: String = (1..=1_000_000)
-            .map(|n| format!("{n},\"note {n:0>80}\"\n"))
-            .collect();
-        let path = place.write(&format!("id,note\n{lines}"));
-        drop(lines);
-        // What writing the file took is not the import's.
-        std::fs::write("/proc/self/clear_refs", "5").unwrap();
-
-        let (before, started) = (peak_memory(), std::time::Instant::now());
-        let report = place
-            .import(&path, "big", options(Format::Csv))
-            .await
-            .unwrap();
-        let (elapsed, after) = (started.elapsed(), peak_memory());
-        println!(
-            "{}: 1,000,000 rows in {elapsed:.1?}; peak memory {before} -> {after} MiB",
-            place.engine
+        let create = format!(
+            "create table {}.big (id integer, note text, price numeric(12,2), born date)",
+            place.schema
         );
-        assert_eq!(report.imported, 1_000_000);
-        assert!(after - before < 100, "{before} -> {after} MiB");
+        place.run(&create).await;
+        for format in [Format::Csv, Format::Json] {
+            let path = place.write(&million_lines(&format));
+            // What writing the file took is not the import's.
+            std::fs::write("/proc/self/clear_refs", "5").unwrap();
+
+            let (before, started) = (peak_memory(), std::time::Instant::now());
+            let report = place
+                .import(&path, "big", options(format.clone()))
+                .await
+                .unwrap();
+            let (elapsed, after) = (started.elapsed(), peak_memory());
+            println!(
+                "{} {format:?}: 1,000,000 rows in {elapsed:.1?}; peak memory {before} -> {after} MiB",
+                place.engine
+            );
+            assert_eq!(report.imported, 1_000_000);
+            assert!(after - before < 100, "{before} -> {after} MiB");
+            place
+                .run(&format!("delete from {}.big", place.schema))
+                .await;
+        }
     }
 }
