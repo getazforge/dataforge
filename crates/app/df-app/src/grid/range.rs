@@ -73,6 +73,14 @@ pub struct SelectionSummary {
     pub max: Option<String>,
 }
 
+/// A `TIME` of MySQL also holds spans, which do not compare as they are written:
+/// `-01:00:00`, `100:00:00`. No date or time of day looks like that.
+fn is_span(value: &str) -> bool {
+    value
+        .find(':')
+        .is_some_and(|colon| colon == 3 || value.starts_with('-'))
+}
+
 /// The last summary, and the rows, the columns and the state of their values it is of.
 #[derive(Default)]
 pub(super) struct Summary {
@@ -181,6 +189,7 @@ impl GridDelegate {
         let filled = values.iter().flatten().filter(|value| !value.is_empty());
         if let Some(holds) = self.ordered_as_text(columns)
             && filled.clone().count() as u64 > numbers
+            && !filled.clone().any(|value| is_span(value))
         {
             let shown = |value: &&str| self.look.line(value, holds).into_owned();
             summary.min = filled.clone().min().map(shown);

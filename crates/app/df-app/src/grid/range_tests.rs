@@ -220,14 +220,18 @@ fn numbers_give_an_average_and_a_median_and_text_its_first_and_last(cx: &mut Tes
 fn dates_have_a_first_and_a_last_one_and_intervals_do_not(cx: &mut TestAppContext) {
     let (backend, _received) = Backend::fake();
     let (panel, cx) = build(backend, cx);
-    let columns = [("at", "date"), ("for", "interval")].map(|(name, type_name)| Column {
+    let types = [("at", "date"), ("for", "interval"), ("took", "TIME")];
+    let columns = types.map(|(name, type_name)| Column {
         name: name.into(),
         type_name: type_name.into(),
     });
-    let row = |at: &str, span: &str| vec![Some(at.to_owned()), Some(span.to_owned())];
+    let row = |values: [&str; 3]| values.map(|value| Some(value.to_owned())).to_vec();
     let set = RowSet {
         columns: columns.into(),
-        rows: vec![row("2025-03-01", "10 days"), row("2024-12-31", "2 days")],
+        rows: vec![
+            row(["2025-03-01", "10 days", "99:00:00"]),
+            row(["2024-12-31", "2 days", "100:00:00"]),
+        ],
         has_more: false,
     };
     panel.update(cx, |panel, cx| panel.show_result(&set, cx));
@@ -235,8 +239,11 @@ fn dates_have_a_first_and_a_last_one_and_intervals_do_not(cx: &mut TestAppContex
     let [first, last] = ["2024-12-31", "2025-03-01"].map(|date| Some(date.to_owned()));
     let dates = statistics(&panel, TableSelection::Column(0), cx);
     assert_eq!(dates, [None, first, last, None]);
-    let spans = statistics(&panel, TableSelection::Column(1), cx);
-    assert_eq!(spans, [None, None, None, None]);
+    // Nor does a MySQL TIME past a day compare as written.
+    for column in [1, 2] {
+        let spans = statistics(&panel, TableSelection::Column(column), cx);
+        assert_eq!(spans, [None, None, None, None]);
+    }
 }
 
 #[gpui_kit::test]
