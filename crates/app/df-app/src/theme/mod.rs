@@ -97,15 +97,22 @@ pub fn apply(cx: &mut App) {
     });
 }
 
-/// Blinks the caret only while the window is active: an inactive one hides it, but its
+/// Blinks the caret only while a window is active: an inactive one hides it, but its
 /// timer would go on drawing frames.
-pub fn blink_caret(window_active: bool, cx: &mut App) {
-    Theme::update(cx, |theme| {
-        theme.cursor_blink = if window_active {
-            CARET_BLINK
-        } else {
-            CursorBlink::steady()
-        };
+pub fn blink_caret(cx: &mut App) {
+    // Once no window is being updated, which could not be asked.
+    cx.defer(|cx| {
+        let active = cx.windows().into_iter().any(|window| {
+            let active = window.update(cx, |_, window, _| window.is_window_active());
+            active.unwrap_or(false)
+        });
+        Theme::update(cx, |theme| {
+            theme.cursor_blink = if active {
+                CARET_BLINK
+            } else {
+                CursorBlink::steady()
+            };
+        });
     });
 }
 

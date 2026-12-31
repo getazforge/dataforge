@@ -7,11 +7,13 @@ use gpui_kit::*;
 use crate::editor_area::EditorArea;
 use crate::icons::icon_button;
 use crate::palette::PaletteHost;
+use crate::windows::Windows;
 
 /// The middle of the title bar: the editor actions and a toggle for each dock.
 pub fn toolbar(
     area: &Entity<DockArea>,
     editors: &Entity<EditorArea>,
+    windows: &Entity<Windows>,
     cx: &App,
 ) -> impl IntoElement {
     let can_split = editors.read(cx).can_split(cx);
@@ -19,7 +21,7 @@ pub fn toolbar(
         .flex_none()
         .gap_1()
         .child(new_console(editors))
-        .child(data_sources(editors))
+        .child(data_sources(windows))
         .child(split(
             icon_button("split-right", IconName::Columns2, "Split right"),
             Placement::Right,
@@ -53,11 +55,11 @@ fn new_console(editors: &Entity<EditorArea>) -> Button {
     })
 }
 
-fn data_sources(editors: &Entity<EditorArea>) -> Button {
-    let editors = editors.clone();
+fn data_sources(windows: &Entity<Windows>) -> Button {
+    let windows = windows.clone();
     icon_button("open-data-sources", IconName::Database, "Data sources").on_click(
-        move |_, window, cx| {
-            editors.update(cx, |editors, cx| editors.open_data_sources(window, cx));
+        move |_, _, cx| {
+            windows.update(cx, |windows, cx| windows.open_data_sources(cx));
         },
     )
 }
@@ -69,10 +71,10 @@ pub fn search(palette: &Entity<PaletteHost>) -> Button {
     })
 }
 
-pub fn settings(editors: &Entity<EditorArea>) -> Button {
-    let editors = editors.clone();
-    icon_button("open-settings", IconName::Settings, "Settings").on_click(move |_, window, cx| {
-        editors.update(cx, |editors, cx| editors.open_settings(window, cx));
+pub fn settings(windows: &Entity<Windows>) -> Button {
+    let windows = windows.clone();
+    icon_button("open-settings", IconName::Settings, "Settings").on_click(move |_, _, cx| {
+        windows.update(cx, |windows, cx| windows.open_settings(cx));
     })
 }
 

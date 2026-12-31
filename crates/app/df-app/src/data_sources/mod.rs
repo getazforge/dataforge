@@ -1,4 +1,4 @@
-//! The data sources tab: the saved connection profiles, edited as a whole and written
+//! The data sources window: the saved connection profiles, edited as a whole and written
 //! when applied.
 
 mod choices;
@@ -29,6 +29,7 @@ use gpui_kit::*;
 
 use crate::backend::{SourceKey, Sources};
 use crate::source_label;
+use crate::windows::CloseRequested;
 pub use choices::{STORAGES, storage_name};
 use choices::{Section, ssl_mode_name, ssl_modes};
 use connection_test::Test;
@@ -36,12 +37,8 @@ use form::{Field, Inputs};
 pub use label::ai_access_name;
 pub use picker::{EnginePicker, PICKER_WIDTH, PickerEvent};
 use session::{Session, Written};
-pub use view::PANEL_NAME;
 
-/// The close button of the tab was clicked.
-pub struct CloseRequested;
-
-/// Apply or OK was clicked. Whoever has the tab calls [`DataSourcesPanel::apply`] or
+/// Apply or OK was clicked. Whoever has the window calls [`DataSourcesPanel::apply`] or
 /// [`DataSourcesPanel::confirm`], once nothing is lost by it.
 pub enum ApplyRequested {
     Apply,
@@ -52,7 +49,7 @@ pub enum ApplyRequested {
 pub type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Another data source is to be shown, and the one shown has unsaved changes. Whoever has
-/// the tab asks, and goes on with `discard`, or with `then` once they are written.
+/// the window asks, and goes on with `discard`, or with `then` once they are written.
 pub struct LeaveRequested {
     pub discard: Then,
     pub then: Then,
@@ -61,7 +58,7 @@ pub struct LeaveRequested {
 /// How writing the changes ended.
 pub enum Applied {
     Written,
-    /// Something could not be written, and the tab says why.
+    /// Something could not be written, and the window says why.
     Refused,
 }
 
@@ -69,8 +66,6 @@ pub enum Applied {
 type Choice = Entity<SelectState<Vec<&'static str>>>;
 
 pub struct DataSourcesPanel {
-    /// Its tab is the one its group shows.
-    shown: bool,
     /// What the app connects to, which follows what is written.
     sources: Entity<Sources>,
     /// Or why nothing can be edited or saved.
@@ -93,7 +88,7 @@ pub struct DataSourcesPanel {
     url_error: Option<SharedString>,
     /// Why the changes could not be written, or a file not chosen.
     failure: Option<SharedString>,
-    /// While the changes are written, when the tab takes no others.
+    /// While the changes are written, when the window takes no others.
     applying: Option<Task<()>>,
     test: Option<Test>,
     /// The engine picker, while adding.
@@ -151,7 +146,6 @@ impl DataSourcesPanel {
         let mapping = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         events.push(cx.subscribe_in(&mapping, window, Self::choose_mapping));
         let mut panel = Self {
-            shown: false,
             sources,
             session,
             selected: None,
@@ -182,7 +176,7 @@ impl DataSourcesPanel {
         self.has_refused_text() || session.is_ok_and(|session| session.editor.has_unsaved_changes())
     }
 
-    /// Whether applying would write what the tab shows.
+    /// Whether applying would write what the window shows.
     pub fn can_apply(&self) -> bool {
         !self.has_refused_text() && self.has_unsaved_changes() && !self.is_applying()
     }
@@ -221,7 +215,7 @@ impl DataSourcesPanel {
             .collect()
     }
 
-    /// Writes every change, out of the window's way: the keychain may take its time, or wait
+    /// Writes every change, off the UI thread: the keychain may take its time, or wait
     /// for the user to unlock it. [`Applied`] says how it ended.
     pub fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Ok(session), None) = (&self.session, &self.applying) else {
@@ -273,7 +267,7 @@ impl DataSourcesPanel {
         });
     }
 
-    /// Applies and closes the tab, which comes back if something could not be written.
+    /// Applies and closes the window, which stays if something cannot be written.
     pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.has_unsaved_changes() {
             self.apply(window, cx);

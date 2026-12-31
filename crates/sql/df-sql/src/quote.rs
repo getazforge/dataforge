@@ -2,6 +2,8 @@
 //! engine. Every SQL text DataForge builds goes through these functions.
 
 mod keywords;
+mod mssql;
+mod mysql;
 
 use std::borrow::Cow;
 
@@ -43,6 +45,29 @@ pub fn sqlite_ident(name: &str) -> Cow<'_, str> {
         Cow::Owned(quoted_ident(name))
     } else {
         ident(name)
+    }
+}
+
+/// `name` as a statement of `dialect` writes it, quoted only when it has to be: what a
+/// person would type. SQL that DataForge runs unseen quotes MySQL's and SQL Server's
+/// names always, with [`mysql_ident`] and [`mssql_ident`].
+pub fn ident_for(dialect: Dialect, name: &str) -> Cow<'_, str> {
+    let (reserved, quoted): (_, fn(&str) -> String) = match dialect {
+        Dialect::Postgres => return ident(name),
+        Dialect::Sqlite => return sqlite_ident(name),
+        Dialect::MySql => (mysql::RESERVED, mysql_ident),
+        Dialect::SqlServer => (mssql::RESERVED, mssql_ident),
+    };
+    // Neither folds case. The words DataForge reads as keywords are quoted too, so that
+    // it takes what it wrote for a name.
+    let lower = name.to_ascii_lowercase();
+    if is_plain_identifier(&lower)
+        && reserved.binary_search(&lower.as_str()).is_err()
+        && !is_plain_keyword(dialect, name)
+    {
+        Cow::Borrowed(name)
+    } else {
+        Cow::Owned(quoted(name))
     }
 }
 
@@ -153,6 +178,36 @@ mod tests {
     fn leaves_plain_names_bare() {
         assert_eq!(ident("orders"), "orders");
         assert_eq!(qualified("sales", "order_items"), "sales.order_items");
+    }
+
+    #[test]
+    fn each_dialect_quotes_only_the_names_that_need_it() {
+        use Dialect::{MySql, Postgres, SqlServer};
+        let cases = [
+            (MySql, "Orders", "Orders"),
+            (MySql, "_line_2", "_line_2"),
+            // Reserved by one of the two servers the dialect reads.
+            (MySql, "Rank", "`Rank`"),
+            (MySql, "returning", "`returning`"),
+            // Not reserved, yet read here as a keyword.
+            (MySql, "view", "`view`"),
+            (MySql, "Order Lines", "`Order Lines`"),
+            (MySql, "2024", "`2024`"),
+            (MySql, "año", "`año`"),
+            (MySql, "a`b", "`a``b`"),
+            (MySql, "", "``"),
+            (SqlServer, "Orders", "Orders"),
+            (SqlServer, "rank", "rank"),
+            (SqlServer, "User", "[User]"),
+            (SqlServer, "go", "[go]"),
+            (SqlServer, "#temp", "[#temp]"),
+            (SqlServer, "a]b", "[a]]b]"),
+            (Postgres, "Orders", "\"Orders\""),
+        ];
+        for (dialect, name, expected) in cases {
+            assert_eq!(ident_for(dialect, name), expected, "{dialect} {name}");
+        }
+        assert!(mysql::RESERVED.is_sorted() && mssql::RESERVED.is_sorted());
     }
 
     #[test]

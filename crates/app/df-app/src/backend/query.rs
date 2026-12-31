@@ -90,9 +90,13 @@ enum Request {
 /// Kept outside the console's task, which is busy while a statement runs.
 pub(super) type CancellerSlot = Arc<Mutex<Option<Arc<dyn Canceller>>>>;
 
+/// The schema the console's tab is in, kept outside its task for the same reason.
+type SchemaSlot = Arc<Mutex<Option<String>>>;
+
 struct ConsoleSession {
     requests: mpsc::UnboundedSender<Request>,
     canceller: CancellerSlot,
+    schema: SchemaSlot,
     task: JoinHandle<()>,
 }
 
@@ -145,16 +149,30 @@ impl QuerySessions {
         let session = self.consoles.entry(console).or_insert_with(|| {
             let (requests, received) = mpsc::unbounded_channel();
             let canceller = CancellerSlot::default();
-            let task = tokio::spawn(work(self.core.clone(), canceller.clone(), received, None));
+            let schema = SchemaSlot::default();
+            let task = tokio::spawn(work(
+                self.core.clone(),
+                canceller.clone(),
+                schema.clone(),
+                received,
+                None,
+            ));
             ConsoleSession {
                 requests,
                 canceller,
+                schema,
                 task,
             }
         });
         // The task ends only when `close` removes it, so it is there to receive; if it
         // panicked, dropping the reply reports that to the console.
         let _ = session.requests.send(request);
+    }
+
+    /// The schema the console's session was in after its last run; `None` before one, or
+    /// when its tab cannot name it.
+    pub(super) fn current_schema(&self, console: u64) -> Option<String> {
+        lock(&self.consoles.get(&console)?.schema).clone()
     }
 
     fn stop(&self, console: u64) {
@@ -185,7 +203,7 @@ pub(super) fn cancel(slot: &CancellerSlot) {
     }
 }
 
-pub(super) fn lock(slot: &CancellerSlot) -> MutexGuard<'_, Option<Arc<dyn Canceller>>> {
+pub(super) fn lock<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
     // Every use replaces or clones the value whole, so a poisoned lock holds a
     // consistent value.
     slot.lock().unwrap_or_else(PoisonError::into_inner)
@@ -194,6 +212,7 @@ pub(super) fn lock(slot: &CancellerSlot) -> MutexGuard<'_, Option<Arc<dyn Cancel
 async fn work(
     core: Arc<Core>,
     canceller: CancellerSlot,
+    schema: SchemaSlot,
     mut requests: mpsc::UnboundedReceiver<Request>,
     mut tab: Option<QueryTab>,
 ) {
@@ -203,6 +222,10 @@ async fn work(
         match request {
             Request::Run(sql, values, reply) => {
                 let report = run(&core, &mut tab, mode, &canceller, &sql, &values).await;
+                // Before the answer, so that what is typed after it completes from here.
+                *lock(&schema) = tab
+                    .as_ref()
+                    .and_then(|tab| tab.current_schema().map(str::to_owned));
                 answer(reply, report);
             }
             Request::Explain(sql, reply) => {

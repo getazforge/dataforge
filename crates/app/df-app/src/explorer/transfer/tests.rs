@@ -148,8 +148,8 @@ fn a_table_is_exported_and_imported_where_the_core_can() {
         (Engine::Postgres, true, true),
         (Engine::Sqlite, true, true),
         (Engine::SqlServer, true, true),
-        (Engine::MySql, true, false),
-        (Engine::MariaDb, true, false),
+        (Engine::MySql, true, true),
+        (Engine::MariaDb, true, true),
         (Engine::MongoDb, false, false),
     ] {
         assert_eq!(runs("export", engine), exports, "{engine}");

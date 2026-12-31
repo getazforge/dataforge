@@ -16,7 +16,7 @@ use crate::backend::tests::profile;
 use crate::backend::{
     Backend, BrowseCommand, Command, PasswordRequest, QueryCommand, Sources, profile_store,
 };
-use crate::data_sources::tests::{click, label, shows, type_text};
+use crate::data_sources::tests::{click, label, shows, sources_open, type_text};
 use crate::explorer::Connection;
 use crate::notifications;
 use crate::source_label;
@@ -138,7 +138,7 @@ fn without_a_tab_the_centre_offers_what_to_do_next(cx: &mut TestAppContext) {
 
     click(("close-console", 2_u64), cx);
     click("welcome-data_sources", cx);
-    assert!(!shows("welcome", cx));
+    assert!(sources_open(cx));
 }
 
 #[gpui_kit::test]
@@ -182,7 +182,7 @@ fn the_first_data_source_saved_takes_the_console_that_had_none(cx: &mut TestAppC
             ("first", SCRIPT)
         );
     });
-    assert!(shows("data-sources", cx));
+    assert!(sources_open(cx));
 }
 
 #[gpui_kit::test]

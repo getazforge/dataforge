@@ -1,7 +1,7 @@
 //! What the app had open and what it ran, kept per project so that it survives a
-//! restart: one JSON file per project under `projects/` in the configuration folder, and one
-//! beside them for the named layouts all projects share. It is plain data, so loading it
-//! opens no session.
+//! restart: one JSON file per project under `projects/` in the configuration folder, and
+//! beside them one for the named layouts and one for the windows, which all projects share.
+//! It is plain data, so loading it opens no session.
 
 mod columns;
 mod explorer_layout;
@@ -14,12 +14,14 @@ mod query_files;
 mod recent;
 #[cfg(test)]
 mod tests;
+mod windows;
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use df_sql::Dialect;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 pub use columns::{ColumnLayout, LaidColumn, SavedColumn, TableKey};
@@ -33,6 +35,7 @@ pub use layouts::{LayoutError, LayoutStore, ListedLayout};
 pub use local_history::{DiffLine, LocalHistory, REVISIONS_PER_CONSOLE, Revision};
 pub use query_files::{QueryFile, QueryFileError, QueryFileStore, QueryFolder};
 pub use recent::{AfterClose, RecentProject, after_close};
+pub use windows::WindowPlace;
 
 /// Where the caret of a tab is, both counted from 1; the column counts characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,6 +204,18 @@ impl WorkspaceStore {
         Ok(file.docks.map(SavedLayout::within_limits))
     }
 
+    /// Replaces how the panel beside the project's grids that shows a value was left, with
+    /// the same care as [`Self::save_tabs`].
+    pub fn save_value_panel(&self, project: &str, panel: SavedDock) -> Result<(), WorkspaceError> {
+        self.update(project, |file| file.value_panel = Some(panel))
+    }
+
+    /// How that panel was left; `None` until it is opened.
+    pub fn load_value_panel(&self, project: &str) -> Result<Option<SavedDock>, WorkspaceError> {
+        let file: file::WorkspaceFile = file::read(&file::path(&self.directory, project))?;
+        Ok(file.value_panel.map(SavedDock::within_limits))
+    }
+
     /// Replaces the project's query history, with the same care as
     /// [`Self::save_tabs`].
     pub fn save_history(
@@ -291,14 +306,21 @@ impl WorkspaceStore {
         project: &str,
         change: impl FnOnce(&mut file::WorkspaceFile),
     ) -> Result<(), WorkspaceError> {
-        // Each part of the file may be saved from its own thread, and a save writes back
-        // the parts it read.
-        static UPDATES: Mutex<()> = Mutex::new(());
-        let _alone = UPDATES.lock().unwrap_or_else(PoisonError::into_inner);
-
-        let path = file::path(&self.directory, project);
-        let mut file = file::read(&path)?;
-        change(&mut file);
-        file::write(&path, &file)
+        update(&file::path(&self.directory, project), change)
     }
+}
+
+/// Changes what the file holds; one not there yet holds the default.
+fn update<T: DeserializeOwned + Default + Serialize>(
+    path: &Path,
+    change: impl FnOnce(&mut T),
+) -> Result<(), WorkspaceError> {
+    // Each part of the file may be saved from its own thread, and a save writes back
+    // the parts it read.
+    static UPDATES: Mutex<()> = Mutex::new(());
+    let _alone = UPDATES.lock().unwrap_or_else(PoisonError::into_inner);
+
+    let mut file = file::read(path)?;
+    change(&mut file);
+    file::write(path, &file)
 }

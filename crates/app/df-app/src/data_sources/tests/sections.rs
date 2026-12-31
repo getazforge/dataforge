@@ -5,7 +5,8 @@ use df_driver_api::{Engine, SslMode};
 use gpui_kit::{TestAppContext, VisualTestContext};
 
 use super::{
-    add, click, dialog_open, fill, listed, names_on_disk, open, panel, save, shows, store,
+    add, click, fill, listed, main_window, names_on_disk, open, panel, save, shows, sources_open,
+    sources_window, store,
 };
 use crate::data_sources::choices::Section;
 use crate::data_sources::form::Field;
@@ -171,20 +172,21 @@ fn a_chosen_file_goes_into_its_field(cx: &mut TestAppContext) {
 fn ok_applies_and_closes_unless_something_was_not_written(cx: &mut TestAppContext) {
     let folder = Folder::new("sections-ok");
     let (_, cx) = open(&folder, cx);
+    let main = main_window(cx);
     add("postg", cx);
-    // Saved by someone else since the tab loaded.
+    // Saved by someone else since the window opened.
     save(&folder, &["PostgreSQL"]);
     click("source-ok", cx);
     assert!(shows("source-error", cx));
 
     fill(Field::Name, "Shop", cx);
     click("source-ok", cx);
-    assert!(!dialog_open(cx));
-    assert!(!shows("data-sources", cx));
+    assert!(!sources_open(main));
     assert_eq!(names_on_disk(&folder), ["PostgreSQL", "Shop"]);
 
-    click("open-data-sources", cx);
+    click("open-data-sources", main);
+    let cx = sources_window(main);
     assert_eq!(listed(cx), ["PostgreSQL", "Shop"]);
     click("source-ok", cx);
-    assert!(!shows("data-sources", cx));
+    assert!(!sources_open(main));
 }

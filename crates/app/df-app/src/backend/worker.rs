@@ -4,7 +4,7 @@ use std::future::Future;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use df_core::{CoreError, Explorer, KeyBrowser, QueryTab, TableGrid};
+use df_core::{CoreError, Explorer, KeyBrowser, QueryTab, TableGrid, ValuePanel};
 use df_driver_api::{ConnectionConfig, SchemaObjects, Session, TableDetails};
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinSet;
@@ -24,7 +24,11 @@ pub(super) async fn serve(core: Core, mut commands: mpsc::UnboundedReceiver<Comm
         match command {
             // Taken in order, so that a run never reopens a session closed after it.
             Command::Query(command) => queries.handle(command),
-            Command::Browse(command) => {
+            Command::Browse(mut command) => {
+                // Read here: the console's task can be busy with a statement.
+                if let BrowseCommand::Complete(request) = &mut command {
+                    request.current_schema = queries.current_schema(request.console);
+                }
                 let core = core.clone();
                 browsing.spawn(async move { core.handle(command).await });
             }
@@ -63,6 +67,8 @@ pub(super) struct Core {
     pub(super) search_session: Mutex<Option<Box<dyn Session>>>,
     pub(super) search_running: query::CancellerSlot,
     pub(super) keys: Mutex<Option<KeyBrowser>>,
+    /// The value read in parts, with its session.
+    pub(super) value: Mutex<Option<ValuePanel>>,
 }
 
 impl Core {
@@ -81,6 +87,7 @@ impl Core {
             search_session: Mutex::default(),
             search_running: Default::default(),
             keys: Mutex::default(),
+            value: Mutex::default(),
         }
     }
 
@@ -175,6 +182,7 @@ impl Core {
             BrowseCommand::SearchText(query, schema, table, reply) => {
                 answer(reply, self.search_text(&query, &schema, &table).await)
             }
+            BrowseCommand::ReadValue(at, reply) => self.read_value(at, reply).await,
             BrowseCommand::StopSearch => query::cancel(&self.search_running),
             BrowseCommand::Keys(search, reply) => answer(reply, self.list_keys(search).await),
             BrowseCommand::OpenKey(at, reply) => answer(reply, self.open_key(at).await),
@@ -198,6 +206,7 @@ impl Core {
         *self.ddl_session.lock().await = None;
         *self.search_session.lock().await = None;
         *self.keys.lock().await = None;
+        *self.value.lock().await = None;
     }
 
     async fn schemas(&self) -> Result<Vec<String>, CoreError> {

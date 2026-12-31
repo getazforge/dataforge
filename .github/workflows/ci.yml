@@ -210,7 +210,7 @@ jobs:
           docker exec ${{ job.services.mysql.id }} mysql -uroot -pmysql \
             -e 'grant all on `df\_it\_%`.* to audit; set global log_bin_trust_function_creators = 1'
           cargo test -p df-driver-mysql --test it -- mysql::
-          cargo test -p df-core --test it -- mysql:: --skip mysql::plan::
+          cargo test -p df-core --test it -- mysql:: import:: --skip mysql::plan::
           docker exec -i ${{ job.services.mysql.id }} mysql -uroot -pmysql shop \
             < tests/conformance/env/seed/mysql_shop.sql
           DF_TEST_MYSQL_USER=audit DF_TEST_MYSQL_PASSWORD=mysql \
@@ -225,10 +225,13 @@ jobs:
         run: |
           docker exec -i ${{ job.services.mariadb.id }} mariadb -uroot -pmysql shop \
             < tests/conformance/env/seed/mysql_shop.sql
+          docker exec ${{ job.services.mariadb.id }} mariadb -uroot -pmysql \
+            -e 'grant all on `df\_it\_%`.* to audit'
           cargo test -p df-driver-mysql --test it -- mariadb::
-          cargo test -p df-core --test it -- mariadb::
+          cargo test -p df-core --test it -- mariadb:: import::
         env:
           DF_TEST_MARIADB_PORT: "3307"
+          DF_TEST_MARIADB_CREATE_DATABASE: "1"
       # `df-core` has no live Redis tests.
       - name: Redis
         if: ${{ !cancelled() }}

@@ -7,6 +7,7 @@ use super::{
     browse, click as press_node, objects, open, press, routine_id, schema_id, table_id, view_id,
 };
 use crate::backend::BrowseCommand;
+use crate::data_sources::tests::sources_open;
 
 fn shows(id: gpui_kit::SharedString, cx: &mut VisualTestContext) -> bool {
     cx.run_until_parked();
@@ -147,7 +148,7 @@ fn expand_all_opens_what_is_listed_and_asks_for_nothing(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-fn new_query_and_data_source_properties_open_their_tabs(cx: &mut TestAppContext) {
+fn new_query_and_data_source_properties_open(cx: &mut TestAppContext) {
     let (workspace, _commands, cx) = open(cx);
 
     press("explorer-new-query", cx);
@@ -158,7 +159,7 @@ fn new_query_and_data_source_properties_open_their_tabs(cx: &mut TestAppContext)
     assert_eq!(name.as_deref(), Some("Console 2"));
 
     press("explorer-data-source", cx);
-    assert!(shows("data-sources".into(), cx));
+    assert!(sources_open(cx));
 }
 
 const REFRESH: &str = if cfg!(target_os = "macos") {

@@ -1,0 +1,18 @@
+{
+  "config": {
+    "name": "shop-legacy",
+    "engine": "postgres",
+    "host": "legacy.example.test",
+    "port": 5433,
+    "database": "shop",
+    "user": "demo",
+    "read_only": false,
+    "ssl_mode": "disable"
+  },
+  "password_storage": "session",
+  "password_ref": "demo-ref-5433",
+  "application_name": null,
+  "ssh": null,
+  "ai_access": "off",
+  "position": 8
+}

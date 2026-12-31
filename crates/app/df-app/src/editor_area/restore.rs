@@ -10,17 +10,17 @@ use gpui_kit::*;
 
 use super::EditorArea;
 use crate::console::PANEL_NAME;
-use crate::{data_sources, settings_page};
 
 impl EditorArea {
     /// Loads `layout` into the dock area. A console that is still open is reused,
     /// one that is not is opened again under its number, and the rest are closed.
     pub fn restore(
         &mut self,
-        layout: DockAreaState,
+        mut layout: DockAreaState,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
+        skip_windows(&mut layout.center);
         let mut numbers = BTreeSet::new();
         let docks = [&layout.left_dock, &layout.right_dock, &layout.bottom_dock];
         collect_numbers(&layout.center, &mut numbers)?;
@@ -32,12 +32,6 @@ impl EditorArea {
                 let source = self.explorer.read(cx).current(cx);
                 self.create(number, None, source, window, cx);
             }
-        }
-        if holds(&layout.center, data_sources::PANEL_NAME) {
-            self.register_data_sources(window, cx);
-        }
-        if holds(&layout.center, settings_page::PANEL_NAME) {
-            self.register_settings(window, cx);
         }
         self.consoles.retain(|&number, console| {
             let kept = numbers.contains(&number);
@@ -87,8 +81,21 @@ impl EditorArea {
     }
 }
 
-fn holds(state: &PanelState, name: &str) -> bool {
-    state.panel_name == name || state.children.iter().any(|child| holds(child, name))
+/// The tabs of version 0.1 that are windows now.
+const WINDOWS: [&str; 3] = ["SettingsPanel", "DataSourcesPanel", "TableDesigner"];
+
+/// Takes the tabs that are windows now out of the layout. The tab shown stays so, or the
+/// one that takes its place is.
+fn skip_windows(state: &mut PanelState) {
+    let is_window = |child: &PanelState| WINDOWS.contains(&child.panel_name.as_str());
+    if let PanelInfo::Tabs { active_index } = &mut state.info {
+        let before = state.children.iter().take(*active_index);
+        *active_index -= before.filter(|child| is_window(child)).count();
+        let kept = state.children.iter().filter(|child| !is_window(child));
+        *active_index = (*active_index).min(kept.count().saturating_sub(1));
+    }
+    state.children.retain(|child| !is_window(child));
+    state.children.iter_mut().for_each(skip_windows);
 }
 
 fn number_of(info: &PanelInfo) -> Option<u64> {

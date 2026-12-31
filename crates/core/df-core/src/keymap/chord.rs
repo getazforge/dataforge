@@ -50,6 +50,13 @@ impl Chord {
         }
     }
 
+    pub const fn shift(key: Key) -> Self {
+        Self {
+            shift: true,
+            ..Self::plain(key)
+        }
+    }
+
     pub const fn ctrl_alt(key: Key) -> Self {
         Self {
             alt: true,

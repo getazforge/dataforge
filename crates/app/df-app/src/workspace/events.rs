@@ -1,15 +1,14 @@
 //! What happens around the panels: notices to show, passwords to ask for, and what the
 //! explorer wants of the other panels.
 
-use gpui_kit::component::dock::{DockArea, DockEvent};
 use gpui_kit::*;
 use tokio::sync::oneshot;
 
 use super::{Setup, Workspace};
 use crate::backend::{PasswordRequest, Sources};
 use crate::explorer::{
-    DataSourcesRequested, DesignerRequested, DisconnectRequested, ExplorerPanel,
-    NewQueryFileRequested, UsagesRequested,
+    AddDataSourceRequested, DataSourcesRequested, DesignerRequested, DisconnectRequested,
+    ExplorerPanel, NewQueryFileRequested, NewQueryRequested, UsagesRequested,
 };
 use crate::notifications::{self, Notice};
 use crate::output::{Opened, OutputPanel};
@@ -18,11 +17,13 @@ use crate::{password_prompt, source_label};
 /// Stop with the workspace.
 pub(super) struct Events {
     _usages: Subscription,
-    /// The output dock hides and comes back with the tabs, and shows what is opened in it.
-    _output: [Subscription; 2],
+    /// The output dock shows what is opened in it.
+    _output: Subscription,
     _notices: Subscription,
     _data_sources: Subscription,
     _disconnect: Subscription,
+    _new_query: Subscription,
+    _add_data_source: Subscription,
     _new_file: Subscription,
     _designer: Subscription,
     _passwords: Task<()>,
@@ -32,7 +33,6 @@ pub(super) fn watch(
     setup: &Setup,
     explorer: &Entity<ExplorerPanel>,
     output: &Entity<OutputPanel>,
-    dock_area: &Entity<DockArea>,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Events {
@@ -46,10 +46,26 @@ pub(super) fn watch(
     let data_sources = cx.subscribe_in(
         explorer,
         window,
-        |this, _, requested: &DataSourcesRequested, window, cx| {
+        |this, _, requested: &DataSourcesRequested, _, cx| {
+            this.windows
+                .update(cx, |windows, cx| windows.edit_data_source(&requested.0, cx));
+        },
+    );
+    let new_query = cx.subscribe_in(
+        explorer,
+        window,
+        |this, _, requested: &NewQueryRequested, window, cx| {
             this.editors.update(cx, |editors, cx| {
-                editors.edit_data_source(&requested.0, window, cx)
+                editors.open_console_on(requested.0.clone(), window, cx)
             });
+        },
+    );
+    let add_data_source = cx.subscribe_in(
+        explorer,
+        window,
+        |this, _, request: &AddDataSourceRequested, _, cx| {
+            this.windows
+                .update(cx, |windows, cx| windows.add_data_source(request.0, cx));
         },
     );
     let disconnect = cx.subscribe_in(
@@ -72,10 +88,9 @@ pub(super) fn watch(
     let designer = cx.subscribe_in(
         explorer,
         window,
-        |this, _, requested: &DesignerRequested, window, cx| {
-            this.editors.update(cx, |editors, cx| {
-                editors.open_designer(requested, window, cx)
-            });
+        |this, _, requested: &DesignerRequested, _, cx| {
+            this.windows
+                .update(cx, |windows, cx| windows.open_designer(requested, cx));
         },
     );
     let usages = cx.subscribe_in(
@@ -87,18 +102,10 @@ pub(super) fn watch(
             });
         },
     );
-    let output = [
-        cx.subscribe_in(dock_area, window, |this, _, event, window, cx| {
-            if matches!(event, DockEvent::LayoutChanged) {
-                this.editors
-                    .update(cx, |editors, cx| editors.fit_output(window, cx));
-            }
-        }),
-        cx.subscribe_in(output, window, |this, _, _: &Opened, window, cx| {
-            this.editors
-                .update(cx, |editors, cx| editors.show_output_dock(window, cx));
-        }),
-    ];
+    let output = cx.subscribe_in(output, window, |this, _, _: &Opened, window, cx| {
+        this.editors
+            .update(cx, |editors, cx| editors.show_output_dock(window, cx));
+    });
     Events {
         _output: output,
         _usages: usages,
@@ -107,6 +114,8 @@ pub(super) fn watch(
         _new_file: new_file,
         _designer: designer,
         _disconnect: disconnect,
+        _new_query: new_query,
+        _add_data_source: add_data_source,
         _passwords: ask_passwords(&setup.sources, window, cx),
     }
 }

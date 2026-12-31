@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use df_core::workspace::{AfterClose, RecentProject, WorkspaceStore, after_close};
 use df_driver_api::Engine;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{ActiveTheme, Root, TitleBar, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Root, h_flex, v_flex};
 use gpui_kit::*;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -20,7 +20,7 @@ use crate::icons::project_badge;
 use crate::list_row::{list_heading, list_row};
 use crate::palette::{self, Quit};
 use crate::saved_tabs;
-use crate::title_bar::system_draws_title;
+use crate::title_bar::plain_title_bar;
 use crate::workspace::{Setup, Workspace};
 
 const WIDTH: Pixels = px(480.);
@@ -172,13 +172,12 @@ impl Render for StartWindow {
             .key_context(palette::CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(|_: &Quit, _, cx| cx.quit())
-            .children((!system_draws_title(window)).then(|| {
-                TitleBar::new()
-                    .pl_2()
-                    .bg(cx.theme().title_bar)
-                    .on_close_window(|_, _, cx| cx.quit())
-                    .child(div().text_sm().child("DataForge"))
-            }))
+            .children(plain_title_bar(
+                "DataForge".into(),
+                |_, cx| cx.quit(),
+                window,
+                cx,
+            ))
             .child(content)
     }
 }

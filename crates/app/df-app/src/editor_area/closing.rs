@@ -9,9 +9,9 @@ use gpui_kit::component::{ActiveTheme, Disableable, WindowExt, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::EditorArea;
-use super::data_sources::Then;
 use crate::backend::{Backend, TxRequest};
 use crate::console::ConsolePanel;
+use crate::data_sources::Then;
 
 /// What follows once a console has no transaction open.
 #[derive(Clone)]

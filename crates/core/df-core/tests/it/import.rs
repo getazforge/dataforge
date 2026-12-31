@@ -1,5 +1,7 @@
 //! Files written by an export read back into a table, and files a table refuses. On SQLite
-//! always, and on PostgreSQL when `DF_TEST_PG_PORT` is set.
+//! always, and on PostgreSQL when `DF_TEST_PG_PORT` is set. On MySQL and MariaDB when their
+//! ports are, and `DF_TEST_MYSQL_CREATE_DATABASE` or `DF_TEST_MARIADB_CREATE_DATABASE`
+//! says that the account may create `df_it_…` databases.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,6 +12,8 @@ use df_core::transfer::TableId;
 use df_core::{CoreError, CsvFormat, Field, Format, Part, TableDraft};
 use df_driver_api::{Engine, ExecOutcome, Row, Session};
 
+use crate::mysql::import::mysql_places;
+use crate::mysql::support::DropOnExit;
 use crate::postgres::copy::{Source, peak_memory};
 use crate::sqlite::grid::{database, session as sqlite};
 
@@ -18,13 +22,14 @@ use crate::sqlite::grid::{database, session as sqlite};
 const NOTES: &str = "(1, 'plain'), (2, null), (3, ''), (4, 'NULL'), (5, 'a,b;c|d\te'), \
      (6, 'say \"it''s\"'), (7, 'one\ntwo\r\n\nthree'), (8, ' ñ 😀 '), (9, '\\N')";
 
-struct Place {
-    session: Box<dyn Session>,
-    engine: Engine,
-    schema: String,
-    folder: PathBuf,
+pub(crate) struct Place {
+    pub(crate) session: Box<dyn Session>,
+    pub(crate) engine: Engine,
+    pub(crate) schema: String,
+    pub(crate) folder: PathBuf,
     /// Drops the schema.
-    _source: Option<Source>,
+    pub(crate) _source: Option<Source>,
+    pub(crate) _database: Option<DropOnExit>,
 }
 
 impl Drop for Place {
@@ -43,6 +48,7 @@ async fn places(test: &str) -> Vec<Place> {
         schema: "main".to_owned(),
         folder,
         _source: None,
+        _database: None,
     }];
     if let Some(source) = Source::create(&format!("import_{test}")).await {
         places.push(Place {
@@ -51,30 +57,32 @@ async fn places(test: &str) -> Vec<Place> {
             schema: source.table.schema.clone(),
             folder: database(&format!("import-{test}-pg")).0,
             _source: Some(source),
+            _database: None,
         });
     }
+    places.extend(mysql_places(test).await);
     places
 }
 
 impl Place {
-    async fn run(&mut self, sql: &str) {
+    pub(crate) async fn run(&mut self, sql: &str) {
         self.session.execute(sql, 0).await.expect(sql);
     }
 
-    async fn rows(&mut self, sql: &str) -> Vec<Row> {
+    pub(crate) async fn rows(&mut self, sql: &str) -> Vec<Row> {
         match self.session.execute(sql, 100).await.expect(sql) {
             ExecOutcome::Rows(set) => set.rows,
             ExecOutcome::Command { .. } => panic!("{sql} returned no rows"),
         }
     }
 
-    fn write(&self, text: &str) -> PathBuf {
+    pub(crate) fn write(&self, text: &str) -> PathBuf {
         let path = self.folder.join("rows.csv");
         std::fs::write(&path, text).unwrap();
         path
     }
 
-    async fn import(
+    pub(crate) async fn import(
         &mut self,
         path: &Path,
         table: &str,
@@ -98,7 +106,7 @@ impl Place {
     }
 }
 
-fn options(format: Format) -> ImportOptions {
+pub(crate) fn options(format: Format) -> ImportOptions {
     ImportOptions {
         format,
         header: true,
@@ -140,7 +148,9 @@ async fn every_format_reads_back_what_it_wrote() {
             let create = format!("create table {schema}.{table} ({id}note text)");
             place.run(&create).await;
         }
-        let fill = format!("insert into {schema}.notes values {NOTES}");
+        let mysql = place.engine.speaks_mysql();
+        let notes = NOTES.replace('\\', if mysql { "\\\\" } else { "\\" });
+        let fill = format!("insert into {schema}.notes values {notes}");
         place.run(&fill).await;
         let one = format!("insert into {schema}.one select note from {schema}.notes");
         place.run(&one).await;
@@ -187,8 +197,10 @@ async fn a_refused_row_names_its_line_and_nothing_is_stored() {
             ("2", "line 4, the number of values is 1, not 2"),
             ("2,b,c", "line 4, the number of values is 3, not 2"),
         ];
-        if place.engine == Engine::Postgres {
-            refused.push(("x,b", "line 4, column id, invalid integer `x`"));
+        match place.engine {
+            Engine::Sqlite => {}
+            Engine::Postgres => refused.push(("x,b", "line 4, column id, invalid integer `x`")),
+            _ => refused.push(("x,b", "line 4, column id, invalid int")),
         }
         for (bad, told) in refused {
             let path = place.write(&format!("id,note\n1,\"one\ntwo\"\n{bad}\n3,c\n"));
@@ -282,7 +294,7 @@ async fn a_cancelled_import_leaves_the_table_as_it_was() {
 }
 
 /// `name (code, day)` in `schema`, with these types.
-fn draft(schema: &str, name: &str, types: [&str; 2]) -> TableDraft {
+pub(crate) fn draft(schema: &str, name: &str, types: [&str; 2]) -> TableDraft {
     let mut draft = TableDraft::new(schema);
     draft.name = name.to_owned();
     draft.add(Part::Column);

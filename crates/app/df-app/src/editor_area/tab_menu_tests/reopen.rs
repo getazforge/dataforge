@@ -34,12 +34,12 @@ fn reopening_walks_back_through_the_closed_consoles(cx: &mut TestAppContext) {
     let before = workspace.read_with(cx, |workspace, cx| {
         workspace.editors().read(cx).saved_tabs(cx)
     });
-    choose(Tab::Console(2), CLOSE, cx);
-    choose(Tab::Console(3), CLOSE, cx);
+    choose(2, CLOSE, cx);
+    choose(3, CLOSE, cx);
 
-    choose(Tab::Console(1), REOPEN, cx);
+    choose(1, REOPEN, cx);
     assert_eq!(tabs(&workspace, cx)[0], ["Console 1", "Console 3"]);
-    choose(Tab::Console(1), REOPEN, cx);
+    choose(1, REOPEN, cx);
     assert_eq!(
         tabs(&workspace, cx)[0],
         ["Console 1", "Console 3", "Console 2"]
@@ -52,7 +52,7 @@ fn reopening_walks_back_through_the_closed_consoles(cx: &mut TestAppContext) {
         after,
         [before[0].clone(), before[2].clone(), before[1].clone()]
     );
-    assert!(!enabled(Tab::Console(1), cx)[4]);
+    assert!(!enabled(1, cx)[4]);
 
     // The console brought back last runs on its own source, on a session no closed one had.
     let (_, mut commands) = second;
@@ -64,32 +64,4 @@ fn reopening_walks_back_through_the_closed_consoles(cx: &mut TestAppContext) {
             _ => None,
         });
     assert_eq!(ran_on, Some(5));
-}
-
-#[gpui_kit::test]
-fn reopening_brings_back_the_settings_and_data_sources_tabs(cx: &mut TestAppContext) {
-    let (workspace, _commands, cx) = open(cx);
-    press("open-settings", cx);
-    press("open-data-sources", cx);
-    choose(Tab::Settings, CLOSE, cx);
-    choose(Tab::DataSources, CLOSE, cx);
-
-    choose(Tab::Console(1), REOPEN, cx);
-    choose(Tab::Console(1), REOPEN, cx);
-
-    assert_eq!(
-        tabs(&workspace, cx)[0],
-        ["Console 1", "DataSourcesPanel", "SettingsPanel"]
-    );
-    assert!(!enabled(Tab::Console(1), cx)[4]);
-}
-
-#[gpui_kit::test]
-fn a_tab_opened_again_meanwhile_is_not_offered(cx: &mut TestAppContext) {
-    let (_, _commands, cx) = open(cx);
-    press("open-settings", cx);
-    choose(Tab::Settings, CLOSE, cx);
-    press("open-settings", cx);
-
-    assert!(!enabled(Tab::Settings, cx)[4]);
 }

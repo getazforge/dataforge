@@ -1,7 +1,6 @@
 //! The query tabs, the dock layout and the query history kept from one run of the app
 //! to the next: restored when the window is built, saved shortly after they change and when
-//! the window closes or the app quits. The window does not close over unsaved data source
-//! changes without asking.
+//! the window closes or the app quits.
 
 pub(crate) mod docks;
 mod keeper;
@@ -23,23 +22,15 @@ pub const DEFAULT_PROJECT: &str = "default";
 
 type Saved = (Option<Vec<OpenTab>>, Option<SavedLayout>, QueryHistory);
 
-/// Whether the window may close now; it saves first, and asks about unsaved data sources.
-pub type MayClose = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
-
 /// Saves the open project and its query files: on demand, and on the way out for as long as it lives.
 pub struct Saving {
     save: Rc<dyn Fn(&mut App)>,
-    may_close: MayClose,
     _on_quit: Subscription,
 }
 
 impl Saving {
     pub fn now(&self, cx: &mut App) {
         (self.save)(cx);
-    }
-
-    pub fn may_close(&self) -> MayClose {
-        self.may_close.clone()
     }
 }
 
@@ -56,7 +47,7 @@ fn unreadable_message(error: WorkspaceError) -> String {
 
 /// Lays out the docks as saved for `project`, opens its saved tabs, or the first
 /// console, and fills the history; while the returned [`Saving`] lives, all three are saved
-/// as they change, and when the window closes.
+/// as they change, and when the app quits.
 pub fn restore<T: 'static>(
     config_dir: Option<PathBuf>,
     project: String,
@@ -88,7 +79,6 @@ pub fn restore<T: 'static>(
         }
     });
 
-    let closing_editors = editors.downgrade();
     let keeper = match unreadable {
         None => Some(cx.new(|cx| Keeper::new(store, project, editors, dock_area, cx))),
         // A file that did not load stays untouched, even if it can be read by now:
@@ -107,32 +97,9 @@ pub fn restore<T: 'static>(
             keeper.update(cx, |keeper, cx| keeper.save(cx));
         }
     });
-    let save_on_close = save.clone();
-    let may_close = Rc::new(move |window: &mut Window, cx: &mut App| {
-        let save = save_on_close.clone();
-        let close = {
-            let save = save.clone();
-            move |window: &mut Window, cx: &mut App| {
-                save(cx);
-                window.remove_window();
-            }
-        };
-        let may_close = closing_editors.upgrade().is_none_or(|editors| {
-            editors.update(cx, |editors, cx| {
-                editors.may_close_window(close, window, cx)
-            })
-        });
-        if may_close {
-            save(cx);
-        }
-        may_close
-    });
-    let should_close = may_close.clone();
-    window.on_window_should_close(cx, move |window, cx| should_close(window, cx));
     let save_on_quit = save.clone();
     Some(Saving {
         save,
-        may_close,
         _on_quit: cx.on_app_quit(move |_, cx| {
             save_on_quit(cx);
             std::future::ready(())

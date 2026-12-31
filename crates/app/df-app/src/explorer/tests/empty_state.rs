@@ -11,7 +11,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
 
 use crate::backend::{Backend, Sources, profile_store};
-use crate::data_sources::tests::{click, label, listed, name_is_focused};
+use crate::data_sources::tests::{click, label, listed, name_is_focused, sources_window};
 use crate::explorer::tests::bundled_engines;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{Folder, open_in};
@@ -97,6 +97,7 @@ fn a_tile_adds_a_data_source_of_its_engine_and_asks_for_its_name(cx: &mut TestAp
     let (workspace, cx) = open(Some(folder.0.clone()), cx);
 
     click(tile_of(Engine::SqlServer), cx);
+    let cx = sources_window(cx);
 
     assert_eq!(
         label("source-engine", cx),
@@ -107,16 +108,16 @@ fn a_tile_adds_a_data_source_of_its_engine_and_asks_for_its_name(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn a_tile_keeps_what_the_open_tab_has_unsaved(cx: &mut TestAppContext) {
+fn a_tile_keeps_what_the_open_window_has_unsaved(cx: &mut TestAppContext) {
     let folder = Folder::new("tiles-unsaved");
     let (workspace, cx) = open(Some(folder.0.clone()), cx);
     click(tile_of(Engine::Postgres), cx);
-    cx.simulate_keystrokes("secondary-a");
-    cx.update(|window, cx| window.input("warehouse", cx));
-    // Out of sight, so that the second tile has to bring the tab back.
-    click("new-console", cx);
+    let sources = sources_window(cx);
+    sources.simulate_keystrokes("secondary-a");
+    sources.update(|window, cx| window.input("warehouse", cx));
 
     click(tile_of(Engine::MySql), cx);
+    let cx = sources;
     click("close-sources-apply", cx);
 
     let names = listed(cx);
@@ -148,5 +149,5 @@ fn tab_reaches_a_tile_and_enter_presses_it(cx: &mut TestAppContext) {
     let keystroke = Keystroke::parse("enter").expect("a keystroke");
     cx.simulate_event(KeyUpEvent { keystroke });
 
-    assert_eq!(listed(cx).len(), 1);
+    assert_eq!(listed(sources_window(cx)).len(), 1);
 }

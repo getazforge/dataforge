@@ -75,6 +75,7 @@ mod table_delegate;
 #[cfg(test)]
 pub(crate) mod tests;
 mod toolbar;
+mod value;
 mod views;
 
 use df_driver_api::{Engine, RowSet};
@@ -96,6 +97,7 @@ pub use range::SelectionSummary;
 use range::Summary;
 use record::Record;
 pub use switch::TableName;
+use value::{ShowValue, ValuePane};
 use views::{Mode, View};
 
 /// The height of the header at the usual font size.
@@ -116,6 +118,8 @@ pub struct GridPanel {
     view: View,
     /// Open beside the rows.
     record: Option<Record>,
+    /// Open at the right of all that, with what it asks for.
+    value: Option<(Entity<ValuePane>, [Subscription; 2])>,
     /// The record's selected field is to be edited once a change is staged.
     field_waits: bool,
     _follow_table: [Subscription; 2],
@@ -147,16 +151,21 @@ impl GridPanel {
                 this.apply_filter(cx);
             }
             this.follow_order(cx);
-            let (preview, switch, ask) = table.update(cx, |state, _| {
+            let (preview, switch, ask, value) = table.update(cx, |state, _| {
                 let selection = state.selection();
                 let delegate = state.delegate_mut();
                 delegate.extent.follow(selection);
                 let ask = delegate.ask.take();
-                (delegate.preview.take(), delegate.switch.take(), ask)
+                let value = std::mem::take(&mut delegate.show_value);
+                (delegate.preview.take(), delegate.switch.take(), ask, value)
             });
             this.summary.follow(table.read(cx), cx);
             this.follow_view(window, cx);
             this.follow_field(window, cx);
+            this.follow_value(window, cx);
+            if value {
+                this.open_value(window, cx);
+            }
             if let Some(statements) = preview {
                 this.show_preview(&statements, window, cx);
             }
@@ -171,7 +180,7 @@ impl GridPanel {
         let moved = cx.subscribe(&table, |this, table, event, cx| {
             this.moved(&table, event, cx);
         });
-        Self {
+        let mut panel = Self {
             table,
             fields: FilterFields::new(window, cx),
             fields_for: 0,
@@ -182,10 +191,13 @@ impl GridPanel {
             transposed: false,
             view: View::Table,
             record: None,
+            value: None,
             field_waits: false,
             _follow_table: [shown, moved],
             _follow_settings: cx.observe_global::<Preferences>(Self::follow_settings),
-        }
+        };
+        panel.restore_value(window, cx);
+        panel
     }
 
     /// The engine of the source the rows are read from.
@@ -297,6 +309,9 @@ impl Render for GridPanel {
             .on_action(cx.listener(|this, _: &RecordView, window, cx| {
                 this.toggle_record(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ShowValue, window, cx| {
+                this.show_value(window, cx);
+            }))
         } else {
             grid
         };
@@ -307,6 +322,7 @@ impl Render for GridPanel {
             grid
         };
         let grid = self.on_order_commands(self.on_cell_menu(grid, cx), cx);
+        let grid = self.beside_value(grid, cx);
         v_flex()
             .size_full()
             .child(toolbar)

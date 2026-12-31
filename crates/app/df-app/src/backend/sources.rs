@@ -138,7 +138,7 @@ impl Sources {
         };
         let profiles = match store.load_all() {
             Ok(profiles) => profiles,
-            // Those there are go on as they were: the data sources tab says why.
+            // Those there are go on as they were: the data sources window says why.
             Err(error) => {
                 self.unreadable = Some(error.to_string());
                 return Vec::new();
