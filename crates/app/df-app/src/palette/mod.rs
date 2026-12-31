@@ -14,7 +14,7 @@ use gpui_kit::*;
 
 use crate::about;
 use crate::editor_area::EditorArea;
-use crate::explorer::ExplorerPanel;
+use crate::explorer::{DUMP, ExplorerPanel};
 use crate::files::FilesPanel;
 use crate::grid::Takes;
 use crate::layouts::Layouts;
@@ -96,6 +96,7 @@ impl PaletteHost {
             project: self.can_close_project,
             files: self.files.is_some(),
             movable: self.explorer.read(cx).moves_selected(cx),
+            database: self.explorer.read(cx).selected_database(cx).is_some(),
         }
     }
 
@@ -196,6 +197,10 @@ impl PaletteHost {
             None => self.explorer.update(cx, |explorer, cx| {
                 if let Some(node) = explorer.selected_node(cx).cloned() {
                     explorer.run_command(command, &node, window, cx);
+                } else if command.id() == DUMP
+                    && let Some(source) = explorer.selected_database(cx)
+                {
+                    explorer.dump(source, None, window, cx);
                 }
             }),
         }

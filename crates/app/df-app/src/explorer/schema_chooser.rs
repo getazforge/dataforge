@@ -4,19 +4,17 @@
 use std::collections::BTreeSet;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::Sizable;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
+use gpui_kit::component::input::{Escape, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{Icon, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::ExplorerPanel;
 use crate::backend::SourceKey;
+use crate::check_list::check_list;
 use crate::icons::icon_button;
-
-const WIDTH: Pixels = px(260.);
-const LIST_HEIGHT: Pixels = px(320.);
 
 pub(super) struct Open {
     source: SourceKey,
@@ -231,34 +229,12 @@ impl Render for SchemaChooser {
         let schemas = names(cx);
         let shown = schemas.iter().filter(|(_, shown)| *shown).count();
         let every = schemas.iter().map(|(name, _)| name.clone()).collect();
-        let query = self.search.read(cx).value().trim().to_lowercase();
-        let found: Vec<Checkbox> = schemas
+        let boxes: Vec<(String, Checkbox)> = schemas
             .into_iter()
-            .filter(|(name, _)| name.to_lowercase().contains(&query))
-            .map(|(name, shown)| self.one(name, shown, cx))
+            .map(|(name, shown)| (name.clone(), self.one(name, shown, cx)))
             .collect();
-        let field = Input::new(&self.search)
-            .small()
-            .prefix(Icon::new(IconName::Search).xsmall())
-            .aria_label("Search");
-        v_flex()
-            .w(WIDTH)
-            .gap_2()
+        let (refresh, all) = (self.refresh(cx), self.all(every, shown, cx));
+        check_list(&self.search, Some(refresh), Some(all), boxes, cx)
             .capture_action(cx.listener(Self::dismiss))
-            .child(
-                h_flex()
-                    .gap_1()
-                    .child(div().flex_1().min_w_0().child(field))
-                    .child(self.refresh(cx)),
-            )
-            .child(self.all(every, shown, cx))
-            .child(
-                v_flex()
-                    .id("schemas")
-                    .max_h(LIST_HEIGHT)
-                    .gap_1p5()
-                    .overflow_y_scroll()
-                    .children(found),
-            )
     }
 }

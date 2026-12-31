@@ -13,8 +13,9 @@ use forge_secrets::SecretStore;
 use tokio::process::Command;
 
 use super::command::ToolCommand;
+use super::program::is_mariadb;
 use super::run::{ToolRun, finish};
-use super::{DumpFormat, DumpOptions, NO_FILE, RestoreOptions};
+use super::{DumpFormat, DumpOptions, Messages, NO_FILE, RestoreOptions};
 use crate::connection::password;
 use crate::{ConnectionProfile, CoreError};
 
@@ -22,18 +23,52 @@ pub(super) async fn dump(
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
     options: &DumpOptions,
+    messages: Messages<'_>,
 ) -> Result<ToolRun, CoreError> {
+    let file = option_file(profile, secrets)?;
+    let command = dump_command(&profile.config, options, Some(&file.path));
+    run(command, messages).await
+}
+
+/// Refuses what the tool would not honour, before it starts.
+pub(super) fn check_dump(
+    profile: &ConnectionProfile,
+    options: &DumpOptions,
+) -> Result<(), CoreError> {
     if options.format != DumpFormat::Plain {
         return Err(unsupported_option("the custom dump format"));
     }
-    let file = option_file(profile, secrets)?;
-    run(dump_command(&profile.config, options, Some(&file.path))).await
+    let postgres_only = [
+        (options.drop_first, "dropping objects first"),
+        (options.create_database, "creating the database"),
+        (options.data_only, "dumping only the data"),
+    ];
+    if let Some((_, option)) = postgres_only.into_iter().find(|(asked, _)| *asked) {
+        return Err(unsupported_option(option));
+    }
+    check_choice(options)?;
+    check_connection(profile)
+}
+
+pub(super) fn check_choice(options: &DumpOptions) -> Result<(), CoreError> {
+    let databases = &options.schemas;
+    if databases.is_empty() || databases.iter().any(String::is_empty) {
+        return Err(CoreError::NoDatabaseChosen);
+    }
+    let mut tables = options.tables.iter();
+    if databases.len() > 1 && !options.tables.is_empty()
+        || tables.any(|table| table.schema != databases[0])
+    {
+        return Err(unsupported_option("choosing tables of several databases"));
+    }
+    Ok(())
 }
 
 pub(super) async fn restore(
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
     options: &RestoreOptions,
+    messages: Messages<'_>,
 ) -> Result<ToolRun, CoreError> {
     if options.format != DumpFormat::Plain {
         return Err(unsupported_option("the custom dump format"));
@@ -42,22 +77,21 @@ pub(super) async fn restore(
     if options.single_transaction {
         return Err(unsupported_option("restoring in one transaction"));
     }
+    check_connection(profile)?;
     let file = option_file(profile, secrets)?;
-    run(restore_command(&profile.config, options, Some(&file.path))).await
+    let command = restore_command(&profile.config, options, Some(&file.path));
+    run(command, messages).await
 }
 
-pub(super) fn unsupported_option(option: &'static str) -> CoreError {
+fn unsupported_option(option: &'static str) -> CoreError {
     CoreError::UnsupportedOption {
         engine: Engine::MySql,
         option,
     }
 }
 
-/// Refuses what the tools would not honour yet, then writes their option file.
-fn option_file(
-    profile: &ConnectionProfile,
-    secrets: &dyn SecretStore,
-) -> Result<OptionFile, CoreError> {
+/// Refuses a connection the tools could not make as the driver does.
+fn check_connection(profile: &ConnectionProfile) -> Result<(), CoreError> {
     let refusal = if profile.ssh.is_some() {
         Some("the MySQL tools cannot go through an SSH tunnel yet")
     } else if profile.config.ssl_mode != SslMode::Disable {
@@ -69,13 +103,20 @@ fn option_file(
         let error = DriverError::new(ErrorKind::Unsupported, message);
         return Err(CoreError::Driver(error));
     }
+    Ok(())
+}
+
+fn option_file(
+    profile: &ConnectionProfile,
+    secrets: &dyn SecretStore,
+) -> Result<OptionFile, CoreError> {
     let password = password(profile, secrets)?;
     Ok(OptionFile::create(password.as_deref().map(String::as_str))?)
 }
 
-async fn run(command: ToolCommand) -> Result<ToolRun, CoreError> {
+async fn run(command: ToolCommand, messages: Messages<'_>) -> Result<ToolRun, CoreError> {
     let child = child(&command)?;
-    let run = finish(&command, child).await?;
+    let run = finish(&command, child, messages).await?;
     if run.exit_code == Some(0) {
         Ok(run)
     } else {
@@ -124,39 +165,62 @@ fn command(program: &Path, config: &ConnectionConfig, option_file: Option<&Path>
         command.arg(format!("--user={user}"));
     }
     // The tools' own default is to use TLS when the server offers it.
-    command.arg("--ssl-mode=DISABLED");
-    // Without TLS, `caching_sha2_password` needs the server's key to send the password,
-    // which the driver asks for too.
-    command.arg("--get-server-public-key");
+    if is_mariadb(program) {
+        command.arg("--skip-ssl");
+    } else {
+        command.arg("--ssl-mode=DISABLED");
+        // Without TLS, `caching_sha2_password` needs the server's key to send the password,
+        // which the driver asks for too.
+        command.arg("--get-server-public-key");
+    }
     command
 }
 
-fn dump_command(
+pub(super) fn dump_command(
     config: &ConnectionConfig,
     options: &DumpOptions,
     option_file: Option<&Path>,
 ) -> ToolCommand {
     let mut command = command(&options.tool, config, option_file);
+    // It says nothing of its progress otherwise.
+    command.arg("--verbose");
     // One consistent snapshot of the InnoDB tables, without locking out writers.
     command.arg("--single-transaction");
-    // Stored programs are part of the database; only triggers are dumped by default.
-    command.arg("--routines");
     command.arg("--triggers");
-    command.arg("--events");
+    // Stored programs are part of the database, not of its tables, and are left out by
+    // default.
+    if options.tables.is_empty() {
+        command.arg("--routines");
+        command.arg("--events");
+    }
     // Binary values as hexadecimal, which no character set conversion can damage.
     command.arg("--hex-blob");
     // Without these the dump needs server-wide privileges, to read tablespaces and to
     // restore the source's replication position.
     command.arg("--no-tablespaces");
-    command.arg("--set-gtid-purged=OFF");
+    if !is_mariadb(&options.tool) {
+        command.arg("--set-gtid-purged=OFF");
+        // MySQL's tool asks for statistics MariaDB does not have.
+        if config.engine == Engine::MariaDb {
+            command.arg("--column-statistics=0");
+        }
+    }
     command.path_arg("--result-file=", &options.file);
     // `mysqldump` has an option for none of them.
     command.properties(&config.properties, &[]);
     // A database named without `--databases` is dumped with no `create database` or
-    // `use`, so it restores into whichever database is chosen then. After `--`, a name
-    // starting with a dash is still a name.
+    // `use`, so it restores into whichever database is chosen then. Several need both.
+    if options.schemas.len() > 1 {
+        command.arg("--databases");
+    }
+    // After `--`, a name starting with a dash is still a name.
     command.arg("--");
-    command.arg(&options.schema);
+    for database in &options.schemas {
+        command.arg(database);
+    }
+    for table in &options.tables {
+        command.arg(&table.table);
+    }
     command
 }
 

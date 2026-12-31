@@ -261,20 +261,32 @@ fn what_is_refused_changes_nothing() {
 
 #[test]
 fn an_engine_is_given_only_what_it_has() {
-    let tls = SourceEdit {
-        ssl_mode: Some(SslMode::Require),
+    let tls = |mode| SourceEdit {
+        ssl_mode: Some(mode),
         ..SourceEdit::default()
     };
+    let require = tls(SslMode::Require);
+    let verify_ca = tls(SslMode::VerifyCa { root_cert: None });
+    let verify_full = tls(SslMode::VerifyFull { root_cert: None });
     let user = SourceEdit {
         user: text("ann"),
         ..SourceEdit::default()
     };
-    assert!(check(Engine::Postgres, &tls).is_ok());
-    assert!(check(Engine::SqlServer, &tls).is_ok());
-    assert!(check(Engine::MySql, &user).is_ok());
     for (engine, edit) in [
-        (Engine::MySql, &tls),
-        (Engine::Sqlite, &tls),
+        (Engine::Postgres, &require),
+        (Engine::Postgres, &verify_ca),
+        (Engine::SqlServer, &require),
+        (Engine::SqlServer, &verify_full),
+        (Engine::MongoDb, &verify_full),
+        (Engine::MySql, &user),
+    ] {
+        assert!(check(engine, edit).is_ok(), "{engine}");
+    }
+    for (engine, edit) in [
+        (Engine::SqlServer, &verify_ca),
+        (Engine::MongoDb, &verify_ca),
+        (Engine::MySql, &require),
+        (Engine::Sqlite, &require),
         (Engine::Sqlite, &user),
     ] {
         assert!(

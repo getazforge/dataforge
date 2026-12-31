@@ -1,14 +1,17 @@
-//! The files dock: the project's query files under the data source each belongs to. The
-//! editor area opens, renames and deletes them; this lists them.
+//! The files dock: the project's query files under the data source each belongs to, and
+//! the folders of the disk attached to the project. The editor area opens, renames and
+//! deletes the files; this lists them.
 
 mod actions;
+mod attached;
 mod row;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
 
-use df_core::workspace::{QueryFile, QueryFileStore, QueryFolder};
+use df_core::workspace::{DiskFolder, QueryFile, QueryFileStore, QueryFolder};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::{
     BasePanel, DockArea, DockLayout, DockPlacement, Panel, PanelEvent, panel_handle,
@@ -37,8 +40,12 @@ pub struct FilesPanel {
     folders: Vec<QueryFolder>,
     /// Why the files cannot be listed.
     error: Option<SharedString>,
-    /// The tree's folders that are closed.
+    /// The tree's data source folders that are closed.
     collapsed: HashSet<SharedString>,
+    /// The attached folders of the disk.
+    attached: Vec<PathBuf>,
+    /// The folders of the disk that are open, with what each held when it was read.
+    on_disk: BTreeMap<PathBuf, DiskFolder>,
     /// The dock is open.
     shown: bool,
     /// Listens to the last dialog opened from here.
@@ -80,11 +87,16 @@ impl FilesPanel {
         actions::bind_keys(cx);
         let tree = cx.new(|cx| TreeState::new(cx));
         let subscriptions = [
-            cx.subscribe(&tree, |this, _, event: &TreeEvent, _| {
-                match event {
-                    TreeEvent::Expanded(id) => this.collapsed.remove(id),
-                    TreeEvent::Collapsed(id) => this.collapsed.insert(id.clone()),
+            cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| {
+                let (id, expanded) = match event {
+                    TreeEvent::Expanded(id) => (id, true),
+                    TreeEvent::Collapsed(id) => (id, false),
                 };
+                this.set_expanded(id, expanded, cx);
+                // What a folder of the disk holds is known only now.
+                if attached::folder_of(id).is_some() {
+                    this.rebuild(this.selected_id(cx), cx);
+                }
             }),
             cx.observe(area, |this, area, cx| this.follow_dock(&area, cx)),
             cx.subscribe(editors, |this, _, _: &FilesChanged, cx| {
@@ -105,6 +117,8 @@ impl FilesPanel {
             folders: Vec::new(),
             error: None,
             collapsed: HashSet::new(),
+            attached: Vec::new(),
+            on_disk: BTreeMap::new(),
             shown: false,
             prompt: None,
             _subscriptions: subscriptions,
@@ -144,6 +158,7 @@ impl FilesPanel {
                 self.error = Some(error.to_string().into());
             }
         }
+        self.read_attached(cx);
         let selected = self.selected_id(cx);
         self.rebuild(selected, cx);
     }
@@ -151,6 +166,24 @@ impl FilesPanel {
     fn selected_id(&self, cx: &App) -> Option<SharedString> {
         let item = self.tree.read(cx).selected_item()?;
         Some(item.id.clone())
+    }
+
+    /// Opens or closes a folder of either kind. One of the disk is read as it opens.
+    fn set_expanded(&mut self, id: &SharedString, expanded: bool, cx: &mut Context<Self>) {
+        if let Some(folder) = attached::folder_of(id) {
+            self.expand_on_disk(folder, expanded, cx);
+        } else if expanded {
+            self.collapsed.remove(id);
+        } else {
+            self.collapsed.insert(id.clone());
+        }
+    }
+
+    fn is_expanded(&self, id: &SharedString) -> bool {
+        match attached::folder_of(id) {
+            Some(folder) => self.on_disk.contains_key(&folder),
+            None => !self.collapsed.contains(id),
+        }
     }
 
     /// Replacing the tree's items drops its selection, so it is given again.
@@ -164,7 +197,7 @@ impl FilesPanel {
         cx.notify();
     }
 
-    /// The files beside the folders come after them.
+    /// The files beside the folders come after them, and the attached folders last.
     fn items(&self) -> Vec<TreeItem> {
         let mut loose = Vec::new();
         let mut items = Vec::new();
@@ -183,11 +216,14 @@ impl FilesPanel {
             items.push(item.expanded(expanded).children(files));
         }
         items.extend(loose);
+        items.extend(self.attached_items());
         items
     }
 
     fn file(&self, id: &SharedString) -> Option<&QueryFile> {
-        let mut files = self.folders.iter().flat_map(|folder| &folder.files);
+        let of_sources = self.folders.iter().flat_map(|folder| &folder.files);
+        let of_disk = self.on_disk.values().flat_map(|folder| &folder.files);
+        let mut files = of_sources.chain(of_disk);
         files.find(|file| file_id(file) == *id)
     }
 
@@ -204,6 +240,7 @@ impl FilesPanel {
 
     fn collapse_all(&mut self, cx: &mut Context<Self>) {
         self.collapsed = self.folders.iter().map(folder_id).collect();
+        self.on_disk.clear();
         let selected = self.selected_id(cx);
         self.rebuild(selected, cx);
     }
@@ -217,6 +254,7 @@ impl FilesPanel {
         if let Some(folder) = self.folders.iter().find(holds) {
             self.collapsed.remove(&folder_id(folder));
         }
+        self.open_down_to(&file, cx);
         self.rebuild(Some(file_id(&file)), cx);
         self.tree.update(cx, |tree, cx| {
             if let Some(ix) = tree.selected_index() {
@@ -227,7 +265,8 @@ impl FilesPanel {
     }
 
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let empty = self.folders.is_empty();
+        let no_sources = self.folders.is_empty();
+        let empty = no_sources && self.attached.is_empty();
         let none_open = self.active_file(cx).is_none();
         h_flex()
             .flex_none()
@@ -245,6 +284,10 @@ impl FilesPanel {
                 )),
             )
             .child(
+                icon_button("files-attach", IconName::FolderPlus, "Attach folder")
+                    .on_click(cx.listener(|this, _, window, cx| this.choose_folder(window, cx))),
+            )
+            .child(
                 icon_button("files-refresh", IconName::RefreshCw, "Refresh")
                     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
             )
@@ -259,7 +302,8 @@ impl FilesPanel {
             )
             .child(
                 icon_button("files-expand", IconName::ChevronsUpDown, "Expand all")
-                    .disabled(empty)
+                    // The disk's folders are read one at a time.
+                    .disabled(no_sources)
                     .on_click(cx.listener(|this, _, _, cx| this.expand_all(cx))),
             )
             .child(
@@ -280,11 +324,19 @@ impl FilesPanel {
             row::row(ix, entry, &engines, &panel, cx).selected(selected)
         })
         .context_menu(move |_, entry, menu, _, cx| {
-            let file = menu_panel
-                .upgrade()
-                .and_then(|panel| panel.read(cx).file(&entry.item().id).cloned());
-            match file {
-                Some(file) => actions::menu(menu, &file, &menu_panel),
+            let id = &entry.item().id;
+            let Some(panel) = menu_panel.upgrade() else {
+                return menu;
+            };
+            let panel = panel.read(cx);
+            if let Some(file) = panel.file(id) {
+                return actions::menu(menu, file, &menu_panel);
+            }
+            match attached::folder_of(id) {
+                Some(folder) => {
+                    let root = panel.attached.contains(&folder);
+                    attached::menu(menu, folder, root, &menu_panel)
+                }
                 None => menu,
             }
         })
@@ -297,9 +349,12 @@ fn folder_id(folder: &QueryFolder) -> SharedString {
     format!("folder/{name}").into()
 }
 
-/// Neither part has a `/`.
 fn file_id(file: &QueryFile) -> SharedString {
-    format!("file/{}/{}", file.folder(), file.name()).into()
+    match file.directory() {
+        Some(directory) => attached::file_id(&directory.join(file.name())),
+        // Neither part has a `/`.
+        None => format!("file/{}/{}", file.folder(), file.name()).into(),
+    }
 }
 
 impl EventEmitter<PanelEvent> for FilesPanel {}
@@ -328,7 +383,7 @@ impl Render for FilesPanel {
         let (muted, danger) = (theme.muted_foreground, theme.danger);
         let line = match &self.error {
             Some(error) => Some(message("files-error", error.clone(), danger).into_any_element()),
-            None if self.folders.is_empty() => {
+            None if self.folders.is_empty() && self.attached.is_empty() => {
                 Some(message("files-empty", "No query files".into(), muted).into_any_element())
             }
             None => None,

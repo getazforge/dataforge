@@ -151,6 +151,7 @@ pub fn command_icon(command: &Command) -> Option<IconName> {
         "generate_ddl" => IconName::FileCode,
         "export" => IconName::Upload,
         "import" => IconName::Download,
+        "dump" => IconName::HardDriveDownload,
         "copy_table" => IconName::Copy,
         "compare_data" => IconName::Columns2,
         "compare_structure" => IconName::ArrowLeftRight,

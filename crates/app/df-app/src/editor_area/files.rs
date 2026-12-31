@@ -86,9 +86,15 @@ impl EditorArea {
             self.refresh_unedited(number, text, window, cx);
             return self.show_console(number, window, cx);
         }
+        // A file of an attached folder has no source of its own: it takes the one a new
+        // console would, to be changed in its toolbar.
+        let data_source = match file.directory() {
+            Some(_) => self.explorer.read(cx).current(cx).source_name(),
+            None => file.data_source(),
+        };
         let open = OpenTab {
             tab: SavedTab {
-                data_source: file.data_source(),
+                data_source,
                 text,
                 caret: Caret { line: 1, column: 1 },
             },

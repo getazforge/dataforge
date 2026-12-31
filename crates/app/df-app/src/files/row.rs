@@ -11,7 +11,7 @@ use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::FilesPanel;
+use super::{FilesPanel, attached};
 use crate::engine_icon::engine_icon;
 use crate::theme::row_height;
 
@@ -19,7 +19,7 @@ const HEIGHT: Pixels = px(22.);
 /// What each level is moved in by; the chevron takes as much.
 const STEP: Pixels = px(16.);
 
-/// A folder has the logo of its data source's engine among `engines`, or a folder's icon
+/// A data source's folder has the logo of its engine among `engines`, or a folder's icon
 /// when that is not saved any more. A double click on a file opens it.
 pub(super) fn row(
     ix: usize,
@@ -39,6 +39,9 @@ pub(super) fn row(
             .h_full()
             .child(line.border_color(theme.border))
     });
+    let on_disk = attached::folder_of(&item.id).is_some();
+    // An empty folder of the disk has nothing to open, and is still a folder.
+    let folder = on_disk || entry.is_folder();
     let chevron = entry.is_folder().then(|| {
         let icon = if entry.is_expanded() {
             IconName::ChevronDown
@@ -49,11 +52,11 @@ pub(super) fn row(
     });
     let engine = engines
         .get(item.label.as_ref())
-        .filter(|_| entry.is_folder())
+        .filter(|_| folder && !on_disk)
         .copied();
     let icon = match engine {
         Some(engine) => engine_icon(engine, cx),
-        None if entry.is_folder() => Icon::new(IconName::Folder).small().text_color(muted),
+        None if folder => Icon::new(IconName::Folder).small().text_color(muted),
         None => Icon::new(IconName::FileCode).small().text_color(theme.info),
     };
     let column = || h_flex().flex_none().w(STEP).justify_center();
@@ -66,7 +69,7 @@ pub(super) fn row(
         .gap_1p5()
         .child(column().child(icon))
         .child(div().min_w_0().truncate().child(item.label.clone()))
-        .when(!entry.is_folder(), |content| {
+        .when(!folder, |content| {
             let (panel, id) = (panel.clone(), item.id.clone());
             content.on_click(move |event, window, cx| {
                 if event.click_count() != 2 {

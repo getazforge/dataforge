@@ -19,5 +19,5 @@ pub use file::{FileError, draft_from_file};
 pub use form::ConnectionForm;
 pub use sources::{Change, ChangeKind, DataSourceEditor, EditError, SourceId};
 pub(crate) use ssl_mode::default_ssl_mode;
-pub use ssl_mode::ssl_modes;
+pub use ssl_mode::{checks_certificates, ssl_modes};
 pub use url::{PastedUrl, UrlError};

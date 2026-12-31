@@ -7,10 +7,12 @@
 mod about;
 mod appimage;
 mod backend;
+mod check_list;
 mod console;
 mod data_sources;
 mod data_transfer;
 mod dialog;
+mod dump;
 mod editor_area;
 mod engine_icon;
 mod explorer;

@@ -63,3 +63,26 @@ fn an_object_of_a_closed_source_is_shown_once_it_is_listed(cx: &mut TestAppConte
 
     assert_eq!(selected(&workspace, cx), Some(routine_id(1)));
 }
+
+#[gpui_kit::test]
+fn a_bookmarked_schema_not_listed_yet_is_dumped_alone(cx: &mut TestAppContext) {
+    let (workspace, mut commands, cx) = open(cx);
+    choose(schema_id(), "toggle_bookmark", cx);
+    workspace.update(cx, |workspace, cx| {
+        workspace.explorer().update(cx, |explorer, _| {
+            explorer.roots[0].model.forget();
+        });
+    });
+    cx.run_until_parked();
+    while commands.try_recv().is_ok() {}
+
+    choose(bookmark(0), "dump", cx);
+
+    let BrowseCommand::DumpCommand(options, _) = std::iter::from_fn(|| Some(browse(&mut commands)))
+        .find(|command| matches!(command, BrowseCommand::DumpCommand(..)))
+        .expect("the command line is asked for")
+    else {
+        unreachable!("just found");
+    };
+    assert_eq!(options.schemas, ["s"]);
+}

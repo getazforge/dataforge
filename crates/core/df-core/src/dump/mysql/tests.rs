@@ -4,7 +4,8 @@ use forge_secrets::{MemoryStore, Secret, SecretRef};
 use forge_ssh::SshConfig;
 
 use super::*;
-use crate::dump::{dump, restore};
+use crate::dump::{command_line, dump, restore};
+use crate::transfer::TableId;
 
 const PASSWORD: &str = r#"s3cret "Pass" \ # ;"#;
 
@@ -42,6 +43,13 @@ fn dump_options() -> DumpOptions {
     DumpOptions::mysql(&["shop"], "out.sql").expect("one database")
 }
 
+fn table(name: &str) -> TableId {
+    TableId {
+        schema: "shop".to_owned(),
+        table: name.to_owned(),
+    }
+}
+
 #[test]
 fn dump_command_line() {
     let (profile, _) = profile();
@@ -49,11 +57,43 @@ fn dump_command_line() {
     assert_eq!(
         command.shown(),
         format!(
-            "mysqldump --defaults-file=o.cnf {CONNECTION} --single-transaction --routines \
-             --triggers --events --hex-blob --no-tablespaces --set-gtid-purged=OFF \
+            "mysqldump --defaults-file=o.cnf {CONNECTION} --verbose --single-transaction \
+             --triggers --routines --events --hex-blob --no-tablespaces --set-gtid-purged=OFF \
              --result-file=out.sql -- shop"
         )
     );
+}
+
+#[test]
+fn the_choice_of_tables_and_databases_ends_the_command_line() {
+    let (profile, _) = profile();
+    let mut options = dump_options();
+    options.tables = vec![table("orders"), table("-t")];
+    let shown = dump_command(&profile.config, &options, None).shown();
+    assert!(shown.ends_with(" -- shop orders -t"), "{shown}");
+    assert!(!shown.contains("--routines") && !shown.contains("--events"));
+
+    let options = DumpOptions::mysql(&["shop", "crm"], "out.sql").expect("two databases");
+    let shown = dump_command(&profile.config, &options, None).shown();
+    assert!(shown.ends_with(" --databases -- shop crm"), "{shown}");
+}
+
+#[test]
+fn a_mariadb_server_or_tool_changes_the_options() {
+    let (mut profile, _) = profile();
+    profile.config.engine = Engine::MariaDb;
+    let mut options = dump_options();
+    options.tool = "/no/such/mysqldump".into();
+    let shown = command_line(&profile, &options).expect("MariaDB is dumped");
+    assert!(shown.contains("--ssl-mode=DISABLED"), "{shown}");
+    assert!(shown.contains("--column-statistics=0"), "{shown}");
+
+    options.tool = "/no/such/mariadb-dump".into();
+    let shown = command_line(&profile, &options).expect("MariaDB is dumped");
+    assert!(shown.contains("--skip-ssl"), "{shown}");
+    for of_mysql in ["ssl-mode", "server-public-key", "gtid", "column-statistics"] {
+        assert!(!shown.contains(of_mysql), "{shown}");
+    }
 }
 
 #[test]
@@ -87,13 +127,19 @@ fn a_property_without_an_option_is_left_out() {
 }
 
 #[test]
-fn a_dump_needs_exactly_one_database() {
+fn a_dump_needs_a_database_and_tables_need_only_one() {
     for databases in [&[][..], &[""][..]] {
         let result = DumpOptions::mysql(databases, "out.sql");
         assert!(matches!(result, Err(CoreError::NoDatabaseChosen)));
     }
-    let result = DumpOptions::mysql(&["a", "b"], "out.sql");
-    assert!(matches!(result, Err(CoreError::UnsupportedOption { .. })));
+    let (profile, _) = profile();
+    let mut options = DumpOptions::mysql(&["shop", "crm"], "out.sql").expect("two databases");
+    options.tables = vec![table("orders")];
+    for databases in [vec!["shop", "crm"], vec!["crm"]] {
+        options.schemas = databases.into_iter().map(str::to_owned).collect();
+        let result = command_line(&profile, &options);
+        assert!(matches!(result, Err(CoreError::UnsupportedOption { .. })));
+    }
 }
 
 #[test]
@@ -150,7 +196,8 @@ async fn a_failed_tool_shows_no_password_and_leaves_no_option_file() {
     let mut options = dump_options();
     // Cargo exists wherever tests run, and rejects mysqldump's arguments.
     options.tool = env!("CARGO").into();
-    let Err(CoreError::ToolFailed(run)) = dump(&profile, &secrets, &options).await else {
+    let Err(CoreError::ToolFailed(run)) = dump(&profile, &secrets, &options, &mut |_| {}).await
+    else {
         panic!("a bad argument must fail");
     };
     assert_ne!(run.exit_code, Some(0));
@@ -174,14 +221,23 @@ async fn what_mysql_cannot_honour_starts_no_tool() {
     let mut options = dump_options();
     options.tool = "no-such-mysqldump".into();
     for profile in [tunneled, encrypted] {
-        let result = dump(&profile, &secrets, &options).await;
+        let result = dump(&profile, &secrets, &options, &mut |_| {}).await;
         assert!(
             matches!(result, Err(CoreError::Driver(ref err)) if err.kind == ErrorKind::Unsupported)
         );
     }
-    options.format = DumpFormat::Custom;
-    let result = dump(&profile, &secrets, &options).await;
-    assert!(matches!(result, Err(CoreError::UnsupportedOption { .. })));
+    let of_postgres: [fn(&mut DumpOptions); 4] = [
+        |options| options.format = DumpFormat::Custom,
+        |options| options.drop_first = true,
+        |options| options.create_database = true,
+        |options| options.data_only = true,
+    ];
+    for ask in of_postgres {
+        let mut options = options.clone();
+        ask(&mut options);
+        let result = dump(&profile, &secrets, &options, &mut |_| {}).await;
+        assert!(matches!(result, Err(CoreError::UnsupportedOption { .. })));
+    }
     let mut options = RestoreOptions::mysql("copy", "in.sql");
     options.single_transaction = true;
     let result = restore(&profile, &secrets, &options).await;

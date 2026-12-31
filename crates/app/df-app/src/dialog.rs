@@ -26,7 +26,7 @@ pub trait DialogBody: Render + Sized {
 }
 
 /// Why the dialog's action cannot run, or why it failed.
-pub fn message(id: &'static str, text: SharedString, color: Hsla) -> impl IntoElement {
+pub fn message(id: impl Into<ElementId>, text: SharedString, color: Hsla) -> impl IntoElement {
     div()
         .id(id)
         .test_support()

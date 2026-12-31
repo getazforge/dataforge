@@ -77,11 +77,6 @@ const REQUIRE: &str = "Require";
 const VERIFY_CA: &str = "Verify CA";
 const VERIFY_FULL: &str = "Verify CA and host";
 
-/// Whether the engine's driver checks certificates, against a CA file of the user's too.
-pub fn checks_certificates(engine: Engine) -> bool {
-    matches!(engine, Engine::Postgres | Engine::Redis)
-}
-
 /// The modes the engine's driver connects with, as the dropdown names them.
 pub fn ssl_mode_names(engine: Engine) -> Vec<&'static str> {
     ssl_modes(engine).iter().map(ssl_mode_name).collect()
