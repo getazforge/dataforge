@@ -330,7 +330,9 @@ fn a_row_that_changed_on_the_server_is_shown_instead_of_edited(cx: &mut TestAppC
     let (_, reply) = staged(&mut commands);
     let mut fresh = page(&[], 0);
     fresh.window.rows[0][0] = value("eve");
-    reply.send(Ok(Edited::Moved(fresh))).expect("waits");
+    reply
+        .send(Ok(Edited::Moved(Box::new(fresh))))
+        .expect("waits");
 
     assert_eq!(cell(&panel, 0, 0, cx), "eve");
     assert_eq!(

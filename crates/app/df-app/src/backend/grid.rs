@@ -57,7 +57,7 @@ pub enum Edited {
     /// Staged; the number of changes now pending.
     Staged(usize),
     /// The row at that position is no longer the one shown; here is what is there.
-    Moved(Page),
+    Moved(Box<Page>),
 }
 
 /// What a submit is asked with.
@@ -225,7 +225,7 @@ impl Core {
         let mut grid = self.grid.lock().await;
         let grid = grid.as_mut().ok_or_else(no_table)?;
         let Some(index) = locate(grid, edit.row, &edit.shown).await? else {
-            return Ok(Edited::Moved(page(grid)));
+            return Ok(Edited::Moved(Box::new(page(grid))));
         };
         grid.edit_cell(index, &edit.column, edit.value)?;
         Ok(Edited::Staged(grid.pending().len()))

@@ -140,7 +140,7 @@ impl GridDelegate {
                         }
                     }
                     Ok(Edited::Moved(page)) => {
-                        delegate.hold_page(page);
+                        delegate.hold_page(*page);
                         delegate.status = Status::Error("The row changed on the server".into());
                     }
                     Err(err) => delegate.status = Status::Error(err),
