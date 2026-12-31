@@ -201,6 +201,18 @@ impl WorkspaceStore {
         Ok(file.docks.map(SavedLayout::within_limits))
     }
 
+    /// Replaces how the panel beside the project's grids that shows a value was left, with
+    /// the same care as [`Self::save_tabs`].
+    pub fn save_value_panel(&self, project: &str, panel: SavedDock) -> Result<(), WorkspaceError> {
+        self.update(project, |file| file.value_panel = Some(panel))
+    }
+
+    /// How that panel was left; `None` until it is opened.
+    pub fn load_value_panel(&self, project: &str) -> Result<Option<SavedDock>, WorkspaceError> {
+        let file: file::WorkspaceFile = file::read(&file::path(&self.directory, project))?;
+        Ok(file.value_panel.map(SavedDock::within_limits))
+    }
+
     /// Replaces the project's query history, with the same care as
     /// [`Self::save_tabs`].
     pub fn save_history(
