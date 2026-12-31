@@ -1,7 +1,13 @@
 //! Quoting of identifiers and literals: PostgreSQL's unless a function names another
 //! engine. Every SQL text DataForge builds goes through these functions.
 
+mod keywords;
+
 use std::borrow::Cow;
+
+use crate::Dialect;
+use crate::keywords::is_plain_keyword;
+use keywords::KEYWORDS_NEEDING_QUOTES;
 
 /// Quotes `name` only when PostgreSQL needs it, like the server's `quote_ident()`,
 /// so generated SQL stays as readable as what a person would type.
@@ -28,6 +34,16 @@ pub fn mssql_ident(name: &str) -> String {
 /// are not PostgreSQL's.
 pub fn quoted_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// `name` as a SQLite identifier, quoted when PostgreSQL would, or when it is a keyword of
+/// SQLite alone, such as `index`.
+pub fn sqlite_ident(name: &str) -> Cow<'_, str> {
+    if is_plain_keyword(Dialect::Sqlite, name) {
+        Cow::Owned(quoted_ident(name))
+    } else {
+        ident(name)
+    }
 }
 
 /// How a statement writes its names: [`ident`] for PostgreSQL, or an engine's own rule.
@@ -89,17 +105,39 @@ pub(crate) fn mssql_continued(text: &str) -> String {
 /// that includes floating point, where a bare `0.1` compares as `double precision`
 /// and misses a `real` 0.1, and `NaN`, which has no bare form.
 pub fn typed_literal(value: &str, type_name: &str) -> String {
-    if is_exact_numeric_type(type_name) && is_decimal_number(value) {
+    if is_exact_number(value, type_name) {
         value.to_owned()
     } else {
         literal(value)
     }
 }
 
-fn is_exact_numeric_type(type_name: &str) -> bool {
-    matches!(type_name, "smallint" | "integer" | "bigint" | "numeric")
-        || (type_name.starts_with("numeric(") && type_name.ends_with(')'))
+/// Whether `value` is a number that a column of type `type_name`, as any engine's catalog
+/// or results write it, holds exactly.
+pub fn is_exact_number(value: &str, type_name: &str) -> bool {
+    is_exact_numeric_type(type_name) && is_decimal_number(value)
 }
+
+fn is_exact_numeric_type(type_name: &str) -> bool {
+    // `numeric(14,2)`, `bigint unsigned`; an array's `[]` stays.
+    let name = type_name.split(['(', ' ']).next().unwrap_or_default();
+    let is = |exact: &&str| name.eq_ignore_ascii_case(exact);
+    !type_name.ends_with(']') && EXACT_NUMERIC_TYPES.iter().any(is)
+}
+
+const EXACT_NUMERIC_TYPES: [&str; 11] = [
+    "smallint",
+    "integer",
+    "bigint",
+    "numeric",
+    "decimal",
+    "int",
+    "int2",
+    "int4",
+    "int8",
+    "tinyint",
+    "mediumint",
+];
 
 /// `-12`, `0.50`: an optional minus, digits and an optional fraction.
 fn is_decimal_number(value: &str) -> bool {
@@ -118,175 +156,6 @@ fn is_plain_identifier(name: &str) -> bool {
         .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
-
-/// PostgreSQL 17 keywords that are not "unreserved" (reserved, type/function name and
-/// column name keywords): the server's `quote_ident()` quotes these.
-const KEYWORDS_NEEDING_QUOTES: &[&str] = &[
-    "all",
-    "analyse",
-    "analyze",
-    "and",
-    "any",
-    "array",
-    "as",
-    "asc",
-    "asymmetric",
-    "authorization",
-    "between",
-    "bigint",
-    "binary",
-    "bit",
-    "boolean",
-    "both",
-    "case",
-    "cast",
-    "char",
-    "character",
-    "check",
-    "coalesce",
-    "collate",
-    "collation",
-    "column",
-    "concurrently",
-    "constraint",
-    "create",
-    "cross",
-    "current_catalog",
-    "current_date",
-    "current_role",
-    "current_schema",
-    "current_time",
-    "current_timestamp",
-    "current_user",
-    "dec",
-    "decimal",
-    "default",
-    "deferrable",
-    "desc",
-    "distinct",
-    "do",
-    "else",
-    "end",
-    "except",
-    "exists",
-    "extract",
-    "false",
-    "fetch",
-    "float",
-    "for",
-    "foreign",
-    "freeze",
-    "from",
-    "full",
-    "grant",
-    "greatest",
-    "group",
-    "grouping",
-    "having",
-    "ilike",
-    "in",
-    "initially",
-    "inner",
-    "inout",
-    "int",
-    "integer",
-    "intersect",
-    "interval",
-    "into",
-    "is",
-    "isnull",
-    "join",
-    "json",
-    "json_array",
-    "json_arrayagg",
-    "json_exists",
-    "json_object",
-    "json_objectagg",
-    "json_query",
-    "json_scalar",
-    "json_serialize",
-    "json_table",
-    "json_value",
-    "lateral",
-    "leading",
-    "least",
-    "left",
-    "like",
-    "limit",
-    "localtime",
-    "localtimestamp",
-    "merge_action",
-    "national",
-    "natural",
-    "nchar",
-    "none",
-    "normalize",
-    "not",
-    "notnull",
-    "null",
-    "nullif",
-    "numeric",
-    "offset",
-    "on",
-    "only",
-    "or",
-    "order",
-    "out",
-    "outer",
-    "overlaps",
-    "overlay",
-    "placing",
-    "position",
-    "precision",
-    "primary",
-    "real",
-    "references",
-    "returning",
-    "right",
-    "row",
-    "select",
-    "session_user",
-    "setof",
-    "similar",
-    "smallint",
-    "some",
-    "substring",
-    "symmetric",
-    "system_user",
-    "table",
-    "tablesample",
-    "then",
-    "time",
-    "timestamp",
-    "to",
-    "trailing",
-    "treat",
-    "trim",
-    "true",
-    "union",
-    "unique",
-    "user",
-    "using",
-    "values",
-    "varchar",
-    "variadic",
-    "verbose",
-    "when",
-    "where",
-    "window",
-    "with",
-    "xmlattributes",
-    "xmlconcat",
-    "xmlelement",
-    "xmlexists",
-    "xmlforest",
-    "xmlnamespaces",
-    "xmlparse",
-    "xmlpi",
-    "xmlroot",
-    "xmlserialize",
-    "xmltable",
-];
 
 #[cfg(test)]
 mod tests {
@@ -319,6 +188,14 @@ mod tests {
         assert_eq!(mssql_ident("shop"), "[shop]");
         // Only the closing bracket ends a name.
         assert_eq!(mssql_ident("we]ird [db]"), "[we]]ird [db]]]");
+    }
+
+    #[test]
+    fn quotes_the_keywords_of_sqlite() {
+        assert_eq!(sqlite_ident("index"), "\"index\"");
+        assert_eq!(sqlite_ident("Transaction"), "\"Transaction\"");
+        assert_eq!(sqlite_ident("user"), "\"user\"");
+        assert_eq!(sqlite_ident("orders"), "orders");
     }
 
     #[test]
@@ -365,6 +242,9 @@ mod tests {
             ("0.1", "real", "'0.1'"),
             ("7920", "text", "'7920'"),
             ("7920", "integer[]", "'7920'"),
+            ("7.5", "numeric(9,2)[]", "'7.5'"),
+            ("7920", "int8", "7920"),
+            ("7920", "BIGINT unsigned", "7920"),
             ("1 or true", "integer", "'1 or true'"),
             ("", "integer", "''"),
             ("-", "integer", "'-'"),

@@ -50,7 +50,7 @@ impl Holds {
             Self::Bytes
         } else if name.contains("char")
             || name.contains("text")
-            || starts(&["name", "uuid", "string"])
+            || starts(&["name", "uuid", "uniqueidentifier", "string"])
         {
             Self::Text
         // Before the numbers: an interval starts as an int does.

@@ -106,7 +106,7 @@ pub(super) fn click(id: &'static str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn type_into(id: &'static str, text: &str, cx: &mut VisualTestContext) {
+pub(super) fn type_into(id: &'static str, text: &str, cx: &mut VisualTestContext) {
     click(id, cx);
     cx.simulate_input(text);
 }
@@ -144,7 +144,7 @@ pub(super) fn rows(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) -> Vec
     })
 }
 
-fn typed(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) -> (String, String) {
+pub(super) fn typed(panel: &Entity<GridPanel>, cx: &mut VisualTestContext) -> (String, String) {
     panel.read_with(cx, |panel, cx| {
         let (filter, order) = panel.fields.clauses(cx);
         (filter.to_string(), order.to_string())

@@ -17,11 +17,14 @@ impl FilterFields {
     pub fn new(window: &mut Window, cx: &mut Context<GridPanel>) -> Self {
         let [filter, order] = [(); 2].map(|()| cx.new(|cx| InputState::new(window, cx)));
         let enter = [&filter, &order].map(|input| {
-            cx.subscribe(input, |panel: &mut GridPanel, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    panel.apply_filter(cx);
-                }
-            })
+            cx.subscribe(
+                input,
+                |panel: &mut GridPanel, _, event: &InputEvent, cx| match event {
+                    InputEvent::PressEnter { .. } => panel.apply_filter(cx),
+                    InputEvent::Change => panel.follow_order(cx),
+                    _ => {}
+                },
+            )
         });
         Self {
             filter,

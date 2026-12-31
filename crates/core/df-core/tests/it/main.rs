@@ -4,6 +4,7 @@
 // Helpers outside `#[test]` functions panic on purpose: a broken setup should stop the test.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+mod clauses;
 mod copy;
 mod design;
 mod draft;
@@ -14,6 +15,7 @@ mod mariadb;
 mod mongodb;
 mod mssql;
 mod mysql;
+mod parameters;
 mod postgres;
 mod saved_formats;
 mod sqlite;

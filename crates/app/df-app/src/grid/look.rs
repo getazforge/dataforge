@@ -41,6 +41,11 @@ impl Look {
         }
     }
 
+    /// Whether a cell has room for all of `value`, on its one line.
+    pub fn shows_whole(&self, value: &str) -> bool {
+        value.len() <= self.max_bytes && !value.contains(['\n', '\r'])
+    }
+
     /// What a cell has room for of a value: its first line, as far as the settings let
     /// it go, marked when there is more, and with nothing in it hidden.
     pub fn line<'a>(&self, value: &'a str, holds: Holds) -> Cow<'a, str> {

@@ -14,6 +14,7 @@ use super::transaction::{
 };
 use super::tx_words::may_have_moved;
 use crate::CoreError;
+use crate::schema::dialect;
 
 /// Rows read for a result before the user asks for more (P-04).
 const FIRST_BATCH_ROWS: usize = 500;
@@ -249,7 +250,8 @@ impl QueryTab {
         if values.is_empty() {
             return Ok((statement.text.to_owned(), Vec::new()));
         }
-        let bound = df_sql::placeholders(statement.text);
+        let dialect = dialect::of(self.engine).map_err(|_| CoreError::CannotBind(self.engine))?;
+        let bound = df_sql::placeholders(dialect, statement.text);
         let params = bound
             .names
             .into_iter()

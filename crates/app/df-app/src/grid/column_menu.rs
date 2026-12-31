@@ -1,12 +1,15 @@
-//! A column's header with its menu: copying the column, and laying it out.
+//! A column's header with its menu: copying the column, laying it out and
+//! ordering by it.
 
 use df_core::export::to_in_list;
 use df_core::keymap::{Action, Keymap};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::TableState;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use super::clauses::{Ask, order_entries, order_mark};
 use super::column;
 use super::column_copy::lines;
 use super::copy::copy_item;
@@ -16,7 +19,7 @@ use super::layout::{fit_to_window, lay_out};
 use super::manage_columns;
 use crate::popup::{MENU_WIDTH, menu_item};
 
-type Table = Entity<TableState<GridDelegate>>;
+pub(super) type Table = Entity<TableState<GridDelegate>>;
 
 /// The header of the column shown at `position`.
 pub(super) fn header(
@@ -31,11 +34,21 @@ pub(super) fn header(
         .id(SharedString::from(format!("column-{position}")))
         .test_support()
         .size_full()
-        .children(heading)
-        .context_menu(move |menu, _, cx| match (table.upgrade(), column) {
+        .children(heading.map(|heading| heading.children(order_mark(position, delegate, cx))))
+        .when(delegate.can_order(), |header| {
+            header.on_click(cx.listener(move |state, event: &ClickEvent, _, cx| {
+                // Let go of where it was taken, a dragged header is not clicked.
+                if let Some(column) = column.filter(|_| !cx.has_active_drag()) {
+                    let add = event.modifiers().shift;
+                    state.delegate_mut().ask(Ask::Next { column, add }, cx);
+                }
+            }))
+        })
+        .context_menu(move |menu, window, cx| match (table.upgrade(), column) {
             (Some(table), Some(column)) => {
                 hold_tooltips(&table, cx);
-                fill(menu, column, &table, cx)
+                let menu = fill(menu, column, &table, cx);
+                order_entries(menu, column, &table, window, cx)
             }
             _ => menu,
         })
@@ -146,7 +159,7 @@ fn fill(menu: PopupMenu, column: usize, table: &Table, cx: &App) -> PopupMenu {
 }
 
 /// The item doing `does` with the focus in the table, where the menu then leaves it.
-fn on_table(
+pub(super) fn on_table(
     item: PopupMenuItem,
     table: &Table,
     does: impl Fn(&Table, &mut Window, &mut App) + 'static,

@@ -1,6 +1,10 @@
 //! A grid with its toolbar above it: an open table, or one result of a console.
 
+mod cell_menu;
 mod changes;
+mod clauses;
+#[cfg(test)]
+mod clauses_tests;
 #[cfg(test)]
 mod clone_tests;
 mod column;
@@ -139,11 +143,13 @@ impl GridPanel {
                 this.fields.set(&filter, &order, window, cx);
                 this.apply_filter(cx);
             }
-            let (preview, switch) = table.update(cx, |state, _| {
+            this.follow_order(cx);
+            let (preview, switch, ask) = table.update(cx, |state, _| {
                 let selection = state.selection();
                 let delegate = state.delegate_mut();
                 delegate.extent.follow(selection);
-                (delegate.preview.take(), delegate.switch.take())
+                let ask = delegate.ask.take();
+                (delegate.preview.take(), delegate.switch.take(), ask)
             });
             this.summary.follow(table.read(cx), cx);
             this.follow_view(window, cx);
@@ -153,6 +159,9 @@ impl GridPanel {
             }
             if let Some(switch) = switch {
                 this.follow(switch, window, cx);
+            }
+            if let Some(ask) = ask {
+                this.change_clauses(&ask, window, cx);
             }
             cx.notify();
         });
@@ -294,6 +303,7 @@ impl Render for GridPanel {
         } else {
             grid
         };
+        let grid = self.on_order_commands(self.on_cell_menu(grid, cx), cx);
         v_flex()
             .size_full()
             .child(toolbar)

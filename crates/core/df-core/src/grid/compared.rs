@@ -5,6 +5,7 @@
 use df_driver_api::{ColumnInfo, Engine};
 
 use super::bytes;
+use super::clauses::reads_back;
 
 /// PostgreSQL's types whose cells are the exact text of the value. The driver has no
 /// text for most of the others, and floating point, json and xml do not compare.
@@ -63,17 +64,11 @@ pub(super) fn comparable(
     shown_type: &str,
     value: Option<&str>,
 ) -> bool {
-    // Bytes that are not text in the column's encoding were replaced to show them.
-    if value.is_some_and(|v| v.contains(char::REPLACEMENT_CHARACTER)) {
+    if value.is_some_and(|v| !reads_back(engine, shown_type, v)) {
         return false;
     }
     match engine {
-        Engine::Postgres => {
-            // `infinity` and years before 1 have no text the server reads back.
-            let unreadable = matches!(shown_type, "date" | "time" | "timestamp" | "timestamptz")
-                && value.is_some_and(|v| v.starts_with(['<', '-']));
-            !unreadable && (!column.enum_labels.is_empty() || PG_TYPES.contains(&shown_type))
-        }
+        Engine::Postgres => !column.enum_labels.is_empty() || PG_TYPES.contains(&shown_type),
         Engine::SqlServer => match shown_type {
             // The column type, not an alias of it: only then are the bytes sent as bytes.
             "binary" | "varbinary" => {
