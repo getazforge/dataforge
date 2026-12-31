@@ -1,8 +1,10 @@
 //! Query files: ordinary `.sql` files under `queries/<project>/<data source>/` in the
 //! configuration folder, which the user may also change with other programs. Symbolic
 //! links in there are not followed, so nothing outside the folder is read or written.
+//! A file of a folder the user attached is one too, and stays where it is.
 
 mod dialects;
+mod disk;
 #[cfg(test)]
 mod tests;
 
@@ -13,6 +15,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::json_file;
+pub use disk::{DiskFolder, read_folder};
 
 const ENDING: &str = ".sql";
 
@@ -22,9 +25,17 @@ pub struct QueryFile {
     /// The folder as it is named on disk, empty for a file beside the folders.
     folder: String,
     name: String,
+    /// Where on disk it is, for a file that is not one of the project's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    directory: Option<PathBuf>,
 }
 
 impl QueryFile {
+    /// The folder on disk it is in, for a file that is not one of the project's own.
+    pub fn directory(&self) -> Option<&Path> {
+        self.directory.as_deref()
+    }
+
     /// Its name with the ending.
     pub fn name(&self) -> &str {
         &self.name
@@ -36,8 +47,8 @@ impl QueryFile {
         &self.folder
     }
 
-    /// The data source whose folder it is in; empty for a file beside the folders. A
-    /// folder made by hand goes by its own name.
+    /// The data source whose folder it is in; empty for a file beside the folders and for
+    /// one of an attached folder. A folder made by hand goes by its own name.
     pub fn data_source(&self) -> String {
         json_file::unescape(&self.folder).unwrap_or_else(|| self.folder.clone())
     }
@@ -107,6 +118,7 @@ impl QueryFileStore {
                 .map(|(name, _)| QueryFile {
                     folder: folder.clone(),
                     name,
+                    directory: None,
                 })
                 .collect();
             files.sort_by_cached_key(|file| (file.name.to_lowercase(), file.name.clone()));
@@ -129,6 +141,7 @@ impl QueryFileStore {
             let file = QueryFile {
                 folder: folder.clone(),
                 name: format!("query_{number}{ENDING}"),
+                directory: None,
             };
             let path = self.path(&file)?;
             let created = path
@@ -167,8 +180,19 @@ impl QueryFileStore {
     /// Writes `text` whatever the file holds, or makes the file when it is gone.
     pub fn overwrite(&self, file: &QueryFile, text: &str) -> Result<()> {
         let path = self.path(file)?;
-        json_file::replace_with(&path, |out| out.write_all(text.as_bytes()))
-            .map_err(|source| QueryFileError::Io { path, source })
+        // What the user keeps elsewhere stays readable and runnable by whoever could.
+        let permissions = file
+            .directory
+            .as_ref()
+            .and_then(|_| fs::metadata(&path).ok())
+            .map(|found| found.permissions());
+        json_file::replace_with(&path, |out| {
+            if let Some(permissions) = permissions {
+                out.set_permissions(permissions)?;
+            }
+            out.write_all(text.as_bytes())
+        })
+        .map_err(|source| QueryFileError::Io { path, source })
     }
 
     /// Renames the file inside its folder. `name` gets the ending when it lacks it.
@@ -181,8 +205,8 @@ impl QueryFileStore {
             return Err(QueryFileError::EmptyName);
         }
         let renamed = QueryFile {
-            folder: file.folder.clone(),
             name,
+            ..file.clone()
         };
         if renamed == *file {
             return Ok(renamed);
@@ -213,9 +237,10 @@ impl QueryFileStore {
 
     /// Where the file is on disk.
     pub fn path(&self, file: &QueryFile) -> Result<PathBuf> {
-        let folder = match file.folder.as_str() {
-            "" => self.directory.clone(),
-            folder => self.directory.join(plain(folder)?),
+        let folder = match (&file.directory, file.folder.as_str()) {
+            (Some(directory), _) => directory.clone(),
+            (None, "") => self.directory.clone(),
+            (None, folder) => self.directory.join(plain(folder)?),
         };
         let path = folder.join(plain(&file.name)?);
         for path in [&folder, &path] {

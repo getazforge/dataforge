@@ -70,13 +70,15 @@ async fn pg_dump_reaches_the_database_through_the_bastion() {
     let file = dir.join("schema.sql");
     let options = DumpOptions::new(DumpFormat::Plain, "catalog", &file);
 
-    let first = dump::dump(&profile, &secrets, &options).await;
+    let first = dump::dump(&profile, &secrets, &options, &mut |_| {}).await;
     let Err(CoreError::Ssh(SshError::UnknownHostKey(unknown))) = first else {
         panic!("expected an unknown host key, got {first:?}");
     };
     unknown.accept().unwrap();
 
-    let run = dump::dump(&profile, &secrets, &options).await.unwrap();
+    let run = dump::dump(&profile, &secrets, &options, &mut |_| {})
+        .await
+        .unwrap();
     assert!(
         run.command_line
             .contains(&format!("--host={}", profile.config.host)),
@@ -88,7 +90,7 @@ async fn pg_dump_reaches_the_database_through_the_bastion() {
 
     // Nothing listens there, so the bastion cannot reach it.
     profile.config.port = 1;
-    let unreachable = dump::dump(&profile, &secrets, &options).await;
+    let unreachable = dump::dump(&profile, &secrets, &options, &mut |_| {}).await;
     assert!(
         matches!(unreachable, Err(CoreError::Ssh(SshError::Forward { .. }))),
         "{unreachable:?}"
@@ -115,7 +117,9 @@ async fn pg_dump_takes_the_connections_properties() {
     let file = dir.join("schema.sql");
     let options = DumpOptions::new(DumpFormat::Plain, "catalog", &file);
 
-    let run = dump::dump(&profile, &secrets, &options).await.unwrap();
+    let run = dump::dump(&profile, &secrets, &options, &mut |_| {})
+        .await
+        .unwrap();
     assert!(
         run.command_line.contains("connect_timeout=5"),
         "{}",
@@ -127,7 +131,7 @@ async fn pg_dump_takes_the_connections_properties() {
 
     // The server refuses the session, so the setting reached it.
     profile.config.properties = vec![property("timezone", "No/Such_Zone")];
-    let refused = dump::dump(&profile, &secrets, &options).await;
+    let refused = dump::dump(&profile, &secrets, &options, &mut |_| {}).await;
     let Err(CoreError::ToolFailed(run)) = refused else {
         panic!("expected a failed tool, got {refused:?}");
     };

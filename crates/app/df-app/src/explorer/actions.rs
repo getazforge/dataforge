@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use df_core::commands::Command;
+use df_core::dump::dump_tools;
 use df_core::grid::full_text::can_search;
 use df_core::import;
 use df_core::keymap::Action;
@@ -17,6 +18,7 @@ use gpui_kit::*;
 
 use super::bookmarks::Target;
 use super::confirm::{ConfirmEvent, ConfirmView};
+use super::dump::DUMP;
 use super::model::Node;
 use super::transfer::{self, ImportInto};
 use super::{ExplorerPanel, NewQueryRequested, UsagesRequested, ddl};
@@ -65,6 +67,7 @@ pub(super) enum Run {
     CopyTable,
     CompareData,
     CompareStructure,
+    Dump,
 }
 
 impl Run {
@@ -100,6 +103,7 @@ impl Run {
                 "copy_table" => Some(Self::CopyTable),
                 "compare_data" => Some(Self::CompareData),
                 "compare_structure" => Some(Self::CompareStructure),
+                DUMP => Some(Self::Dump),
                 _ => None,
             }
         }
@@ -123,6 +127,7 @@ pub(super) fn can_run(command: &Command, node: &Node, engine: Engine) -> bool {
                 !matches!(engine, Engine::MongoDb | Engine::Redis)
             }
             Some(Run::CompareStructure) => engine == Engine::Postgres,
+            Some(Run::Dump) => !dump_tools(engine).is_empty(),
             // The command is offered for every kind, the scripts only for some.
             Some(Run::GenerateDdl) => ddl::request(node).is_some(),
             Some(Run::Import) => import::supports(engine),
@@ -198,6 +203,7 @@ impl ExplorerPanel {
                 data_transfer::compare_with(left, &self.sources, output, window, cx);
             }
             Run::CompareStructure => self.compare_structure(node, backend, window, cx),
+            Run::Dump => self.dump(node.source, Some(node.name.clone()), window, cx),
         }
     }
 

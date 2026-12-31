@@ -32,56 +32,64 @@ pub(super) fn bind_keys(cx: &mut App) {
     }
 }
 
-type Does = fn(&mut FilesPanel, &QueryFile, &mut Window, &mut Context<FilesPanel>);
+type Does<T> = fn(&mut FilesPanel, &T, &mut Window, &mut Context<FilesPanel>);
+
+/// A menu item that does something with `target`.
+pub(super) fn item<T: Clone + 'static>(
+    id: &'static str,
+    title: &'static str,
+    icon: IconName,
+    target: &T,
+    panel: &WeakEntity<FilesPanel>,
+    does: Does<T>,
+) -> PopupMenuItem {
+    let (target, panel) = (target.clone(), panel.clone());
+    menu_item(id, title, Some(icon), None).on_click(move |_, window, cx| {
+        let (target, panel) = (target.clone(), panel.clone());
+        // After the menu has closed and given the focus back.
+        window.defer(cx, move |window, cx| {
+            // The panel is gone only while the window closes.
+            let _ = panel.update(cx, |panel, cx| does(panel, &target, window, cx));
+        });
+    })
+}
 
 /// Fills `menu` with what can be done with `file`.
 pub(super) fn menu(menu: PopupMenu, file: &QueryFile, panel: &WeakEntity<FilesPanel>) -> PopupMenu {
-    let item = |id, title, icon, does: Does| {
-        let (file, panel) = (file.clone(), panel.clone());
-        menu_item(id, title, icon, None).on_click(move |_, window, cx| {
-            let (file, panel) = (file.clone(), panel.clone());
-            // After the menu has closed and given the focus back.
-            window.defer(cx, move |window, cx| {
-                // The panel is gone only while the window closes.
-                let _ = panel.update(cx, |panel, cx| does(panel, &file, window, cx));
-            });
-        })
-    };
-    let items: [PopupMenuItem; 3] = [
-        item(
-            "file-open",
-            "Open",
-            Some(IconName::FileCode),
-            FilesPanel::open,
-        ),
-        item(
-            "file-rename",
-            "Rename",
-            Some(IconName::TextCursorInput),
-            FilesPanel::rename,
-        ),
-        item(
-            "file-delete",
-            "Delete",
-            Some(IconName::Trash),
-            FilesPanel::delete,
-        ),
-    ];
-    let menu = menu.min_w(popup::MENU_WIDTH);
-    items
-        .into_iter()
-        .fold(menu, PopupMenu::item)
-        .separator()
+    let item = |id, title, icon, does| item(id, title, icon, file, panel, does);
+    let mut menu = menu.min_w(popup::MENU_WIDTH).item(item(
+        "file-open",
+        "Open",
+        IconName::FileCode,
+        FilesPanel::open,
+    ));
+    // A file of an attached folder is renamed and deleted where it belongs.
+    if file.directory().is_none() {
+        menu = menu
+            .item(item(
+                "file-rename",
+                "Rename",
+                IconName::TextCursorInput,
+                FilesPanel::rename,
+            ))
+            .item(item(
+                "file-delete",
+                "Delete",
+                IconName::Trash,
+                FilesPanel::delete,
+            ));
+    }
+    menu.separator()
         .item(item(
             "file-copy-path",
             "Copy path",
-            Some(IconName::Copy),
+            IconName::Copy,
             FilesPanel::copy_path,
         ))
         .item(item(
             "file-reveal",
             "Show in file manager",
-            Some(IconName::FolderOpen),
+            IconName::FolderOpen,
             FilesPanel::reveal,
         ))
 }
@@ -89,6 +97,12 @@ pub(super) fn menu(menu: PopupMenu, file: &QueryFile, panel: &WeakEntity<FilesPa
 impl FilesPanel {
     fn selected_file(&self, cx: &App) -> Option<QueryFile> {
         self.file(&self.selected_id(cx)?).cloned()
+    }
+
+    /// The selected file, if it is one that can be renamed and deleted from here.
+    fn selected_own_file(&self, cx: &App) -> Option<QueryFile> {
+        self.selected_file(cx)
+            .filter(|file| file.directory().is_none())
     }
 
     /// Opens the selected file, or opens and closes the selected folder.
@@ -104,9 +118,7 @@ impl FilesPanel {
         let Some(id) = self.selected_id(cx) else {
             return;
         };
-        if !self.collapsed.remove(&id) {
-            self.collapsed.insert(id.clone());
-        }
+        self.set_expanded(&id, !self.is_expanded(&id), cx);
         self.rebuild(Some(id), cx);
     }
 
@@ -116,7 +128,7 @@ impl FilesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(file) = self.selected_file(cx) {
+        if let Some(file) = self.selected_own_file(cx) {
             self.rename(&file, window, cx);
         }
     }
@@ -127,7 +139,7 @@ impl FilesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(file) = self.selected_file(cx) {
+        if let Some(file) = self.selected_own_file(cx) {
             self.delete(&file, window, cx);
         }
     }
