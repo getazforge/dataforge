@@ -130,6 +130,8 @@ pub(crate) enum TxEffect {
     /// A T-SQL rollback. The name it may carry is a savepoint's, which keeps the
     /// transaction, or the transaction's own, which ends it: only the server can tell.
     RollsBack,
+    /// A rollback that opens another transaction in place of the one it ends.
+    Chains,
     None,
 }
 
@@ -149,6 +151,7 @@ pub(crate) fn effect_of(engine: Engine, statement: &df_sql::Statement<'_>) -> Tx
         // T-SQL has no `and chain`: the words after `commit` never say what is left.
         Some("commit") if tsql => TxEffect::Ends,
         Some("begin" | "start") => TxEffect::Begins,
+        Some("rollback" | "abort") if chains(statement.text) => TxEffect::Chains,
         // `rollback to savepoint` and `commit ... and chain` keep the transaction open.
         Some("commit" | "end" | "rollback" | "abort") if !keeps_transaction(statement.text) => {
             TxEffect::Ends
@@ -159,6 +162,11 @@ pub(crate) fn effect_of(engine: Engine, statement: &df_sql::Statement<'_>) -> Tx
 
 fn begins_tsql_transaction(text: &str) -> bool {
     opens_after_begin(words(text).get(1))
+}
+
+/// Whether the statement says `and chain`, comments between the two words or not.
+fn chains(text: &str) -> bool {
+    words(text).windows(2).any(|w| w == ["and", "chain"])
 }
 
 fn keeps_transaction(text: &str) -> bool {
@@ -301,6 +309,18 @@ mod tests {
                 "rollback transaction a".to_owned()
             )
         );
+    }
+
+    #[test]
+    fn a_chained_rollback_replaces_the_transaction() {
+        for sql in [
+            "rollback and chain",
+            "ROLLBACK WORK AND /* a */ CHAIN",
+            "abort and chain",
+        ] {
+            assert_eq!(effect(sql), TxEffect::Chains, "{sql}");
+        }
+        assert_eq!(effect("rollback and no chain"), TxEffect::Ends);
     }
 
     #[test]

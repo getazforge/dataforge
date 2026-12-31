@@ -1,7 +1,8 @@
-//! A script in one transaction that ends with its own `commit`, on a real server. The
-//! SQLite test uses a file of its own; a server's runs when its `DF_TEST_*_PORT` is set.
+//! A script in one transaction that ends with its own `commit` or `rollback and chain`,
+//! on a real server. The SQLite test uses a file of its own; a server's runs when its
+//! `DF_TEST_*_PORT` is set.
 
-use df_core::{QueryTab, ScriptMode, TxEnd, TxMode};
+use df_core::{ParamValues, QueryTab, ScriptMode, TxEnd, TxMode, TxState};
 use df_driver_api::{ConnectionConfig, ExecOutcome, Session};
 
 use crate::failed_commit::{pg, pg_config, sqlite, sqlite_config};
@@ -27,11 +28,58 @@ async fn commits(
         "{engine}: {run:?}"
     );
     assert!(run.first_error().is_none(), "{engine}: {run:?}");
-    let count = format!("select count(*) from {table}");
-    let ExecOutcome::Rows(set) = other.execute(&count, 1).await.unwrap() else {
-        panic!("{engine}: `{count}` returned no rows");
-    };
-    assert_eq!(set.rows[0][0].as_deref(), Some("1"), "{engine}");
+    assert_eq!(count(other, table).await, "1", "{engine}");
+}
+
+async fn count(session: &mut dyn Session, table: &str) -> String {
+    let sql = format!("select count(*) from {table}");
+    match session.execute(&sql, 1).await.unwrap() {
+        ExecOutcome::Rows(set) => set.rows[0][0].clone().unwrap(),
+        other => panic!("`{sql}`: {other:?}"),
+    }
+}
+
+/// Runs a script that ends with `rollback and chain`, then the same as typed statements
+/// of a manual tab, where the chained transaction stays open. `table` is left as it was.
+async fn chains(
+    session: Box<dyn Session>,
+    config: &ConnectionConfig,
+    other: &mut dyn Session,
+    table: &str,
+) {
+    let engine = config.engine;
+    let stored = count(other, table).await;
+    let insert = format!("insert into {table} values (2)");
+    let mut tab = QueryTab::new(session, config, TxMode::Manual);
+
+    let script = format!("{insert}; rollback and chain;");
+    let run = tab.run_script(&script, ScriptMode::SingleTransaction).await;
+
+    assert!(
+        matches!(run.transaction, Some(TxEnd::RolledBack)),
+        "{engine}: {run:?}"
+    );
+    assert_eq!(tab.tx_state(), TxState::Idle, "{engine}");
+    assert_eq!(count(other, table).await, stored, "{engine}");
+
+    for sql in [&insert, "rollback and chain", &insert] {
+        let result = tab.run_statement(sql, &ParamValues::new()).await;
+        assert!(result.outcome.is_ok(), "{engine}: {result:?}");
+    }
+    assert_eq!(tab.tx_state(), TxState::InTransaction, "{engine}");
+    // It also replaces a transaction a statement failed in.
+    let params = ParamValues::new();
+    let failed = tab.run_statement("select no_such_column", &params).await;
+    assert!(failed.outcome.is_err(), "{engine}: {failed:?}");
+    for sql in ["rollback and chain", &insert] {
+        let result = tab.run_statement(sql, &params).await;
+        assert!(result.outcome.is_ok(), "{engine}: {result:?}");
+    }
+    assert_eq!(tab.tx_state(), TxState::InTransaction, "{engine}");
+    // The last insert is in the chained transaction, not stored by itself.
+    assert_eq!(count(other, table).await, stored, "{engine}");
+    tab.rollback().await.unwrap();
+    assert_eq!(count(other, table).await, stored, "{engine}");
 }
 
 /// SQLite refuses a `begin` inside the script's transaction, so its script has none.
@@ -64,6 +112,8 @@ async fn postgres_reports_it() {
 
     let session = pg(&config, &password).await;
     commits(session, &config, other.as_mut(), &table, "begin;").await;
+    let session = pg(&config, &password).await;
+    chains(session, &config, other.as_mut(), &table).await;
 
     other.execute(&drop, 0).await.unwrap();
 }
@@ -78,7 +128,10 @@ async fn mysql_reports_it() {
         return;
     };
 
-    let session = df_driver_mysql::connect(&config, Some(&password)).await;
-    let session = Box::new(session.expect("connects"));
-    commits(session, &config, &mut other, &table, "begin;").await;
+    let connect = async || {
+        let session = df_driver_mysql::connect(&config, Some(&password)).await;
+        Box::new(session.expect("connects"))
+    };
+    commits(connect().await, &config, &mut other, &table, "begin;").await;
+    chains(connect().await, &config, &mut other, &table).await;
 }

@@ -160,7 +160,9 @@ impl QueryTab {
     /// mode the `begin` of the transaction the user later ends.
     async fn ready_for(&mut self, effect: TxEffect) -> Result<(), DriverError> {
         self.send_isolation().await?;
-        if self.mode == TxMode::Manual && self.state == TxState::Idle && effect == TxEffect::None {
+        // PostgreSQL refuses `and chain` with no transaction to end.
+        let needs_one = matches!(effect, TxEffect::None | TxEffect::Chains);
+        if self.mode == TxMode::Manual && self.state == TxState::Idle && needs_one {
             self.session
                 .execute(begin_statement(self.engine), 0)
                 .await?;
@@ -172,7 +174,7 @@ impl QueryTab {
 
 fn next_state(state: TxState, effect: TxEffect, succeeded: bool) -> TxState {
     match (effect, succeeded) {
-        (TxEffect::Begins, true) => TxState::InTransaction,
+        (TxEffect::Begins | TxEffect::Chains, true) => TxState::InTransaction,
         (TxEffect::Ends, true) => TxState::Idle,
         (_, false) if state.is_open() => TxState::Failed,
         _ => state,

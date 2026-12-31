@@ -35,6 +35,7 @@ pub enum TxEnd {
     Committed,
     /// The script's last statement was its own `commit`, and it succeeded.
     CommittedByScript,
+    /// Also when the script's last statement was its own `rollback and chain`.
     RolledBack,
     /// `begin`, `commit` or `rollback` failed, and the server keeps nothing of the
     /// script; or a statement ended the transaction itself, the script's own `commit`
@@ -162,16 +163,7 @@ impl QueryTab {
             }
         }
         if ended_early {
-            // A failure stops the run, so with nothing failed every statement succeeded.
-            let committed = run.not_run == 0
-                && run.failed() == 0
-                && statements
-                    .last()
-                    .is_some_and(|s| is_plain_commit(self.engine, s));
-            run.transaction = Some(match committed {
-                true => TxEnd::CommittedByScript,
-                false => TxEnd::Failed(CoreError::UnexpectedResult(ENDED_INSIDE.to_owned())),
-            });
+            run.transaction = Some(self.after_early_end(statements, &run).await);
         } else if single {
             run.transaction = Some(self.end_script_transaction(run.failed() == 0).await);
         }
@@ -193,6 +185,10 @@ impl QueryTab {
         result: &StatementResult,
         began: Option<&str>,
     ) -> bool {
+        // `rollback and chain` ends it and leaves another in its place.
+        if result.outcome.is_ok() && effect_of(self.engine, statement) == TxEffect::Chains {
+            return true;
+        }
         // Whatever ran, a `commit` or `rollback` the script wrote included: the tab's
         // state already says what is left.
         if !self.state.is_open() {
@@ -210,6 +206,35 @@ impl QueryTab {
             && transaction_id(&mut *self.session, self.engine)
                 .await
                 .is_some_and(|now| now != began)
+    }
+
+    /// How a run ended whose transaction was ended by the last statement it ran.
+    async fn after_early_end(
+        &mut self,
+        statements: &[df_sql::Statement<'_>],
+        run: &ScriptRun,
+    ) -> TxEnd {
+        let last_run = &statements[run.statements.len() - 1];
+        let chained = effect_of(self.engine, last_run) == TxEffect::Chains;
+        if chained {
+            // The transaction it opened is empty, and the run closes it as its own. Should
+            // that fail, the tab's state still shows it open.
+            let _ = self.rollback().await;
+        }
+        // A failure stops the run, so with nothing failed every statement succeeded.
+        if run.not_run == 0 && run.failed() == 0 {
+            if is_plain_commit(self.engine, last_run) {
+                return TxEnd::CommittedByScript;
+            }
+            // A commit the run went past was `and chain`, and did store.
+            let stored = statements
+                .iter()
+                .any(|s| matches!(s.first_keyword().as_deref(), Some("commit" | "end")));
+            if chained && !stored {
+                return TxEnd::RolledBack;
+            }
+        }
+        TxEnd::Failed(CoreError::UnexpectedResult(ENDED_INSIDE.to_owned()))
     }
 
     async fn end_script_transaction(&mut self, all_succeeded: bool) -> TxEnd {

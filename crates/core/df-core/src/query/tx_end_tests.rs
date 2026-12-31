@@ -52,6 +52,20 @@ async fn a_typed_commit_that_fails_follows_the_same_rule() {
 }
 
 #[tokio::test]
+async fn a_chained_rollback_leaves_a_transaction_even_after_a_failure() {
+    for engine in [Engine::Postgres, Engine::MySql] {
+        let mut tab = scripted_tab(engine, TxMode::Manual, &["nope"]);
+        run(&mut tab, "rollback and chain").await;
+        assert_eq!(tab.take_sent(), ["begin", "rollback and chain"], "{engine}");
+        assert_eq!(tab.tx_state(), TxState::InTransaction, "{engine}");
+
+        run(&mut tab, "nope").await;
+        run(&mut tab, "rollback and chain").await;
+        assert_eq!(tab.tx_state(), TxState::InTransaction, "{engine}");
+    }
+}
+
+#[tokio::test]
 async fn a_failed_commit_tran_leaves_what_sql_server_says() {
     let cases = [("0", TxState::Idle), ("1", TxState::InTransaction)];
     for (reported, expected) in cases {
