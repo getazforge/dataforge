@@ -136,21 +136,26 @@ const MYSQL: &[&str] = &[
 ];
 
 const SQLITE: &[&str] = &[
+    "add",
     "attach",
     "autoincrement",
     "detach",
+    "escape",
     "explain",
     "full",
     "glob",
     "isnull",
     "limit",
     "natural",
+    "nothing",
     "notnull",
     "offset",
     "pragma",
+    "raise",
     "recursive",
     "replace",
     "returning",
+    "transaction",
     "using",
     "vacuum",
 ];
