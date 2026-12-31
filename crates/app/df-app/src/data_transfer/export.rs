@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use df_core::export::{ExportOptions, to_insert, to_text};
+use df_core::export::{ExportOptions, to_insert, to_text, to_xlsx};
 use df_core::{CoreError, Format};
 use df_driver_api::{Engine, RowSet};
 use gpui_kit::*;
@@ -158,8 +158,13 @@ fn to_file(
             cx.spawn(async move |_| written.await)
         }
         ExportSource::Result(_, held) => cx.background_spawn(async move {
-            let text = text_of(None, &held, format);
-            write(&path, &text, &cancel).map_err(|error| error.to_string())?;
+            let bytes = match format {
+                Format::Xlsx(engine) => {
+                    to_xlsx(engine, &held.columns, &held.rows).map_err(|error| error.to_string())?
+                }
+                format => text_of(None, &held, format).into_bytes(),
+            };
+            write(&path, &bytes, &cancel).map_err(|error| error.to_string())?;
             Ok(held.rows.len() as u64)
         }),
     }
@@ -192,12 +197,12 @@ fn text(
 }
 
 /// Writes the file whole, or leaves none it has begun.
-fn write(path: &Path, text: &str, cancel: &AtomicBool) -> std::io::Result<()> {
+fn write(path: &Path, bytes: &[u8], cancel: &AtomicBool) -> std::io::Result<()> {
     let stopped = || Err(std::io::Error::other("the export was stopped"));
     if cancel.load(Ordering::Relaxed) {
         return stopped();
     }
-    let written = std::fs::File::create(path)?.write_all(text.as_bytes());
+    let written = std::fs::File::create(path)?.write_all(bytes);
     if written.is_ok() && !cancel.load(Ordering::Relaxed) {
         return Ok(());
     }

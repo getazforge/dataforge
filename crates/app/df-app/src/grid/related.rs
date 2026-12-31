@@ -1,7 +1,7 @@
 //! Going from a cell to the rows that a foreign key ties to it: the one it points to, and
 //! those that point to it.
 
-use df_core::keymap::{Action, Keymap};
+use df_core::keymap::Action;
 use df_driver_api::Engine;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
@@ -14,6 +14,7 @@ use super::commands::GoToRelated;
 use super::delegate::GridDelegate;
 use super::switch::{Switch, TableName};
 use crate::popup::{MENU_WIDTH, menu_icon, menu_item};
+use crate::preferences;
 
 const TITLE: &str = "Go to related rows";
 
@@ -139,8 +140,8 @@ pub(super) fn related_entry(
             list(menu, &targets, &table)
         });
     }
-    let chord = Keymap::base().chord(Action::GoToRelated);
-    let item = menu_item("go-to-related", TITLE, Some(IconName::Link2), chord);
+    let keys = preferences::keymap(cx).shortcut(Action::GoToRelated);
+    let item = menu_item("go-to-related", TITLE, Some(IconName::Link2), keys);
     menu.min_w(MENU_WIDTH)
         .item(match targets.into_iter().next() {
             Some(target) => goes(item, target, table),

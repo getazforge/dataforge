@@ -80,20 +80,11 @@ impl Available {
     }
 }
 
-/// Every console asks for the bindings, and the first one makes them.
 pub(super) fn bind_keys(cx: &mut App) {
-    let bound = cx
-        .key_bindings()
-        .borrow()
-        .bindings_for_action(&Execute)
-        .next()
-        .is_some();
-    if !bound {
-        shortcuts::bind(Action::Execute, Execute, CONTEXT, cx);
-        shortcuts::bind(Action::GoToDefinition, GoToDefinition, CONTEXT, cx);
-        shortcuts::bind(Action::FindUsages, FindUsages, CONTEXT, cx);
-        shortcuts::bind(Action::QuickDocumentation, Document, CONTEXT, cx);
-    }
+    shortcuts::bind(Action::Execute, Execute, CONTEXT, cx);
+    shortcuts::bind(Action::GoToDefinition, GoToDefinition, CONTEXT, cx);
+    shortcuts::bind(Action::FindUsages, FindUsages, CONTEXT, cx);
+    shortcuts::bind(Action::QuickDocumentation, Document, CONTEXT, cx);
 }
 
 impl ConsolePanel {

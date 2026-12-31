@@ -1,13 +1,13 @@
 //! The command palette's search.
 
 use super::{Command, commands};
-use crate::keymap::{Chord, Keymap};
+use crate::keymap::{Keymap, Shortcut};
 
 /// A command found by the palette, with the shortcut to show beside it.
 #[derive(Debug)]
 pub struct Match {
     pub command: &'static Command,
-    pub chord: Option<Chord>,
+    pub shortcut: Option<Shortcut>,
 }
 
 /// How well a title matches, best first.
@@ -44,7 +44,7 @@ pub fn search(query: &str, recent: &[&str], keymap: &Keymap) -> Vec<Match> {
         .into_iter()
         .map(|(_, command)| Match {
             command,
-            chord: command.chord(keymap),
+            shortcut: command.shortcut(keymap),
         })
         .collect()
 }
@@ -190,8 +190,8 @@ mod tests {
     #[test]
     fn a_match_carries_the_chord_of_the_keymap() {
         let keymap = Keymap::base();
-        let chord = |query| search(query, &[], &keymap)[0].chord;
-        assert_eq!(chord("open data"), keymap.chord(Action::OpenData));
+        let chord = |query| search(query, &[], &keymap)[0].shortcut;
+        assert_eq!(chord("open data"), keymap.shortcut(Action::OpenData));
         assert_eq!(chord("truncate"), None);
     }
 

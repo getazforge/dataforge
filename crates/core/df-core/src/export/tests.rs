@@ -6,8 +6,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use df_driver_api::{Column, Engine, Row};
 
 use super::*;
+#[path = "../../tests/it/xlsx.rs"]
+mod sheet;
+
 use crate::test_session::Scripted;
 
+const XLSX: Format = Format::Xlsx(Engine::Postgres);
 const INSERT: Format = Format::Insert(Engine::Postgres);
 const UPDATE: Format = Format::Update(Engine::Postgres);
 const WHERE: Format = Format::Where(Engine::Postgres);
@@ -104,25 +108,38 @@ async fn insert_writes_every_row_of_several_batches() {
     assert_eq!(progress, [1_000, 2_000, 2_005]);
 }
 
-#[tokio::test]
-async fn insert_writes_into_the_table_it_is_given() {
-    let path = file("sql-table");
-
+/// Exports the rows of `table` to `path`, with nobody to stop it or to hear of it.
+async fn write_table(
+    session: &mut Scripted,
+    table: &Table<'_>,
+    path: &Path,
+    format: Format,
+) -> Result<u64, CoreError> {
     export_table(
-        &mut session(result(1)),
+        session,
         "select",
-        Some(&Table {
-            name: "s.\"My Table\"",
-            key: &[],
-            columns: 2,
-        }),
-        Output::File(&path),
-        options(INSERT),
+        Some(table),
+        Output::File(path),
+        options(format),
         &AtomicBool::new(false),
         &mut |_| {},
     )
     .await
-    .expect("the export succeeds");
+}
+
+#[tokio::test]
+async fn insert_writes_into_the_table_it_is_given() {
+    let path = file("sql-table");
+    let table = Table {
+        name: "s.\"My Table\"",
+        bare_name: "My Table",
+        key: &[],
+        columns: 2,
+    };
+
+    write_table(&mut session(result(1)), &table, &path, INSERT)
+        .await
+        .expect("the export succeeds");
 
     assert_eq!(
         std::fs::read_to_string(&path).expect("the file is read"),
@@ -144,6 +161,7 @@ async fn an_empty_result_keeps_only_the_markdown_header() {
 async fn a_cancelled_export_stops_the_server_and_removes_its_file() {
     for (name, format) in [
         ("md", Format::Markdown),
+        ("xlsx", XLSX),
         ("insert", INSERT),
         ("update", UPDATE),
         ("where", WHERE),
@@ -181,6 +199,7 @@ fn key() -> Vec<String> {
 fn keyed(key: &[String]) -> Table<'_> {
     Table {
         name: "s.t",
+        bare_name: "t",
         key,
         columns: 2,
     }
@@ -241,17 +260,9 @@ async fn an_empty_result_writes_no_condition_and_no_update() {
     let (clause, _) = exported("where-empty", WHERE, Vec::new()).await;
     let path = file("update-empty");
 
-    export_table(
-        &mut session(Vec::new()),
-        "select",
-        Some(&keyed(&key())),
-        Output::File(&path),
-        options(UPDATE),
-        &AtomicBool::new(false),
-        &mut |_| {},
-    )
-    .await
-    .expect("the export succeeds");
+    write_table(&mut session(Vec::new()), &keyed(&key()), &path, UPDATE)
+        .await
+        .expect("the export succeeds");
 
     assert_eq!(clause, "");
     assert_eq!(
@@ -295,9 +306,15 @@ async fn update_is_refused_before_the_query_is_sent_or_the_file_touched() {
 #[tokio::test]
 async fn a_text_is_the_file_until_it_does_not_fit() {
     let rows = result(BATCH_ROWS + 5);
-    let expected = to_text(&columns(), &rows, options(Format::Csv));
+    let csv = to_text(&columns(), &rows, options(Format::Csv));
+    let tsv = to_text(&columns(), &rows, options(Format::Tsv));
 
-    for (room, fits) in [(expected.len(), true), (expected.len() - 1, false)] {
+    // The text of a workbook is TSV.
+    for (format, expected, room, fits) in [
+        (Format::Csv, &csv, csv.len(), true),
+        (Format::Csv, &csv, csv.len() - 1, false),
+        (XLSX, &tsv, tsv.len(), true),
+    ] {
         let mut session = session(rows.clone());
         let mut text = LimitedText::new(room);
         let written = export_table(
@@ -305,7 +322,7 @@ async fn a_text_is_the_file_until_it_does_not_fit() {
             "select",
             None,
             Output::Text(&mut text),
-            options(Format::Csv),
+            options(format),
             &AtomicBool::new(false),
             &mut |_| {},
         )
@@ -317,9 +334,59 @@ async fn a_text_is_the_file_until_it_does_not_fit() {
             Ok(count) => {
                 assert!(fits);
                 assert_eq!(count, rows.len() as u64);
-                assert_eq!(text.into_string(), expected);
+                assert_eq!(text.into_string(), *expected);
             }
             Err(error) => assert!(!fits && matches!(error, CoreError::TooLargeToCopy(_))),
         }
+    }
+}
+
+#[tokio::test]
+async fn a_sheet_is_named_after_its_table_and_holds_every_batch() {
+    let path = file("xlsx-batches");
+    let rows = result(BATCH_ROWS + 5);
+
+    write_table(&mut session(rows.clone()), &keyed(&key()), &path, XLSX)
+        .await
+        .expect("the export succeeds");
+
+    let (name, cells) = sheet::read(&path);
+    assert_eq!(name, "t");
+    assert_eq!(cells[0], [r#""id""#, r#""Note""#]);
+    // A cell does not tell NULL from the empty string.
+    assert_eq!(cells[1..3], [[r#""0""#], [r#""1""#]]);
+    assert_eq!(cells[3], [r#""2""#, r#""it's a|b""#]);
+    assert_eq!(cells[4][1], r#""one\ntwo""#);
+    assert_eq!(cells[1_005], [r#""1004""#, r#""ñandú 😀""#]);
+    assert_eq!(cells.len(), 1_006);
+
+    // The same rows without a table, already held.
+    std::fs::write(&path, to_xlsx(Engine::Postgres, &columns(), &rows).unwrap()).unwrap();
+    let held = sheet::read(&path);
+    std::fs::remove_file(path).expect("the file is removed");
+    assert_eq!(held, ("Result".to_owned(), cells));
+}
+
+#[tokio::test]
+async fn a_text_no_cell_holds_stops_the_export_at_its_place() {
+    let path = file("xlsx-long");
+    // Two UTF-16 units each, which is what a cell counts.
+    for (faces, fits) in [(16_383, true), (16_384, false)] {
+        let mut rows = result(BATCH_ROWS + 5);
+        rows[BATCH_ROWS + 1][1] = Some("😀".repeat(faces));
+        let mut session = session(rows);
+
+        let written = write_table(&mut session, &keyed(&key()), &path, XLSX).await;
+
+        assert_eq!(path.exists(), fits);
+        assert_eq!(session.cancelled.0.load(Ordering::Relaxed), !fits);
+        let Err(error) = written else {
+            std::fs::remove_file(&path).expect("the file is removed");
+            continue;
+        };
+        assert_eq!(
+            error.to_string(),
+            "row 1002, column Note: a cell of an XLSX file holds up to 32,767 characters"
+        );
     }
 }
