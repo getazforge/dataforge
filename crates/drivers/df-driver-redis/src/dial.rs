@@ -1,6 +1,7 @@
 //! How the server is reached, again too: stopping a command takes a second connection.
 
 use std::io;
+use std::sync::Arc;
 
 use df_driver_api::{ConnectionConfig, DriverError, ErrorKind, SslMode};
 use redis::aio::MultiplexedConnection;
@@ -41,7 +42,7 @@ impl Dialer {
                 let name = ServerName::try_from(config.host.clone())
                     .map_err(|err| failed(format!("invalid host name: {err}")))?;
                 Some(Tls {
-                    connector: TlsConnector::from(std::sync::Arc::new(client)),
+                    connector: TlsConnector::from(Arc::new(client)),
                     host: config.host.clone(),
                     name,
                 })
