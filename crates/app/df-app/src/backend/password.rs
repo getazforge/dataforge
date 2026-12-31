@@ -72,6 +72,25 @@ impl Core {
         source.open(&saved, typed).await
     }
 
+    /// What a tool that connects by itself needs typed; `None` when the password is kept,
+    /// or the user cancels.
+    pub(super) async fn typed_password(
+        &self,
+        source: &ActiveSource,
+        saved: &SavedProfile,
+    ) -> Result<Option<Secret>, CoreError> {
+        if !source.must_ask(saved) {
+            return Ok(None);
+        }
+        if saved.storage == PasswordStorage::Session {
+            // Kept once a server accepts it, which a tool's failure does not tell.
+            self.session().await?;
+            return Ok(None);
+        }
+        let _turn = self.passwords.turn.lock().await;
+        Ok(self.passwords.ask(&saved.profile.config.name).await)
+    }
+
     /// [`Self::session`] for work the user did not ask for: it fails instead of asking.
     pub(super) async fn session_without_asking(&self) -> Result<Box<dyn Session>, CoreError> {
         let source = self.source();
@@ -82,7 +101,7 @@ impl Core {
 impl ActiveSource {
     /// The source with its password kept as the file says now, which the settings change
     /// too.
-    fn current(&self) -> SavedProfile {
+    pub(super) fn current(&self) -> SavedProfile {
         let mut saved = self.saved.clone();
         if let Ok(now) = self.store.load(&saved.profile.config.name) {
             saved.storage = now.storage;

@@ -1,12 +1,11 @@
 //! The content of the "Export" dialog: the format and its options, the file, and the first
 //! rows as they are going to be written. It runs nothing.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use df_core::workspace::{ExportChoice, FieldChoice};
 use df_core::{CsvFormat, Format};
 use df_driver_api::RowSet;
-use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -17,39 +16,12 @@ use super::export::{Destination, ExportSource};
 use super::{closing_button, dialog_buttons, discard_buttons};
 use crate::dialog::{DialogBody, message};
 use crate::form_layout::{check_row, line, row};
-use crate::icons::icon_button;
+use crate::transfer::{PathField, PathFor, Place, Transfer};
 use crate::{project_store, transfer};
 
 const NULL_WIDTH: Pixels = px(200.);
 
 type Run = Box<dyn Fn(ExportSource, Format, Destination, &mut App)>;
-
-/// What is at the path of the file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Place {
-    /// Not looked at yet.
-    Unknown,
-    Free,
-    /// A file, which the export replaces.
-    Taken,
-    Invalid(&'static str),
-}
-
-impl Place {
-    fn of(path: &Path) -> Self {
-        if !path.is_absolute() || path.file_name().is_none() {
-            Self::Invalid("Not a full path")
-        } else if path.is_dir() {
-            Self::Invalid("This is a folder")
-        } else if !path.parent().is_some_and(Path::is_dir) {
-            Self::Invalid("No such folder")
-        } else if path.exists() {
-            Self::Taken
-        } else {
-            Self::Free
-        }
-    }
-}
 
 pub(super) struct ExportView {
     source: ExportSource,
@@ -58,19 +30,18 @@ pub(super) struct ExportView {
     /// The same with the options chosen here, when it is delimited text.
     fields: Option<CsvFormat>,
     pub(super) null_text: Entity<InputState>,
-    path: Entity<InputState>,
-    place: Place,
+    pub(super) file: Entity<PathField>,
+    file_input: Entity<InputState>,
     rows: Option<RowSet>,
     pub(super) preview: Vec<SharedString>,
     error: Option<SharedString>,
     /// What the dialog opened with.
-    first: (Format, String),
+    first: (Format, PathBuf),
     /// Asking whether to lose what was changed.
     discarding: bool,
     run: Run,
     _reading: Task<()>,
-    looking: Task<()>,
-    _typed: [Subscription; 2],
+    _changed: [Subscription; 2],
 }
 
 impl ExportView {
@@ -84,22 +55,17 @@ impl ExportView {
         let nulls = fields.as_ref().map(|fields| fields.null_text.clone());
         let null_text =
             cx.new(|cx| InputState::new(window, cx).default_value(nulls.unwrap_or_default()));
-        let file = format!("{}.{}", file_stem(source.name()), format.extension());
-        let file = std::env::home_dir().unwrap_or_default().join(file);
-        let file = file.to_string_lossy().into_owned();
-        let path = cx.new(|cx| InputState::new(window, cx).default_value(file.clone()));
-        let typed = [
+        let path = transfer::proposed_file(source.name(), format.extension());
+        let path_for = PathFor::NewFile(Transfer::Export);
+        let file = cx.new(|cx| PathField::new("export-path", "File", path_for, &path, window, cx));
+        let changed = [
             cx.subscribe(&null_text, |this, input, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     let text = input.read(cx).value().to_string();
                     this.set_fields(|fields| fields.null_text = text, cx);
                 }
             }),
-            cx.subscribe(&path, |this, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    this.look_at_path(cx);
-                }
-            }),
+            cx.observe(&file, |_, _, cx| cx.notify()),
         ];
         let rows = source.first_rows(cx);
         let reading = cx.spawn(async move |this, cx| {
@@ -118,20 +84,18 @@ impl ExportView {
             format,
             fields,
             null_text,
-            path,
-            place: Place::Unknown,
+            file_input: file.read(cx).input().clone(),
+            file,
             rows: None,
             preview: Vec::new(),
             error: None,
-            first: (Format::Csv, file),
+            first: (Format::Csv, path),
             discarding: false,
             run,
             _reading: reading,
-            looking: Task::ready(()),
-            _typed: typed,
+            _changed: changed,
         };
         view.first.0 = view.chosen();
-        view.look_at_path(cx);
         view
     }
 
@@ -145,14 +109,10 @@ impl ExportView {
 
     /// Takes `format` with its own options, and gives the file its extension.
     pub fn choose_format(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
-        let mut path = self.path(cx);
-        if path
-            .extension()
-            .is_some_and(|e| e == self.format.extension())
-        {
-            path.set_extension(format.extension());
-            self.set_path(&path, window, cx);
-        }
+        let (from, to) = (self.format.extension(), format.extension());
+        self.file.update(cx, |file, cx| {
+            file.change_extension(from, to, window, cx);
+        });
         self.fields = format.delimited(true);
         self.format = format;
         let nulls = self.fields.as_ref().map(|fields| fields.null_text.clone());
@@ -167,44 +127,6 @@ impl ExportView {
             change(fields);
         }
         self.write_preview(cx);
-    }
-
-    fn path(&self, cx: &App) -> PathBuf {
-        PathBuf::from(self.path.read(cx).value().as_ref())
-    }
-
-    pub fn set_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let path = path.to_string_lossy().into_owned();
-        self.path
-            .update(cx, |input, cx| input.set_value(path, window, cx));
-        self.look_at_path(cx);
-    }
-
-    fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = transfer::new_file(&self.path(cx), cx);
-        cx.spawn_in(window, async move |this, cx| {
-            if let Some(path) = chosen.await {
-                // The view goes with its dialog.
-                let _ = this.update_in(cx, |this, window, cx| this.set_path(&path, window, cx));
-            }
-        })
-        .detach();
-    }
-
-    fn look_at_path(&mut self, cx: &mut Context<Self>) {
-        self.place = Place::Unknown;
-        let path = self.path(cx);
-        // The folder may be on a slow disk.
-        let place = cx.background_spawn(async move { Place::of(&path) });
-        self.looking = cx.spawn(async move |this, cx| {
-            let place = place.await;
-            // The view goes with its dialog.
-            let _ = this.update(cx, |this, cx| {
-                this.place = place;
-                cx.notify();
-            });
-        });
-        cx.notify();
     }
 
     /// Why the format cannot be written as it is described.
@@ -267,32 +189,21 @@ impl ExportView {
                 .child(input.w(NULL_WIDTH))
                 .children(error.map(|error| message("export-null-error", error, danger)))
         });
-        let invalid = match self.place {
-            Place::Invalid(why) => Some(message("export-path-error", why.into(), danger)),
-            _ => None,
-        };
-        let path = Input::new(&self.path).small().aria_label("File");
         v_flex()
             .gap_2()
             .child(row("Source").child(line("export-source", self.source.label().into())))
             .child(row("Format").child(format))
             .children(header)
             .children(null_text)
-            .child(
-                row("File")
-                    .child(div().id("export-path").test_support().flex_1().child(path))
-                    .child(
-                        icon_button("export-browse", IconName::FolderOpen, "Browse")
-                            .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx))),
-                    )
-                    .children(invalid),
-            )
+            .child(row("File").child(self.file.clone()))
     }
 
     fn buttons(&self, cx: &mut Context<Self>) -> Div {
         let valid = self.invalid().is_none();
         let action = Button::new("export-run");
-        let action = match self.place {
+        let file = self.file.read(cx);
+        let usable = file.is_usable();
+        let action = match file.place() {
             Place::Taken => action.label("Replace file").danger(),
             _ => action.label("Export").primary(),
         };
@@ -306,8 +217,11 @@ impl ExportView {
             ))
             .child(dialog_buttons(
                 action,
-                valid && matches!(self.place, Place::Free | Place::Taken),
-                |this: &mut Self, _, cx| this.go(Destination::File(this.path(cx)), cx),
+                valid && usable,
+                |this: &mut Self, _, cx| {
+                    let path = this.file.read(cx).path(cx);
+                    this.go(Destination::File(path), cx);
+                },
                 cx,
             ))
     }
@@ -331,20 +245,15 @@ fn last_choice(source: &ExportSource, cx: &App) -> (Format, Option<CsvFormat>) {
     (format, fields)
 }
 
-/// A table's name without what a path gives a meaning to.
-fn file_stem(name: &str) -> String {
-    name.replace(['/', '\\'], "_")
-}
-
 impl DialogBody for ExportView {
     fn first_input(&self) -> Option<&Entity<InputState>> {
-        Some(&self.path)
+        Some(&self.file_input)
     }
 
     /// With something changed the first Escape asks, and another goes back to it.
     fn allows_close(&mut self, cx: &mut Context<Self>) -> bool {
         let (format, path) = &self.first;
-        if *format == self.chosen() && *path == self.path.read(cx).value().as_ref() {
+        if *format == self.chosen() && *path == self.file.read(cx).path(cx) {
             return true;
         }
         self.discarding = !self.discarding;

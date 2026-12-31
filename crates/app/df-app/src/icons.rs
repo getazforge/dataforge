@@ -45,6 +45,7 @@ icon_assets!(
         FolderX,
         Funnel,
         Grid2x2Plus,
+        HardDriveDownload,
         Hash,
         Hourglass,
         KeyRound,

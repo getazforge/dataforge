@@ -61,7 +61,7 @@ impl DumpFormat {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DumpOptions {
     /// Path of `pg_dump` or `mysqldump`; a bare name is looked up on `PATH`.
     pub tool: PathBuf,

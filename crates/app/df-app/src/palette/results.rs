@@ -9,7 +9,7 @@ use gpui_kit::component::{ActiveTheme, Disableable};
 use gpui_kit::*;
 
 use crate::console::{self, ConsoleCommand};
-use crate::explorer::{ExplorerPanel, Node, object_icon};
+use crate::explorer::{DUMP, ExplorerPanel, Node, object_icon};
 use crate::grid::{GridCommand, Takes};
 use crate::layouts::{self, LayoutCommand};
 use crate::popup;
@@ -87,6 +87,8 @@ pub struct Available {
     pub files: bool,
     /// Whether the explorer has a data source or a folder selected.
     pub movable: bool,
+    /// Whether the explorer has a database selected that can be dumped.
+    pub database: bool,
 }
 
 impl Targets<'_> {
@@ -108,7 +110,9 @@ impl Targets<'_> {
                 | AppCommand::FindAction => true,
             })
         } else {
-            self.on_node(command) || self.on_name(command)
+            self.on_node(command)
+                || self.on_name(command)
+                || (self.available.database && command.id() == DUMP)
         }
     }
 
