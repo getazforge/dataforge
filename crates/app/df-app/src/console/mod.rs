@@ -160,7 +160,7 @@ impl ConsolePanel {
                 .line_number(true)
                 .default_value(text)
         });
-        source::set_language(&editor, &backend, backend.engine(), &explorer, cx);
+        source::set_language(&editor, &backend, number, backend.engine(), &explorer, cx);
         let output = cx.new(|cx| ConsoleOutput::new(backend.clone(), window, cx));
         cx.observe(&output, |this, output, cx| {
             let running = output.read(cx).is_running();

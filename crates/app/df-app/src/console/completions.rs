@@ -26,6 +26,8 @@ const FIRST: [&str; 16] = [
 pub(super) struct ConsoleCompletions {
     /// `None` for a source whose names the core does not complete, or while there is none.
     core: Option<Backend>,
+    /// The console it completes, whose session says the database it is in.
+    console: u64,
     /// Knows whether the source is connected.
     explorer: WeakEntity<ExplorerPanel>,
     /// The dialect whose keywords are offered. `None` for MongoDB, whose expressions have
@@ -37,6 +39,7 @@ impl ConsoleCompletions {
     /// `dialect` is `None` for MongoDB.
     pub(super) fn new(
         backend: &Backend,
+        console: u64,
         dialect: Option<Dialect>,
         explorer: WeakEntity<ExplorerPanel>,
     ) -> Self {
@@ -45,6 +48,7 @@ impl ConsoleCompletions {
             matches!(engine, Ok(engine) if !matches!(engine, Engine::Sqlite | Engine::Redis));
         Self {
             core: known.then(|| backend.clone()),
+            console,
             explorer,
             dialect,
         }
@@ -95,7 +99,7 @@ impl CompletionProvider for ConsoleCompletions {
         // The core is asked where the word starts, without it: it knows `from` and `join`
         // only up to the first letter, and would keep the word from being a new alias.
         let rest = text.slice(offset..text.len()).to_string();
-        let answer = core.complete(before + &rest, start);
+        let answer = core.complete(self.console, before + &rest, start);
         cx.spawn(async move |_| {
             // A core that cannot answer leaves the keywords.
             let suggestions = answer.await.unwrap_or_default();

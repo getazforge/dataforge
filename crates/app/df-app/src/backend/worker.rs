@@ -24,7 +24,11 @@ pub(super) async fn serve(core: Core, mut commands: mpsc::UnboundedReceiver<Comm
         match command {
             // Taken in order, so that a run never reopens a session closed after it.
             Command::Query(command) => queries.handle(command),
-            Command::Browse(command) => {
+            Command::Browse(mut command) => {
+                // Read here: the console's task can be busy with a statement.
+                if let BrowseCommand::Complete(request) = &mut command {
+                    request.current_schema = queries.current_schema(request.console);
+                }
                 let core = core.clone();
                 browsing.spawn(async move { core.handle(command).await });
             }
