@@ -2,13 +2,17 @@
 //! keep their JSON types and numbers are copied digit for digit, never through a
 //! float, so no precision is lost; NULL is `null` and the empty string is `""`.
 
-use df_driver_api::{Column, Row};
+use df_driver_api::{Column, Engine, Row};
 
-/// The JSON type a column's values take, from the PostgreSQL type name.
+use crate::transfer::Class;
+
+/// The JSON type a column's values take, from the type name its driver reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
-    Integer,
-    Decimal,
+    /// Copied as the server wrote it.
+    Number,
+    /// PostgreSQL's `numeric` and floats, written in their shortest form.
+    Shortest,
     Bool,
     Text,
 }
@@ -16,10 +20,23 @@ enum Kind {
 impl Kind {
     fn of(column: &Column) -> Self {
         match column.type_name.as_str() {
-            "int2" | "int4" | "int8" | "oid" => Self::Integer,
-            "numeric" | "float4" | "float8" => Self::Decimal,
+            "numeric" | "float4" | "float8" => Self::Shortest,
             "bool" => Self::Bool,
-            _ => Self::Text,
+            "oid" => Self::Number,
+            // A year is a date part, and stays text.
+            "year" => Self::Text,
+            // No engine is known here: SQL Server's reading is the one that has `money`,
+            // and the others' number names mean numbers to it too.
+            name => match Class::of(Engine::SqlServer, name) {
+                Class::SmallInt
+                | Class::Int
+                | Class::BigInt
+                | Class::UnsignedBig
+                | Class::Decimal(_)
+                | Class::Real
+                | Class::Double => Self::Number,
+                _ => Self::Text,
+            },
         }
     }
 }
@@ -54,8 +71,12 @@ pub(super) fn end(out: &mut Vec<u8>, wrote_rows: bool) {
 fn value_json(out: &mut Vec<u8>, kind: Kind, value: Option<&str>) {
     match (kind, value) {
         (_, None) => out.extend_from_slice(b"null"),
-        (Kind::Integer, Some(text)) => out.extend_from_slice(text.as_bytes()),
-        (Kind::Decimal, Some(text)) => decimal(out, text),
+        // SQLite's declared types are only hints and MySQL's `zerofill` pads with zeros,
+        // so a value that is no JSON number stays a string.
+        (Kind::Number, Some(text)) if serde_json::from_str::<serde_json::Number>(text).is_ok() => {
+            out.extend_from_slice(text.as_bytes());
+        }
+        (Kind::Shortest, Some(text)) => shortest(out, text),
         (Kind::Bool, Some("t")) => out.extend_from_slice(b"true"),
         (Kind::Bool, Some("f")) => out.extend_from_slice(b"false"),
         (_, Some(text)) => string(out, text),
@@ -65,14 +86,14 @@ fn value_json(out: &mut Vec<u8>, kind: Kind, value: Option<&str>) {
 /// Writes a decimal in its shortest exact form with at least one fractional digit
 /// (`1.50` → `1.5`, `-2` → `-2.0`). NaN and infinities have no JSON number and
 /// stay strings.
-fn decimal(out: &mut Vec<u8>, text: &str) {
+fn shortest(out: &mut Vec<u8>, text: &str) {
     if !text
         .bytes()
         .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b'.'))
     {
         return string(out, text);
     }
-    let shortest = match text.split_once('.') {
+    let short = match text.split_once('.') {
         None => format!("{text}.0"),
         Some((whole, fraction)) => {
             let fraction = fraction.trim_end_matches('0');
@@ -82,7 +103,7 @@ fn decimal(out: &mut Vec<u8>, text: &str) {
             )
         }
     };
-    out.extend_from_slice(shortest.as_bytes());
+    out.extend_from_slice(short.as_bytes());
 }
 
 fn string(out: &mut Vec<u8>, text: &str) {
@@ -115,14 +136,93 @@ mod tests {
 
     #[test]
     fn decimals_are_exact_and_shortest() {
-        assert_eq!(json(Some("1.50"), Kind::Decimal), "1.5");
-        assert_eq!(json(Some("-2.00"), Kind::Decimal), "-2.0");
-        assert_eq!(json(Some("7"), Kind::Decimal), "7.0");
+        assert_eq!(json(Some("1.50"), Kind::Shortest), "1.5");
+        assert_eq!(json(Some("-2.00"), Kind::Shortest), "-2.0");
+        assert_eq!(json(Some("7"), Kind::Shortest), "7.0");
         assert_eq!(
-            json(Some("12345678901234567890.123"), Kind::Decimal),
+            json(Some("12345678901234567890.123"), Kind::Shortest),
             "12345678901234567890.123"
         );
-        assert_eq!(json(Some("NaN"), Kind::Decimal), "\"NaN\"");
+        assert_eq!(json(Some("NaN"), Kind::Shortest), "\"NaN\"");
+    }
+
+    /// Writes `value` as a column of each type, which all give `expected`.
+    fn assert_written(type_names: &[&str], value: &str, expected: &str) {
+        for type_name in type_names {
+            let column = Column {
+                name: "c".into(),
+                type_name: (*type_name).into(),
+            };
+            let written = json(Some(value), Kind::of(&column));
+            assert_eq!(written, expected, "{type_name} {value}");
+        }
+    }
+
+    #[test]
+    fn mysql_and_mariadb_numbers() {
+        let names = [
+            "tinyint",
+            "smallint",
+            "mediumint",
+            "int",
+            "bigint",
+            "bigint unsigned",
+            "int unsigned",
+            "decimal",
+            "decimal unsigned",
+            "float",
+            "double",
+        ];
+        assert_written(&names, "7", "7");
+        assert_written(&["double"], "1e30", "1e30");
+        assert_written(&["int unsigned"], "007", "\"007\"");
+        assert_written(&["year", "bit", "varchar"], "7", "\"7\"");
+    }
+
+    #[test]
+    fn a_mysql_decimal_keeps_its_digits() {
+        assert_written(&["decimal"], "12345678.90", "12345678.90");
+    }
+
+    #[test]
+    fn sql_server_numbers() {
+        let names = [
+            "tinyint",
+            "smallint",
+            "int",
+            "bigint",
+            "decimal",
+            "numeric",
+            "real",
+            "float",
+            "money",
+            "smallmoney",
+        ];
+        // `numeric` is PostgreSQL's name too, so it is written as PostgreSQL's is.
+        assert_written(&names, "7.5", "7.5");
+        assert_written(&["float"], "inf", "\"inf\"");
+        assert_written(&["bit"], "1", "\"1\"");
+    }
+
+    #[test]
+    fn sqlite_numbers_are_named_as_declared() {
+        let names = ["INTEGER", "REAL", "DECIMAL(10,2)", "Double"];
+        assert_written(&names, "7", "7");
+        // A column holds what it was given, whatever it is declared as.
+        assert_written(&["INTEGER"], "seven", "\"seven\"");
+    }
+
+    #[test]
+    fn mongodb_numbers() {
+        assert_written(&["int", "long", "double", "decimal"], "7", "7");
+        assert_written(&["double"], "NaN", "\"NaN\"");
+    }
+
+    #[test]
+    fn postgres_numbers() {
+        assert_written(&["int2", "int4", "int8", "oid"], "7", "7");
+        assert_written(&["numeric", "float4", "float8"], "7.50", "7.5");
+        assert_written(&["_int4", "money"], "$7.00", "\"$7.00\"");
     }
 
     #[test]
