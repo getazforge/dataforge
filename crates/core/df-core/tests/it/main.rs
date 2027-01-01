@@ -20,6 +20,7 @@ mod parameters;
 mod postgres;
 mod related;
 mod saved_formats;
+mod savepoint;
 mod script_commit;
 mod sqlite;
 mod xlsx;

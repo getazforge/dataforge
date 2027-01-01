@@ -8,7 +8,7 @@
 //! password from a private option file, and refuse a bastion or TLS.
 
 mod command;
-mod file;
+pub(crate) mod file;
 mod mysql;
 mod program;
 mod run;

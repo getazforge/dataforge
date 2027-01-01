@@ -1,4 +1,4 @@
-//! The file a dump writes: the chosen one is replaced only by a whole dump.
+//! The file a dump or an export writes: the chosen one is replaced only by a whole one.
 
 use std::fs::{File, Metadata};
 use std::io;
@@ -6,17 +6,18 @@ use std::path::{Path, PathBuf};
 
 use crate::json_file::temporary_beside;
 
-/// Where the tool writes: a new file beside the chosen one, which takes its place when
-/// the dump is kept and is removed otherwise. What is not a file, such as a pipe or a
+/// Where to write: a new file beside the chosen one, which takes its place when it is
+/// kept and is removed otherwise. What is not a file, such as a pipe or a
 /// device, holds nothing to keep and is written as it is.
-pub(super) struct Output {
+#[derive(Debug)]
+pub struct Output {
     target: PathBuf,
     /// The new file, until it replaces the target or has to stay.
     new: Option<PathBuf>,
 }
 
 impl Output {
-    pub(super) fn create(chosen: &Path) -> io::Result<Self> {
+    pub fn create(chosen: &Path) -> io::Result<Self> {
         Self::beside(chosen).map_err(|err| {
             let message = format!("could not write {}: {err}", chosen.display());
             io::Error::new(err.kind(), message)
@@ -69,14 +70,14 @@ impl Output {
         self.new.as_deref()
     }
 
-    /// The file the tool is to write.
-    pub(super) fn path(&self) -> &Path {
+    /// The file to write.
+    pub fn path(&self) -> &Path {
         self.new.as_deref().unwrap_or(&self.target)
     }
 
-    /// Puts the whole dump in the chosen file's place. When that fails, the new file
+    /// Puts the whole file in the chosen file's place. When that fails, the new file
     /// stays and the error names it.
-    pub(super) async fn keep(mut self) -> io::Result<()> {
+    pub async fn keep(mut self) -> io::Result<()> {
         let Some(new) = self.new.clone() else {
             return Ok(());
         };
@@ -92,7 +93,7 @@ impl Output {
             .and_then(|()| std::fs::rename(&new, &self.target))
             .map_err(|err| {
                 let message = format!(
-                    "could not replace {}: {err}; the finished dump is in {}",
+                    "could not replace {}: {err}; the finished file is in {}",
                     self.target.display(),
                     new.display()
                 );
@@ -106,7 +107,7 @@ impl Drop for Output {
         if let Some(new) = &self.new
             && let Err(err) = std::fs::remove_file(new)
         {
-            tracing::warn!(path = %new.display(), %err, "could not remove an unfinished dump");
+            tracing::warn!(path = %new.display(), %err, "could not remove an unfinished file");
         }
     }
 }
