@@ -53,6 +53,12 @@ async fn only_a_dump_that_is_kept_replaces_the_file() {
     output.keep().await.expect("replaced");
     assert_eq!(read(&chosen), "whole");
     assert_eq!(names(&folder), ["out.sql"]);
+
+    let output = Output::create(&chosen).expect("a new file");
+    write(output.path(), "newer");
+    output.keep_blocking().expect("replaced");
+    assert_eq!(read(&chosen), "newer");
+    assert_eq!(names(&folder), ["out.sql"]);
     fs::remove_dir_all(folder).expect("removable");
 }
 
