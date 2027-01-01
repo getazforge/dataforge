@@ -46,9 +46,9 @@ impl DataSourcesPanel {
         cx: &mut Context<Self>,
     ) {
         let ssh = saved.profile.ssh.as_ref();
-        let kind = ssh.map_or(SecretKind::SshPassphrase, SshTunnel::secret_kind);
-        let storage = saved
-            .secret(kind)
+        let kind = ssh.map_or(Some(SecretKind::SshPassphrase), SshTunnel::secret_kind);
+        let storage = kind
+            .and_then(|kind| saved.secret(kind))
             .map_or(PasswordStorage::Keychain, |kept| kept.storage);
         let auths = SSH_AUTHS.to_vec();
         choose(&self.ssh_auth, auths, ssh_auth_name(kind), window, cx);
@@ -62,15 +62,14 @@ impl DataSourcesPanel {
         );
     }
 
-    /// The kind of secret the chosen way into the bastion takes.
-    pub(super) fn ssh_secret_kind(&self, cx: &App) -> SecretKind {
+    /// The kind of secret the chosen way into the bastion takes, if it takes one.
+    pub(super) fn ssh_secret_kind(&self, cx: &App) -> Option<SecretKind> {
         let chosen = self.ssh_auth.read(cx).selected_value();
-        let password = SecretKind::SshPassword;
-        if chosen.is_some_and(|name| *name == ssh_auth_name(password)) {
-            password
-        } else {
-            SecretKind::SshPassphrase
-        }
+        let others = [Some(SecretKind::SshPassword), None];
+        others
+            .into_iter()
+            .find(|kind| chosen == Some(&ssh_auth_name(*kind)))
+            .unwrap_or(Some(SecretKind::SshPassphrase))
     }
 
     pub(super) fn choose_storage(

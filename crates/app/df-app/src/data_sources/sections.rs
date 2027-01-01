@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::choices::{Section, has_read_only, takes_root_cert};
+use super::connection_test::Tested;
 use super::form::{Field, has_url};
 use super::{Choice, DataSourcesPanel};
 use crate::engine_icon::engine_icon;
@@ -157,10 +158,16 @@ impl DataSourcesPanel {
                 .when(!on, |this| this.text_color(cx.theme().muted_foreground))
                 .child(auth.w(CHOICE_WIDTH)),
         ];
-        if secret == SecretKind::SshPassphrase {
+        if secret == Some(SecretKind::SshPassphrase) {
             rows.push(self.labelled(Field::SshKey, engine, !on, cx));
         }
-        rows.extend(self.secret(secret, engine, !on, cx));
+        if let Some(kind) = secret {
+            rows.extend(self.secret(kind, engine, !on, cx));
+        }
+        let test = self
+            .test_button(Tested::Tunnel, cx)
+            .disabled(!on || self.is_testing());
+        rows.push(row("").child(test));
         rows
     }
 

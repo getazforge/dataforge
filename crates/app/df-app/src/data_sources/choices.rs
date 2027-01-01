@@ -74,15 +74,17 @@ pub fn storage_name(storage: PasswordStorage) -> &'static str {
 
 const KEY_FILE: &str = "Key file";
 const PASSWORD: &str = "Password";
+const AGENT: &str = "SSH agent";
 
 /// How a bastion can be entered, as the dropdown names it.
-pub const SSH_AUTHS: [&str; 2] = [KEY_FILE, PASSWORD];
+pub const SSH_AUTHS: [&str; 3] = [KEY_FILE, PASSWORD, AGENT];
 
-/// The name of the kind that takes `secret`.
-pub fn ssh_auth_name(secret: SecretKind) -> &'static str {
+/// The name of the way in that takes `secret`; only the agent takes none.
+pub fn ssh_auth_name(secret: Option<SecretKind>) -> &'static str {
     match secret {
-        SecretKind::SshPassword => PASSWORD,
-        _ => KEY_FILE,
+        Some(SecretKind::SshPassword) => PASSWORD,
+        Some(_) => KEY_FILE,
+        None => AGENT,
     }
 }
 

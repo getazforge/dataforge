@@ -164,8 +164,10 @@ impl DataSourcesPanel {
             &ssh_storage,
             window,
             |this, _, event: &SelectEvent<Vec<&'static str>>, window, cx| {
-                if let SelectEvent::Confirm(Some(name)) = event {
-                    this.choose_storage(this.ssh_secret_kind(cx), name, window, cx);
+                if let (SelectEvent::Confirm(Some(name)), Some(kind)) =
+                    (event, this.ssh_secret_kind(cx))
+                {
+                    this.choose_storage(kind, name, window, cx);
                 }
             },
         ));
