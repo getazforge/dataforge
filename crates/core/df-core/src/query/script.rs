@@ -221,7 +221,9 @@ impl QueryTab {
         if !self.state.is_open() {
             return match &result.outcome {
                 Ok(_) => true,
-                Err(err) => err.driver_error().is_some_and(leaves_outcome_unknown),
+                Err(err) => err
+                    .driver_error()
+                    .is_some_and(|err| leaves_outcome_unknown(self.engine, statement, err)),
             };
         }
         // One is open, but a batch may have ended the script's and begun it.
