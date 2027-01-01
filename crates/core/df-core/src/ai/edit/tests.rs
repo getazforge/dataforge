@@ -71,7 +71,9 @@ fn assistant(fixture: &Fixture) -> Assistant {
         position: Some(3),
     };
     let shop = source("shop", Engine::Postgres);
-    store.save_listed(&shop, None, listing).unwrap();
+    store
+        .save_listed(&shop, Default::default(), listing)
+        .unwrap();
     Assistant {
         store: ProfileStore::new(&fixture.directory, Arc::new(Untouched)),
         cursors: Default::default(),

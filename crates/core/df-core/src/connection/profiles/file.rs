@@ -7,11 +7,12 @@ use std::path::{Path, PathBuf};
 
 use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::SecretRef;
-use forge_ssh::SshConfig;
+use forge_ssh::{SshAuth, SshConfig};
 use serde::{Deserialize, Serialize};
 
 use super::{AiAccess, Listing, PasswordStorage, ProfileError, SavedProfile};
 use crate::connection::ConnectionProfile;
+use crate::connection::secrets::{KeptSecret, SshTunnel};
 use crate::ddl_source::DdlSource;
 use crate::json_file;
 
@@ -25,8 +26,7 @@ struct ProfileFile {
     password_storage: PasswordStorage,
     password_ref: Option<String>,
     application_name: Option<String>,
-    #[serde(with = "ssh_option")]
-    ssh: Option<SshConfig>,
+    ssh: Option<SshShape>,
     /// Absent in the files of before there was AI access, which is off.
     #[serde(default)]
     ai_access: AiAccess,
@@ -73,30 +73,81 @@ enum SslModeShape {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(remote = "SshConfig")]
 struct SshShape {
     host: String,
     port: u16,
     user: String,
+    /// Empty with a password. It is always there, as the versions before `auth` need it.
     key_file: PathBuf,
     known_hosts: PathBuf,
+    /// Absent for a key file without a passphrase, the only kind there was before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    auth: Option<SshAuthShape>,
 }
 
-// serde's `remote` covers the type itself, not an `Option` of it.
-mod ssh_option {
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+#[derive(Serialize, Deserialize)]
+struct SshAuthShape {
+    kind: SshKindShape,
+    secret_storage: PasswordStorage,
+    secret_ref: Option<String>,
+}
 
-    use super::{SshConfig, SshShape};
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SshKindShape {
+    KeyFile,
+    Password,
+}
 
-    #[derive(Serialize, Deserialize)]
-    struct Wrapped(#[serde(with = "SshShape")] SshConfig);
-
-    pub fn serialize<S: Serializer>(ssh: &Option<SshConfig>, out: S) -> Result<S::Ok, S::Error> {
-        ssh.clone().map(Wrapped).serialize(out)
+impl From<SshTunnel> for SshShape {
+    fn from(SshTunnel { server, secret }: SshTunnel) -> Self {
+        let (kind, key_file) = match server.auth {
+            SshAuth::KeyFile(path) => (SshKindShape::KeyFile, path),
+            SshAuth::Password => (SshKindShape::Password, PathBuf::new()),
+        };
+        let is_plain = matches!(kind, SshKindShape::KeyFile) && secret.is_none();
+        let auth = SshAuthShape {
+            kind,
+            secret_storage: secret
+                .as_ref()
+                .map_or(PasswordStorage::Keychain, |secret| secret.storage),
+            secret_ref: secret.map(|secret| secret.reference.id().to_owned()),
+        };
+        Self {
+            host: server.host,
+            port: server.port,
+            user: server.user,
+            key_file,
+            known_hosts: server.known_hosts,
+            auth: (!is_plain).then_some(auth),
+        }
     }
+}
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Option<SshConfig>, D::Error> {
-        Ok(Option::<Wrapped>::deserialize(input)?.map(|Wrapped(ssh)| ssh))
+impl From<SshShape> for SshTunnel {
+    fn from(shape: SshShape) -> Self {
+        let is_password = shape
+            .auth
+            .as_ref()
+            .is_some_and(|auth| matches!(auth.kind, SshKindShape::Password));
+        let secret = shape.auth.and_then(|auth| {
+            Some(KeptSecret {
+                reference: SecretRef::new(auth.secret_ref?),
+                storage: auth.secret_storage,
+            })
+        });
+        let server = SshConfig {
+            host: shape.host,
+            port: shape.port,
+            user: shape.user,
+            auth: if is_password {
+                SshAuth::Password
+            } else {
+                SshAuth::KeyFile(shape.key_file)
+            },
+            known_hosts: shape.known_hosts,
+        };
+        Self { server, secret }
     }
 }
 
@@ -154,7 +205,7 @@ pub(super) fn read(path: &Path) -> Result<(SavedProfile, Listing), ProfileError>
             config: file.config,
             password: file.password_ref.map(SecretRef::new),
             application_name: file.application_name,
-            ssh: file.ssh,
+            ssh: file.ssh.map(Into::into),
             ddl: file.ddl,
         },
         storage: file.password_storage,
@@ -191,7 +242,7 @@ pub(super) fn write(
             .as_ref()
             .map(|reference| reference.id().to_owned()),
         application_name: profile.application_name.clone(),
-        ssh: profile.ssh.clone(),
+        ssh: profile.ssh.clone().map(Into::into),
         ai_access: saved.ai_access,
         ddl: profile.ddl.clone(),
         listing,
