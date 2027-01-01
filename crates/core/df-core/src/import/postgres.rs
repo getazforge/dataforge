@@ -1,11 +1,22 @@
 //! What PostgreSQL changes in silence: it rounds a number or a time to the digits of its
 //! column, drops the time a `date` is given, and the spaces past the end of a `varchar`.
 //! It refuses by itself a fraction for an integer, and any other text that is too long.
+//! A domain changes what its base type changes.
 
-use df_driver_api::Engine;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
-use super::exact::{declared, fraction_digits};
+use df_driver_api::{Engine, ExecOutcome, Param, Session, TypeDefinition, TypeKind};
+
+use super::exact::{clock, declared, fraction_digits, is_midnight};
+use crate::CoreError;
 use crate::transfer::Class;
+
+/// The schema and name of the domain that `format_type` writes as `$1`. Comparing what it
+/// writes, unlike a cast to `regtype`, needs no privilege on the domain's schema.
+const NAMED_DOMAIN: &str = "select n.nspname::text, t.typname::text from pg_catalog.pg_type t \
+     join pg_catalog.pg_namespace n on n.oid = t.typnamespace \
+     where t.typtype = 'd' and pg_catalog.format_type(t.oid, null) = $1";
 
 /// The fraction digits of a time whose type declares none.
 const TIME_DIGITS: i64 = 6;
@@ -59,36 +70,92 @@ impl Takes {
     }
 }
 
-/// The time of day in `text`, and what follows it. A date has many forms, some with
-/// spaces, points or a year at the end, so the time is told by its colon. Without one it
-/// is the digits after a whole date, or a time alone with a fraction: `030405.7`.
-fn clock(text: &str) -> Option<&str> {
-    let text = text.trim();
-    let is_digit = |c: char| c.is_ascii_digit();
-    if let Some(colon) = text.find(':') {
-        let hour = text[..colon].trim_end_matches(is_digit).len();
-        return Some(&text[hour..]);
-    }
-    if text.find('.') == Some(6) && text[..6].chars().all(is_digit) {
-        return Some(text);
-    }
-    let (date, time) = text.split_once([' ', 'T', 't'])?;
-    let is_whole_date = date.len() >= 6 && date.starts_with(is_digit);
-    (is_whole_date && time.starts_with(is_digit)).then_some(time)
-}
+/// The types of each schema a domain was found in.
+#[derive(Default)]
+pub(super) struct Types(HashMap<String, Vec<TypeDefinition>>);
 
-fn is_midnight(time: &str) -> bool {
-    let time = time.to_ascii_lowercase();
-    let time = match time.strip_suffix("am") {
-        Some(morning) => morning.strip_prefix("12").unwrap_or(morning),
-        None => &time,
-    };
-    !time.ends_with("pm") && !time.bytes().any(|b| matches!(b, b'1'..=b'9'))
+impl Types {
+    /// What a column of `type_name` takes: for a domain, what the last base under it does.
+    pub async fn takes(
+        &mut self,
+        session: &mut dyn Session,
+        type_name: &str,
+    ) -> Result<Takes, CoreError> {
+        let mut stored = type_name.to_owned();
+        while let Some(base) = self.base(session, &stored).await? {
+            stored = base;
+        }
+        Ok(Takes::of(&stored))
+    }
+
+    /// The type the domain `type_name` is over; `None` when it is not a domain.
+    async fn base(
+        &mut self,
+        session: &mut dyn Session,
+        type_name: &str,
+    ) -> Result<Option<String>, CoreError> {
+        let param = [Some(Param::Text(type_name.to_owned()))];
+        let answer = session.execute_with_params(NAMED_DOMAIN, &param, 1).await?;
+        let ExecOutcome::Rows(set) = answer else {
+            let what = format!("the type {type_name}");
+            return Err(CoreError::UnexpectedResult(what));
+        };
+        let Some([Some(schema), Some(name)]) = set.rows.first().map(Vec::as_slice) else {
+            return Ok(None);
+        };
+        let types = match self.0.entry(schema.clone()) {
+            Entry::Occupied(read) => read.into_mut(),
+            Entry::Vacant(unread) => {
+                let types = session.type_definitions(schema).await?;
+                unread.insert(types)
+            }
+        };
+        let found = types.iter().find(|t| &t.name == name);
+        Ok(found.and_then(|t| match &t.kind {
+            TypeKind::Domain { base_type, .. } => Some(base_type.clone()),
+            _ => None,
+        }))
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use df_driver_api::{Column, RowSet};
+
     use super::*;
+    use crate::test_session::Scripted;
+
+    #[tokio::test]
+    async fn a_domain_takes_what_its_last_base_does() {
+        let domain = |name: &str, base_type: &str| TypeDefinition {
+            name: name.to_owned(),
+            kind: TypeKind::Domain {
+                base_type: base_type.to_owned(),
+                collation: None,
+                default: None,
+                not_null: false,
+                checks: Vec::new(),
+            },
+            depends_on: Vec::new(),
+        };
+        let found = |names: &[&str]| RowSet {
+            columns: Vec::<Column>::new(),
+            rows: names
+                .iter()
+                .map(|name| vec![Some("a".to_owned()), Some((*name).to_owned())])
+                .collect(),
+            has_more: false,
+        };
+        let mut session = Scripted {
+            types: vec![domain("cost", "price"), domain("price", "numeric(5,2)")],
+            // The base under them is no domain, so none is found.
+            answers: [found(&["cost"]), found(&["price"]), found(&[])].into(),
+            ..Scripted::default()
+        };
+        let takes = Types::default().takes(&mut session, "cost").await;
+        assert!(!takes.unwrap().keeps("1.005"));
+        assert!(session.answers.is_empty());
+    }
 
     #[test]
     fn a_value_the_server_would_change_is_told() {
