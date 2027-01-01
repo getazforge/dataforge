@@ -30,6 +30,7 @@ fn answer_run(
             statements,
             not_run: 1,
             transaction: None,
+            stored_by_chain: 0,
         },
         tx_state: TxState::Idle,
     };

@@ -4,7 +4,7 @@
 use super::statements::split;
 use super::tab::{ParamValues, QueryTab, StatementResult};
 use super::transaction::{TxEffect, effect_of, leaves_outcome_unknown, transaction_id};
-use super::tx_words::{goes_on_to_move, is_plain_commit, may_have_moved};
+use super::tx_words::{goes_on_to_move, is_commit, is_plain_commit, is_rollback, may_have_moved};
 use crate::CoreError;
 
 /// Why a single-transaction run stopped though nothing was left to roll back.
@@ -35,11 +35,12 @@ pub enum TxEnd {
     Committed,
     /// The script's last statement was its own `commit`, and it succeeded.
     CommittedByScript,
-    /// Also when the script's last statement was its own `rollback and chain`.
+    /// Also when the script's last statement was its own `rollback`, `and chain` or not,
+    /// with nothing stored before it.
     RolledBack,
     /// `begin`, `commit` or `rollback` failed, and the server keeps nothing of the
-    /// script; or a statement ended the transaction itself, the script's own `commit`
-    /// before its end or `rollback` included, and the error says so.
+    /// script; or a statement ended the transaction itself, the script's own `commit` or
+    /// `rollback` before its end included, and the error says so.
     Failed(CoreError),
 }
 
@@ -51,6 +52,8 @@ pub struct ScriptRun {
     pub not_run: usize,
     /// Set when the script ran in its own transaction.
     pub transaction: Option<TxEnd>,
+    /// Statements a `commit and chain` of that transaction stored.
+    pub stored_by_chain: usize,
 }
 
 impl ScriptRun {
@@ -92,11 +95,23 @@ impl ScriptRun {
                 statements(self.succeeded())
             )),
             Some(TxEnd::CommittedByScript) => Some("committed by the script".to_owned()),
-            Some(TxEnd::RolledBack) => Some("rolled back: 0 statements stored".to_owned()),
+            Some(TxEnd::RolledBack) if self.stored_by_chain == 0 => {
+                Some("rolled back: 0 statements stored".to_owned())
+            }
+            Some(TxEnd::RolledBack) => Some(format!(
+                "rolled back after the last commit: {} stored",
+                statements(self.stored_by_chain)
+            )),
             Some(TxEnd::Failed(CoreError::UnexpectedResult(why))) if why == ENDED_INSIDE => {
                 Some(why.clone())
             }
-            Some(TxEnd::Failed(err)) => Some(format!("transaction failed, nothing stored: {err}")),
+            Some(TxEnd::Failed(err)) if self.stored_by_chain == 0 => {
+                Some(format!("transaction failed, nothing stored: {err}"))
+            }
+            Some(TxEnd::Failed(err)) => Some(format!(
+                "transaction failed after the last commit, {} stored: {err}",
+                statements(self.stored_by_chain)
+            )),
         };
         std::iter::once(counts).chain(stored).collect()
     }
@@ -133,6 +148,7 @@ impl QueryTab {
             statements: Vec::new(),
             not_run: 0,
             transaction: None,
+            stored_by_chain: 0,
         };
         let single = mode == ScriptMode::SingleTransaction;
         if single && let Err(err) = self.begin().await {
@@ -147,6 +163,8 @@ impl QueryTab {
             false => None,
         };
         let mut ended_early = false;
+        // Statements that the script's transaction holds and no commit has stored yet.
+        let mut unstored = 0;
         for (index, statement) in statements.iter().enumerate() {
             let line = line_of(script, statement.span.start);
             let result = self.run_one(statement, line, values).await;
@@ -157,6 +175,15 @@ impl QueryTab {
                     .ended_the_transaction(statement, &result, began.as_deref())
                     .await;
             run.statements.push(result);
+            if single && !failed {
+                // A commit the run goes past is `and chain`, but for a nested T-SQL one,
+                // which stores nothing.
+                if is_commit(self.engine, statement) && !is_plain_commit(self.engine, statement) {
+                    run.stored_by_chain += std::mem::take(&mut unstored);
+                } else {
+                    unstored += 1;
+                }
+            }
             if ended_early || failed && mode != ScriptMode::PerStatement(OnError::Continue) {
                 run.not_run = statements.len() - index - 1;
                 break;
@@ -226,11 +253,7 @@ impl QueryTab {
             if is_plain_commit(self.engine, last_run) {
                 return TxEnd::CommittedByScript;
             }
-            // A commit the run went past was `and chain`, and did store.
-            let stored = statements
-                .iter()
-                .any(|s| matches!(s.first_keyword().as_deref(), Some("commit" | "end")));
-            if chained && !stored {
+            if is_rollback(self.engine, last_run) && run.stored_by_chain == 0 {
                 return TxEnd::RolledBack;
             }
         }
@@ -297,6 +320,7 @@ mod tests {
             statements: Vec::new(),
             not_run: 1,
             transaction: Some(TxEnd::RolledBack),
+            stored_by_chain: 0,
         };
         assert_eq!(
             run.summary(),
