@@ -1898,6 +1898,7 @@ dependencies = [
  "anyhow",
  "df-core",
  "df-driver-api",
+ "df-sql",
  "forge-secrets",
  "rpassword",
  "serde_json",

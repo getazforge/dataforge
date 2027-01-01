@@ -3,13 +3,14 @@
 use std::io;
 
 use anyhow::{Context, ensure};
-use df_core::connection::{ProfileError, ProfileStore, SourceTest, test_source};
+use df_core::connection::{ProfileError, ProfileStore, SavedProfile, SourceTest, test_source};
 use df_core::connection_form::{DataSourceEditor, check_address, ssl_modes};
 use df_driver_api::{ConnectionConfig, Engine};
 use forge_secrets::Secret;
 use serde_json::{Value, json};
 
 use crate::arguments::{NewSource, engine_name};
+use crate::table::{line, widths};
 
 const COLUMNS: [&str; 6] = ["name", "engine", "host", "port", "database", "user"];
 
@@ -22,7 +23,9 @@ pub fn list(store: &ProfileStore, json: bool) -> anyhow::Result<String> {
     }
     let mut rows = vec![COLUMNS.map(str::to_uppercase)];
     rows.extend(configs.map(cells));
-    Ok(table(&rows))
+    let widths = widths(rows.iter().map(|row| row.as_slice()));
+    let lines: Vec<String> = rows.iter().map(|row| line(row, &widths)).collect();
+    Ok(lines.join("\n"))
 }
 
 /// What a source does not have is `null`.
@@ -46,20 +49,6 @@ fn cells(config: &ConnectionConfig) -> [String; COLUMNS.len()] {
         Value::String(text) => text.clone(),
         other => other.to_string(),
     })
-}
-
-/// The rows as lines, each column as wide as its longest cell.
-fn table(rows: &[[String; COLUMNS.len()]]) -> String {
-    let width = |column: usize| rows.iter().map(|row| row[column].chars().count()).max();
-    let widths: [usize; COLUMNS.len()] = std::array::from_fn(|at| width(at).unwrap_or(0));
-    let line = |row: &[String; COLUMNS.len()]| {
-        let cells = row.iter().zip(widths);
-        let padded: Vec<String> = cells
-            .map(|(cell, width)| format!("{cell:width$}"))
-            .collect();
-        padded.join("  ").trim_end().to_owned()
-    };
-    rows.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
 /// Everything is checked before `prompt` asks for the password.
@@ -122,6 +111,14 @@ pub fn add(
     })
 }
 
+/// The data source called `name`.
+pub fn saved(store: &ProfileStore, name: &str) -> Result<SavedProfile, ProfileError> {
+    let mut saved = store.load_all()?.into_iter();
+    saved
+        .find(|saved| saved.profile.config.name == name)
+        .ok_or_else(|| ProfileError::NotFound(name.to_owned()))
+}
+
 /// The app is started in another folder than this command.
 fn absolute(file: &str) -> anyhow::Result<String> {
     if file.is_empty() {
@@ -138,10 +135,7 @@ pub async fn test(
     prompt: impl FnOnce(&str) -> io::Result<Secret>,
     json: bool,
 ) -> anyhow::Result<String> {
-    let mut saved = store.load_all()?.into_iter();
-    let saved = saved
-        .find(|saved| saved.profile.config.name == name)
-        .ok_or_else(|| ProfileError::NotFound(name.to_owned()))?;
+    let saved = saved(store, name)?;
     let tested = store
         .with_password(
             &saved,
