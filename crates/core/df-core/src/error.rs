@@ -153,6 +153,9 @@ pub enum CoreError {
     /// A statement failed and the server rolled back the whole open transaction with it.
     #[error("{0}. The server rolled the transaction back")]
     RolledBackByServer(Box<DriverError>),
+    /// A statement failed and left no transaction, which may have been committed.
+    #[error("{0}. The transaction ended: check what was stored")]
+    TransactionEnded(Box<DriverError>),
     #[error("a transaction is open: commit or roll it back before comparing schemas")]
     CompareInTransaction,
     #[error("schema {0} does not exist")]
@@ -239,7 +242,9 @@ impl CoreError {
     pub fn driver_error(&self) -> Option<&DriverError> {
         match self {
             Self::Driver(err) => Some(err),
-            Self::RolledBackByServer(err) | Self::ImportUnconfirmed(err) => Some(err),
+            Self::RolledBackByServer(err)
+            | Self::TransactionEnded(err)
+            | Self::ImportUnconfirmed(err) => Some(err),
             Self::ImportRejected(rejection) => Some(&rejection.error),
             Self::PartlySubmitted { source, .. } | Self::NothingImported(source) => {
                 source.driver_error()

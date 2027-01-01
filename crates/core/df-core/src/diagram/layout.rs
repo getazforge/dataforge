@@ -4,7 +4,7 @@
 use super::{Diagram, DiscardAnswer, DiscardPrompt, Loss};
 
 /// A cell of the grid the nodes are placed on; how large a cell is belongs to the view.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Position {
     pub column: usize,
     pub row: usize,
@@ -29,6 +29,13 @@ pub enum DiagramCloseOutcome {
 impl Diagram {
     pub fn notes(&self) -> &[Note] {
         &self.notes
+    }
+
+    /// Where each node is, and then each note.
+    pub fn cells(&self) -> Vec<Position> {
+        let nodes = self.nodes.iter().map(|node| node.position);
+        let notes = self.notes.iter().map(|note| note.position);
+        nodes.chain(notes).collect()
     }
 
     /// `false` when the diagram has no such node.

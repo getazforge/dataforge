@@ -9,7 +9,7 @@ use crate::schema::{Column, TableChange};
 use crate::test_session::Scripted;
 
 /// `(table, referenced schema, referenced table)` for each foreign key, named `fk0`, `fk1`…
-type Keys<'a> = &'a [(&'a str, &'a str, &'a str)];
+pub(super) type Keys<'a> = &'a [(&'a str, &'a str, &'a str)];
 type Tables<'a> = &'a [&'a str];
 /// `(key name, table, referenced table)`, as `edges` reads them back.
 type Edges<'a> = &'a [(&'a str, &'a str, &'a str)];
@@ -24,7 +24,7 @@ fn column(name: &str) -> ColumnInfo {
     }
 }
 
-fn diagram(tables: &[&str], keys: Keys<'_>) -> Diagram {
+pub(super) fn diagram(tables: &[&str], keys: Keys<'_>) -> Diagram {
     let described = tables
         .iter()
         .map(|table| {

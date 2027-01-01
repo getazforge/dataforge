@@ -35,6 +35,13 @@ pub trait Session: Send + fmt::Debug {
     /// other statement runs until it is dropped.
     async fn scan(&mut self, sql: &str) -> Result<Box<dyn RowStream + '_>, DriverError>;
 
+    /// Whether a transaction is open, as the server or the library has it now: after a
+    /// statement fails, some engines keep it and some of their errors end it. Runs no
+    /// statement. `None` where the driver cannot tell.
+    async fn in_transaction(&mut self) -> Result<Option<bool>, DriverError> {
+        Ok(None)
+    }
+
     /// Names of the schemas a user browses, without the server's own system schemas.
     async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError>;
 
