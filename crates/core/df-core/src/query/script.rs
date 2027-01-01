@@ -1,7 +1,7 @@
 //! Running a whole script: what happens after a failure, and whether the script is one
 //! transaction.
 
-use super::statements::split;
+use super::statements::{line_and_column, split};
 use super::tab::{ParamValues, QueryTab, StatementResult};
 use super::transaction::{TxEffect, effect_of, leaves_outcome_unknown, transaction_id};
 use super::tx_words::{goes_on_to_move, is_plain_commit, may_have_moved};
@@ -148,7 +148,7 @@ impl QueryTab {
         };
         let mut ended_early = false;
         for (index, statement) in statements.iter().enumerate() {
-            let line = line_of(script, statement.span.start);
+            let (line, _) = line_and_column(script, statement.span.start);
             let result = self.run_one(statement, line, values).await;
             let failed = result.outcome.is_err();
             // Going on would run the rest of the script outside its transaction.
@@ -266,10 +266,6 @@ impl QueryTab {
     }
 }
 
-fn line_of(script: &str, offset: usize) -> usize {
-    script[..offset].matches('\n').count() + 1
-}
-
 fn statements(count: usize) -> String {
     match count {
         1 => "1 statement".to_owned(),
@@ -282,13 +278,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lines_are_one_based() {
-        let script = "select 1;\nselect 2;\n\nselect 3";
-        let starts: Vec<usize> = df_sql::split(script)
+    fn lines_and_columns_are_one_based() {
+        let script = "select 1;\nselect 2;\n\n/* ñ */ select 3";
+        let starts: Vec<_> = df_sql::split(script)
             .iter()
-            .map(|s| line_of(script, s.span.start))
+            .map(|s| line_and_column(script, s.span.start))
             .collect();
-        assert_eq!(starts, [1, 2, 4]);
+        assert_eq!(starts, [(1, 1), (2, 1), (4, 9)]);
     }
 
     #[test]

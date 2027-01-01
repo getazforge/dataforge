@@ -17,6 +17,14 @@ pub fn split(engine: Engine, script: &str) -> Vec<Statement<'_>> {
     }
 }
 
+/// The 1-based line of byte `offset` of `script`, and the character of it.
+pub fn line_and_column(script: &str, offset: usize) -> (usize, usize) {
+    let before = &script[..offset];
+    let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+    let line = before.matches('\n').count() + 1;
+    (line, before[line_start..].chars().count() + 1)
+}
+
 /// The statement a console runs for a caret at byte `offset`.
 pub fn statement_at(engine: Engine, script: &str, offset: usize) -> Option<Statement<'_>> {
     match (engine, dialect::of(engine)) {

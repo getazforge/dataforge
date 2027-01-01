@@ -7,9 +7,9 @@ mod catalog;
 mod cursor;
 mod ddl;
 mod edit;
-mod guard;
+pub(crate) mod guard;
 mod limits;
-mod read;
+pub(crate) mod read;
 mod showplan;
 mod source_test;
 
@@ -59,6 +59,16 @@ pub enum AiError {
     Edit(#[from] EditError),
     #[error(transparent)]
     Core(#[from] CoreError),
+}
+
+impl AiError {
+    /// As [`CoreError::driver_error`].
+    pub fn driver_error(&self) -> Option<&df_driver_api::DriverError> {
+        match self {
+            Self::Core(error) => error.driver_error(),
+            _ => None,
+        }
+    }
 }
 
 impl From<df_driver_api::DriverError> for AiError {
