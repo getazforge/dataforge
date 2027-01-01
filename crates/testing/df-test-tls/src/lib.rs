@@ -31,26 +31,30 @@ impl Identity {
     /// `days`; see [`Self::expired`] for none.
     pub fn new(folder: &Path, name: &str, days: u32) -> Self {
         let file = |extension: &str| folder.join(format!("{name}.{extension}"));
-        let (certificate, key, request) = (file("crt"), file("key"), file("csr"));
+        let (certificate, key) = (file("crt"), file("key"));
+        let (request, extensions) = (file("csr"), file("ext"));
+        std::fs::write(&extensions, "subjectAltName=DNS:localhost").expect("writes a file");
         run(openssl(&[
             "req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -batch",
-            "-subj /CN=localhost -addext subjectAltName=DNS:localhost",
+            "-subj /CN=localhost",
         ])
         .arg("-keyout")
         .arg(&key)
         .arg("-out")
         .arg(&request));
         // `req -x509` takes no validity of zero days; `x509` does.
-        run(
-            openssl(&["x509 -req -copy_extensions copy -days", &days.to_string()])
-                .arg("-in")
-                .arg(&request)
-                .arg("-signkey")
-                .arg(&key)
-                .arg("-out")
-                .arg(&certificate),
-        );
-        let _ = std::fs::remove_file(request);
+        run(openssl(&["x509 -req -days", &days.to_string()])
+            .arg("-extfile")
+            .arg(&extensions)
+            .arg("-in")
+            .arg(&request)
+            .arg("-signkey")
+            .arg(&key)
+            .arg("-out")
+            .arg(&certificate));
+        for file in [request, extensions] {
+            let _ = std::fs::remove_file(file);
+        }
         Self { certificate, key }
     }
 
