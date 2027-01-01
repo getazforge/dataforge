@@ -5,7 +5,7 @@ use df_sql::Dialect;
 use df_sql::quote::ident_for;
 use df_sql::references::{JoinSite, TableReference};
 
-use super::resolve::{CurrentSchema, listed_schema, named, offered_name, qualified, schema_of};
+use super::resolve::{CurrentSchema, listed_schema, named, offered_name, qualifier, schema_of};
 use super::{Suggestion, SuggestionKind, outside};
 use crate::{CoreError, Explorer};
 
@@ -91,13 +91,7 @@ fn offer(
                 |t| (t.schema == schema).then_some(t.name.as_str()),
                 &reference.table.name,
             )?;
-            let qualifier = match &reference.alias {
-                Some(alias) => ident_for(dialect, &alias.name).into_owned(),
-                None if reference.schema.is_some() => {
-                    qualified(dialect, &table.schema, &table.name)
-                }
-                None => ident_for(dialect, &table.name).into_owned(),
-            };
+            let qualifier = qualifier(dialect, reference, &table.schema, &table.name);
             Some(Source { table, qualifier })
         })
         .collect();

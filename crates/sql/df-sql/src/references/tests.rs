@@ -192,7 +192,7 @@ fn keeps_the_alias_of_each_table() {
             "select * from s.t \"The T\" where 1 = 1",
             &[Some("\"The T\"")],
         ),
-        ("select * from s.t as \"x\", s.u", &[Some("\"x\"")]),
+        ("select * from s.t as \"x\", s.u", &[Some("\"x\""), None]),
         (
             "select * from s.t a left join s.u on a.id = 1",
             &[Some("a"), None],
@@ -370,5 +370,146 @@ fn a_routines_body_is_what_its_dollar_quotes_hold() {
         ),
     ] {
         assert_eq!(routine_body(sql), body);
+    }
+}
+
+#[test]
+fn a_column_site_has_the_tables_of_its_query() {
+    use Dialect::{MySql, Postgres, SqlServer};
+    const BOTH: Option<&str> = Some("orders o, customers c");
+    // `|` marks the caret; `None` is a place with no column.
+    let cases = [
+        (
+            Postgres,
+            "select | from orders o join customers c on true",
+            BOTH,
+        ),
+        (
+            Postgres,
+            "select o.id, | from orders o join customers c on true",
+            BOTH,
+        ),
+        (
+            Postgres,
+            "select * from orders o join customers c on |",
+            BOTH,
+        ),
+        (
+            Postgres,
+            "select * from orders o join customers c on o.id = |",
+            BOTH,
+        ),
+        (Postgres, "select |", Some("")),
+        (Postgres, "select | from orders as o, customers c", BOTH),
+        (Postgres, "select * from orders where |", Some("orders -")),
+        (
+            Postgres,
+            "select * from orders where a = 1 and |",
+            Some("orders -"),
+        ),
+        (
+            Postgres,
+            "select * from orders group by |",
+            Some("orders -"),
+        ),
+        (
+            Postgres,
+            "select * from orders group by a having count(|",
+            Some("orders -"),
+        ),
+        (
+            Postgres,
+            "select * from orders order by a, |",
+            Some("orders -"),
+        ),
+        (
+            Postgres,
+            "select sum(a) over (partition by |) from orders",
+            Some("orders -"),
+        ),
+        (
+            Postgres,
+            "select extract(year from d) from orders where |",
+            Some("orders -"),
+        ),
+        (Postgres, "delete from orders where |", Some("orders -")),
+        // A subquery has its own tables, and so has what surrounds it.
+        (Postgres, "select (select | from b) from a", Some("b -")),
+        (Postgres, "select (select 1 from b), | from a", Some("a -")),
+        (
+            Postgres,
+            "select * from a where x in (select | from b)",
+            Some("b -"),
+        ),
+        (Postgres, "select | from (select x from b) d", Some("")),
+        (
+            Postgres,
+            "select x from a union select | from b",
+            Some("b -"),
+        ),
+        (
+            Postgres,
+            "select | from a union select x from b",
+            Some("a -"),
+        ),
+        (
+            Postgres,
+            "with t as (select | from a) select * from t",
+            Some("a -"),
+        ),
+        (
+            Postgres,
+            "with t as (select x from a) select | from t",
+            Some("t -"),
+        ),
+        (Postgres, "insert into s.a (x) select | from b", Some("b -")),
+        (
+            Postgres,
+            "select 1 from a; select | from b; select 1 from c",
+            Some("b -"),
+        ),
+        (
+            Postgres,
+            "select | from \"Order Lines\" \"L\"",
+            Some("Order Lines L"),
+        ),
+        (
+            MySql,
+            "select | from `Order Lines` l",
+            Some("Order Lines l"),
+        ),
+        (
+            SqlServer,
+            "select top 5 id, | from [Order Lines] as l",
+            Some("Order Lines l"),
+        ),
+        // Not where a column goes.
+        (Postgres, "select| from a", None),
+        (Postgres, "select * | from a", None),
+        (Postgres, "select id | from a", None),
+        (Postgres, "select * from a where id = 1 |", None),
+        (Postgres, "select * from |", None),
+        (Postgres, "select * from a, |", None),
+        (Postgres, "select * from a join |", None),
+        (Postgres, "select * from a limit |", None),
+        (Postgres, "select a.| from a", None),
+        (Postgres, "select x::| from a", None),
+        (Postgres, "select '| from a", None),
+        (Postgres, "select 'a,|' from a", None),
+        (Postgres, "select 1, -- a, |\n from a", None),
+        (Postgres, "insert into a (|", None),
+        (Postgres, "update a set |", None),
+    ];
+    for (dialect, marked, expected) in cases {
+        let caret = marked.find('|').expect("every case marks its caret");
+        let sql = marked.replacen('|', "", 1);
+        let found = column_site(dialect, &sql, caret).map(|tables| {
+            let tables = tables.into_iter().map(|r| {
+                let alias = r.alias.map_or("-".to_owned(), |a| a.name);
+                format!("{} {alias}", r.table.name)
+            });
+            tables.collect::<Vec<_>>().join(", ")
+        });
+        assert_eq!(found.as_deref(), expected, "{dialect} {marked}");
     }
 }

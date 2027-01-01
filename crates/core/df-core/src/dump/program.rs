@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use df_driver_api::Engine;
 
+use super::DumpFormat;
+
 /// The names of the tools that dump an `engine`, the best first; none when DataForge
 /// cannot dump it.
 pub fn dump_tools(engine: Engine) -> &'static [&'static str] {
@@ -12,6 +14,18 @@ pub fn dump_tools(engine: Engine) -> &'static [&'static str] {
         Engine::MySql => &["mysqldump"],
         Engine::MariaDb => &["mariadb-dump", "mysqldump"],
         Engine::Sqlite | Engine::SqlServer | Engine::MongoDb | Engine::Redis => &[],
+    }
+}
+
+/// The names of the tools that restore a dump of `format` into an `engine`, the best first;
+/// none where [`dump_tools`] has none.
+pub fn restore_tools(engine: Engine, format: DumpFormat) -> &'static [&'static str] {
+    match (engine, format) {
+        (Engine::Postgres, DumpFormat::Plain) => &["psql"],
+        (Engine::Postgres, DumpFormat::Custom) => &["pg_restore"],
+        (Engine::MySql, _) => &["mysql"],
+        (Engine::MariaDb, _) => &["mariadb", "mysql"],
+        (Engine::Sqlite | Engine::SqlServer | Engine::MongoDb | Engine::Redis, _) => &[],
     }
 }
 

@@ -18,7 +18,6 @@ use gpui_kit::*;
 
 use super::bookmarks::Target;
 use super::confirm::{ConfirmEvent, ConfirmView};
-use super::dump::DUMP;
 use super::model::Node;
 use super::transfer::{self, ImportInto};
 use super::{ExplorerPanel, NewQueryRequested, UsagesRequested, ddl};
@@ -68,6 +67,7 @@ pub(super) enum Run {
     CompareData,
     CompareStructure,
     Dump,
+    Restore,
 }
 
 impl Run {
@@ -103,7 +103,8 @@ impl Run {
                 "copy_table" => Some(Self::CopyTable),
                 "compare_data" => Some(Self::CompareData),
                 "compare_structure" => Some(Self::CompareStructure),
-                DUMP => Some(Self::Dump),
+                "dump" => Some(Self::Dump),
+                "restore" => Some(Self::Restore),
                 _ => None,
             }
         }
@@ -127,7 +128,7 @@ pub(super) fn can_run(command: &Command, node: &Node, engine: Engine) -> bool {
                 !matches!(engine, Engine::MongoDb | Engine::Redis)
             }
             Some(Run::CompareStructure) => engine == Engine::Postgres,
-            Some(Run::Dump) => !dump_tools(engine).is_empty(),
+            Some(Run::Dump | Run::Restore) => !dump_tools(engine).is_empty(),
             // The command is offered for every kind, the scripts only for some.
             Some(Run::GenerateDdl) => ddl::request(node).is_some(),
             Some(Run::Import) => import::supports(engine),
@@ -204,6 +205,7 @@ impl ExplorerPanel {
             }
             Run::CompareStructure => self.compare_structure(node, backend, window, cx),
             Run::Dump => self.dump(node.source, Some(node.name.clone()), window, cx),
+            Run::Restore => self.restore(node.source, Some(node.name.clone()), window, cx),
         }
     }
 
@@ -254,9 +256,9 @@ impl ExplorerPanel {
                 ConfirmEvent::Stop => backend.stop_action(),
                 ConfirmEvent::Run => {
                     // The button is disabled while there is no statement to run.
-                    if let Ok(confirmation) = view.read(cx).statement() {
+                    if let Some((action, confirmation)) = view.read(cx).confirmed() {
+                        let changed = changed_schema(action).map(str::to_owned);
                         let answer = backend.run_action(confirmation);
-                        let changed = changed_schema(view.read(cx).action()).map(str::to_owned);
                         let changed = (source, changed);
                         this.await_action(answer, view.clone(), dialog, changed, window, cx);
                     }

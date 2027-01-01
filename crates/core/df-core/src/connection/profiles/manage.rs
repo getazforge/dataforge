@@ -71,6 +71,25 @@ impl ProfileStore {
         self.delete(name)
     }
 
+    /// Writes `edited` over the profile called `name`, which takes the name `edited` has.
+    /// Its password stays where it is, neither read nor written, so `edited` keeps the
+    /// storage mode and the reference.
+    pub(crate) fn rewrite(&self, name: &str, edited: &SavedProfile) -> Result<(), ProfileError> {
+        let (_, listing) = self.existing(name)?;
+        let new_name = &edited.profile.config.name;
+        let path = file::path(&self.directory, new_name);
+        if new_name == name {
+            return file::write(&path, edited, listing);
+        }
+        if self.contains(new_name)? {
+            return Err(ProfileError::NameTaken(new_name.clone()));
+        }
+        // The old file goes last: a crash in between leaves both, and loses neither.
+        file::write(&path, edited, listing)?;
+        self.retarget_mappings(name, Some(new_name))?;
+        file::remove(&file::path(&self.directory, name))
+    }
+
     /// Saves a copy of the profile as `new_name`. The copy of a profile that uses a
     /// password keeps it under `new_reference`, which no other profile may hold, and
     /// gets the one remembered for the original, if any. It is listed among the new ones,

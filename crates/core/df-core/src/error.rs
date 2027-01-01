@@ -94,6 +94,14 @@ pub enum CoreError {
     /// An external tool ran and reported failure.
     #[error("{0}")]
     ToolFailed(Box<crate::dump::ToolRun>),
+    /// Refused before `psql` starts.
+    #[error(
+        "line {line}: `{command}` could make psql run a program or use a file, so nothing was restored"
+    )]
+    UnsafeScript { line: u64, command: String },
+    /// Refused before `psql` starts.
+    #[error("{} changed after it was read, so nothing was restored", .0.display())]
+    ScriptChanged(std::path::PathBuf),
     #[error("line {line}: {reason}")]
     MalformedFile { line: u64, reason: String },
     #[error("{0}")]

@@ -94,12 +94,12 @@ async fn round_trip(
         ))
         .await?;
     let dump = dump::dump(&source, secrets, dump_options, &mut |_| {}).await?;
-    let restore = dump::restore(&source, secrets, restore_options).await?;
+    let restore = dump::restore(&source, secrets, restore_options, &mut |_| {}).await?;
     let counts = counts(env, &source, &restore_options.database).await?;
 
     let mut missing = restore_options.clone();
     missing.file = restore_options.file.with_extension("missing");
-    let forced_failure = dump::restore(&source, secrets, &missing).await;
+    let forced_failure = dump::restore(&source, secrets, &missing, &mut |_| {}).await;
 
     Ok(RoundTrip {
         dump,

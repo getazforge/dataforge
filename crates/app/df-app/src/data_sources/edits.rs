@@ -37,13 +37,8 @@ impl DataSourcesPanel {
         let (Ok(session), Some(id)) = (&mut self.session, self.selected) else {
             return;
         };
-        let renamed = if name.trim().is_empty() {
-            Err("Name required".to_owned())
-        } else {
-            let renamed = session.editor.rename(id, name);
-            renamed.map_err(|error| error.to_string())
-        };
-        self.name_error = renamed.err().map(SharedString::from);
+        let renamed = session.editor.rename(id, name);
+        self.name_error = renamed.err().map(|error| error.to_string().into());
         if self.name_error.is_some() {
             // Not the last name typed on the way to the refused one. No other data
             // source has this one, so it is not refused.
