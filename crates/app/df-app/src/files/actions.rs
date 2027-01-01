@@ -2,14 +2,12 @@
 
 use df_core::workspace::{QueryFile, QueryFileError};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::WindowExt;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
 use super::{CONTEXT, FilesPanel};
-use crate::dialog::{DialogBody, open_dialog};
 use crate::editor_area::EditorArea;
-use crate::layouts::prompt::{PromptView, Submitted};
+use crate::layouts::prompt::{self, PromptView};
 use crate::notifications::{Level, Notice, notify};
 use crate::popup::{self, menu_item};
 
@@ -168,7 +166,6 @@ impl FilesPanel {
         });
     }
 
-    /// Opens a dialog that does `change` with what is typed, and stays to show why not.
     fn ask(
         &mut self,
         title: &'static str,
@@ -178,23 +175,19 @@ impl FilesPanel {
         change: impl Fn(&mut EditorArea, &str, &mut Context<EditorArea>) -> Result<(), QueryFileError>
         + 'static,
     ) {
-        let dialog = open_dialog(title.into(), &view, window, cx);
-        self.prompt = Some(cx.subscribe_in(
+        let ask = prompt::ask(
+            title,
             &view,
             window,
-            move |this, view, Submitted(typed): &Submitted, window, cx| {
-                let changed = this
-                    .editors
-                    .update(cx, |editors, cx| change(editors, typed, cx));
-                match changed {
-                    Ok(Err(error)) => {
-                        view.update(cx, |view, cx| view.failed(error.to_string(), cx))
-                    }
-                    // Done, or the editor area is gone with the window.
-                    _ => window.close_dialog_by_id(dialog, cx),
-                }
+            cx,
+            move |this: &mut Self, typed, cx| {
+                let editors = &this.editors;
+                let changed = editors.update(cx, |editors, cx| change(editors, typed, cx));
+                // The editor area is gone only with the window.
+                changed.unwrap_or(Ok(()))
             },
-        ));
+        );
+        self.prompt = Some(ask);
     }
 
     fn copy_path(&mut self, file: &QueryFile, _: &mut Window, cx: &mut Context<Self>) {

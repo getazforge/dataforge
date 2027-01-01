@@ -35,6 +35,9 @@ fn postgres(schema: &str, table: &str, change: &TableChange) -> String {
         DropNotNull { name } => ddl::drop_not_null(schema, table, name),
         SetDefault { name, expression } => ddl::set_default(schema, table, name, expression),
         DropDefault { name } => ddl::drop_default(schema, table, name),
+        AddIdentity { name, identity } => ddl::add_identity(schema, table, name, identity),
+        AlterIdentity { name, from, to } => ddl::alter_identity(schema, table, name, from, to),
+        DropIdentity { name } => ddl::drop_identity(schema, table, name),
         AddPrimaryKey(key) => ddl::add_primary_key(schema, table, key),
         AddUnique(key) => ddl::add_unique(schema, table, key),
         AddForeignKey(key) => ddl::add_foreign_key(schema, table, key),
@@ -75,10 +78,14 @@ fn mysql(schema: &str, table: &str, change: &TableChange, column: Option<&Redefi
         | SetNotNull { name }
         | DropNotNull { name }
         | SetDefault { name, .. }
-        | DropDefault { name } => {
+        | DropDefault { name }
+        | AddIdentity { name, .. }
+        | DropIdentity { name } => {
             // `needs_definition` had the column read.
             column.map_or_else(String::new, |column| redefine(name, column))
         }
+        // `accepted` refuses it.
+        AlterIdentity { .. } => String::new(),
     }
 }
 
@@ -112,6 +119,8 @@ fn sql_server(
         | DropCheck { name } => mssql::drop_constraint(schema, table, name),
         DropIndex { name } => mssql::drop_index(schema, table, name),
         AddIndex(index) => index_statement(Dialect::SqlServer, schema, table, index),
+        // `accepted` refuses them.
+        AddIdentity { .. } | AlterIdentity { .. } | DropIdentity { .. } => String::new(),
     }
 }
 
@@ -146,6 +155,9 @@ fn sqlite(schema: &str, table: &str, change: &TableChange) -> String {
         | DropNotNull { .. }
         | SetDefault { .. }
         | DropDefault { .. }
+        | AddIdentity { .. }
+        | AlterIdentity { .. }
+        | DropIdentity { .. }
         | AddPrimaryKey(_)
         | DropPrimaryKey { .. }
         | AddUnique(_)

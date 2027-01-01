@@ -31,7 +31,7 @@ impl EditorArea {
         }
         let numbers: Vec<_> = tabs
             .into_iter()
-            .map(|tab| self.open_tab(None, tab, window, cx))
+            .map(|tab| self.open_tab(tab, window, cx))
             .collect();
         let Some(&first) = numbers.first() else {
             return;
@@ -43,16 +43,20 @@ impl EditorArea {
         self.focus(first, window, cx);
     }
 
-    /// Adds a console holding what `open` saved, under `title` when it is given one. A
-    /// tab with a query file takes the file's text and name, unless it cannot be read.
+    /// Adds a console holding what `open` saved. A tab with a query file takes the file's
+    /// text and name, unless it cannot be read.
     pub(super) fn open_tab(
         &mut self,
-        title: Option<SharedString>,
         open: OpenTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> u64 {
-        let OpenTab { tab, file, dialect } = open;
+        let OpenTab {
+            tab,
+            title,
+            file,
+            dialect,
+        } = open;
         let read = file.zip(self.files.as_ref()).and_then(|(file, store)| {
             let text = store.read(&file).ok()?;
             Some((file, text))
@@ -62,7 +66,7 @@ impl EditorArea {
                 let title = SharedString::from(file.name().to_owned());
                 (Some(title), text.clone(), Some(OpenFile::new(file, text)))
             }
-            None => (title, tab.text, None),
+            None => (title.map(SharedString::from), tab.text, None),
         };
         let source = self.sources.read(cx).named(&tab.data_source);
         let number = self.add(Some(Script { title, text }), source, window, cx);
@@ -122,7 +126,10 @@ impl Console {
         let position = editor.cursor_position();
         let text = editor.value().to_string();
         let file = self.file.as_ref().filter(|open| open.holds(&text));
+        // The file says the name of a tab that edits one.
+        let title = panel.given_name().filter(|_| self.file.is_none());
         OpenTab {
+            title: title.map(ToString::to_string),
             file: file.map(|open| open.file().clone()),
             dialect: panel.chosen_dialect(),
             tab: SavedTab {

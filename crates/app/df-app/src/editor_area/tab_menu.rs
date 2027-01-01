@@ -41,39 +41,40 @@ pub(super) fn area_of(id: PanelId, cx: &App) -> Option<(Entity<EditorArea>, Vec<
     })
 }
 
+/// Does something with the area after the menu has closed and given the focus back.
+fn later(
+    area: &Entity<EditorArea>,
+    does: impl Fn(&mut EditorArea, &mut Window, &mut Context<EditorArea>) + Clone + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let area = area.clone();
+    move |_, window, cx| {
+        let (area, does) = (area.clone(), does.clone());
+        window.defer(cx, move |window, cx| {
+            area.update(cx, |area, cx| does(area, window, cx));
+        });
+    }
+}
+
 fn entries(menu: PopupMenu, id: PanelId, cx: &App) -> PopupMenu {
     let Some((area, tabs)) = area_of(id, cx) else {
         return menu;
     };
     let item = |item_id, label, icon, entry: Entry| {
         let targets = targets(entry, &tabs, id);
-        let area = area.clone();
         menu_item(item_id, label, icon, None)
             .disabled(targets.is_empty())
-            .on_click(move |_, window, cx| {
-                let (area, targets) = (area.clone(), targets.clone());
-                // After the menu has closed and given the focus back.
-                window.defer(cx, move |window, cx| {
-                    area.update(cx, |area, cx| area.close_tabs(targets, window, cx));
-                });
-            })
+            .on_click(later(&area, move |area, window, cx| {
+                area.close_tabs(targets.clone(), window, cx)
+            }))
     };
-    let reopen = {
-        let area = area.clone();
-        menu_item(
-            "reopen-tab",
-            "Reopen Closed Tab",
-            Some(IconName::RotateCcw),
-            None,
-        )
-        .disabled(!area.read(cx).can_reopen())
-        .on_click(move |_, window, cx| {
-            let area = area.clone();
-            window.defer(cx, move |window, cx| {
-                area.update(cx, |area, cx| area.reopen_closed(window, cx));
-            });
-        })
-    };
+    let reopen = menu_item(
+        "reopen-tab",
+        "Reopen Closed Tab",
+        Some(IconName::RotateCcw),
+        None,
+    )
+    .disabled(!area.read(cx).can_reopen())
+    .on_click(later(&area, EditorArea::reopen_closed));
     let menu = menu
         .item(item(
             "close-tab",
@@ -102,6 +103,11 @@ fn entries(menu: PopupMenu, id: PanelId, cx: &App) -> PopupMenu {
         .separator()
         .item(reopen)
         .separator();
+    let menu = pane_entries(menu, &area, id, cx);
+    console_entries(menu, &area, id, cx)
+}
+
+fn pane_entries(menu: PopupMenu, area: &Entity<EditorArea>, id: PanelId, cx: &App) -> PopupMenu {
     let panes = area.read(cx).panes_of(id, cx);
     let commands = commands().iter();
     commands
@@ -109,18 +115,37 @@ fn entries(menu: PopupMenu, id: PanelId, cx: &App) -> PopupMenu {
         // With one pane there is no other to name.
         .filter(|(_, does)| *does != PaneCommand::Move || area.read(cx).groups(cx).len() > 1)
         .fold(menu, |menu, (command, does)| {
-            let area = area.clone();
             menu.item(
                 command_item(command, cx)
                     .disabled(!panes.accepts(does))
-                    .on_click(move |_, window, cx| {
-                        let area = area.clone();
-                        window.defer(cx, move |window, cx| {
-                            area.update(cx, |area, cx| area.run_on_tab(does, id, window, cx));
-                        });
-                    }),
+                    .on_click(later(area, move |area, window, cx| {
+                        area.run_on_tab(does, id, window, cx)
+                    })),
             )
         })
+}
+
+/// What a console's tab has and no other.
+fn console_entries(menu: PopupMenu, area: &Entity<EditorArea>, id: PanelId, cx: &App) -> PopupMenu {
+    let Some(number) = area.read(cx).number_of(id) else {
+        return menu;
+    };
+    let rename = menu_item(
+        "rename-tab",
+        "Rename…",
+        Some(IconName::TextCursorInput),
+        None,
+    )
+    .disabled(!area.read(cx).can_rename(number))
+    .on_click(later(area, move |area, window, cx| {
+        area.ask_to_rename(number, window, cx)
+    }));
+    let duplicate =
+        menu_item("duplicate-tab", "Duplicate", Some(IconName::Copy), None)
+            .on_click(later(area, move |area, window, cx| {
+                area.duplicate(id, window, cx)
+            }));
+    menu.separator().item(rename).item(duplicate)
 }
 
 /// The tabs `entry` closes, from left to right.

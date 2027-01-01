@@ -9,7 +9,7 @@ use std::borrow::Cow;
 
 use super::alter::{add_column_with, drop_column_with, rename_column_with};
 use super::create::{Column, Index, Partitioning, TableDesign, names, table_statement};
-use super::key::ForeignKey;
+use super::key::{ForeignKey, constraint_name};
 use super::object::{drop_statement, rename_statement};
 use super::view::view_query;
 use crate::Dialect;
@@ -21,6 +21,13 @@ use crate::quote::{qualified_with, quoted_ident};
 pub fn create_table(design: &TableDesign) -> String {
     let referenced = |key: &ForeignKey| referenced_table(&design.schema, key);
     table_statement(design, &Partitioning::default(), quote, referenced, [])
+}
+
+/// What follows the type of an `integer` column that is the whole primary key, called
+/// `key` unless that is blank. SQLite takes `autoincrement` nowhere else, so the table
+/// declares no primary key besides.
+pub fn autoincrement_clause(key: &str) -> String {
+    constraint_name(key, quote) + "primary key autoincrement"
 }
 
 /// The index a table design asks for.
@@ -178,6 +185,15 @@ mod tests {
              constraint \"one\" unique (\"a\"),\n    \
              constraint \"to p\" foreign key (\"a\") references \"p\" (\"a\") \
              on delete set default\n)"
+        );
+    }
+
+    #[test]
+    fn an_autoincrement_column_is_the_primary_key() {
+        assert_eq!(autoincrement_clause(""), "primary key autoincrement");
+        assert_eq!(
+            autoincrement_clause("the key"),
+            "constraint \"the key\" primary key autoincrement"
         );
     }
 

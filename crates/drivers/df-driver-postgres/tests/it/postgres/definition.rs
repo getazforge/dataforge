@@ -2,8 +2,8 @@
 //! `DF_TEST_PG_PORT` is set; see `postgres.rs` for the variables.
 
 use df_driver_api::{
-    ColumnDefault, ConnectionConfig, Engine, SequenceDefinition, Session, SslMode, TypeDefinition,
-    TypeKind,
+    ColumnDefault, ConnectionConfig, Engine, IdentityOptions, SequenceDefinition, Session, SslMode,
+    TypeDefinition, TypeKind,
 };
 use df_driver_postgres::{PgSession, connect};
 
@@ -59,7 +59,7 @@ async fn defines_a_table_by_what_recreates_it() {
         "recreate",
         &[
             "create table {s}.p (id int primary key)",
-            "create table {s}.t (id serial primary key, always int generated always as identity, \
+            "create table {s}.t (id serial primary key, always int generated always as identity (start 5 increment 2 maxvalue 90), \
              n int not null default 7 check (n > 0), twice int generated always as (n * 2) stored, \
              label text collate \"C\", p int references {s}.p on delete cascade, \
              loose serial, unique (label))",
@@ -99,6 +99,16 @@ async fn defines_a_table_by_what_recreates_it() {
                 stored: true
             },
         ]
+    );
+    // A serial column is numbered by a sequence that is not an identity's.
+    assert_eq!(table.columns[0].identity, None);
+    assert_eq!(
+        table.columns[1].identity,
+        Some(IdentityOptions {
+            start: 5,
+            step: 2,
+            bounds: Some((1, 90)),
+        })
     );
     assert_eq!(
         table.columns[4].collation.as_deref(),
