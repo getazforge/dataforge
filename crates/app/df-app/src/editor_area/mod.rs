@@ -5,6 +5,7 @@ mod active;
 mod batch;
 mod closing;
 mod closing_window;
+mod duplicate;
 mod file_dialog;
 mod files;
 #[cfg(test)]
@@ -14,6 +15,7 @@ mod output_dock;
 mod panes;
 #[cfg(test)]
 mod panes_tests;
+mod rename;
 mod reopen;
 mod restore;
 mod saved;
@@ -69,6 +71,8 @@ pub struct EditorArea {
     /// The tabs being closed together.
     batch: batch::Batch,
     closed: Vec<OpenTab>,
+    /// Listens to the dialog asking for a console's new name.
+    renaming: Option<Subscription>,
     /// The last list of usages opened.
     usages: Option<UsagesDialog>,
     /// The project's query files; `None` without a configuration folder.
@@ -121,6 +125,7 @@ impl EditorArea {
             disconnecting: None,
             batch: Default::default(),
             closed: Vec::new(),
+            renaming: None,
             usages: None,
             files: None,
         }
