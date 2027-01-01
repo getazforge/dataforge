@@ -27,6 +27,7 @@ mod roots;
 mod row;
 mod schema_chooser;
 mod shortcuts;
+mod source_changes;
 #[cfg(test)]
 pub(crate) mod tests;
 mod tools;
@@ -58,6 +59,7 @@ pub use model::{Node, relations};
 use roots::Root;
 pub(crate) use row::object_icon;
 pub use shortcuts::{EditTable, SearchText, bind_keys};
+pub use source_changes::SourceChangeRequested;
 
 /// How much of the dock the keys of a store of keys take.
 const KEYS_HEIGHT: DefiniteLength = relative(0.7);
