@@ -72,7 +72,7 @@ const TSQL_REFUSED: &[&str] = &[
 const NOT_ONE: &str = "send exactly one statement";
 
 /// `sql` as the one read it holds, without its `;`, or why it is not sent.
-pub(super) fn statement(engine: Engine, sql: &str) -> Result<&str, AiError> {
+pub(crate) fn statement(engine: Engine, sql: &str) -> Result<&str, AiError> {
     let dialect = dialect::of(engine).map_err(|_| AiError::Unsupported(engine))?;
     let tokens = tokenize_as(dialect, sql);
     // MySQL and MariaDB run what such a comment holds.

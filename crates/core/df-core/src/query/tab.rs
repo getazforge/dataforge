@@ -176,6 +176,11 @@ impl QueryTab {
         self.session.take_sent()
     }
 
+    /// Messages the server raised since the last call.
+    pub fn take_notices(&mut self) -> Vec<String> {
+        self.session.take_notices()
+    }
+
     /// Opens a transaction the tab ends itself.
     pub(super) async fn begin(&mut self) -> Result<(), CoreError> {
         if self.state.is_open() {

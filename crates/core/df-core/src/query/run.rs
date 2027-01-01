@@ -79,10 +79,7 @@ impl QueryTab {
         statement: &df_sql::Statement<'_>,
         values: &ParamValues,
     ) -> Result<(String, Vec<Option<df_driver_api::Param>>), CoreError> {
-        if self.read_only && statement.is_write() {
-            let keyword = statement.first_keyword().unwrap_or_default();
-            return Err(CoreError::ReadOnly(keyword));
-        }
+        self.check_writable(statement)?;
         // Without values the text is sent as written: `:` also appears in valid SQL,
         // such as array slices.
         if values.is_empty() {
@@ -101,6 +98,18 @@ impl QueryTab {
         Ok((bound.text, params))
     }
 
+    /// Refuses a write on a read-only connection.
+    pub(super) fn check_writable(
+        &self,
+        statement: &df_sql::Statement<'_>,
+    ) -> Result<(), CoreError> {
+        if self.read_only && statement.is_write() {
+            let keyword = statement.first_keyword().unwrap_or_default();
+            return Err(CoreError::ReadOnly(keyword));
+        }
+        Ok(())
+    }
+
     async fn send(
         &mut self,
         statement: &df_sql::Statement<'_>,
@@ -108,9 +117,8 @@ impl QueryTab {
         params: &[Option<df_driver_api::Param>],
         max_rows: usize,
     ) -> Result<ExecOutcome, CoreError> {
-        let effect = effect_of(self.engine, statement);
         let started = Instant::now();
-        let outcome = match self.ready_for(effect).await {
+        let outcome = match self.ready_for(effect_of(self.engine, statement)).await {
             Ok(()) => {
                 self.session
                     .execute_with_params(sql, params, max_rows)
@@ -118,6 +126,25 @@ impl QueryTab {
             }
             Err(err) => Err(err),
         };
+        let rows = |outcome: &ExecOutcome| match outcome {
+            ExecOutcome::Rows(set) => set.rows.len() as u64,
+            ExecOutcome::Command { rows_affected } => *rows_affected,
+        };
+        self.settle(statement, started, params.len(), outcome, rows)
+            .await
+    }
+
+    /// Takes note of what `statement` did to the transaction, and logs that it ran. `rows`
+    /// counts the ones it read or changed.
+    pub(super) async fn settle<T>(
+        &mut self,
+        statement: &df_sql::Statement<'_>,
+        started: Instant,
+        values: usize,
+        outcome: Result<T, DriverError>,
+        rows: impl FnOnce(&T) -> u64,
+    ) -> Result<T, CoreError> {
+        let effect = effect_of(self.engine, statement);
         let was_open = self.state.is_open();
         self.state = match &outcome {
             Err(_) if is_commit(self.engine, statement) => {
@@ -137,17 +164,12 @@ impl QueryTab {
         }
         // Neither the text, the values nor the server's error, which can quote them and
         // row data: any of those may hold what the user would not have in a file.
-        let rows = match &outcome {
-            Ok(ExecOutcome::Rows(set)) => Some(set.rows.len() as u64),
-            Ok(ExecOutcome::Command { rows_affected }) => Some(*rows_affected),
-            Err(_) => None,
-        };
         tracing::info!(
             kind = statement.kind(),
             elapsed = ?started.elapsed(),
-            rows,
+            rows = outcome.as_ref().ok().map(rows),
             failed = outcome.is_err(),
-            values = params.len(),
+            values,
             "statement run"
         );
         outcome.map_err(|err| match rolled_back {
@@ -158,10 +180,13 @@ impl QueryTab {
 
     /// Sends what goes before a statement: a newly chosen isolation level, and in manual
     /// mode the `begin` of the transaction the user later ends.
-    async fn ready_for(&mut self, effect: TxEffect) -> Result<(), DriverError> {
+    pub(super) async fn ready_for(&mut self, effect: TxEffect) -> Result<(), DriverError> {
         self.send_isolation().await?;
         // PostgreSQL refuses `and chain` with no transaction to end.
-        let needs_one = matches!(effect, TxEffect::None | TxEffect::Chains);
+        let needs_one = matches!(
+            effect,
+            TxEffect::None | TxEffect::Chains | TxEffect::ReturnsToSavepoint
+        );
         if self.mode == TxMode::Manual && self.state == TxState::Idle && needs_one {
             self.session
                 .execute(begin_statement(self.engine), 0)
@@ -174,7 +199,9 @@ impl QueryTab {
 
 fn next_state(state: TxState, effect: TxEffect, succeeded: bool) -> TxState {
     match (effect, succeeded) {
-        (TxEffect::Begins | TxEffect::Chains, true) => TxState::InTransaction,
+        (TxEffect::Begins | TxEffect::Chains | TxEffect::ReturnsToSavepoint, true) => {
+            TxState::InTransaction
+        }
         (TxEffect::Ends, true) => TxState::Idle,
         (_, false) if state.is_open() => TxState::Failed,
         _ => state,
@@ -265,6 +292,14 @@ mod tests {
             next_state(TxState::Idle, TxEffect::None, false),
             TxState::Idle
         );
+    }
+
+    #[test]
+    fn only_a_rollback_to_a_savepoint_that_succeeds_recovers_a_failed_transaction() {
+        let after =
+            |succeeded| next_state(TxState::Failed, TxEffect::ReturnsToSavepoint, succeeded);
+        assert_eq!(after(true), TxState::InTransaction);
+        assert_eq!(after(false), TxState::Failed);
     }
 
     #[test]
