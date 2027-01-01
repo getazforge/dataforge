@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use df_cli::Console;
 use df_core::config_dir;
-use df_core::connection::{KEYCHAIN_SERVICE, ProfileStore};
+use df_core::connection::{Asked, KEYCHAIN_SERVICE, ProfileStore};
 use forge_secrets::{KeychainStore, Secret};
 
 #[tokio::main]
@@ -41,8 +41,9 @@ async fn run() -> Result<(), String> {
 }
 
 /// Asks on the terminal itself, so a redirected output holds the answer alone.
-fn password(source: &str) -> io::Result<Secret> {
-    rpassword::prompt_password(format!("Password of {source}: ")).map(Secret::new)
+fn password(asked: &Asked<'_>) -> io::Result<Secret> {
+    let Asked { kind, connection } = asked;
+    rpassword::prompt_password(format!("{} of {connection}: ", kind.title())).map(Secret::new)
 }
 
 fn type_name(source: &str) -> io::Result<String> {

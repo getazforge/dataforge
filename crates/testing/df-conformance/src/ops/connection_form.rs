@@ -228,7 +228,7 @@ pub fn copy_paste(env: &Env, case: &Case, params: &Params<'_>) -> OpResult {
                     && fields.user.as_deref() == Some(user)
                     && *read_only == config.read_only
                     && *ssl_mode == config.ssl_mode
-                    && *ssh == profile.ssh
+                    && ssh.as_ref() == profile.ssh.as_ref().map(|ssh| &ssh.server)
                     && *properties == config.properties
                     && !format!("{draft:?}").contains(password.as_str())
             });
