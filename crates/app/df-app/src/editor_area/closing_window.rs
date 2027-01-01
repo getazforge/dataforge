@@ -1,5 +1,5 @@
 //! Closing the window, or its project. What would be lost is asked about first, one
-//! question at a time: open transactions and pending changes.
+//! question at a time: transactions and pending changes.
 
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -52,19 +52,19 @@ impl EditorArea {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let in_transaction = self.consoles.iter().find_map(|(number, console)| {
-            let open = console.panel.read(cx).tx_state().is_open();
-            open.then_some(*number)
+        let may_lose = self.consoles.iter().find_map(|(number, console)| {
+            let ask = console.panel.read(cx).may_lose_transaction();
+            ask.then_some(*number)
         });
         let pending = self.output.read(cx).unsent_table(cx).cloned();
-        if in_transaction.is_none() && pending.is_none() {
+        if may_lose.is_none() && pending.is_none() {
             return true;
         }
         // The question on screen, perhaps this same one, is answered first.
         if window.has_active_dialog(cx) {
             return false;
         }
-        if let Some(number) = in_transaction {
+        if let Some(number) = may_lose {
             self.reveal(number, window, cx);
             self.end_session(number, After::CloseWindow(close), window, cx);
         } else if let Some(table) = pending {

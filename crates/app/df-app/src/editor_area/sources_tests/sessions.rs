@@ -1,8 +1,11 @@
 //! The list of open sessions, and closing one from it.
 
+use df_core::CloseAnswer;
+
 use super::*;
 use crate::backend::Opener;
 use crate::backend::tests::listed_session;
+use crate::editor_area::tests::{choose_manual, end_run, ending_sent, start_run};
 use crate::palette::tests::run_command;
 
 /// The source `name`, as the window has it.
@@ -92,6 +95,112 @@ fn a_console_in_a_transaction_is_asked_about_before_its_session_closes(cx: &mut 
     click("run", cx);
     assert_eq!(runs(&mut north, cx), [CHANGE]);
     assert!(!shows("console-disconnected", cx));
+}
+
+const RUNNING: &str = "Statement running on north; its transaction will be rolled back";
+
+/// The session of the console ended, and nothing was committed or rolled back for it: all
+/// that follows is the mode, asked of the next one.
+fn assert_closed_in_manual(commands: &mut Commands, cx: &mut VisualTestContext) {
+    assert!(matches!(
+        asked(commands, cx).as_slice(),
+        [
+            Command::Query(QueryCommand::Close(1)),
+            Command::Query(QueryCommand::Transaction {
+                request: TxRequest::SetMode(_),
+                ..
+            })
+        ]
+    ));
+}
+
+/// Lists the sessions with the row of the first console selected.
+fn select_console(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    run_command("Sessions", cx);
+    select(0, workspace, cx);
+}
+
+#[gpui_kit::test]
+fn a_statement_running_in_manual_mode_is_asked_about(cx: &mut TestAppContext) {
+    let (workspace, [mut north, _south], cx) = open(cx);
+    write(&workspace, CHANGE, cx);
+    choose_manual(&mut north, cx);
+    let run = start_run(&mut north, cx);
+    let on_north = source(&workspace, "north", cx);
+    let _console = listed_session(&on_north, Opener::Console(1));
+    select_console(&workspace, cx);
+
+    keys("delete", cx);
+    assert_eq!(label("close-question", cx).as_deref(), Some(RUNNING));
+    let lost = workspace.read_with(cx, |workspace, cx| {
+        workspace.editors().read(cx).lost_with(key(NORTH), cx)
+    });
+    assert_eq!(
+        lost,
+        ["Console 1 is running a statement; its transaction will be rolled back"]
+    );
+    click("close-cancel", cx);
+    assert!(asked(&mut north, cx).is_empty(), "the run goes on");
+
+    // The run ends while the question is on screen.
+    click("close-session", cx);
+    end_run(run, TxState::InTransaction, cx);
+    assert_eq!(
+        label("close-question", cx).as_deref(),
+        Some("Open transaction on north")
+    );
+    click("close-commit", cx);
+    let (request, reply) = ending_sent(&mut north, cx).expect("it is committed");
+    assert_eq!(request, TxRequest::Close(CloseAnswer::Commit));
+    reply.send(Ok(ENDED)).expect("the console waits");
+    assert_closed_in_manual(&mut north, cx);
+}
+
+#[gpui_kit::test]
+fn a_run_that_ends_with_nothing_open_leaves_nothing_to_roll_back(cx: &mut TestAppContext) {
+    let (workspace, [mut north, _south], cx) = open(cx);
+    write(&workspace, CHANGE, cx);
+    choose_manual(&mut north, cx);
+    let run = start_run(&mut north, cx);
+    let on_north = source(&workspace, "north", cx);
+    let _console = listed_session(&on_north, Opener::Console(1));
+    select_console(&workspace, cx);
+
+    keys("delete", cx);
+    end_run(run, TxState::Idle, cx);
+    assert_eq!(
+        label("close-question", cx).as_deref(),
+        Some("No open transaction on north")
+    );
+    click("close-rollback", cx);
+    assert_closed_in_manual(&mut north, cx);
+}
+
+#[gpui_kit::test]
+fn a_console_with_nothing_to_lose_closes_without_a_question(cx: &mut TestAppContext) {
+    let (workspace, [mut north, _south], cx) = open(cx);
+    write(&workspace, CHANGE, cx);
+    let on_north = source(&workspace, "north", cx);
+    let _console = listed_session(&on_north, Opener::Console(1));
+
+    // Running in automatic mode.
+    let run = start_run(&mut north, cx);
+    select_console(&workspace, cx);
+    keys("delete", cx);
+    assert!(!shows("close-cancel", cx));
+    assert!(matches!(
+        asked(&mut north, cx).as_slice(),
+        [Command::Query(QueryCommand::Close(1))]
+    ));
+
+    // Its reply goes with the session.
+    drop(run);
+
+    // Idle in manual mode.
+    choose_manual(&mut north, cx);
+    click("close-session", cx);
+    assert!(!shows("close-cancel", cx));
+    assert_closed_in_manual(&mut north, cx);
 }
 
 #[gpui_kit::test]
