@@ -8,7 +8,7 @@ use std::collections::hash_map::Entry;
 
 use df_driver_api::{Engine, ExecOutcome, Param, Session, TypeDefinition, TypeKind};
 
-use super::exact::{declared, fraction_digits};
+use super::exact::{clock, declared, fraction_digits, is_midnight};
 use crate::CoreError;
 use crate::transfer::Class;
 
@@ -116,33 +116,6 @@ impl Types {
             _ => None,
         }))
     }
-}
-
-/// The time of day in `text`, and what follows it. A date has many forms, some with
-/// spaces, points or a year at the end, so the time is told by its colon. Without one it
-/// is the digits after a whole date, or a time alone with a fraction: `030405.7`.
-fn clock(text: &str) -> Option<&str> {
-    let text = text.trim();
-    let is_digit = |c: char| c.is_ascii_digit();
-    if let Some(colon) = text.find(':') {
-        let hour = text[..colon].trim_end_matches(is_digit).len();
-        return Some(&text[hour..]);
-    }
-    if text.find('.') == Some(6) && text[..6].chars().all(is_digit) {
-        return Some(text);
-    }
-    let (date, time) = text.split_once([' ', 'T', 't'])?;
-    let is_whole_date = date.len() >= 6 && date.starts_with(is_digit);
-    (is_whole_date && time.starts_with(is_digit)).then_some(time)
-}
-
-fn is_midnight(time: &str) -> bool {
-    let time = time.to_ascii_lowercase();
-    let time = match time.strip_suffix("am") {
-        Some(morning) => morning.strip_prefix("12").unwrap_or(morning),
-        None => &time,
-    };
-    !time.ends_with("pm") && !time.bytes().any(|b| matches!(b, b'1'..=b'9'))
 }
 
 #[cfg(test)]
