@@ -7,6 +7,7 @@ use gpui_kit::*;
 use crate::editor_area::{EditorArea, PaneCommand, PanesAvailable};
 use crate::icons::icon_button;
 use crate::palette::PaletteHost;
+use crate::tool_window::toggle_dock;
 use crate::windows::Windows;
 
 /// The middle of the title bar: the editor actions and a toggle for each dock.
@@ -101,10 +102,6 @@ pub fn toggle(
     let open = area.read(cx).is_dock_open(placement);
     let area = area.clone();
     button.selected(open).on_click(move |_, window, cx| {
-        area.update(cx, |area, cx| {
-            // A zoomed panel covers the docks, so the toggle would show nothing.
-            area.set_zoomed_out(window, cx);
-            area.toggle_dock(placement, window, cx);
-        });
+        toggle_dock(&area, placement, window, cx);
     })
 }

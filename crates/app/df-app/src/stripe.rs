@@ -2,42 +2,63 @@
 //! opens.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::dock::{DockArea, DockPlacement};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::dock::DockArea;
 use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::*;
 
-use crate::icons::icon_button;
+use crate::icons::action_button;
+use crate::tool_window::ToolWindow;
 use crate::toolbar::toggle;
 
 const WIDTH: Pixels = px(34.);
 
 pub fn stripe(area: &Entity<DockArea>, cx: &App) -> impl IntoElement {
-    let button = |id, icon, name, dock| toggle(icon_button(id, icon, name), dock, area, cx);
     strip(cx)
         .border_r_1()
         .child(button(
             "stripe-explorer",
             IconName::FolderTree,
             "Explorer",
-            DockPlacement::Left,
+            ToolWindow::Explorer,
+            area,
+            cx,
         ))
         .child(button(
             "stripe-output",
             IconName::SquareTerminal,
             "Output",
-            DockPlacement::Bottom,
+            ToolWindow::Output,
+            area,
+            cx,
         ))
 }
 
 /// The right edge's, unless nothing opens there.
 pub fn right_stripe(area: &Entity<DockArea>, cx: &App) -> Option<impl IntoElement> {
-    let right = DockPlacement::Right;
-    area.read(cx).has_dock(right).then(|| {
-        let button = icon_button("stripe-files", IconName::Files, "Files");
-        strip(cx)
-            .border_l_1()
-            .child(toggle(button, right, area, cx))
+    let files = ToolWindow::Files;
+    area.read(cx).has_dock(files.dock()).then(|| {
+        strip(cx).border_l_1().child(button(
+            "stripe-files",
+            IconName::Files,
+            "Files",
+            files,
+            area,
+            cx,
+        ))
     })
+}
+
+fn button(
+    id: &'static str,
+    icon: IconName,
+    name: &'static str,
+    tool: ToolWindow,
+    area: &Entity<DockArea>,
+    cx: &App,
+) -> Button {
+    let button = action_button(id, icon, name, tool.action(), cx);
+    toggle(button, tool.dock(), area, cx)
 }
 
 fn strip(cx: &App) -> Div {

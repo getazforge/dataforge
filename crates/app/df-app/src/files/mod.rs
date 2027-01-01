@@ -35,7 +35,6 @@ pub struct FilesPanel {
     sources: Entity<Sources>,
     /// Both hold this panel, one through the other.
     editors: WeakEntity<EditorArea>,
-    area: WeakEntity<DockArea>,
     tree: Entity<TreeState>,
     folders: Vec<QueryFolder>,
     /// Why the files cannot be listed.
@@ -112,7 +111,6 @@ impl FilesPanel {
             store,
             sources,
             editors: editors.downgrade(),
-            area: area.downgrade(),
             tree,
             folders: Vec::new(),
             error: None,
@@ -123,19 +121,6 @@ impl FilesPanel {
             prompt: None,
             _subscriptions: subscriptions,
         }
-    }
-
-    /// Opens the dock if it is closed, and moves the focus to the files.
-    pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // The area is gone only while the window closes.
-        let _ = self.area.update(cx, |area, cx| {
-            // A zoomed panel covers the docks.
-            area.set_zoomed_out(window, cx);
-            if !area.is_dock_open(DockPlacement::Right) {
-                area.toggle_dock(DockPlacement::Right, window, cx);
-            }
-        });
-        self.focus_handle(cx).focus(window, cx);
     }
 
     /// Lists the files when the dock has been opened.
