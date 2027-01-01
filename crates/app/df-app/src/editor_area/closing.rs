@@ -81,8 +81,14 @@ impl CloseView {
             CloseAnswer::Commit,
             state == TxState::InTransaction,
         );
-        // With nothing left to roll back it only goes on.
-        let rollback = answer("close-rollback", "Roll back", CloseAnswer::Rollback, true);
+        // The run asked about may have ended with nothing open: the answer then only goes
+        // on. After a failed answer with nothing open there is nothing to answer.
+        let rollback = answer(
+            "close-rollback",
+            "Roll back",
+            CloseAnswer::Rollback,
+            state.is_open() || self.error.is_none(),
+        );
         h_flex()
             .justify_end()
             .gap_2()
@@ -111,12 +117,15 @@ impl Render for CloseView {
         let state = console.tx_state();
         let on = &self.connection;
         let question = match state {
-            TxState::InTransaction => format!("Open transaction on {on}"),
-            TxState::Failed => format!("Failed transaction on {on}"),
-            TxState::Idle if console.may_lose_transaction() => {
-                format!("Statement running on {on}; its transaction will be rolled back")
-            }
-            TxState::Idle => format!("No open transaction on {on}"),
+            TxState::InTransaction => Some(format!("Open transaction on {on}")),
+            TxState::Failed => Some(format!("Failed transaction on {on}")),
+            TxState::Idle if console.may_lose_transaction() => Some(format!(
+                "Statement running on {on}; its transaction will be rolled back"
+            )),
+            TxState::Idle => self
+                .error
+                .is_none()
+                .then(|| format!("No open transaction on {on}")),
         };
         let danger = cx.theme().danger;
         let line = |id: &'static str, text: SharedString| {
@@ -129,7 +138,7 @@ impl Render for CloseView {
         };
         v_flex()
             .gap_3()
-            .child(line("close-question", question.into()))
+            .children(question.map(|text| line("close-question", text.into())))
             .children(
                 self.error
                     .clone()
