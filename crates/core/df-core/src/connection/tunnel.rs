@@ -19,9 +19,9 @@ pub(crate) async fn through(
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
 ) -> Result<(Tunnel, ConnectionProfile), CoreError> {
-    let secret = match &ssh.secret {
-        Some(kept) => {
-            let missing = || ProfileError::missing(ssh.secret_kind(), &profile.config.name);
+    let secret = match ssh.secret.as_ref().zip(ssh.secret_kind()) {
+        Some((kept, kind)) => {
+            let missing = || ProfileError::missing(kind, &profile.config.name);
             Some(secrets.get(&kept.reference)?.ok_or_else(missing)?)
         }
         None => None,
@@ -35,6 +35,17 @@ pub(crate) async fn through(
     .await?;
     let local = at_local_end(profile, tunnel.local_addr());
     Ok((tunnel, local))
+}
+
+/// Opens a tunnel as [`through`] does and has the bastion connect to `profile`'s server, which
+/// is not logged in to. Saves nothing.
+pub async fn test_tunnel(
+    ssh: &SshTunnel,
+    profile: &ConnectionProfile,
+    secrets: &dyn SecretStore,
+) -> Result<(), CoreError> {
+    let (tunnel, _) = through(ssh, profile, secrets).await?;
+    Ok(tunnel.reach_target().await?)
 }
 
 /// `profile` dialled at a tunnel's local end. Its host stays: it is the server's name.

@@ -9,6 +9,7 @@ use russh::client::{Handle, Handler};
 use russh::keys::ssh_key::Cipher;
 use russh::keys::{Algorithm, Error, HashAlg, PrivateKey, PrivateKeyWithHashAlg};
 
+use crate::agent::{self, Agent};
 use crate::{SshAuth, SshConfig, SshError};
 
 /// What an encrypted private key file says of itself, where russh does not.
@@ -18,11 +19,12 @@ const ENCRYPTED: [&str; 2] = ["BEGIN ENCRYPTED PRIVATE KEY", "Encryption: aes256
 pub(crate) enum Credential {
     Key(Arc<PrivateKey>),
     Password(Secret),
+    Agent(Agent),
 }
 
 impl Credential {
-    /// Reads the key file, with `secret` as its passphrase, or takes `secret` as the
-    /// password.
+    /// Reads the key file, with `secret` as its passphrase, takes `secret` as the password,
+    /// or connects to the agent.
     pub(crate) async fn load(config: &SshConfig, secret: Option<Secret>) -> Result<Self, SshError> {
         let path = match &config.auth {
             SshAuth::KeyFile(path) => path.clone(),
@@ -32,6 +34,7 @@ impl Credential {
                     .map(Self::Password)
                     .ok_or(SshError::PasswordNeeded { user });
             }
+            SshAuth::Agent => return agent::connect().await.map(Self::Agent),
         };
         // Deriving a key from a passphrase is slow on purpose.
         let loaded = tokio::task::spawn_blocking({
@@ -53,11 +56,7 @@ impl Credential {
         let (answer, rejected) = match self {
             Self::Key(key) => {
                 let hash = match key.algorithm() {
-                    // SHA-1, the protocol's first choice for RSA, is never used.
-                    Algorithm::Rsa { .. } => {
-                        let best = session.best_supported_rsa_hash().await?;
-                        Some(best.flatten().unwrap_or(HashAlg::Sha512))
-                    }
+                    Algorithm::Rsa { .. } => Some(rsa_hash(session).await?),
                     _ => None,
                 };
                 let key = PrivateKeyWithHashAlg::new(key, hash);
@@ -70,6 +69,7 @@ impl Credential {
                     .await?;
                 (answer, SshError::PasswordRejected { user: owned() })
             }
+            Self::Agent(agent) => return agent::sign_in(agent, session, user).await,
         };
         if answer.success() {
             Ok(())
@@ -77,6 +77,12 @@ impl Credential {
             Err(rejected)
         }
     }
+}
+
+/// What an RSA key signs with. SHA-1, the protocol's first choice, is never used.
+pub(crate) async fn rsa_hash<H: Handler>(session: &Handle<H>) -> Result<HashAlg, SshError> {
+    let best = session.best_supported_rsa_hash().await?;
+    Ok(best.flatten().unwrap_or(HashAlg::Sha512))
 }
 
 fn load_key(path: &Path, passphrase: Option<&str>) -> Result<PrivateKey, SshError> {

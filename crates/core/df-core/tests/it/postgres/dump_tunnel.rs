@@ -201,7 +201,7 @@ async fn a_wrong_ssh_secret_is_asked_for_again_and_never_told() {
         let (mut profile, _) = profile(Some(&ssh_port), &dir);
         let ssh = profile.ssh.as_mut().expect("it has a bastion");
         ssh.server.auth = auth;
-        let kind = ssh.secret_kind();
+        let kind = ssh.secret_kind().expect("it takes a secret");
         ssh.secret = Some(KeptSecret {
             reference: SecretRef::new(format!("{kind:?}")),
             storage: PasswordStorage::Session,

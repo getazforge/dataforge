@@ -8,7 +8,7 @@ use gpui_kit::*;
 
 use super::DataSourcesPanel;
 use super::choices::ssl_mode;
-use super::connection_test::{self, Request, Test};
+use super::connection_test::{self, Request, Test, Tested};
 use super::form::{Field, address, set_field, set_root_cert, take_address};
 use crate::settings_page::StorageChanged;
 
@@ -193,9 +193,11 @@ impl DataSourcesPanel {
         // The data source is in the list, so it is not refused.
         let _ = session.editor.set_ssh(id, server);
         self.forget_outcome();
-        let typed = self.inputs.text(Field::of_secret(kind), cx);
-        if on && !typed.is_empty() {
-            self.typed_secret(kind, &typed);
+        if let Some(kind) = kind.filter(|_| on) {
+            let typed = self.inputs.text(Field::of_secret(kind), cx);
+            if !typed.is_empty() {
+                self.typed_secret(kind, &typed);
+            }
         }
         if let Some(saved) = self.shown_source().cloned().filter(|_| on) {
             self.show_ssh_choices(&saved, window, cx);
@@ -255,15 +257,15 @@ impl DataSourcesPanel {
     }
 
     /// Connects with what the form says, applied or not, and shows how it went.
-    pub(super) fn start_test(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_test(&mut self, tested: Tested, cx: &mut Context<Self>) {
         let Some(request) = self.selected.and_then(|id| self.request(id)) else {
             return;
         };
         self.failure = None;
-        let result = connection_test::start(request);
-        self.test = Some(Test::Running(cx.spawn(async move |this, cx| {
+        let result = connection_test::start(request, tested);
+        let task = cx.spawn(async move |this, cx| {
             let test = match result.await {
-                Ok(result) => Test::of(result),
+                Ok(result) => Test::of(tested, result),
                 Err(_) => Test::Failed("The test stopped".into()),
             };
             // An edit drops this task, so what it says is of the data source shown.
@@ -271,7 +273,13 @@ impl DataSourcesPanel {
                 this.test = Some(test);
                 cx.notify();
             });
-        })));
+        });
+        self.test = Some(Test::Running(tested, task));
+        cx.notify();
+    }
+
+    pub(super) fn stop_test(&mut self, cx: &mut Context<Self>) {
+        self.test = None;
         cx.notify();
     }
 
@@ -292,13 +300,13 @@ impl DataSourcesPanel {
         })
     }
 
-    /// Keeps the bastion's key, then connects again.
+    /// Keeps the bastion's key, then tries the same again.
     pub(super) fn trust_host(&mut self, cx: &mut Context<Self>) {
-        let Some(Test::UnknownHost(key)) = self.test.take() else {
+        let Some(Test::UnknownHost(tested, key)) = self.test.take() else {
             return;
         };
         match key.accept() {
-            Ok(()) => self.start_test(cx),
+            Ok(()) => self.start_test(tested, cx),
             Err(error) => self.test = Some(Test::Failed(error.to_string().into())),
         }
         cx.notify();
