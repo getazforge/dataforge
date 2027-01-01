@@ -2,17 +2,15 @@
 //! them the password.
 
 use std::fs::File;
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use df_driver_api::{ConnectionConfig, DriverError, Engine, ErrorKind, Property, SslMode};
 use forge_secrets::SecretStore;
 use tokio::process::Command;
 
 use super::command::ToolCommand;
+use super::private_file::PrivateFile;
 use super::program::is_mariadb;
 use super::run::{ToolRun, finish};
 use super::{DumpFormat, DumpOptions, Messages, NO_FILE, RestoreOptions};
@@ -111,7 +109,7 @@ fn check_connection(profile: &ConnectionProfile) -> Result<(), CoreError> {
     };
     if let Some(message) = refusal {
         let error = DriverError::new(ErrorKind::Unsupported, message);
-        return Err(CoreError::Driver(error));
+        return Err(error.into());
     }
     Ok(())
 }
@@ -119,9 +117,10 @@ fn check_connection(profile: &ConnectionProfile) -> Result<(), CoreError> {
 fn option_file(
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
-) -> Result<OptionFile, CoreError> {
+) -> Result<PrivateFile, CoreError> {
     let password = password(profile, secrets)?;
-    Ok(OptionFile::create(password.as_deref().map(String::as_str))?)
+    let contents = contents(password.as_deref().map(String::as_str));
+    Ok(PrivateFile::create("mysql.cnf", &contents)?)
 }
 
 async fn run(command: ToolCommand, messages: Messages<'_>) -> Result<ToolRun, CoreError> {
@@ -252,39 +251,6 @@ pub(super) fn restore_command(
     command.properties(&config.properties, &[timeout]);
     command.input = Some(options.file.clone());
     command
-}
-
-/// A file only its owner can read, holding the password; removed when dropped, so when
-/// the run ends, fails or is abandoned.
-struct OptionFile {
-    path: PathBuf,
-}
-
-impl OptionFile {
-    fn create(password: Option<&str>) -> std::io::Result<Self> {
-        static SERIAL: AtomicU64 = AtomicU64::new(0);
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.subsec_nanos());
-        let path = std::env::temp_dir().join(format!(
-            "dataforge-mysql-{}-{}-{nanos}.cnf",
-            std::process::id(),
-            SERIAL.fetch_add(1, Ordering::Relaxed)
-        ));
-        // Never follows or reuses a file someone else put there.
-        let mut file = forge_files::create_file(&path)?;
-        let guard = Self { path };
-        file.write_all(contents(password).as_bytes())?;
-        Ok(guard)
-    }
-}
-
-impl Drop for OptionFile {
-    fn drop(&mut self) {
-        if let Err(err) = std::fs::remove_file(&self.path) {
-            tracing::warn!(path = %self.path.display(), %err, "could not remove an option file");
-        }
-    }
 }
 
 fn contents(password: Option<&str>) -> String {

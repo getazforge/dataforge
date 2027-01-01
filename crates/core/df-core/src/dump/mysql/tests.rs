@@ -1,4 +1,5 @@
 use std::ffi::OsStr;
+use std::path::PathBuf;
 
 use forge_secrets::{MemoryStore, Secret, SecretRef};
 use forge_ssh::SshConfig;
@@ -30,6 +31,7 @@ fn profile() -> (ConnectionProfile, MemoryStore) {
             read_only: false,
             ssl_mode: SslMode::Disable,
             properties: Vec::new(),
+            trusted_certificate: None,
         },
         password: Some(reference),
         application_name: None,
@@ -165,7 +167,8 @@ fn the_password_is_quoted_in_the_option_file() {
 
 #[test]
 fn the_option_file_is_private_and_removed_when_dropped() {
-    let file = OptionFile::create(Some("x")).expect("a writable temporary directory");
+    let file = PrivateFile::create("mysql.cnf", &contents(Some("x")))
+        .expect("a writable temporary directory");
     let path = file.path.clone();
     #[cfg(unix)]
     {

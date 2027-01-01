@@ -19,7 +19,7 @@ fn var(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.to_owned())
 }
 
-fn profile(ssh_port: Option<&str>, dir: &Path) -> (ConnectionProfile, MemoryStore) {
+pub(super) fn profile(ssh_port: Option<&str>, dir: &Path) -> (ConnectionProfile, MemoryStore) {
     let secrets = MemoryStore::default();
     let reference = SecretRef::new("test");
     // The bastion's server and the one reached directly come seeded with different accounts.
@@ -41,6 +41,7 @@ fn profile(ssh_port: Option<&str>, dir: &Path) -> (ConnectionProfile, MemoryStor
             read_only: false,
             ssl_mode: SslMode::Disable,
             properties: Vec::new(),
+            trusted_certificate: None,
         },
         password: Some(reference),
         application_name: None,
