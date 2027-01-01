@@ -154,8 +154,9 @@ impl QueryTab {
         };
         let asks = may_have_moved(self.engine, statement, outcome.is_ok());
         let none_left = asks && self.ask_after_failure().await;
-        let rolled_back =
-            none_left && was_open && !matches!(&outcome, Err(err) if leaves_outcome_unknown(err));
+        let lost = none_left && was_open;
+        let unknown =
+            matches!(&outcome, Err(err) if leaves_outcome_unknown(self.engine, statement, err));
         if outcome.is_ok()
             && self.engine.speaks_mysql()
             && statement.first_keyword().as_deref() == Some("use")
@@ -172,9 +173,11 @@ impl QueryTab {
             values,
             "statement run"
         );
-        outcome.map_err(|err| match rolled_back {
-            true => CoreError::RolledBackByServer(err.into()),
-            false => err.into(),
+        outcome.map_err(|err| match (lost, unknown) {
+            (true, false) => CoreError::RolledBackByServer(err.into()),
+            // SQL Server's own error 266 already tells of the transaction.
+            (true, true) if self.engine.speaks_mysql() => CoreError::TransactionEnded(err.into()),
+            _ => err.into(),
         })
     }
 
