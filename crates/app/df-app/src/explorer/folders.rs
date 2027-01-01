@@ -4,8 +4,8 @@
 mod menu;
 
 use df_core::workspace::{ExplorerLayout, FOLDER_SEPARATOR, FolderError, parent_folder};
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::tree::TreeItem;
-use gpui_kit::component::{ActiveTheme, WindowExt};
 use gpui_kit::*;
 
 use super::ExplorerPanel;
@@ -13,9 +13,8 @@ use super::actions::OpenConfirmation;
 use super::model::{SEP, SOURCE};
 use super::roots::scoped_id;
 use crate::backend::SourceKey;
-use crate::dialog::open_dialog;
 use crate::form_layout::dragged_label;
-use crate::layouts::prompt::{PromptView, Submitted};
+use crate::layouts::prompt::{self, PromptView};
 use crate::notifications::{Level, Notice, notify};
 use crate::project_store;
 pub(super) use menu::{folder_menu, item, move_submenu};
@@ -293,17 +292,7 @@ impl ExplorerPanel {
         cx: &mut Context<Self>,
         does: impl Fn(&mut Self, &str, &mut Context<Self>) -> Result<(), E> + 'static,
     ) {
-        let dialog = open_dialog(title.into(), view, window, cx);
-        let events = cx.subscribe_in(
-            view,
-            window,
-            move |this, view, Submitted(typed), window, cx| match does(this, typed, cx) {
-                Ok(()) => window.close_dialog_by_id(dialog, cx),
-                Err(error) => view.update(cx, |view, cx| {
-                    crate::dialog::DialogBody::failed(view, error.to_string(), cx);
-                }),
-            },
-        );
+        let events = prompt::ask(title, view, window, cx, does);
         self.confirmation = Some(OpenConfirmation { _events: events });
     }
 }

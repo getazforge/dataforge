@@ -2,8 +2,8 @@
 //! `SCH-001-create-table-sqlite` and `SCH-002-modify-table-sqlite` do.
 
 use df_core::{
-    Column, Constraint, ForeignKey, Index, Part, ScriptConfirmation, TableChange, TableDesign,
-    TableDraft, TableKey,
+    Column, Constraint, ForeignKey, Identity, Index, Part, ScriptConfirmation, TableChange,
+    TableDesign, TableDraft, TableKey,
 };
 use df_driver_api::{Engine, Session};
 
@@ -265,5 +265,29 @@ async fn a_removed_column_takes_its_expression_index() {
         table: "t",
     };
     design.remove_an_indexed_column().await;
+    db.remove();
+}
+
+#[tokio::test]
+async fn an_autoincrement_key_is_created_and_read() {
+    let mut db = Database::create("design-autoincrement", &[]).await;
+    let mut draft = TableDraft::new("main");
+    draft.name = "t".to_owned();
+    draft.columns[0].name = "id".to_owned();
+    draft.columns[0].data_type = "integer".to_owned();
+    draft.set_in_primary_key(draft.columns[0].id, true);
+    draft.set_identity(Engine::Sqlite, 0, Some(Identity::default()));
+
+    db.run(draft.script(Engine::Sqlite).unwrap()).await;
+
+    let definition = db.oracle.table_definition("main", "t").await.unwrap();
+    let draft = TableDraft::of_table(Engine::Sqlite, "main", "t", definition.unwrap()).unwrap();
+    assert!(draft.has_identity(Engine::Sqlite, &draft.columns[0]));
+    assert_eq!(draft.changes(Engine::Sqlite), []);
+    assert_eq!(
+        db.rows("select count(*) from sqlite_master where name = 'sqlite_sequence'")
+            .await,
+        [row(&["1"])]
+    );
     db.remove();
 }

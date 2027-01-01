@@ -2,8 +2,8 @@
 //! constraints, index definitions) is printed by the server.
 
 use df_driver_api::{
-    ColumnDefault, ColumnDefinition, ConstraintDefinition, DriverError, PartitionOf,
-    SequenceDefinition, TableDefinition, TypeAttribute, TypeDefinition, TypeKind,
+    ColumnDefault, ColumnDefinition, ConstraintDefinition, DriverError, IdentityOptions,
+    PartitionOf, SequenceDefinition, TableDefinition, TypeAttribute, TypeDefinition, TypeKind,
 };
 use tokio_postgres::Row;
 use tokio_postgres::types::ToSql;
@@ -61,7 +61,8 @@ select a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
   ",
     serial!(),
     ",
-  pg_catalog.col_description(a.attrelid, a.attnum)
+  pg_catalog.col_description(a.attrelid, a.attnum),
+  numbers.seqstart, numbers.seqincrement, numbers.seqmin, numbers.seqmax
 from t join pg_catalog.pg_class c on c.oid = t.oid
 join pg_catalog.pg_attribute a on a.attrelid = t.oid
 join pg_catalog.pg_type ty on ty.oid = a.atttypid
@@ -72,6 +73,10 @@ left join pg_catalog.pg_inherits i on c.relispartition and i.inhrelid = c.oid
 left join pg_catalog.pg_attribute pa
   on pa.attrelid = i.inhparent and pa.attname = a.attname and not pa.attisdropped
 left join pg_catalog.pg_attrdef pd on pd.adrelid = pa.attrelid and pd.adnum = pa.attnum
+left join pg_catalog.pg_depend numbered on a.attidentity <> '' and numbered.deptype = 'i'
+  and numbered.classid = 'pg_class'::regclass and numbered.refclassid = 'pg_class'::regclass
+  and numbered.refobjid = a.attrelid and numbered.refobjsubid = a.attnum
+left join pg_catalog.pg_sequence numbers on numbers.seqrelid = numbered.objid
 cross join lateral (select nullif(pg_catalog.pg_get_expr(d.adbin, d.adrelid),
   pg_catalog.pg_get_expr(pd.adbin, pd.adrelid)) as expression) own
 where a.attnum > 0 and not a.attisdropped
@@ -284,6 +289,19 @@ fn column(row: &Row) -> Result<ColumnDefinition, DriverError> {
     let expression: Option<String> = get(row, 6)?;
     let serial: Option<bool> = get(row, 7)?;
     let not_null: bool = get(row, 3)?;
+    let start: Option<i64> = get(row, 9)?;
+    let options = match start {
+        Some(start) if !identity.is_empty() => {
+            let (step, minimum, maximum): (i64, i64, i64) =
+                (get(row, 10)?, get(row, 11)?, get(row, 12)?);
+            Some(IdentityOptions {
+                start: start.into(),
+                step: step.into(),
+                bounds: Some((minimum.into(), maximum.into())),
+            })
+        }
+        _ => None,
+    };
     let default = match expression {
         _ if !identity.is_empty() => ColumnDefault::Identity {
             always: identity == "a",
@@ -303,6 +321,7 @@ fn column(row: &Row) -> Result<ColumnDefinition, DriverError> {
         collation: get(row, 2)?,
         not_null,
         default,
+        identity: options,
         comment: get(row, 8)?,
         // PostgreSQL keeps a column's check as a constraint of the table.
         check: None,

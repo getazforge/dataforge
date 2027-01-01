@@ -53,14 +53,18 @@ async fn copy_schema(session: &mut PgSession, from: &str, to: &str) -> String {
     script
 }
 
-/// The definition of `from.name` and of its copy, written as if both were in `to`.
+/// The definition of `from.name` and of its copy, written as if both were in `to`. How an
+/// identity is numbered is left out: a script makes one of a serial column, which has none.
 async fn definitions(
     session: &mut PgSession,
     (from, to): (&str, &str),
     name: &str,
 ) -> (String, String) {
-    let original = session.table_definition(from, name).await.unwrap().unwrap();
-    let copy = session.table_definition(to, name).await.unwrap().unwrap();
+    let mut original = session.table_definition(from, name).await.unwrap().unwrap();
+    let mut copy = session.table_definition(to, name).await.unwrap().unwrap();
+    for column in original.columns.iter_mut().chain(&mut copy.columns) {
+        column.identity = None;
+    }
     (
         format!("{original:?}").replace(from, to),
         format!("{copy:?}"),
