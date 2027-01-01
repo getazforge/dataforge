@@ -6,6 +6,7 @@ use df_core::ParamValues;
 use df_core::query::{self, AtCaret};
 use df_core::workspace::HistoryEntry;
 
+use super::choose::OnStatement;
 use super::{ConsolePanel, ShowOutput, parameters};
 use crate::backend::RunReport;
 use crate::production;
@@ -18,48 +19,39 @@ impl ConsolePanel {
         // Buttons take no focus, and the console that runs is the one the status bar
         // and a new tab should follow.
         self.editor.focus_handle(cx).focus(window, cx);
-        self.run_at_caret(window, cx);
+        self.on_statement_at_caret(Self::run, window, cx);
     }
 
-    /// Runs the selection, or else the statement of the caret's line. Between statements
-    /// it asks which, and asked again runs the one highlighted.
-    pub(super) fn run_at_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.run_choice(None, window, cx) {
+    /// Does `then` with the selection, or else the statement of the caret's line. Between
+    /// statements it asks which, and asked again takes the one highlighted.
+    pub(super) fn on_statement_at_caret(
+        &mut self,
+        then: OnStatement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.take_choice(None, Some(then), window, cx) {
             return;
         }
         let editor = self.editor.read(cx);
         let selection = editor.selected_range();
         if !selection.is_empty() {
             let sql = editor.selected_value().to_string();
-            return self.run(sql, selection.start, window, cx);
+            return then(self, sql, selection.start, window, cx);
         }
         let script = editor.value();
         match query::at_caret(self.engine(), &script, editor.cursor()) {
             AtCaret::On(statement) => {
                 let (sql, offset) = (statement.text.to_owned(), statement.span.start);
-                self.run(sql, offset, window, cx);
+                then(self, sql, offset, window, cx);
             }
             AtCaret::Between(around) => {
                 let around = around
                     .into_iter()
                     .map(|statement| (statement.span.start, statement.text.to_owned()))
                     .collect();
-                self.offer_statements(around, window, cx);
+                self.offer_statements(around, then, window, cx);
             }
-        }
-    }
-
-    /// The selection, or else the statement under the caret, and the byte of the text
-    /// where it starts.
-    fn statement_at_caret(&self, cx: &App) -> Option<(usize, String)> {
-        let editor = self.editor.read(cx);
-        let selection = editor.selected_range();
-        if selection.is_empty() {
-            let script = editor.value();
-            query::statement_at(self.engine(), &script, editor.cursor())
-                .map(|statement| (statement.span.start, statement.text.to_owned()))
-        } else {
-            Some((selection.start, editor.selected_value().to_string()))
         }
     }
 
@@ -193,11 +185,20 @@ impl ConsolePanel {
 
     pub(super) fn explain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.focus_handle(cx).focus(window, cx);
+        self.on_statement_at_caret(Self::explain_statement, window, cx);
+    }
+
+    fn explain_statement(
+        &mut self,
+        sql: String,
+        _offset: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // A selection may hold nothing but blanks and comments.
-        let statement = self.statement_at_caret(cx).map(|(_, sql)| sql);
-        let Some(sql) = statement.filter(|sql| !query::split(self.engine(), sql).is_empty()) else {
+        if query::split(self.engine(), &sql).is_empty() {
             return;
-        };
+        }
         self.touch(cx);
         let answer = self.backend.explain(self.number, &sql);
         let answer = self.listing(&sql, answer, cx);
