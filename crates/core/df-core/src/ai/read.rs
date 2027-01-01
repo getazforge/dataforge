@@ -16,7 +16,6 @@ use serde::Serialize;
 use super::cursor::{Cursor, UNUSED};
 use super::limits::{ANSWER_BYTES, CELL_BYTES, cut, fits, fitting};
 use super::{AiError, Assistant, guard, showplan};
-use crate::query::transaction::begin_statement;
 
 const DEFAULT_ROWS: usize = 100;
 const MAX_ROWS: usize = 1000;
@@ -156,7 +155,8 @@ impl Bounds {
     }
 }
 
-/// What makes the server keep the statements that follow from writing.
+/// What makes the server keep the statements that follow from writing, or at least what
+/// they write.
 fn read_only_transaction(engine: Engine) -> &'static [&'static str] {
     match engine {
         Engine::Postgres => &["begin read only"],
@@ -167,9 +167,34 @@ fn read_only_transaction(engine: Engine) -> &'static [&'static str] {
             "set session sql_mode = '', net_write_timeout = 600",
             "start transaction read only",
         ],
+        // No read-only mode: nothing is committed, and see `check_on_server`.
+        Engine::SqlServer => &["begin transaction"],
         // The file is opened read-only.
         _ => &[],
     }
+}
+
+/// Begins what keeps the statements that follow from writing; it ends with the session.
+pub(crate) async fn start_reading(
+    session: &mut dyn Session,
+    engine: Engine,
+) -> Result<(), DriverError> {
+    for statement in read_only_transaction(engine) {
+        session.execute(statement, 1).await?;
+    }
+    Ok(())
+}
+
+/// Where there is no read-only mode, the server's plan has to show a single select.
+pub(crate) async fn check_on_server(
+    session: &mut dyn Session,
+    engine: Engine,
+    sql: &str,
+) -> Result<(), AiError> {
+    if engine == Engine::SqlServer {
+        showplan::of_one_select(session, sql).await?;
+    }
+    Ok(())
 }
 
 /// One statement that reads, and how many of its rows make a page.
@@ -186,14 +211,8 @@ impl Read {
         &self,
         session: &'a mut dyn Session,
     ) -> Result<Rows<'a>, AiError> {
-        for statement in read_only_transaction(self.engine) {
-            session.execute(statement, 1).await?;
-        }
-        if self.engine == Engine::SqlServer {
-            // No read-only mode: the server's plan has to show a single select first.
-            showplan::of_one_select(session, &self.sql).await?;
-            session.execute(begin_statement(self.engine), 1).await?;
-        }
+        start_reading(session, self.engine).await?;
+        check_on_server(session, self.engine, &self.sql).await?;
         Ok(Rows {
             stream: session.scan(&self.sql).await?,
             held: VecDeque::new(),
@@ -259,9 +278,7 @@ async fn first_rows(
     sql: &str,
     max: usize,
 ) -> Result<RowSet, AiError> {
-    for statement in read_only_transaction(engine) {
-        session.execute(statement, 1).await?;
-    }
+    start_reading(session, engine).await?;
     match session.execute(sql, max).await? {
         ExecOutcome::Rows(rows) => Ok(rows),
         ExecOutcome::Command { .. } => Ok(RowSet::default()),

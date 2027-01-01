@@ -23,6 +23,7 @@ const APP_MENUS: [Layout; 6] = [
         &["quit"],
     ]),
     ("Edit", &[
+        &["undo", "redo", "cut", "copy", "paste"],
         &["find", "replace"],
         &["toggle_line_comment", "duplicate_line", "join_lines", "toggle_case"],
         &["reformat_code"],
@@ -32,13 +33,14 @@ const APP_MENUS: [Layout; 6] = [
         &["manage_columns"],
     ]),
     ("View", &[
-        &["files", "sessions", "record_view", "value_panel"],
+        &["explorer", "files", "output"],
+        &["sessions", "record_view", "value_panel"],
         &["split_right", "split_down", "move_to_other_pane"],
         &["save_layout_as", "save_layout_changes", "restore_layout", "layouts"],
     ]),
     ("Navigate", &[
         &["find_action", "find_object", "go_to_definition", "go_to_related"],
-        &["quick_documentation", "find_usages", "full_text_search"],
+        &["quick_documentation", "find_usages", "diagram", "full_text_search"],
         &["toggle_bookmark"],
     ]),
     ("Run", &[&["execute", "run_script", "explain"]]),
@@ -59,14 +61,13 @@ pub fn main_menu() -> Vec<Menu> {
             .map(|ids| ids.iter().filter_map(find).collect())
             .collect(),
     });
-    let of_objects = Menu {
-        title: OBJECT_MENU,
-        sections: by_group(
-            commands()
-                .iter()
-                .filter(|command| !matches!(command.group(), Group::App | Group::Navigate)),
-        ),
-    };
+    let of_objects =
+        Menu {
+            title: OBJECT_MENU,
+            sections: by_group(commands().iter().filter(|command| {
+                !command.group().is_of_app() && command.group() != Group::Navigate
+            })),
+        };
     let mut menus: Vec<_> = of_application.collect();
     menus.insert(menus.len() - 1, of_objects);
     menus
@@ -75,6 +76,7 @@ pub fn main_menu() -> Vec<Menu> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keymap::{Keymap, fixed};
 
     #[test]
     fn the_menus_come_in_a_fixed_order() {
@@ -83,6 +85,55 @@ mod tests {
             titles,
             ["File", "Edit", "View", "Navigate", "Run", "Object", "Help"]
         );
+    }
+
+    #[test]
+    fn the_tool_windows_are_a_submenu_of_view_on_alt_and_their_place() {
+        let menus = main_menu();
+        let view = menus.iter().find(|menu| menu.title == "View");
+        let windows = &view.expect("there is a View menu").sections[0];
+        let listed: Vec<_> = windows
+            .iter()
+            .map(|command| {
+                let keys = command.shortcut(&Keymap::base());
+                (command.title(), keys.map(|keys| keys.to_string()))
+            })
+            .collect();
+        let on = |title, keys: &str| (title, Some(keys.to_owned()));
+        assert_eq!(
+            listed,
+            [
+                on("Explorer", "Alt+1"),
+                on("Files", "Alt+2"),
+                on("Output", "Alt+3")
+            ]
+        );
+        assert_eq!(windows[0].group().submenu(), Some("Tool windows"));
+    }
+
+    #[test]
+    fn edit_starts_with_undo_and_the_clipboard_on_their_fixed_keys() {
+        let menus = main_menu();
+        let edit = menus.iter().find(|menu| menu.title == "Edit");
+        let sections = &edit.expect("there is an Edit menu").sections;
+        let listed: Vec<_> = sections[0]
+            .iter()
+            .map(|command| {
+                let keys = command.shortcut(&Keymap::base());
+                (command.title(), keys.map(|keys| keys.first))
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("Undo", Some(fixed::UNDO)),
+                ("Redo", Some(fixed::REDO)),
+                ("Cut", Some(fixed::CUT)),
+                ("Copy", Some(fixed::COPY)),
+                ("Paste", Some(fixed::PASTE)),
+            ]
+        );
+        assert_eq!(sections[1][0].title(), "Find");
     }
 
     #[test]

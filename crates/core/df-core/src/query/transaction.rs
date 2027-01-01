@@ -132,6 +132,9 @@ pub(crate) enum TxEffect {
     RollsBack,
     /// A rollback that opens another transaction in place of the one it ends.
     Chains,
+    /// A PostgreSQL rollback to a savepoint: it keeps the transaction, and makes one a
+    /// failed statement had aborted usable again.
+    ReturnsToSavepoint,
     None,
 }
 
@@ -152,6 +155,9 @@ pub(crate) fn effect_of(engine: Engine, statement: &df_sql::Statement<'_>) -> Tx
         Some("commit") if tsql => TxEffect::Ends,
         Some("begin" | "start") => TxEffect::Begins,
         Some("rollback" | "abort") if chains(statement.text) => TxEffect::Chains,
+        Some("rollback") if engine == Engine::Postgres && names_savepoint(statement.text) => {
+            TxEffect::ReturnsToSavepoint
+        }
         // `rollback to savepoint` and `commit ... and chain` keep the transaction open.
         Some("commit" | "end" | "rollback" | "abort") if !keeps_transaction(statement.text) => {
             TxEffect::Ends
@@ -167,6 +173,11 @@ fn begins_tsql_transaction(text: &str) -> bool {
 /// Whether the statement says `and chain`, comments between the two words or not.
 fn chains(text: &str) -> bool {
     words(text).windows(2).any(|w| w == ["and", "chain"])
+}
+
+/// Whether a `rollback` goes `to` a savepoint, after `work` or `transaction` or neither.
+fn names_savepoint(text: &str) -> bool {
+    words(text).iter().skip(1).take(2).any(|word| word == "to")
 }
 
 fn keeps_transaction(text: &str) -> bool {
@@ -325,7 +336,15 @@ mod tests {
 
     #[test]
     fn savepoint_rollback_and_chained_commit_keep_it_open() {
-        assert_eq!(effect("rollback to savepoint a"), TxEffect::None);
         assert_eq!(effect("commit and chain"), TxEffect::None);
+        for sql in [
+            "rollback to savepoint a",
+            "ROLLBACK TO a",
+            "rollback transaction to savepoint a",
+            "rollback work /* b */ to \"My point\"",
+        ] {
+            assert_eq!(effect(sql), TxEffect::ReturnsToSavepoint, "{sql}");
+            assert_eq!(effect_on(Engine::MySql, sql), TxEffect::None, "{sql}");
+        }
     }
 }

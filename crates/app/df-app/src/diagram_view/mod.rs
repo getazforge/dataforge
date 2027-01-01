@@ -1,0 +1,164 @@
+//! The diagram of a schema in a tab of the editor area: a card per table and a line per
+//! foreign key. The cards can be moved; the database is never changed from here.
+
+mod camera;
+mod geometry;
+mod mouse;
+#[cfg(test)]
+mod tests;
+mod view;
+mod zoom;
+
+use df_core::{Diagram, DiagramCloseOutcome, DiscardAnswer};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
+use gpui_kit::*;
+
+use crate::backend::Backend;
+use crate::console::{CloseRequested, Displayed};
+use crate::editor_area::{TabTitle, tab_list};
+use crate::popup::list_icon;
+use crate::source_label;
+use camera::Camera;
+pub use zoom::bind_keys;
+
+/// The name the tab goes by in a captured layout.
+pub const PANEL_NAME: &str = "DiagramPanel";
+pub const ICON: IconName = IconName::Workflow;
+
+enum Reading {
+    Loading,
+    Failed(SharedString),
+    Done(Diagram),
+}
+
+pub struct DiagramPanel {
+    backend: Backend,
+    schema: String,
+    reading: Reading,
+    /// Waits for the diagram; the read ends when it is dropped.
+    waiting: Task<()>,
+    camera: Camera,
+    drag: Option<mouse::Drag>,
+    /// Where the canvas was last drawn in the window.
+    canvas: Bounds<Pixels>,
+    /// The tab is the one its group shows.
+    shown: bool,
+    focus_handle: FocusHandle,
+}
+
+impl DiagramPanel {
+    /// Starts reading the schema.
+    pub fn new(backend: Backend, schema: String, cx: &mut Context<Self>) -> Self {
+        Self {
+            reading: Reading::Loading,
+            waiting: Self::read(&backend, &schema, cx),
+            backend,
+            schema,
+            camera: Camera::default(),
+            drag: None,
+            canvas: Bounds::default(),
+            shown: false,
+            focus_handle: cx.focus_handle(),
+        }
+    }
+
+    fn read(backend: &Backend, schema: &str, cx: &mut Context<Self>) -> Task<()> {
+        let diagram = backend.diagram(schema);
+        cx.spawn(async move |this, cx| {
+            let diagram = diagram.await;
+            // The tab may have been closed.
+            let _ = this.update(cx, |this, cx| {
+                this.reading = match diagram {
+                    Ok(diagram) => Reading::Done(diagram),
+                    Err(error) => Reading::Failed(error.into()),
+                };
+                cx.notify();
+            });
+        })
+    }
+
+    fn retry(&mut self, cx: &mut Context<Self>) {
+        self.reading = Reading::Loading;
+        self.waiting = Self::read(&self.backend, &self.schema, cx);
+        cx.notify();
+    }
+
+    /// Whether it is the diagram of this schema.
+    pub fn is_of(&self, backend: &Backend, schema: &str) -> bool {
+        self.backend == *backend && self.schema == schema
+    }
+
+    pub fn name(&self) -> SharedString {
+        self.schema.clone().into()
+    }
+
+    /// [`Diagram::close`]; one that is not read yet has nothing to lose, and is read no more
+    /// once discarded.
+    pub fn close(&mut self, answer: Option<DiscardAnswer>) -> DiagramCloseOutcome {
+        if answer == Some(DiscardAnswer::Discard) {
+            self.waiting = Task::ready(());
+        }
+        match &mut self.reading {
+            Reading::Done(diagram) => diagram.close(answer),
+            Reading::Loading | Reading::Failed(_) => DiagramCloseOutcome::Closed,
+        }
+    }
+
+    fn diagram(&self) -> Option<&Diagram> {
+        match &self.reading {
+            Reading::Done(diagram) => Some(diagram),
+            Reading::Loading | Reading::Failed(_) => None,
+        }
+    }
+}
+
+impl EventEmitter<PanelEvent> for DiagramPanel {}
+
+impl EventEmitter<CloseRequested> for DiagramPanel {}
+
+impl EventEmitter<Displayed> for DiagramPanel {}
+
+impl Focusable for DiagramPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl BasePanel for DiagramPanel {
+    fn panel_name(&self) -> &'static str {
+        PANEL_NAME
+    }
+
+    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
+        self.shown = active;
+        if active {
+            cx.emit(Displayed);
+        }
+        cx.notify();
+    }
+
+    fn dump(&self, _: &App) -> PanelState {
+        PanelState::new(PANEL_NAME)
+    }
+}
+
+impl Panel for DiagramPanel {
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let source = self.backend.source_name();
+        let title = TabTitle {
+            icon: list_icon(ICON).into_any_element(),
+            name: self.name(),
+            tint: source_label::color_of(&source, cx),
+            source: Some(source.into()),
+            mark: None,
+            shown: self.shown,
+        };
+        let close_id = ("close-diagram", cx.entity_id()).into();
+        title.render(close_id, |cx| cx.emit(CloseRequested), cx)
+    }
+
+    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        tab_list(cx)
+    }
+}

@@ -73,6 +73,7 @@ pub(crate) fn answer(reply: Reply, statements: Vec<StatementResult>, not_run: us
             statements,
             not_run,
             transaction: None,
+            stored_by_chain: 0,
         },
         tx_state: TxState::Idle,
     };

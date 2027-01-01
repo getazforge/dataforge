@@ -32,10 +32,13 @@ pub enum Action {
     ToggleBookmark,
     GoToRelated,
     ValuePanel,
+    Explorer,
+    Files,
+    Output,
 }
 
 impl Action {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 34] = [
         Self::Execute,
         Self::Refresh,
         Self::OpenData,
@@ -67,6 +70,9 @@ impl Action {
         Self::ToggleBookmark,
         Self::GoToRelated,
         Self::ValuePanel,
+        Self::Explorer,
+        Self::Files,
+        Self::Output,
     ];
 
     /// The stable name of the action.
@@ -103,6 +109,9 @@ impl Action {
             Self::ToggleBookmark => "toggle_bookmark",
             Self::GoToRelated => "go_to_related",
             Self::ValuePanel => "value_panel",
+            Self::Explorer => "explorer",
+            Self::Files => "files",
+            Self::Output => "output",
         }
     }
 

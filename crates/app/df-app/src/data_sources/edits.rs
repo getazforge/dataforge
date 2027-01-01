@@ -1,7 +1,7 @@
 //! What the user does to the data source shown: typing, choosing, testing.
 
 use df_core::connection::{AiAccess, SavedProfile, SourceLabel};
-use df_core::connection_form::SourceId;
+use df_core::connection_form::{SourceId, check_host};
 use df_driver_api::SslMode;
 use forge_secrets::Secret;
 use gpui_kit::*;
@@ -47,11 +47,10 @@ impl DataSourcesPanel {
         self.forget_outcome();
     }
 
-    /// A URI is refused, as it may hold a password and the host is saved in a file.
     fn typed_host(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let is_uri = text.contains("://");
-        self.host_error = is_uri.then(|| "Not a host name".into());
-        if !is_uri {
+        let refused = check_host(text).err();
+        self.host_error = refused.map(|error| error.to_string().into());
+        if self.host_error.is_none() {
             self.edit(|saved| set_field(&mut saved.profile, Field::Host, text));
             self.show_url(window, cx);
             // The SSL mode may follow the host.

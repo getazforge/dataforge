@@ -43,6 +43,7 @@ icon_assets!(
         FolderPlus,
         FolderTree,
         FolderX,
+        Fullscreen,
         Funnel,
         Grid2x2Plus,
         HardDriveDownload,
@@ -66,6 +67,7 @@ icon_assets!(
         Pin,
         PinOff,
         Plug,
+        Redo,
         RotateCcw,
         Rows2,
         Save,
@@ -86,11 +88,15 @@ icon_assets!(
         ToggleLeft,
         Trash,
         Type,
+        Undo,
         Unplug,
         Upload,
         User,
         Users,
-        Zap
+        Workflow,
+        Zap,
+        ZoomIn,
+        ZoomOut
     ]
 );
 

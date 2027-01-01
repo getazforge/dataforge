@@ -20,7 +20,7 @@ use super::bookmarks::Target;
 use super::confirm::{ConfirmEvent, ConfirmView};
 use super::model::Node;
 use super::transfer::{self, ImportInto};
-use super::{ExplorerPanel, NewQueryRequested, UsagesRequested, ddl};
+use super::{DiagramRequested, ExplorerPanel, NewQueryRequested, UsagesRequested, ddl};
 use crate::backend::{Backend, SourceKey};
 use crate::data_transfer::{self, TableAt};
 use crate::dialog::{DialogBody, open_dialog};
@@ -55,6 +55,7 @@ pub(super) enum Run {
     GenerateDdl,
     Document,
     FindUsages,
+    Diagram,
     SearchText,
     ToggleBookmark,
     /// Confirm the command's statement, then run it.
@@ -96,6 +97,7 @@ impl Run {
                 "new_query" => Some(Self::NewQuery),
                 "copy_name" => Some(Self::CopyName),
                 "copy_qualified_name" => Some(Self::CopyQualifiedName),
+                "diagram" => Some(Self::Diagram),
                 "generate_ddl" => Some(Self::GenerateDdl),
                 "new_table" => Some(Self::NewTable),
                 "export" => Some(Self::Export),
@@ -124,7 +126,7 @@ pub(super) fn can_run(command: &Command, node: &Node, engine: Engine) -> bool {
                 | Run::Export
                 | Run::FindUsages,
             ) if engine == Engine::MongoDb => false,
-            Some(Run::CopyTable | Run::CompareData) => {
+            Some(Run::CopyTable | Run::CompareData | Run::Diagram) => {
                 !matches!(engine, Engine::MongoDb | Engine::Redis)
             }
             Some(Run::CompareStructure) => engine == Engine::Postgres,
@@ -182,6 +184,10 @@ impl ExplorerPanel {
             Run::GenerateDdl => self.generate_ddl(node, cx),
             Run::Document => self.open_document(node, window, cx),
             Run::FindUsages => cx.emit(UsagesRequested(node.clone())),
+            Run::Diagram => cx.emit(DiagramRequested {
+                backend,
+                schema: node.name.clone(),
+            }),
             Run::SearchText => self.search_text(node, backend, window, cx),
             Run::ToggleBookmark => self.toggle_bookmark(&Target::Object(node.clone()), cx),
             Run::Confirm => self.confirm(command, node, backend, window, cx),

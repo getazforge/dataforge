@@ -2,26 +2,31 @@
 
 use super::{Chord, Key};
 
-const REDO: Chord = if cfg!(target_os = "macos") {
+pub(crate) const UNDO: Chord = Chord::ctrl(Key::Char('Z'));
+pub(crate) const REDO: Chord = if cfg!(target_os = "macos") {
     Chord::ctrl_shift(Key::Char('Z'))
 } else {
     Chord::ctrl(Key::Char('Y'))
 };
+pub(crate) const CUT: Chord = Chord::ctrl(Key::Char('X'));
+pub(crate) const COPY: Chord = Chord::ctrl(Key::Char('C'));
+pub(crate) const PASTE: Chord = Chord::ctrl(Key::Char('V'));
 
 const IN_TEXT: [(Chord, &str); 9] = [
-    (Chord::ctrl(Key::Char('C')), "Copy"),
-    (Chord::ctrl(Key::Char('X')), "Cut"),
-    (Chord::ctrl(Key::Char('V')), "Paste"),
+    (COPY, "Copy"),
+    (CUT, "Cut"),
+    (PASTE, "Paste"),
     (Chord::ctrl(Key::Char('A')), "Select all"),
-    (Chord::ctrl(Key::Char('Z')), "Undo"),
+    (UNDO, "Undo"),
     (REDO, "Redo"),
     (Chord::ctrl(Key::Char(']')), "Indent"),
     (Chord::ctrl(Key::Char('[')), "Unindent"),
     (Chord::ctrl_alt(Key::Char('E')), "Query history"),
 ];
 
-const IN_GRID: [(Chord, &str); 2] = [
-    (Chord::ctrl(Key::Char('C')), "Copy"),
+const IN_GRID: [(Chord, &str); 3] = [
+    (COPY, "Copy"),
+    (CUT, "Cut"),
     (Chord::ctrl_alt(Key::Char('N')), "Set NULL"),
 ];
 

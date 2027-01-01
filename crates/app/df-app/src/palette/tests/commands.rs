@@ -21,6 +21,7 @@ fn commands_are_enabled_as_the_selection_allows(cx: &mut TestAppContext) {
             "New query",
             "New table",
             "Copy name",
+            "Diagram",
             "Full-text search",
             "Bookmark",
             "Generate DDL",
@@ -50,7 +51,9 @@ fn commands_are_enabled_as_the_selection_allows(cx: &mut TestAppContext) {
             "Data sources",
             "Settings",
             "Quit",
-            "About DataForge"
+            "About DataForge",
+            "Explorer",
+            "Output"
         ]
     );
 
@@ -99,7 +102,9 @@ fn commands_are_enabled_as_the_selection_allows(cx: &mut TestAppContext) {
             "Data sources",
             "Settings",
             "Quit",
-            "About DataForge"
+            "About DataForge",
+            "Explorer",
+            "Output"
         ]
     );
 
@@ -127,7 +132,9 @@ fn commands_are_enabled_as_the_selection_allows(cx: &mut TestAppContext) {
             "Data sources",
             "Settings",
             "Quit",
-            "About DataForge"
+            "About DataForge",
+            "Explorer",
+            "Output"
         ]
     );
 }
@@ -148,7 +155,7 @@ fn an_empty_query_lists_the_registry_in_the_cores_order(cx: &mut TestAppContext)
     assert_eq!(drawn, titles[..drawn.len()]);
     // Up skips the disabled rows and wraps around to the last enabled one.
     keys("up", cx);
-    assert_eq!(highlighted(cx).as_deref(), Some("About DataForge"));
+    assert_eq!(highlighted(cx).as_deref(), Some("Output"));
 }
 
 #[gpui_kit::test]

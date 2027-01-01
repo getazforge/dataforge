@@ -1,10 +1,11 @@
-//! The consoles open as tabs in the editor area, the centre of the dock area, and
+//! The consoles and diagrams open as tabs in the editor area, the centre of the dock area, and
 //! the tab groups they are split into.
 
 mod active;
 mod batch;
 mod closing;
 mod closing_window;
+mod diagrams;
 mod duplicate;
 mod file_dialog;
 mod files;
@@ -43,6 +44,7 @@ use crate::backend::{Backend, Sources};
 use crate::console::{ConsolePanel, Script};
 use crate::explorer::{ExplorerPanel, Node};
 use crate::output::{ConsoleOutput, OutputPanel};
+use crate::tool_window::{ToolWindow, show_dock};
 use crate::usages::UsagesDialog;
 
 pub(crate) use closing_window::ask_about_pending;
@@ -62,6 +64,7 @@ pub struct EditorArea {
     /// What every console records its runs into.
     history: Entity<QueryHistory>,
     consoles: BTreeMap<u64, Console>,
+    diagrams: Vec<diagrams::DiagramTab>,
     active: Option<u64>,
     next_number: u64,
     /// Listens to the dialog asking about a console's open transaction.
@@ -119,6 +122,7 @@ impl EditorArea {
             explorer,
             history,
             consoles: BTreeMap::new(),
+            diagrams: Vec::new(),
             active: None,
             next_number: 1,
             closing: None,
@@ -260,13 +264,7 @@ impl EditorArea {
 
     /// Opens the explorer's dock when it is closed.
     pub fn show_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dock_area.update(cx, |area, cx| {
-            // A zoomed panel covers the docks.
-            area.set_zoomed_out(window, cx);
-            if !area.is_dock_open(DockPlacement::Left) {
-                area.toggle_dock(DockPlacement::Left, window, cx);
-            }
-        });
+        show_dock(&self.dock_area, ToolWindow::Explorer.dock(), window, cx);
     }
 
     /// Puts a console's output on screen, opening the output dock when it is closed.

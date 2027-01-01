@@ -2,6 +2,9 @@
 pub(crate) mod event_tests;
 mod events;
 mod leaving;
+#[cfg(test)]
+mod tool_window_tests;
+mod tool_windows;
 mod welcome;
 
 use std::path::PathBuf;
@@ -18,6 +21,7 @@ use gpui_kit::*;
 
 use crate::backend::Sources;
 use crate::console::Script;
+use crate::diagram_view;
 use crate::editor_area::EditorArea;
 use crate::explorer::{self, DdlAnswered, EditTable, ExplorerPanel, SearchText};
 use crate::files::{self, FilesPanel};
@@ -70,6 +74,7 @@ pub struct Workspace {
     _observe_toolbar_state: [Subscription; 2],
     _ddl: Subscription,
     _close_project: Subscription,
+    _tool_windows: Subscription,
     _quit: [Subscription; 2],
     _events: events::Events,
     saving: Option<Saving>,
@@ -86,7 +91,7 @@ impl Workspace {
         } = setup.clone();
         project_store::open(config_dir.clone(), &project, cx);
         let (dock_area, dock_skin) = DockSkin::dock_area("df-app", Some(1), window, cx);
-        // The toolbar is the one way to open and close a dock.
+        // The app's own buttons and commands open and close the docks.
         dock_skin.set_toggle_button_visible(false, cx);
         dock_skin.set_collapsed_tab_bar_visible(false, cx);
         let output = cx.new(|cx| OutputPanel::new(&sources, window, cx));
@@ -154,6 +159,7 @@ impl Workspace {
         explorer::bind_keys(cx);
         query_history::bind_keys(cx);
         sessions::bind_keys(cx);
+        diagram_view::bind_keys(cx);
         let layouts = cx.new(|_| Layouts::new(config_dir, dock_area.clone(), editors.clone()));
         let palette = cx.new(|_| {
             PaletteHost::new(
@@ -161,11 +167,12 @@ impl Workspace {
                 editors.clone(),
                 windows.clone(),
                 layouts,
-                files.clone(),
+                files.is_some(),
                 setup.config_dir.is_some(),
             )
         });
         let close_project = cx.subscribe_in(&palette, window, Self::close_project);
+        let tool_windows = cx.subscribe_in(&palette, window, Self::tool_window_requested);
         let quit = [
             cx.subscribe_in(&palette, window, Self::quit_requested),
             cx.subscribe_in(&windows, window, Self::quit_requested),
@@ -200,6 +207,7 @@ impl Workspace {
             _observe_toolbar_state: observe_toolbar_state,
             _ddl: ddl,
             _close_project: close_project,
+            _tool_windows: tool_windows,
             _quit: quit,
             _events: events,
             saving,
@@ -316,7 +324,7 @@ impl Render for Workspace {
             // Fails only once the window is gone.
             let _ = this.update(cx, |this, cx| this.close(window, cx));
         };
-        v_flex()
+        Self::on_tool_windows(v_flex(), cx)
             .size_full()
             .when_some(frame, |this, color| this.border_2().border_color(color))
             .key_context(palette::CONTEXT)

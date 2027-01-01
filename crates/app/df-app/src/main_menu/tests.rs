@@ -40,13 +40,13 @@ pub(crate) fn open_menu(title: &str, cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.render_frame(cx));
 }
 
-pub(super) fn choose(menu: &str, command: &'static str, cx: &mut VisualTestContext) {
+pub(crate) fn choose(menu: &str, command: &'static str, cx: &mut VisualTestContext) {
     open_menu(menu, cx);
     click(command.into(), cx);
 }
 
 /// Whether the item of the open menu can be chosen.
-fn enabled(title: &str, cx: &mut VisualTestContext) -> bool {
+pub(super) fn enabled(title: &str, cx: &mut VisualTestContext) -> bool {
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -72,7 +72,7 @@ fn close_menu(cx: &mut VisualTestContext) {
     keys("escape", cx);
 }
 
-fn editor_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+pub(super) fn editor_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
     workspace.read_with(cx, |workspace, cx| {
         let console = workspace.editors().read(cx).active_console();
         let editor = console.expect("a console").read(cx).editor();
