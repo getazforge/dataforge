@@ -8,7 +8,8 @@ use super::{Setup, Workspace};
 use crate::backend::{PasswordRequest, Sources};
 use crate::explorer::{
     AddDataSourceRequested, CompareRequested, DataSourcesRequested, DesignerRequested,
-    DisconnectRequested, ExplorerPanel, NewQueryFileRequested, NewQueryRequested, UsagesRequested,
+    DisconnectRequested, ExplorerPanel, NewQueryFileRequested, NewQueryRequested,
+    SourceChangeRequested, UsagesRequested,
 };
 use crate::notifications::{self, Notice};
 use crate::output::{Opened, OutputPanel};
@@ -24,6 +25,7 @@ pub(super) struct Events {
     _disconnect: Subscription,
     _new_query: Subscription,
     _add_data_source: Subscription,
+    _change_source: Subscription,
     _new_file: Subscription,
     _designer: Subscription,
     _structure: Subscription,
@@ -67,6 +69,15 @@ pub(super) fn watch(
         |this, _, request: &AddDataSourceRequested, _, cx| {
             this.windows
                 .update(cx, |windows, cx| windows.add_data_source(request.0, cx));
+        },
+    );
+    let change_source = cx.subscribe_in(
+        explorer,
+        window,
+        |this, _, requested: &SourceChangeRequested, window, cx| {
+            this.windows.update(cx, |windows, cx| {
+                windows.change_source(requested.source, &requested.change, window, cx)
+            });
         },
     );
     let disconnect = cx.subscribe_in(
@@ -126,6 +137,7 @@ pub(super) fn watch(
         _disconnect: disconnect,
         _new_query: new_query,
         _add_data_source: add_data_source,
+        _change_source: change_source,
         _passwords: ask_passwords(&setup.sources, window, cx),
     }
 }

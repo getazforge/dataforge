@@ -11,6 +11,7 @@ use gpui_kit::*;
 
 use super::tool_window::{ToolWindow, subscribe_in};
 use super::{CloseRequested, Windows};
+use crate::backend::SourceKey;
 use crate::data_sources::{Applied, ApplyRequested, DataSourcesPanel, LeaveRequested, Then};
 use crate::editor_area::ask_about_pending;
 use crate::settings_page::StorageChanged;
@@ -27,6 +28,10 @@ pub(super) struct DataSources {
 
 impl Windows {
     pub fn open_data_sources(&mut self, cx: &mut Context<Self>) {
+        self.once_idle(Self::show_data_sources, cx);
+    }
+
+    fn show_data_sources(&mut self, cx: &mut Context<Self>) {
         if let Some(kept) = self.data_sources.as_mut().filter(|kept| !kept.window.lost) {
             kept.closing = false;
             return kept.window.show(cx);
@@ -60,25 +65,31 @@ impl Windows {
     /// Opens the window with a new data source of `driver`'s engine, next to whatever it
     /// has unsaved.
     pub fn add_data_source(&mut self, driver: BundledDriver, cx: &mut Context<Self>) {
-        self.open_data_sources(cx);
-        self.once_written(
-            move |panel, window, cx| panel.create(driver, window, cx),
-            cx,
-        );
+        let create = move |this: &mut Self, cx: &mut Context<Self>| {
+            this.show_data_sources(cx);
+            this.once_written(
+                move |panel, window, cx| panel.create(driver, window, cx),
+                cx,
+            );
+        };
+        self.once_idle(create, cx);
     }
 
     /// Opens the window with the data source saved as `name` in its form.
     pub fn edit_data_source(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.open_data_sources(cx);
         let name = name.to_owned();
-        self.once_written(
-            move |panel, window, cx| panel.edit_saved(&name, window, cx),
-            cx,
-        );
+        let edit = move |this: &mut Self, cx: &mut Context<Self>| {
+            this.show_data_sources(cx);
+            this.once_written(
+                move |panel, window, cx| panel.edit_saved(&name, window, cx),
+                cx,
+            );
+        };
+        self.once_idle(edit, cx);
     }
 
     /// Does `act` in the window, after the changes being written, if any.
-    fn once_written(
+    pub(super) fn once_written(
         &mut self,
         act: impl Fn(&mut DataSourcesPanel, &mut Window, &mut Context<DataSourcesPanel>) + 'static,
         cx: &mut Context<Self>,
@@ -274,6 +285,17 @@ impl Windows {
             return;
         };
         let ended = panel.read(cx).ended_by_applying(cx);
+        self.ask_before_ending(&ended, apply, window, cx);
+    }
+
+    /// Goes on with `apply`, asking first when the sources it ends have work open.
+    pub(super) fn ask_before_ending(
+        &mut self,
+        ended: &[SourceKey],
+        apply: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let editors = self.editors.read(cx);
         let lost: Vec<_> = ended
             .iter()

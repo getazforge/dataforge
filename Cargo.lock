@@ -1873,7 +1873,7 @@ dependencies = [
 
 [[package]]
 name = "df-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "df-core",
@@ -1893,7 +1893,7 @@ dependencies = [
 
 [[package]]
 name = "df-conformance"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "df-core",
@@ -1917,7 +1917,7 @@ dependencies = [
 
 [[package]]
 name = "df-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "df-driver-api",
@@ -1947,7 +1947,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-api"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "thiserror 2.0.21",
@@ -1955,7 +1955,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-mongodb"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "df-driver-api",
@@ -1968,7 +1968,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-mssql"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "df-driver-api",
@@ -1982,7 +1982,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-mysql"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "df-driver-api",
@@ -1994,7 +1994,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-postgres"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2010,7 +2010,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-redis"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "df-driver-api",
@@ -2025,7 +2025,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-sqlite"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "df-driver-api",
@@ -2036,7 +2036,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-tls"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "df-driver-api",
  "rustls",
@@ -2046,14 +2046,14 @@ dependencies = [
 
 [[package]]
 name = "df-icon"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "image",
 ]
 
 [[package]]
 name = "df-mcp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "df-core",
@@ -2067,7 +2067,7 @@ dependencies = [
 
 [[package]]
 name = "df-sql"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -2703,11 +2703,11 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "forge-files"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "forge-log"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "forge-files",
  "thiserror 2.0.21",
@@ -2718,7 +2718,7 @@ dependencies = [
 
 [[package]]
 name = "forge-secrets"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "keyring",
  "thiserror 2.0.21",
@@ -2727,7 +2727,7 @@ dependencies = [
 
 [[package]]
 name = "forge-ssh"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "russh",
  "thiserror 2.0.21",

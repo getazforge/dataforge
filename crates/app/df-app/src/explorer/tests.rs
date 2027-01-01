@@ -32,7 +32,7 @@ pub(crate) type Commands = UnboundedReceiver<Command>;
 pub(crate) const SEP: char = '\u{1f}';
 
 /// The names of the engines with a bundled driver, in the order of the catalogue.
-fn bundled_engines() -> Vec<String> {
+pub(crate) fn bundled_engines() -> Vec<String> {
     search_engines("")
         .iter()
         .map(BundledDriver::display_name)
