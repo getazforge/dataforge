@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use df_core::compare::data::DataDiff;
-use df_core::dump::ToolRun;
+use df_core::dump::{RestoreOptions, Script, ToolRun};
 use df_core::grid::Dml;
 use df_core::grid::full_text::{TextFound, TextQuery};
 use df_core::grid::related::Relation;
@@ -77,6 +77,8 @@ pub enum BrowseCommand {
     RunTool(ToolRequest, Reply<ToolRun>),
     /// The command line of a dump or a restore, or why it is refused.
     ToolCommand(ToolJob, Reply<String>),
+    /// Reads the script of a restore, if it has one, until its end or the answer is dropped.
+    ReadScript(RestoreOptions, Reply<Option<Script>>),
     /// Cancels the count on the server.
     StopCount,
     /// Runs the statement the user confirmed.

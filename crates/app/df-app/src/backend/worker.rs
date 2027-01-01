@@ -172,6 +172,7 @@ impl Core {
             }
             BrowseCommand::RunTool(request, reply) => self.run_tool(request, reply).await,
             BrowseCommand::ToolCommand(job, reply) => answer(reply, self.tool_command(&job)),
+            BrowseCommand::ReadScript(options, reply) => self.read_script(options, reply).await,
             BrowseCommand::StopCount => self.stop_grid(),
             BrowseCommand::RunAction(confirmation, reply) => {
                 answer(reply, self.run_action(confirmation).await)
