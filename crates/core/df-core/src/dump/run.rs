@@ -87,7 +87,7 @@ pub(super) async fn run(
     let password = password.as_deref().map(String::as_str);
     // Held until the tool has exited.
     let tunneled = match &profile.ssh {
-        Some(ssh) => Some(through(ssh, profile).await?),
+        Some(ssh) => Some(through(ssh, profile, secrets).await?),
         None => None,
     };
     let config = tunneled

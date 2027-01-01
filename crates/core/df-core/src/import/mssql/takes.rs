@@ -1,6 +1,7 @@
 //! What SQL Server changes in silence: it rounds a number or a time to fit its column,
-//! drops the time a `date` is given, and with some session settings cuts a text that is
-//! too long, as it always does with the spaces that end one.
+//! drops the time a `date` is given and the offset a column without a time zone is given,
+//! and with some session settings cuts a text that is too long, as it always does with
+//! the spaces that end one.
 
 use std::borrow::Cow;
 
@@ -18,6 +19,8 @@ pub(in crate::import) enum Takes {
     Fraction(i64),
     /// Times of at most this many fraction digits.
     Time(i64),
+    /// `datetime2`: such a time, with no offset.
+    DateTime2(i64),
     /// `datetime`, which counts in three hundredths of a second.
     DateTime,
     /// `smalldatetime`, which has no seconds.
@@ -42,6 +45,7 @@ impl Takes {
             Class::Time | Class::DateTime | Class::Instant => match base {
                 "datetime" => Self::DateTime,
                 "smalldatetime" => Self::Minute,
+                "datetime2" => Self::DateTime2(declared(type_name).unwrap_or(TIME_DIGITS)),
                 _ => Self::Time(declared(type_name).unwrap_or(TIME_DIGITS)),
             },
             Class::Chars(length) => Self::Text {
@@ -56,8 +60,11 @@ impl Takes {
     /// Whether the server stores `text` as it is, or refuses it by itself.
     pub fn keeps(self, text: &str) -> bool {
         match self {
+            Self::DateTime2(_) | Self::DateTime | Self::Minute if has_offset(text) => false,
             Self::Fraction(digits) => fraction_digits(text) <= digits,
-            Self::Time(digits) => time_of(text).is_none_or(|time| fraction_digits(&time) <= digits),
+            Self::Time(digits) | Self::DateTime2(digits) => {
+                time_of(text).is_none_or(|time| fraction_digits(&time) <= digits)
+            }
             Self::DateTime => time_of(text).is_none_or(|time| {
                 let digits = fraction_digits(&time);
                 // Of the milliseconds, only those ending in 0, 3 or 7 are kept.
@@ -90,6 +97,18 @@ impl Takes {
             Self::Any => true,
         }
     }
+}
+
+/// Whether `text` ends in a time zone offset, as SQL Server reads one: `Z`, or a sign, the
+/// hours and a colon before the minutes, with or without spaces between them.
+fn has_offset(text: &str) -> bool {
+    let text = text.trim_end();
+    let hours_and_sign = text.rsplit_once(':').map(|(head, _)| {
+        head.trim_end()
+            .trim_end_matches(|c: char| c.is_ascii_digit())
+            .trim_end()
+    });
+    text.ends_with(['Z', 'z']) || hours_and_sign.is_some_and(|head| head.ends_with(['+', '-']))
 }
 
 /// The time of day in `text`, with its milliseconds after a point.
@@ -135,9 +154,10 @@ mod tests {
             ("date", "2025-01-02T00:00:00Z"),
             ("date", "Jan 2 2025 12AM"),
             ("datetime2(0)", "2025-01-02 10:00:00"),
-            ("datetime2(0)", "2025-01-02 10:00:00 +02:30"),
             ("datetime2(7)", "2025-01-02 10:00:00.1234567"),
             ("datetimeoffset(3)", "2025-01-02 10:00:00.120+02:00"),
+            ("datetimeoffset(0)", "2025-01-02T10:00:00Z"),
+            ("datetimeoffset(0)", "2025-01-02 10:00:00 -05:00"),
             ("time(3)", "10:00:00:5"),
             ("datetime", "2025-01-02 10:00:00.003"),
             ("datetime", "2025-01-02 10:00:00.120"),
@@ -163,6 +183,15 @@ mod tests {
             ("datetime2(0)", "2025-01-02 10:00:00.6"),
             ("datetime2(0)", "2025-01-02 10:00:00:600"),
             ("datetimeoffset(0)", "2025-01-02 10:00:00.6+02:00"),
+            ("datetime2(0)", "2025-01-02 10:00:00 +02:30"),
+            ("datetime2(7)", "2025-01-02T10:00:00Z"),
+            ("datetime2(3)", "2025-01-02 10:00:00-05:00"),
+            ("datetime2", "2025-01-02 10AM - 5 : 0 "),
+            ("datetime2", "2025-01-02Z"),
+            ("datetime", "2025-01-02T10:00:00Z"),
+            ("datetime", "2025-01-02 10:00:00 -05:00"),
+            ("smalldatetime", "2025-01-02T10:00:00Z"),
+            ("smalldatetime", "2025-01-02 10:00 -05:00"),
             ("time(2)", "10:00:00:5"),
             ("datetime", "2025-01-02 10:00:00.005"),
             ("datetime", "2025-01-02 23:59:59.999"),

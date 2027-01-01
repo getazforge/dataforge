@@ -6,12 +6,12 @@ mod exposure;
 mod holding;
 mod open_sessions;
 mod profiles;
+mod secrets;
 mod test_connection;
 mod tunnel;
 
 use df_driver_api::{ConnectionConfig, Session};
 use forge_secrets::{Secret, SecretRef, SecretStore};
-use forge_ssh::SshConfig;
 
 use crate::CoreError;
 use crate::ddl_source::{DdlSession, DdlSource};
@@ -22,21 +22,23 @@ pub use drivers::{BundledDriver, bundled_drivers, driver_properties};
 pub use exposure::Exposure;
 pub(crate) use exposure::is_remote;
 pub use open_sessions::{OpenSessions, SessionId, SessionInfo};
-#[cfg(test)]
-pub(crate) use profiles::Fixture;
 pub(crate) use profiles::Listing;
 pub use profiles::{
     AiAccess, Environment, PasswordStorage, ProfileError, ProfileStore, SavedProfile, SourceColor,
     SourceLabel,
 };
+#[cfg(test)]
+pub(crate) use profiles::{Fixture, Locked};
+pub use secrets::{Asked, GivenSecrets, KeptSecret, SecretKind, SshTunnel};
 pub use test_connection::{SourceTest, test_connection, test_source};
+pub use tunnel::test_tunnel;
 pub(crate) use tunnel::through;
 
 /// The name DataForge's passwords go by in the OS keychain.
 pub const KEYCHAIN_SERVICE: &str = "DataForge";
 
-/// A saved connection: the configuration plus a reference to its password, never the
-/// password itself (P-06).
+/// A saved connection: the configuration plus references to its secrets, never the
+/// secrets themselves (P-06).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConnectionProfile {
     pub config: ConnectionConfig,
@@ -44,7 +46,7 @@ pub struct ConnectionProfile {
     /// The name the sessions give the server; `None` for `DataForge`.
     pub application_name: Option<String>,
     /// The bastion to go through; `config`'s host and port are then as it sees them.
-    pub ssh: Option<SshConfig>,
+    pub ssh: Option<SshTunnel>,
     /// Set on a data source that is built from SQL files: nothing is connected to, and
     /// of `config` only the name and the engine, whose dialect the files are in, count.
     pub ddl: Option<DdlSource>,

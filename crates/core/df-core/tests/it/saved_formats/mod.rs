@@ -20,7 +20,7 @@ use df_driver_api::SslMode;
 use forge_secrets::MemoryStore;
 use serde_json::Value;
 
-const VERSIONS: [&str; 2] = ["v0.1.0", "v0.1.1"];
+const VERSIONS: [&str; 3] = ["v0.1.0", "v0.1.1", "v0.1.2"];
 
 /// A copy of a fixture to load and save over, removed when dropped. The second path is the
 /// fixture itself.
@@ -210,7 +210,7 @@ fn project() {
         let tabs = project::tabs(file.expect("a query file"));
         let check = || {
             assert_eq!(store.load_tabs(name).expect("tabs"), tabs);
-            // These versions had one pane.
+            // None of them was saved with two panes.
             assert_eq!(store.load_split(name).expect("split"), None);
             assert_eq!(
                 store.load_docks(name).expect("docks"),

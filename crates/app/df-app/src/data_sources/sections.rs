@@ -1,6 +1,6 @@
 //! The form of a data source: its name and colour, and one section of its fields at a time.
 
-use df_core::connection::{Exposure, SavedProfile};
+use df_core::connection::{Exposure, SavedProfile, SecretKind};
 use df_driver_api::Engine;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::checkbox::Checkbox;
@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::choices::{Section, has_read_only, takes_root_cert};
+use super::connection_test::Tested;
 use super::form::{Field, has_url};
 use super::{Choice, DataSourcesPanel};
 use crate::engine_icon::engine_icon;
@@ -22,8 +23,9 @@ use crate::icons::icon_button;
 const PORT_WIDTH: Pixels = px(80.);
 const CHOICE_WIDTH: Pixels = px(180.);
 const STORAGE_WIDTH: Pixels = px(120.);
-/// How the password is kept.
+/// How a secret is kept.
 const SAVE: &str = "Save";
+const AUTHENTICATION: &str = "Authentication";
 
 impl DataSourcesPanel {
     pub(super) fn form(&self, saved: &SavedProfile, cx: &mut Context<Self>) -> AnyElement {
@@ -97,18 +99,44 @@ impl DataSourcesPanel {
         }
         let error =
             |id, error: Option<SharedString>, cx: &App| error.map(|error| error_row(id, error, cx));
-        let storage = choice("source-storage", &self.storage, SAVE).w(STORAGE_WIDTH);
-        let password = self.labelled(Field::Password, engine, false, cx);
-        let unknown = self.lacks_password().then(|| "Password required".into());
         let mut rows = vec![self.address(Field::Host, Field::Port, engine, false, cx)];
         rows.extend(error("source-host-error", self.host_error.clone(), cx));
         rows.push(self.labelled(Field::User, engine, false, cx));
-        rows.push(password.child(SAVE).child(storage));
-        rows.extend(error("source-password-error", unknown, cx));
+        rows.extend(self.secret(SecretKind::Password, engine, false, cx));
         rows.push(self.labelled(Field::Database, engine, false, cx));
         if has_url(config) {
             rows.push(self.labelled(Field::Url, engine, false, cx));
             rows.extend(error("source-url-error", self.url_error.clone(), cx));
+        }
+        rows
+    }
+
+    /// Where a secret is typed and how it is kept, with what is missing.
+    fn secret(
+        &self,
+        kind: SecretKind,
+        engine: Engine,
+        disabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<Div> {
+        let (id, error, state) = match kind {
+            SecretKind::Password => ("source-storage", "source-password-error", &self.storage),
+            _ => (
+                "source-ssh-storage",
+                "source-ssh-secret-error",
+                &self.ssh_storage,
+            ),
+        };
+        let field = Field::of_secret(kind);
+        let storage = choice(id, state, SAVE, disabled).w(STORAGE_WIDTH);
+        let mut rows = vec![
+            self.labelled(field, engine, disabled, cx)
+                .child(SAVE)
+                .child(storage),
+        ];
+        if self.lacks_secret(kind) {
+            let missing = format!("{} required", field.label(engine));
+            rows.push(error_row(error, missing.into(), cx));
         }
         rows
     }
@@ -119,20 +147,35 @@ impl DataSourcesPanel {
         let toggle = Checkbox::new("source-use-ssh")
             .label("Use SSH tunnel")
             .checked(on)
-            .on_click(cx.listener(|this, &on, _, cx| this.use_ssh(on, cx)));
-        vec![
+            .on_click(cx.listener(|this, &on, window, cx| this.use_ssh(on, window, cx)));
+        let auth = choice("source-ssh-auth", &self.ssh_auth, AUTHENTICATION, !on);
+        let secret = self.ssh_secret_kind(cx);
+        let mut rows = vec![
             check_row(toggle),
             self.address(Field::SshHost, Field::SshPort, engine, !on, cx),
             self.labelled(Field::SshUser, engine, !on, cx),
-            self.labelled(Field::SshKey, engine, !on, cx),
-        ]
+            row(AUTHENTICATION)
+                .when(!on, |this| this.text_color(cx.theme().muted_foreground))
+                .child(auth.w(CHOICE_WIDTH)),
+        ];
+        if secret == Some(SecretKind::SshPassphrase) {
+            rows.push(self.labelled(Field::SshKey, engine, !on, cx));
+        }
+        if let Some(kind) = secret {
+            rows.extend(self.secret(kind, engine, !on, cx));
+        }
+        let test = self
+            .test_button(Tested::Tunnel, cx)
+            .disabled(!on || self.is_testing());
+        rows.push(row("").child(test));
+        rows
     }
 
     fn ssl(&self, saved: &SavedProfile, cx: &mut Context<Self>) -> Vec<Div> {
         let config = &saved.profile.config;
         let exposure = Exposure::of(&saved.profile);
         let mode = row("Mode")
-            .child(choice("source-ssl-mode", &self.ssl_mode, "Mode").w(CHOICE_WIDTH))
+            .child(choice("source-ssl-mode", &self.ssl_mode, "Mode", false).w(CHOICE_WIDTH))
             .children(exposure.map(|exposure| exposure_mark::named_mark(exposure, cx)));
         let checked = takes_root_cert(&config.ssl_mode);
         let root_cert = self.labelled(Field::RootCert, config.engine, !checked, cx);
@@ -239,7 +282,10 @@ fn error_row(id: &'static str, error: SharedString, cx: &App) -> Div {
     row("").child(line(id, error).text_color(cx.theme().danger))
 }
 
-fn choice(id: &'static str, state: &Choice, label: &'static str) -> Div {
-    let select = Select::new(state).small().accessibility_label(label);
+fn choice(id: &'static str, state: &Choice, label: &'static str, disabled: bool) -> Div {
+    let select = Select::new(state)
+        .small()
+        .accessibility_label(label)
+        .disabled(disabled);
     div().child(div().id(id).test_support().child(select))
 }

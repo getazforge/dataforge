@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- An export over an existing file replaces it only once it ends well: a failed or stopped export leaves the old file as it was.
+- An import into a SQL Server column of an alias type (`create type … from decimal(5,2)`) refuses a value its base type would round or cut.
+
 ## 0.1.2
 
 Settings, data sources and the table designer in windows of their own, dump and restore, structure compare, and much more in the grid and the consoles. Data sources, passwords, open tabs, history and settings from 0.1.0 and 0.1.1 stay as they were.

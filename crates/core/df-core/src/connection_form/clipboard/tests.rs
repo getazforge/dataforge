@@ -2,10 +2,10 @@ use std::path::PathBuf;
 
 use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::{MemoryStore, Secret, SecretRef, SecretStore};
-use forge_ssh::SshConfig;
+use forge_ssh::{SshAuth, SshConfig};
 
 use super::{MARKER, copy_data_source, draft_from_clipboard};
-use crate::connection::ConnectionProfile;
+use crate::connection::{ConnectionProfile, KeptSecret, PasswordStorage, SshTunnel};
 
 mod ssh;
 
@@ -39,9 +39,20 @@ fn bastion() -> SshConfig {
         host: "bastion.example.test".to_owned(),
         port: 2222,
         user: "jump".to_owned(),
-        key_file: PathBuf::from("my keys/id_ed25519: josé "),
+        auth: SshAuth::KeyFile(PathBuf::from("my keys/id_ed25519: josé ")),
         known_hosts: PathBuf::from("known_hosts"),
     }
+}
+
+/// None, and one entered in each way.
+fn bastions() -> [Option<SshConfig>; 4] {
+    let entered = |auth| Some(SshConfig { auth, ..bastion() });
+    [
+        None,
+        Some(bastion()),
+        entered(SshAuth::Password),
+        entered(SshAuth::Agent),
+    ]
 }
 
 #[test]
@@ -55,14 +66,14 @@ fn a_copy_pastes_back_as_the_same_data_source() {
                 (true, SslMode::Disable),
                 (true, SslMode::Require),
             ] {
-                for ssh in [None, Some(bastion())] {
+                for ssh in bastions() {
                     let config = ConnectionConfig {
                         read_only,
                         ssl_mode: ssl_mode.clone(),
                         ..config(engine, user)
                     };
                     let source = ConnectionProfile {
-                        ssh: ssh.clone(),
+                        ssh: ssh.clone().map(Into::into),
                         ..profile(config.clone())
                     };
                     let text = copy_data_source(&source).expect("the engine has a URL");
@@ -101,9 +112,9 @@ fn the_driver_properties_paste_back() {
         (Engine::MariaDb, &[("lock_wait_timeout", "5")]),
     ];
     for (engine, given) in cases {
-        for ssh in [None, Some(bastion())] {
+        for ssh in bastions() {
             let source = ConnectionProfile {
-                ssh,
+                ssh: ssh.map(Into::into),
                 ..with_properties(engine, given)
             };
             let text = copy_data_source(&source).expect("the engine has a URL");
@@ -172,11 +183,17 @@ fn a_copy_never_holds_the_password_or_its_reference() {
     store
         .set(&reference, Secret::new("Audit_pass1!".to_owned()))
         .expect("the memory store takes a secret");
-    for ssh in [None, Some(bastion())] {
+    for ssh in bastions() {
         for ssl_mode in [SslMode::Disable, SslMode::Require] {
             let source = ConnectionProfile {
                 password: Some(reference.clone()),
-                ssh: ssh.clone(),
+                ssh: ssh.clone().map(|server| SshTunnel {
+                    server,
+                    secret: Some(KeptSecret {
+                        reference: reference.clone(),
+                        storage: PasswordStorage::Keychain,
+                    }),
+                }),
                 ..profile(ConnectionConfig {
                     ssl_mode,
                     ..config(Engine::Postgres, Some("audit"))
@@ -241,9 +258,9 @@ fn verifying_modes_and_their_ca_file_paste_back() {
             root_cert: Some(path),
         },
     ] {
-        for ssh in [None, Some(bastion())] {
+        for ssh in bastions() {
             let source = ConnectionProfile {
-                ssh,
+                ssh: ssh.clone().map(Into::into),
                 ..profile(ConnectionConfig {
                     ssl_mode: ssl_mode.clone(),
                     ..config(Engine::Postgres, None)
@@ -251,7 +268,7 @@ fn verifying_modes_and_their_ca_file_paste_back() {
             };
             let text = copy_data_source(&source).expect("the engine has a URL");
             let pasted = draft_from_clipboard(&text, &[]).map(|draft| (draft.ssl_mode, draft.ssh));
-            assert_eq!(pasted, Some((ssl_mode.clone(), source.ssh)), "{text}");
+            assert_eq!(pasted, Some((ssl_mode.clone(), ssh)), "{text}");
         }
     }
 }

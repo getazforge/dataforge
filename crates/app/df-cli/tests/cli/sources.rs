@@ -1,6 +1,8 @@
 use std::io;
 
-use df_core::connection::{AiAccess, PasswordStorage};
+use df_core::connection::{AiAccess, Asked, PasswordStorage, SecretKind};
+use df_core::connection_form::DataSourceEditor;
+use df_core::{SshAuth, SshConfig};
 use df_driver_api::{Engine, SslMode};
 use forge_secrets::{Secret, SecretStore};
 use serde_json::{Value, json};
@@ -49,8 +51,11 @@ async fn a_server_is_saved_as_the_app_saves_it() {
     let home = Home::new("server");
     let add = "sources add far --engine postgres --host db.example --database shop --user ann";
     let add: Vec<&str> = add.split(' ').collect();
-    let asked = |name: &str| {
-        assert_eq!(name, "far");
+    let asked = |asked: &Asked<'_>| {
+        assert_eq!(
+            (asked.kind, asked.connection),
+            (SecretKind::Password, "far")
+        );
         Ok(Secret::new(PASSWORD.to_owned()))
     };
     let answer = home.run_with(&add, asked).await.unwrap();
@@ -97,7 +102,7 @@ async fn no_password_is_kept_when_none_is_given() {
     assert_eq!(home.store().load("empty").unwrap().profile.password, None);
 
     let closed = ["sources", "add", "closed", "--engine", "redis"];
-    let no_terminal = |_: &str| Err(io::Error::other("no terminal"));
+    let no_terminal = |_: &Asked<'_>| Err(io::Error::other("no terminal"));
     let error = home.run_with(&closed, no_terminal).await.unwrap_err();
     assert!(error.contains("no terminal"), "{error}");
     assert!(home.store().load("closed").is_err());
@@ -180,4 +185,40 @@ fn the_binary_answers_on_stdout_and_fails_on_stderr() {
     assert!(missing.stdout.is_empty());
     let error = String::from_utf8(missing.stderr).unwrap();
     assert_eq!(error, "error: there is no connection called `missing`\n");
+}
+
+#[tokio::test]
+async fn the_bastions_password_is_asked_for_and_never_shown() {
+    let home = Home::new("ssh");
+    let add = "sources add far --engine postgres --no-password";
+    let add: Vec<&str> = add.split(' ').collect();
+    home.run(&add).await.unwrap();
+    let store = home.store();
+    let mut editor = DataSourceEditor::load(&store).unwrap();
+    let (id, _) = editor.sources().next().unwrap();
+    let server = SshConfig {
+        host: "127.0.0.1".to_owned(),
+        // Nothing listens there.
+        port: 1,
+        user: "jump".to_owned(),
+        auth: SshAuth::Password,
+        known_hosts: "known_hosts".into(),
+    };
+    editor.set_ssh(id, Some(server)).unwrap();
+    let kind = SecretKind::SshPassword;
+    editor
+        .set_storage(id, kind, PasswordStorage::Never)
+        .unwrap();
+    editor.apply(&store).unwrap();
+
+    let asked = |asked: &Asked<'_>| {
+        assert_eq!((asked.kind, asked.connection), (kind, "far"));
+        Ok(Secret::new(PASSWORD.to_owned()))
+    };
+    let test = ["sources", "test", "far"];
+    let error = home.run_with(&test, asked).await.unwrap_err();
+    assert!(error.contains("SSH"), "{error}");
+    assert!(!error.contains(PASSWORD), "{error}");
+    let listed = home.run(&["sources", "list", "--json"]).await.unwrap();
+    assert!(!listed.contains(PASSWORD), "{listed}");
 }

@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 
 use forge_secrets::{MemoryStore, Secret, SecretRef};
-use forge_ssh::SshConfig;
+use forge_ssh::{SshAuth, SshConfig};
 
 use super::*;
 use crate::dump::{command_line, dump, restore, restore_command_line};
@@ -221,13 +221,16 @@ async fn a_failed_tool_shows_no_password_and_leaves_no_option_file() {
 async fn what_mysql_cannot_honour_starts_no_tool() {
     let (profile, secrets) = profile();
     let mut tunneled = profile.clone();
-    tunneled.ssh = Some(SshConfig {
-        host: "bastion".to_owned(),
-        port: 22,
-        user: "tunnel".to_owned(),
-        key_file: "id_ed25519".into(),
-        known_hosts: "known_hosts".into(),
-    });
+    tunneled.ssh = Some(
+        SshConfig {
+            host: "bastion".to_owned(),
+            port: 22,
+            user: "tunnel".to_owned(),
+            auth: SshAuth::KeyFile("id_ed25519".into()),
+            known_hosts: "known_hosts".into(),
+        }
+        .into(),
+    );
     let mut encrypted = profile.clone();
     encrypted.config.ssl_mode = SslMode::Require;
     let mut options = dump_options();

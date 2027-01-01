@@ -12,15 +12,13 @@ use df_core::export::{ExportOptions, NewFile, to_writer};
 use df_core::query::{HELD_ROWS, Streamed, check_read, split};
 use df_core::{Format, TableGrid};
 use df_driver_api::{Engine, RowStream};
-use forge_secrets::Secret;
 use serde_json::json;
 
 use crate::arguments::{Export, Rows, Script};
+use crate::console::Password;
 use crate::failure::Failure;
 use crate::query::{connect, open, read};
 use crate::sources::saved;
-
-type Password<'a> = &'a mut dyn FnMut(&str) -> io::Result<Secret>;
 
 /// Everything is checked before the data source is connected to.
 pub async fn run(
@@ -99,13 +97,8 @@ async fn table(
     let session = connect(store, &mut saved, true, password).await?;
     let engine = saved.profile.config.engine;
     let mut grid = TableGrid::open(session, engine, schema, name, 1).await?;
-    let file = NewFile::create(to)?;
     let cancel = AtomicBool::new(false);
-    let rows = grid
-        .export(file.path(), options, &cancel, &mut |_| {})
-        .await?;
-    file.keep().await?;
-    Ok(rows)
+    Ok(grid.export(to, options, &cancel, &mut |_| {}).await?)
 }
 
 async fn query(

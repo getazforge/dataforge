@@ -3,14 +3,13 @@
 
 mod apply;
 mod edit;
+mod secrets;
 #[cfg(test)]
 mod tests;
 
 use std::fmt;
 
-use forge_secrets::Secret;
-
-use crate::connection::{ProfileError, ProfileStore, SavedProfile, SourceLabel};
+use crate::connection::{GivenSecrets, ProfileError, ProfileStore, SavedProfile, SourceLabel};
 
 pub use edit::EditError;
 
@@ -45,10 +44,10 @@ struct Source {
     stored_label: SourceLabel,
     label: SourceLabel,
     /// Given and not yet applied. Never written anywhere but to the store.
-    password: Option<Secret>,
+    given: GivenSecrets,
     /// Its SSL mode is the default for its host, as nobody has picked one.
     default_ssl_mode: bool,
-    /// The saved data source whose password this unwritten copy takes.
+    /// The saved data source whose secrets this unwritten copy takes.
     copy_of: Option<SourceId>,
 }
 
@@ -58,9 +57,7 @@ impl Source {
             (None, Some(draft)) => (ChangeKind::Added, draft),
             (Some(stored), None) => (ChangeKind::Removed, stored),
             (Some(stored), Some(draft))
-                if stored != draft
-                    || self.stored_label != self.label
-                    || self.password.is_some() =>
+                if stored != draft || self.stored_label != self.label || !self.given.is_empty() =>
             {
                 (ChangeKind::Changed, draft)
             }
@@ -157,7 +154,7 @@ impl DataSourceEditor {
         for source in &mut self.sources {
             source.draft = source.stored.clone();
             source.label = source.stored_label;
-            source.password = None;
+            source.given.clear();
             source.default_ssl_mode = false;
             source.copy_of = None;
         }
@@ -182,7 +179,7 @@ impl DataSourceEditor {
             label,
             stored,
             draft,
-            password: None,
+            given: GivenSecrets::new(),
             default_ssl_mode: false,
             copy_of: None,
         });

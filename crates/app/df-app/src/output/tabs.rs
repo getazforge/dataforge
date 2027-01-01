@@ -12,7 +12,7 @@ use crate::engine_icon::engine_icon;
 
 impl OutputPanel {
     /// Messages, each result and the plan of the console, then the table, the key, the
-    /// compare, the rows an import skipped, the open sessions and the last tool's output.
+    /// compare, the rows an import skipped, the open sessions and the output of each tool.
     pub(super) fn tabs(&self, cx: &mut Context<Self>) -> TabBar {
         let mut tabs = Vec::new();
         let mut selected = None;
@@ -58,24 +58,27 @@ impl OutputPanel {
             after_console.push((tabs.len(), shown));
             tabs.push(source_tab(name, source, cx));
         }
-        let diff = self.diff.as_ref().map(|diff| diff.read(cx).title());
-        let refused = self.refused.as_ref().map(|rows| rows.read(cx).title());
-        let sessions = self.sessions.as_ref().map(|_| "Sessions".into());
-        let tool = self.tool.as_ref().map(|tool| tool.read(cx).title());
-        for (shown, icon, title) in [
-            (Shown::Diff, IconName::Columns2, diff),
-            (Shown::Refused, IconName::TriangleAlert, refused),
-            (Shown::Sessions, IconName::Plug, sessions),
-            (Shown::Tool, IconName::SquareTerminal, tool),
-        ] {
-            let Some(title) = title else {
-                continue;
-            };
+        let diff = self.diff.as_ref();
+        let diff = diff.map(|diff| (Shown::Diff, IconName::Columns2, diff.read(cx).title()));
+        let refused = self.refused.as_ref().map(|rows| {
+            let title = rows.read(cx).title();
+            (Shown::Refused, IconName::TriangleAlert, title)
+        });
+        let sessions = self.sessions.as_ref();
+        let sessions = sessions.map(|_| (Shown::Sessions, IconName::Plug, "Sessions".into()));
+        let tools = self.tools.iter().map(|tool| {
+            let shown = Shown::Tool(tool.entity_id());
+            (shown, IconName::SquareTerminal, tool.read(cx).title())
+        });
+        let opened = [diff, refused, sessions].into_iter().flatten();
+        let closable: Vec<_> = opened.chain(tools).collect();
+        for (shown, icon, title) in closable {
             if self.shown == shown {
                 selected = Some(tabs.len());
             }
+            let close = close_shown_button(tabs.len(), shown, cx);
             after_console.push((tabs.len(), shown));
-            tabs.push(tab(icon, title).suffix(close_shown_button(shown, cx)));
+            tabs.push(tab(icon, title).suffix(close));
         }
         let mut bar = TabBar::new("output-tabs")
             .underline()
@@ -122,10 +125,10 @@ fn source_tab(name: SharedString, source: &Backend, cx: &App) -> Tab {
         .label(label)
 }
 
-/// Closes the last compare, the rows the last import skipped, the open sessions or the last
-/// tool's output.
-fn close_shown_button(shown: Shown, cx: &mut Context<OutputPanel>) -> Button {
-    Button::new(("close-shown", shown as usize))
+/// Closes the last compare, the rows the last import skipped, the open sessions or a tool's
+/// output, in the tab at `ix`.
+fn close_shown_button(ix: usize, shown: Shown, cx: &mut Context<OutputPanel>) -> Button {
+    Button::new(("close-shown", ix))
         .icon(IconName::Close)
         .tooltip("Close")
         .xsmall()
