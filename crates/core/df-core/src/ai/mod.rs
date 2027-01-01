@@ -33,7 +33,6 @@ pub use catalog::{Description, Entry, ObjectFilter, Page};
 pub use ddl::Ddl;
 pub use edit::{EditedSource, SourceEdit};
 pub use read::ReadAnswer;
-pub use source_test::SourceTest;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AiError {
