@@ -24,8 +24,16 @@ pub enum SshError {
     KnownHosts { path: PathBuf, reason: String },
     #[error("SSH key {}: {reason}", path.display())]
     Key { path: PathBuf, reason: String },
+    #[error("SSH key {} needs its passphrase", path.display())]
+    PassphraseNeeded { path: PathBuf },
+    #[error("wrong passphrase for SSH key {}", path.display())]
+    WrongPassphrase { path: PathBuf },
     #[error("the SSH server rejected the key for user {user}")]
-    AuthRejected { user: String },
+    KeyRejected { user: String },
+    #[error("no SSH password was given for user {user}")]
+    PasswordNeeded { user: String },
+    #[error("the SSH server rejected the password for user {user}")]
+    PasswordRejected { user: String },
     #[error("the SSH server did not answer in time")]
     Timeout,
     #[error("SSH: {0}")]

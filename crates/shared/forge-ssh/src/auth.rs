@@ -1,0 +1,105 @@
+//! Proving who the user is to a bastion whose host key is already checked.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use forge_secrets::Secret;
+use russh::client::{Handle, Handler};
+use russh::keys::{Algorithm, Error, HashAlg, PrivateKey, PrivateKeyWithHashAlg};
+
+use crate::{SshAuth, SshConfig, SshError};
+
+/// What an encrypted private key file says of itself, where russh does not.
+const ENCRYPTED: [&str; 2] = ["BEGIN ENCRYPTED PRIVATE KEY", "Encryption: aes256-cbc"];
+
+/// What is sent once the host key is known to be the right one.
+pub(crate) enum Credential {
+    Key(Arc<PrivateKey>),
+    Password(Secret),
+}
+
+impl Credential {
+    /// Reads the key file, with `secret` as its passphrase, or takes `secret` as the
+    /// password.
+    pub(crate) async fn load(config: &SshConfig, secret: Option<Secret>) -> Result<Self, SshError> {
+        let path = match &config.auth {
+            SshAuth::KeyFile(path) => path.clone(),
+            SshAuth::Password => {
+                let user = config.user.clone();
+                return secret
+                    .map(Self::Password)
+                    .ok_or(SshError::PasswordNeeded { user });
+            }
+        };
+        // Deriving a key from a passphrase is slow on purpose.
+        let loaded = tokio::task::spawn_blocking({
+            let path = path.clone();
+            move || load_key(&path, secret.as_deref().map(String::as_str))
+        });
+        match loaded.await {
+            Ok(key) => Ok(Self::Key(Arc::new(key?))),
+            Err(err) => Err(unusable(&path, err)),
+        }
+    }
+
+    pub(crate) async fn authenticate<H: Handler>(
+        self,
+        session: &mut Handle<H>,
+        user: &str,
+    ) -> Result<(), SshError> {
+        let owned = || user.to_owned();
+        let (answer, rejected) = match self {
+            Self::Key(key) => {
+                let hash = match key.algorithm() {
+                    // SHA-1, the protocol's first choice for RSA, is never used.
+                    Algorithm::Rsa { .. } => {
+                        let best = session.best_supported_rsa_hash().await?;
+                        Some(best.flatten().unwrap_or(HashAlg::Sha512))
+                    }
+                    _ => None,
+                };
+                let key = PrivateKeyWithHashAlg::new(key, hash);
+                let answer = session.authenticate_publickey(user, key).await?;
+                (answer, SshError::KeyRejected { user: owned() })
+            }
+            Self::Password(password) => {
+                let answer = session
+                    .authenticate_password(user, password.as_str())
+                    .await?;
+                (answer, SshError::PasswordRejected { user: owned() })
+            }
+        };
+        if answer.success() {
+            Ok(())
+        } else {
+            Err(rejected)
+        }
+    }
+}
+
+fn load_key(path: &Path, passphrase: Option<&str>) -> Result<PrivateKey, SshError> {
+    let text = std::fs::read_to_string(path).map_err(|err| unusable(path, err))?;
+    // First as it is: a passphrase given for a key without one is no mistake to report.
+    let plain = russh::keys::decode_secret_key(&text, None);
+    let encrypted = matches!(plain, Err(Error::KeyIsEncrypted))
+        || ENCRYPTED.iter().any(|mark| text.contains(mark));
+    let path_buf = || path.to_owned();
+    let key = match (encrypted, passphrase) {
+        (false, _) => plain.map_err(|err| unusable(path, err))?,
+        (true, None) => return Err(SshError::PassphraseNeeded { path: path_buf() }),
+        // What a wrong passphrase decrypts to fails in as many ways as there are formats.
+        (true, Some(passphrase)) => russh::keys::decode_secret_key(&text, Some(passphrase))
+            .map_err(|_| SshError::WrongPassphrase { path: path_buf() })?,
+    };
+    match key.algorithm() {
+        Algorithm::Ed25519 | Algorithm::Ecdsa { .. } | Algorithm::Rsa { .. } => Ok(key),
+        other => Err(unusable(path, format!("{other} keys are not supported"))),
+    }
+}
+
+fn unusable(path: &Path, reason: impl ToString) -> SshError {
+    SshError::Key {
+        path: path.to_owned(),
+        reason: reason.to_string(),
+    }
+}
