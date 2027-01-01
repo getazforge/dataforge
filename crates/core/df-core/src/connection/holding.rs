@@ -45,6 +45,10 @@ impl<T: fmt::Debug + Send> Session for HoldingSession<T> {
         self.inner.scan(sql).await
     }
 
+    async fn in_transaction(&mut self) -> Result<Option<bool>, DriverError> {
+        self.inner.in_transaction().await
+    }
+
     async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError> {
         self.inner.list_schemas().await
     }

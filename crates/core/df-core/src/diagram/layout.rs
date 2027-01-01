@@ -4,7 +4,7 @@
 use super::{Diagram, DiscardAnswer, DiscardPrompt, Loss};
 
 /// A cell of the grid the nodes are placed on; how large a cell is belongs to the view.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Position {
     pub column: usize,
     pub row: usize,
@@ -31,6 +31,13 @@ impl Diagram {
         &self.notes
     }
 
+    /// Where each node is, and then each note.
+    pub fn cells(&self) -> Vec<Position> {
+        let nodes = self.nodes.iter().map(|node| node.position);
+        let notes = self.notes.iter().map(|note| note.position);
+        nodes.chain(notes).collect()
+    }
+
     /// `false` when the diagram has no such node.
     pub fn move_node(&mut self, table: &str, to: Position) -> bool {
         let node = self.nodes.iter_mut().find(|node| node.table == table);
@@ -42,6 +49,26 @@ impl Diagram {
             text: text.into(),
             position,
         });
+    }
+
+    /// `index` is the note's in [`Self::notes`]; without such a note nothing changes, as in
+    /// the two below.
+    pub fn edit_note(&mut self, index: usize, text: impl Into<String>) {
+        if let Some(note) = self.notes.get_mut(index) {
+            note.text = text.into();
+        }
+    }
+
+    pub fn move_note(&mut self, index: usize, to: Position) {
+        if let Some(note) = self.notes.get_mut(index) {
+            note.position = to;
+        }
+    }
+
+    pub fn remove_note(&mut self, index: usize) {
+        if index < self.notes.len() {
+            self.notes.remove(index);
+        }
     }
 
     /// Closes the diagram. With a changed layout and no `answer` nothing happens and the

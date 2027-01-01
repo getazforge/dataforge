@@ -43,6 +43,7 @@ icon_assets!(
         FolderPlus,
         FolderTree,
         FolderX,
+        Fullscreen,
         Funnel,
         Grid2x2Plus,
         HardDriveDownload,
@@ -51,6 +52,7 @@ icon_assets!(
         Hourglass,
         KeyRound,
         Layers,
+        LayoutDashboard,
         LayoutList,
         LayoutPanelLeft,
         Link2,
@@ -77,6 +79,7 @@ icon_assets!(
         SlidersHorizontal,
         SquareCheck,
         SquareFunction,
+        StickyNote,
         Table2,
         TableProperties,
         Tag,
@@ -92,7 +95,10 @@ icon_assets!(
         Upload,
         User,
         Users,
-        Zap
+        Workflow,
+        Zap,
+        ZoomIn,
+        ZoomOut
     ]
 );
 

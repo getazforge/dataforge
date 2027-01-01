@@ -12,7 +12,7 @@ const CREATE: &str = "create table t (id integer primary key, note text);\n\
 
 impl Home {
     /// With `Shop`, a SQLite file that holds the three rows of [`CREATE`].
-    async fn with_shop(test: &str) -> Self {
+    pub async fn with_shop(test: &str) -> Self {
         let home = Self::new(test);
         let file = home.folder.join("shop.sqlite");
         std::fs::write(&file, []).unwrap();
@@ -37,7 +37,7 @@ impl Home {
             .await
     }
 
-    async fn rows_of_t(&self) -> String {
+    pub async fn rows_of_t(&self) -> String {
         let count = self
             .query(&["Shop", "select count(*) from t", "--csv"])
             .await;

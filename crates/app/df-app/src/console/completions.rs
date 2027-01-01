@@ -1,6 +1,8 @@
 //! The console editor's completion: what the core offers at the caret, on every engine but
 //! SQLite and Redis, and on SQL the keywords that match the word being typed.
 
+use std::cell::Cell;
+
 use anyhow::Result;
 use df_core::completion::{Suggestion, SuggestionKind};
 use df_driver_api::Engine;
@@ -10,11 +12,12 @@ use gpui_kit::component::input::{CompletionProvider, Rope, RopeExt};
 use gpui_kit::*;
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit,
-    Range, TextEdit,
+    CompletionTriggerKind, Range, TextEdit,
 };
 
 use crate::backend::Backend;
 use crate::explorer::{Connection, ExplorerPanel};
+use crate::preferences;
 
 /// The keywords offered before the others: the ones typed most.
 const FIRST: [&str; 16] = [
@@ -33,6 +36,9 @@ pub(super) struct ConsoleCompletions {
     /// The dialect whose keywords are offered. `None` for MongoDB, whose expressions have
     /// none and name things in other places.
     dialect: Option<Dialect>,
+    /// Where the word starts that the shortcut asked about, which typing goes on
+    /// narrowing when it does not complete on its own.
+    asked: Cell<Option<usize>>,
 }
 
 impl ConsoleCompletions {
@@ -51,6 +57,7 @@ impl ConsoleCompletions {
             console,
             explorer,
             dialect,
+            asked: Cell::new(None),
         }
     }
 
@@ -67,11 +74,19 @@ impl CompletionProvider for ConsoleCompletions {
         &self,
         text: &Rope,
         offset: usize,
-        _: CompletionContext,
+        context: CompletionContext,
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<CompletionResponse>> {
         let start = word_start(text, offset);
+        let invoked = context.trigger_kind == CompletionTriggerKind::INVOKED;
+        if invoked {
+            self.asked.set(Some(start));
+        } else if !preferences::get(cx).complete_while_typing && self.asked.get() != Some(start) {
+            // The user went on to something else: the menu closes.
+            self.asked.set(None);
+            return Task::ready(Ok(CompletionResponse::Array(Vec::new())));
+        }
         let word = text.slice(start..offset).to_string().to_lowercase();
         let range = Range::new(
             text.offset_to_position(start),
@@ -80,9 +95,10 @@ impl CompletionProvider for ConsoleCompletions {
         let before = text.slice(0..start).to_string();
         // A column or a function written on its own waits for a word that is no keyword, as
         // keywords do: the menu would take the Enter that only breaks the line.
-        let in_expressions = self.dialect.is_none_or(|dialect| {
-            before.ends_with('.') || (!word.is_empty() && !is_plain_keyword(dialect, &word))
-        });
+        let in_expressions = invoked
+            || self.dialect.is_none_or(|dialect| {
+                before.ends_with('.') || (!word.is_empty() && !is_plain_keyword(dialect, &word))
+            });
         let (keywords, named) = match self.dialect {
             None => (Vec::new(), names_in_documents(&before, &word)),
             // What follows a dot is a name.
@@ -128,8 +144,9 @@ impl CompletionProvider for ConsoleCompletions {
 
     /// Any typed text: what follows it may be a place for names, and otherwise the empty
     /// answer closes the menu left open for the word before.
-    fn is_completion_trigger(&self, _: usize, new_text: &str, _: &mut App) -> bool {
+    fn is_completion_trigger(&self, _: usize, new_text: &str, cx: &mut App) -> bool {
         !new_text.is_empty()
+            && (preferences::get(cx).complete_while_typing || self.asked.get().is_some())
     }
 }
 

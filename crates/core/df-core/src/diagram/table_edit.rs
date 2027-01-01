@@ -27,15 +27,13 @@ impl TableEdit {
             suffix += 1;
             name = format!("{NEW_COLUMN_NAME}_{suffix}");
         }
-        Self {
+        let mut edit = Self {
             schema: schema.to_owned(),
             table: node.table.clone(),
-            changes: vec![TableChange::AddColumn(Column {
-                name,
-                data_type: NEW_COLUMN_TYPE.to_owned(),
-                not_null: false,
-            })],
-        }
+            changes: Vec::new(),
+        };
+        edit.set_column(name, NEW_COLUMN_TYPE);
+        edit
     }
 
     pub fn schema(&self) -> &str {
@@ -48,6 +46,15 @@ impl TableEdit {
 
     pub fn changes(&self) -> &[TableChange] {
         &self.changes
+    }
+
+    /// What the user typed for the new column.
+    pub fn set_column(&mut self, name: impl Into<String>, data_type: impl Into<String>) {
+        self.changes = vec![TableChange::AddColumn(Column {
+            name: name.into(),
+            data_type: data_type.into(),
+            not_null: false,
+        })];
     }
 
     /// Applying goes through the same confirmation as any other table change.

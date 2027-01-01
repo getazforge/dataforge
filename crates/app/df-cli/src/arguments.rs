@@ -2,6 +2,7 @@
 //! it may be a password.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use anyhow::{Context, bail, ensure};
 use df_core::connection::{BundledDriver, bundled_drivers};
@@ -17,18 +18,22 @@ Usage:
                 [--no-password] [--json]
   dataforge-cli sources test <name> [--json]
   dataforge-cli query <source> (<sql> | --file <path> | -) [--csv | --json] [--write]
+  dataforge-cli export <source> (--table <schema.table> | --query <sql> | --file <path>)
+                --to <path> [--format <format>] [--overwrite] [--json]
 
 Engines: postgres, mysql, mariadb, sqlite, sqlserver, mongodb, redis
 SSL modes: disable, require, verify-ca, verify-full
+Formats: csv, json, xlsx, sql-insert, markdown; the extension of the file by default
 The database of SQLite is its file.
 A query with `-` is read from standard input. Without --write it can only read.";
 
 /// The options that take a value.
-const VALUES: [&str; 7] = [
-    "engine", "host", "port", "database", "user", "ssl-mode", "file",
+const VALUES: [&str; 11] = [
+    "engine", "host", "port", "database", "user", "ssl-mode", "file", "table", "query", "to",
+    "format",
 ];
 /// The options that take none.
-const FLAGS: [&str; 4] = ["json", "csv", "write", "no-password"];
+const FLAGS: [&str; 5] = ["json", "csv", "write", "no-password", "overwrite"];
 
 pub struct Arguments {
     pub command: Command,
@@ -41,6 +46,22 @@ pub enum Command {
     Add(NewSource),
     Test { name: String },
     Query(Query),
+    Export(Export),
+}
+
+pub struct Export {
+    pub source: String,
+    pub rows: Rows,
+    pub to: PathBuf,
+    /// `None` is the one of the file's extension.
+    pub format: Option<String>,
+    pub overwrite: bool,
+}
+
+/// What an export writes.
+pub enum Rows {
+    Table { schema: String, name: String },
+    Query(Script),
 }
 
 pub struct Query {
@@ -152,6 +173,10 @@ pub fn parse(arguments: Vec<String>) -> anyhow::Result<Arguments> {
                 write: flags.remove("write"),
             })
         }
+        ["export", source] => {
+            let overwrite = flags.remove("overwrite");
+            Command::Export(export(source, &mut values, overwrite)?)
+        }
         _ => bail!("{USAGE}"),
     };
     if let Some(left) = values.keys().chain(&flags).next() {
@@ -165,6 +190,36 @@ fn help() -> Arguments {
         command: Command::Help,
         json: false,
     }
+}
+
+fn export(
+    source: &str,
+    values: &mut BTreeMap<&str, String>,
+    overwrite: bool,
+) -> anyhow::Result<Export> {
+    let given = ["table", "query", "file"].map(|name| values.remove(name));
+    let rows = match given {
+        [Some(table), None, None] => {
+            let (schema, name) = table
+                .split_once('.')
+                .filter(|(schema, name)| !schema.is_empty() && !name.is_empty())
+                .context("--table needs the schema too: <schema.table>")?;
+            Rows::Table {
+                schema: schema.to_owned(),
+                name: name.to_owned(),
+            }
+        }
+        [None, Some(sql), None] => Rows::Query(Script::Text(sql)),
+        [None, None, Some(path)] => Rows::Query(Script::File(path)),
+        _ => bail!("give one of --table, --query and --file\n{USAGE}"),
+    };
+    Ok(Export {
+        source: source.to_owned(),
+        rows,
+        to: values.remove("to").context("--to is missing")?.into(),
+        format: values.remove("format"),
+        overwrite,
+    })
 }
 
 fn new_source(

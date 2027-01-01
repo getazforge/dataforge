@@ -26,6 +26,8 @@ use df_driver_api::{
     ViewDefinition,
 };
 use mysql_async::Conn;
+use mysql_async::consts::StatusFlags;
+use mysql_async::prelude::Queryable;
 
 use flavor::Flavor;
 use link::Link;
@@ -106,6 +108,19 @@ impl Session for MySqlSession {
         self.sent.push(sql.to_owned());
         let stream = link.guard(execute::scan(conn, link, sql)).await?;
         Ok(Box::new(stream))
+    }
+
+    async fn in_transaction(&mut self) -> Result<Option<bool>, DriverError> {
+        let (conn, link) = link::live(&mut self.conn, &self.link)?;
+        // Waits for a `KILL QUERY` still on its way, which would stop the ping.
+        link.start_statement().await?;
+        // An error packet carries no status, so the server is pinged for one.
+        link.guard(async { conn.ping().await.map_err(error::from_mysql) })
+            .await?;
+        Ok(conn.last_ok_packet().map(|ok| {
+            ok.status_flags()
+                .contains(StatusFlags::SERVER_STATUS_IN_TRANS)
+        }))
     }
 
     async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError> {

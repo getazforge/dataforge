@@ -13,6 +13,7 @@ mod update;
 mod where_clause;
 mod xlsx;
 
+pub use crate::dump::file::Output as NewFile;
 pub use in_list::to_in_list;
 pub use insert::to_insert;
 pub use markdown::to_markdown;

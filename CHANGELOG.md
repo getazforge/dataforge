@@ -51,7 +51,7 @@ A new Redis or SQL Server data source on another machine now uses TLS and checks
 
 ### Fixed
 
-- An import into PostgreSQL refuses a value the column would round or cut, and names its row and column. It was changed without a word.
+- An import into PostgreSQL or SQL Server refuses a value the column would round or cut, and names its row and column. It was changed without a word.
 - Stop on MySQL and MariaDB could interrupt the next statement.
 - Closing a session with a statement running in manual mode asks first. It rolled the transaction back without a word.
 - A script that ends with its own `commit` is reported as committed.

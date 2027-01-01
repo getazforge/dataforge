@@ -4,9 +4,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use df_core::connection::{PasswordStorage, ProfileError, ProfileStore, SavedProfile};
-use df_core::{ConnectionProfile, CoreError};
+use df_core::{ConnectionProfile, CoreError, Diagram};
 use df_driver_api::{ConnectionConfig, Engine, Session, SslMode};
 use forge_secrets::{MemoryStore, Secret, SecretRef, SecretStore};
+use tokio::sync::oneshot;
 
 use super::{ActiveSource, Backend, Core, DataSource, Opener};
 use crate::workspace::tests::Folder;
@@ -112,6 +113,90 @@ async fn a_live_session_opens_through_a_saved_source() {
     let mut session = core.session(Opener::Explorer).await.expect("it connects");
 
     session.server_info().await.expect("the server answers");
+}
+
+/// Run it with `cargo test -p df-app -- --ignored`.
+#[tokio::test]
+#[ignore = "needs the dfaudit-pg-a container"]
+async fn a_live_diagram_has_the_keys_of_a_schema() {
+    let core = Core::new(container(Engine::Postgres, 55432));
+    let (reply, answer) = oneshot::channel();
+
+    core.diagram("sales", reply).await;
+
+    let read = answer.await.expect("answered");
+    let diagram = read.expect("the schema is read");
+    let keys = |table: &str| {
+        let node = diagram.nodes().iter().find(|node| node.table == table);
+        node.expect("it has a card").primary_key.clone()
+    };
+    assert_eq!(keys("customers"), ["id"]);
+    let mut edges = diagram.edges().iter();
+    let edge = edges.find(|edge| edge.table == "orders");
+    let edge = edge.expect("it points to its customer");
+    assert_eq!(edge.columns, ["customer_id"]);
+    assert_eq!(edge.referenced_table, "customers");
+    assert_eq!(edge.referenced_columns, ["id"]);
+}
+
+/// A table and a view with comments, in a schema of its own.
+#[tokio::test]
+#[ignore = "needs the dfaudit-pg-a container"]
+async fn a_live_diagram_has_the_views_the_comments_and_the_new_column() {
+    let core = Core::new(container(Engine::Postgres, 55432));
+    let mut session = core.session(Opener::Explorer).await.expect("it connects");
+    let drop = "drop schema if exists df_diagram_views cascade";
+    for sql in [
+        drop,
+        "create schema df_diagram_views",
+        "create table df_diagram_views.t (id int primary key, label text)",
+        "comment on table df_diagram_views.t is 'All of them'",
+        "comment on column df_diagram_views.t.label is 'What it says'",
+        "create view df_diagram_views.v as select id from df_diagram_views.t",
+        "comment on view df_diagram_views.v is 'Only numbers'",
+        "comment on column df_diagram_views.v.id is 'The number'",
+    ] {
+        session.execute(sql, 0).await.expect(sql);
+    }
+
+    let read = core.read_diagram("df_diagram_views").await;
+    let mut diagram = read.expect("the schema is read");
+    let edit = diagram.new_column("t").expect("a table takes columns");
+    let script = edit.confirmation(Engine::Postgres).expect("a script");
+    core.run_script(script).await.expect("it runs");
+    let again = core.diagram_table("df_diagram_views", "t".into()).await;
+    session.execute(drop, 0).await.expect(drop);
+
+    let comments = |diagram: &Diagram| -> Vec<_> {
+        let nodes = diagram.nodes().iter();
+        nodes
+            .map(|node| {
+                let columns = node.comments.columns.clone().into_iter();
+                let own = node.comments.own.clone().unwrap_or_default();
+                (node.table.clone(), own, columns.collect::<Vec<_>>())
+            })
+            .collect()
+    };
+    let text = str::to_owned;
+    let expected = [
+        (
+            text("t"),
+            text("All of them"),
+            vec![(text("label"), text("What it says"))],
+        ),
+        (
+            text("v"),
+            text("Only numbers"),
+            vec![(text("id"), text("The number"))],
+        ),
+    ];
+    assert_eq!(comments(&diagram), expected);
+    assert!(diagram.new_column("v").is_none());
+    diagram.update(again.expect("the table is read again"));
+    assert_eq!(comments(&diagram), expected);
+    let columns = diagram.nodes()[0].columns.iter();
+    let names: Vec<_> = columns.map(|column| column.name.as_str()).collect();
+    assert_eq!(names, ["id", "label", "column_name"]);
 }
 
 #[test]

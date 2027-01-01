@@ -6,7 +6,7 @@ use super::fixed::use_of;
 use super::{Action, Chord, Desktop, Key, Shortcut};
 
 /// DataForge's keymap before any desktop has its say.
-const DEFAULT: [(Action, Chord); 34] = [
+const DEFAULT: [(Action, Chord); 35] = [
     (Action::Execute, Chord::ctrl(Key::Enter)),
     (Action::Refresh, Chord::ctrl(Key::Function(5))),
     (Action::OpenData, Chord::plain(Key::Function(4))),
@@ -20,6 +20,7 @@ const DEFAULT: [(Action, Chord); 34] = [
     (Action::DuplicateLine, Chord::ctrl(Key::Char('D'))),
     (Action::JoinLines, Chord::ctrl_shift(Key::Char('J'))),
     (Action::ToggleCase, Chord::ctrl_shift(Key::Char('U'))),
+    (Action::Complete, Chord::ctrl(Key::Space)),
     (Action::Settings, Chord::ctrl_alt(Key::Char('S'))),
     (Action::Find, Chord::ctrl(Key::Char('F'))),
     (Action::Replace, Chord::ctrl(Key::Char('R'))),

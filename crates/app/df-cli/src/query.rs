@@ -7,8 +7,9 @@ use df_core::ai::AiError;
 use df_core::connection::{Environment, ProfileStore, SavedProfile, open_session};
 use df_core::query::{HELD_ROWS, Streamed, check_read, split};
 use df_core::{CloseAnswer, QueryTab, TxMode};
-use df_driver_api::Engine;
+use df_driver_api::{Engine, Session};
 use df_sql::Statement;
+use forge_secrets::Secret;
 
 use crate::arguments::{Query, Script};
 use crate::console::Console;
@@ -56,7 +57,7 @@ pub async fn run(store: &ProfileStore, query: Query, console: Console<'_>) -> Re
     Ok(())
 }
 
-fn read(script: Script, input: &mut dyn Read) -> anyhow::Result<String> {
+pub fn read(script: Script, input: &mut dyn Read) -> anyhow::Result<String> {
     match script {
         Script::Text(text) => Ok(text),
         Script::File(path) => {
@@ -89,27 +90,39 @@ fn confirm(
     Ok(())
 }
 
-async fn open(
+pub async fn open(
     store: &ProfileStore,
     mut saved: SavedProfile,
     reading: bool,
-    password: &mut dyn FnMut(&str) -> std::io::Result<forge_secrets::Secret>,
+    password: &mut dyn FnMut(&str) -> std::io::Result<Secret>,
 ) -> anyhow::Result<QueryTab> {
-    let config = &mut saved.profile.config;
-    // SQL Server has no such sessions: there `start_reading` and the checks do it.
-    config.read_only = reading && config.engine != Engine::SqlServer;
-    let session = store
-        .with_password(
-            &saved,
-            |profile| password(&profile.config.name).ok(),
-            async |secrets| open_session(&saved.profile, &secrets).await,
-        )
-        .await?;
+    let session = connect(store, &mut saved, reading, password).await?;
     let mut tab = QueryTab::new(session, &saved.profile.config, TxMode::Auto);
     if reading {
         tab.start_reading().await?;
     }
     Ok(tab)
+}
+
+/// A session that is read-only on the server when `reading`, where the server can.
+pub async fn connect(
+    store: &ProfileStore,
+    saved: &mut SavedProfile,
+    reading: bool,
+    password: &mut dyn FnMut(&str) -> std::io::Result<Secret>,
+) -> anyhow::Result<Box<dyn Session>> {
+    let config = &mut saved.profile.config;
+    // SQL Server has no such sessions: there `start_reading` and the checks do it.
+    config.read_only = reading && config.engine != Engine::SqlServer;
+    let saved = &*saved;
+    let session = store
+        .with_password(
+            saved,
+            |profile| password(&profile.config.name).ok(),
+            async |secrets| open_session(&saved.profile, &secrets).await,
+        )
+        .await?;
+    Ok(session)
 }
 
 async fn run_one(

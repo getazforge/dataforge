@@ -1,5 +1,7 @@
 //! Closing the window, or its project. What would be lost is asked about first, one
-//! question at a time: transactions and pending changes.
+//! question at a time: transactions, pending changes and moved diagrams.
+
+use std::rc::Rc;
 
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -57,7 +59,8 @@ impl EditorArea {
             ask.then_some(*number)
         });
         let pending = self.output.read(cx).unsent_table(cx).cloned();
-        if may_lose.is_none() && pending.is_none() {
+        let moved = self.moved_diagram(cx);
+        if may_lose.is_none() && pending.is_none() && moved.is_none() {
             return true;
         }
         // The question on screen, perhaps this same one, is answered first.
@@ -70,6 +73,17 @@ impl EditorArea {
         } else if let Some(table) = pending {
             let question = format!("{table} has pending changes");
             ask_about_pending(question, close, window, cx);
+        } else if let Some((id, question)) = moved {
+            self.show_tab(id, window, cx);
+            let this = cx.weak_entity();
+            let discard: Then = Rc::new(move |window, cx| {
+                // The area is gone only with its window.
+                let _ = this.update(cx, |this, cx| {
+                    this.remove_diagram(id, window, cx);
+                    this.close_window(close.clone(), window, cx);
+                });
+            });
+            ask_about_pending(question, discard, window, cx);
         }
         false
     }

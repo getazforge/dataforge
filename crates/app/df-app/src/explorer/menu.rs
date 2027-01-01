@@ -243,9 +243,12 @@ mod tests {
     // Not `super::*`: GPUI's prelude has a `test` attribute of its own.
     use df_core::ObjectKind;
     use df_core::commands;
+    use df_driver_api::Engine;
 
     use super::{Entry, entries};
-    use crate::explorer::actions::Run;
+    use crate::backend::SourceKey;
+    use crate::explorer::Node;
+    use crate::explorer::actions::{Run, can_run};
 
     fn kinds() -> [ObjectKind; 6] {
         [
@@ -298,5 +301,26 @@ mod tests {
             .map(|command| command.id())
             .collect();
         assert_eq!(missing, [""; 0]);
+    }
+
+    #[test]
+    fn only_a_schema_with_foreign_keys_has_a_diagram() {
+        use Engine::{MariaDb, MongoDb, MySql, Postgres, Redis, SqlServer, Sqlite};
+        let mut commands = commands::commands().iter();
+        let diagram = commands.find(|command| command.id() == "diagram");
+        let diagram = diagram.expect("the command is registered");
+        let schema = Node {
+            source: SourceKey::default(),
+            schema: "s".into(),
+            name: "s".into(),
+            kind: ObjectKind::Schema,
+            routine: None,
+        };
+        for engine in [Postgres, MySql, MariaDb, SqlServer, Sqlite] {
+            assert!(can_run(diagram, &schema, engine), "{engine:?}");
+        }
+        for engine in [MongoDb, Redis] {
+            assert!(!can_run(diagram, &schema, engine), "{engine:?}");
+        }
     }
 }

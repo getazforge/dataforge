@@ -29,7 +29,7 @@ pub(super) struct Target {
     columns: Option<Vec<String>>,
     /// SQL Server only: the type of each value, to find the rows it cannot convert.
     typed: TypedColumns,
-    /// Not on SQL Server or SQLite: what each value has to be to be kept as it is.
+    /// What each value has to be to be kept as it is.
     exact: Columns,
     /// Whether a rollback takes the rows back.
     pub has_transactions: bool,
@@ -63,9 +63,8 @@ impl Target {
     pub fn created(&mut self, proposed: Vec<ProposedColumn>) {
         if self.engine == Engine::SqlServer {
             self.typed = TypedColumns::proposed(&proposed);
-        } else if Columns::checks(self.engine) {
-            self.exact = Columns::proposed(self.engine, &proposed);
         }
+        self.exact = Columns::proposed(self.engine, &proposed);
         self.columns = Some(proposed.into_iter().map(|c| c.name).collect());
     }
 
@@ -76,16 +75,15 @@ impl Target {
         session: &mut dyn Session,
         names: Option<Vec<String>>,
     ) -> Result<(), CoreError> {
-        if Columns::checks(self.engine) {
+        if self.engine != Engine::SqlServer {
             let table = (self.schema.as_str(), self.table.as_str());
             self.exact = Columns::read(session, self.engine, table, names.as_deref()).await?;
-        }
-        if self.engine != Engine::SqlServer {
             self.columns = names;
             return Ok(());
         }
         self.typed =
             TypedColumns::read(session, &self.schema, &self.table, names.as_deref()).await?;
+        self.exact = Columns::typed(self.engine, self.typed.types());
         self.columns = names.or_else(|| self.typed.names());
         Ok(())
     }

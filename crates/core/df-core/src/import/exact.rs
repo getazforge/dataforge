@@ -8,14 +8,17 @@ use df_driver_api::{ColumnInfo, Engine, Session};
 use super::insert::Written;
 use super::mapping::column_named;
 use super::reader::Record;
-use super::{ProposedColumn, Rejection, mysql, postgres};
+use super::{ProposedColumn, Rejection, mssql, mysql, postgres, sqlite};
 use crate::CoreError;
+use crate::affinity::Affinity;
 
 /// What a column takes, as far as its server would change a value to make it fit.
 #[derive(Clone, Copy, Debug)]
 enum Takes {
     Postgres(postgres::Takes),
     MySql(mysql::Takes),
+    SqlServer(mssql::Takes),
+    Sqlite(Affinity),
 }
 
 #[derive(Clone, Debug)]
@@ -30,10 +33,11 @@ impl Column {
         Self {
             name: name.to_owned(),
             type_name: type_name.to_owned(),
-            takes: if engine == Engine::Postgres {
-                Takes::Postgres(postgres::Takes::of(type_name))
-            } else {
-                Takes::MySql(mysql::Takes::of(engine, type_name))
+            takes: match engine {
+                Engine::Postgres => Takes::Postgres(postgres::Takes::of(type_name)),
+                Engine::SqlServer => Takes::SqlServer(mssql::Takes::of(type_name)),
+                Engine::Sqlite => Takes::Sqlite(Affinity::of(type_name)),
+                _ => Takes::MySql(mysql::Takes::of(engine, type_name)),
             },
         }
     }
@@ -44,12 +48,14 @@ impl Column {
         match self.takes {
             Takes::Postgres(takes) => takes.keeps(text).then_some(Cow::Borrowed(text)),
             Takes::MySql(takes) => takes.fit(&self.type_name, text),
+            Takes::SqlServer(takes) => takes.keeps(text).then_some(Cow::Borrowed(text)),
+            Takes::Sqlite(affinity) => sqlite::keeps(affinity, text).then_some(Cow::Borrowed(text)),
         }
     }
 
     fn written(&self) -> Written {
         match self.takes {
-            Takes::Postgres(_) => Written::Literal,
+            Takes::Postgres(_) | Takes::SqlServer(_) | Takes::Sqlite(_) => Written::Literal,
             Takes::MySql(takes) => takes.written(),
         }
     }
@@ -61,14 +67,18 @@ impl Column {
 pub(super) struct Columns(Vec<Option<Column>>);
 
 impl Columns {
-    /// Whether the values for `engine` are checked here.
-    pub fn checks(engine: Engine) -> bool {
-        engine == Engine::Postgres || engine.speaks_mysql()
-    }
-
     pub fn proposed(engine: Engine, columns: &[ProposedColumn]) -> Self {
         let column = |c: &ProposedColumn| Column::new(engine, &c.name, c.sql_type.name(engine));
         Self(columns.iter().map(|c| Some(column(c))).collect())
+    }
+
+    /// Those of columns already read: the name and type of each.
+    pub fn typed<'a>(
+        engine: Engine,
+        columns: impl Iterator<Item = Option<(&'a str, &'a str)>>,
+    ) -> Self {
+        let column = |(name, type_name)| Column::new(engine, name, type_name);
+        Self(columns.map(|c| c.map(column)).collect())
     }
 
     /// Those `names` asks for of the table `schema.table`, or all without names.
@@ -84,7 +94,15 @@ impl Columns {
             None => columns.iter().map(Some).collect(),
         };
         let column = |c: &ColumnInfo| Column::new(engine, &c.name, &c.type_name);
-        Ok(Self(found.into_iter().map(|c| c.map(column)).collect()))
+        let mut columns: Vec<_> = found.into_iter().map(|c| c.map(column)).collect();
+        if engine == Engine::Postgres {
+            let mut types = postgres::Types::default();
+            for column in columns.iter_mut().flatten() {
+                let takes = types.takes(session, &column.type_name).await?;
+                column.takes = Takes::Postgres(takes);
+            }
+        }
+        Ok(Self(columns))
     }
 
     pub fn written(&self) -> Vec<Written> {
@@ -144,6 +162,34 @@ pub(super) fn fraction_digits(text: &str) -> i64 {
         length(fraction)
     };
     digits.saturating_sub(exponent.trim().parse().unwrap_or(0))
+}
+
+/// The time of day in `text`, and what follows it. A date has many forms, some with
+/// spaces, points or a year at the end, so the time is told by its colon. Without one it
+/// is the digits after a whole date, or a time alone with a fraction: `030405.7`.
+pub(super) fn clock(text: &str) -> Option<&str> {
+    let text = text.trim();
+    let is_digit = |c: char| c.is_ascii_digit();
+    if let Some(colon) = text.find(':') {
+        let hour = text[..colon].trim_end_matches(is_digit).len();
+        return Some(&text[hour..]);
+    }
+    if text.find('.') == Some(6) && text[..6].chars().all(is_digit) {
+        return Some(text);
+    }
+    let (date, time) = text.split_once([' ', 'T', 't'])?;
+    let is_whole_date = date.len() >= 6 && date.starts_with(is_digit);
+    (is_whole_date && time.starts_with(is_digit)).then_some(time)
+}
+
+/// Whether `time`, as `clock` finds it, is the one a date alone stands for.
+pub(super) fn is_midnight(time: &str) -> bool {
+    let time = time.to_ascii_lowercase();
+    let time = match time.strip_suffix("am") {
+        Some(morning) => morning.strip_prefix("12").unwrap_or(morning),
+        None => &time,
+    };
+    !time.ends_with("pm") && !time.bytes().any(|b| matches!(b, b'1'..=b'9'))
 }
 
 #[cfg(test)]

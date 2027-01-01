@@ -80,7 +80,7 @@ const fn setting(
 
 const FONT_SIZE: Kind = Kind::Number(8, 32);
 
-static SETTINGS: [Setting; 23] = [
+static SETTINGS: [Setting; 29] = [
     setting(
         APPEARANCE,
         "Window",
@@ -110,6 +110,36 @@ static SETTINGS: [Setting; 23] = [
         "editor_font_size",
         "Editor font size",
         FONT_SIZE,
+    ),
+    setting(EDITOR, "", "soft_wrap", "Soft wrap", Kind::Toggle),
+    setting(EDITOR, "", "line_numbers", "Line numbers", Kind::Toggle),
+    setting(
+        EDITOR,
+        "",
+        "indent_with_tabs",
+        "Indent with tabs",
+        Kind::Toggle,
+    ),
+    setting(
+        EDITOR,
+        "",
+        "complete_while_typing",
+        "Complete while typing",
+        Kind::Toggle,
+    ),
+    setting(
+        EDITOR,
+        "",
+        "close_pairs",
+        "Close brackets and quotes",
+        Kind::Toggle,
+    ),
+    setting(
+        EDITOR,
+        "",
+        "highlight_statement",
+        "Highlight current statement",
+        Kind::Toggle,
     ),
     setting(
         CODE_STYLE,

@@ -1,4 +1,4 @@
-//! Values PostgreSQL would round or cut without saying so.
+//! Values a server would round or cut without saying so.
 
 use df_core::Format;
 use df_core::import::{ImportOptions, OnError};
@@ -120,4 +120,75 @@ async fn a_value_postgres_keeps_is_imported() {
     ];
     let expected = expected.map(|text| Some(text.to_owned()));
     assert_eq!(place.rows(&select).await, [expected]);
+}
+
+#[tokio::test]
+async fn a_domain_refuses_what_its_base_type_does() {
+    let Some(mut place) = places("pg_domain")
+        .await
+        .into_iter()
+        .find(|p| p.engine == Engine::Postgres)
+    else {
+        return;
+    };
+    let schema = place.schema.clone();
+    // `total` is a domain over a domain, and `Short Code` needs quotes.
+    for sql in [
+        format!("create domain {schema}.price as numeric(5,2)"),
+        format!("create domain {schema}.total as {schema}.price"),
+        format!("create domain {schema}.\"Short Code\" as varchar(3)"),
+        format!("create table {schema}.exact (total {schema}.total, code {schema}.\"Short Code\")"),
+    ] {
+        place.run(&sql).await;
+    }
+    let path = place.write("total,code\n1.005,abc\n1.5,abcd\n1.5,abc \n1.5,abc\n");
+    let skip = ImportOptions {
+        on_error: OnError::SkipAndReport,
+        ..options(Format::Csv)
+    };
+    let report = place.import(&path, "exact", skip).await.unwrap();
+    let rejected: Vec<_> = report.rejected.iter().map(ToString::to_string).collect();
+    let told = [
+        format!("line 2, column total, invalid {schema}.total `1.005`"),
+        // By the server itself, as for a plain `varchar`.
+        "line 3, value too long for type character varying(3)".to_owned(),
+        format!("line 4, column code, invalid {schema}.\"Short Code\" `abc `"),
+    ];
+    assert_eq!((report.imported, rejected), (1, told.to_vec()));
+    let select = format!("select total::text, code::text from {schema}.exact");
+    let stored = ["1.50", "abc"].map(|text| Some(text.to_owned()));
+    assert_eq!(place.rows(&select).await, [stored]);
+}
+
+#[tokio::test]
+async fn sqlite_refuses_the_digits_a_number_would_lose() {
+    // SQLite's is the first, and always there.
+    let mut place = places("sqlite_exact").await.swap_remove(0);
+    place
+        .run("create table exact (price decimal, count integer)")
+        .await;
+    for (column, type_name, value) in [
+        ("price", "decimal", "12345678901234567890.5"),
+        ("price", "decimal", "0.1234567890123456789"),
+        ("count", "INTEGER", "18446744073709551616"),
+    ] {
+        let path = place.write(&format!("{column}\n{value}\n"));
+        let stopped = place.import(&path, "exact", options(Format::Csv)).await;
+        let stopped = stopped.expect_err(value).to_string();
+        let told = format!("line 2, column {column}, invalid {type_name} `{value}`");
+        assert_eq!(stopped, format!("no row was imported: {told}"));
+    }
+    let path = place.write("price,count\n1.5,9223372036854775807\n42,\nabc,\n");
+    let report = place.import(&path, "exact", options(Format::Csv)).await;
+    assert_eq!(report.unwrap().imported, 3);
+    let stored = place
+        .rows("select quote(price), quote(count) from exact")
+        .await;
+    let expected = [
+        ["1.5", "9223372036854775807"],
+        ["42", "NULL"],
+        ["'abc'", "NULL"],
+    ];
+    let expected = expected.map(|row| row.map(|text| Some(text.to_owned())));
+    assert_eq!(stored, expected);
 }

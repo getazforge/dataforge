@@ -1,6 +1,6 @@
 use df_driver_api::{DriverError, Engine, ExecOutcome, Session};
 
-use super::tx_words::{opens_after_begin, words};
+use super::tx_words::{is_commit, opens_after_begin, words};
 
 /// Who ends transactions: the server after each statement, or the user.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,13 +46,19 @@ pub(crate) fn rollback_statement(engine: Engine) -> &'static str {
 /// The transaction a statement left behind, asked of the server on the same session
 /// before anything else is sent. SQL Server rolls it back on some errors, keeps it
 /// usable on others, keeps one that a failed batch had opened, and keeps it on a
-/// rollback to a savepoint or a commit of a nested level. `None` where the engine needs
-/// no asking, or when the server does not answer.
+/// rollback to a savepoint or a commit of a nested level. MySQL, MariaDB and SQLite keep
+/// it after most errors and end it on some, which their drivers can tell. `None` where
+/// the engine needs no asking, or when the server does not answer.
 pub(crate) async fn state_after_failure(
     session: &mut dyn Session,
     engine: Engine,
 ) -> Option<TxState> {
-    let sql = state_statement(engine)?;
+    let Some(sql) = state_statement(engine) else {
+        return Some(match session.in_transaction().await.ok()?? {
+            true => TxState::InTransaction,
+            false => TxState::Idle,
+        });
+    };
     reported_state(&session.execute(sql, 1).await.ok()?)
 }
 
@@ -85,10 +91,32 @@ fn single_value(answer: &ExecOutcome) -> Option<&str> {
     set.rows.first()?.first()?.as_deref()
 }
 
-/// Error 266: a procedure or dynamic SQL returned with another transaction count than it
-/// started with. It may have committed, so it says nothing of what was stored.
-pub(super) fn leaves_outcome_unknown(error: &DriverError) -> bool {
-    error.code.as_deref() == Some("266")
+/// Whether the error of `statement`, which left no transaction, says nothing of whether
+/// its work was stored or rolled back.
+pub(super) fn leaves_outcome_unknown(
+    engine: Engine,
+    statement: &df_sql::Statement<'_>,
+    error: &DriverError,
+) -> bool {
+    let code = error.code.as_deref();
+    match engine {
+        // A procedure or dynamic SQL returned with another transaction count than it
+        // started with. It may have committed.
+        Engine::SqlServer => code == Some("266"),
+        // The server commits before it runs a DDL statement, which can then fail, even on
+        // a deadlock or a lock timeout; a procedure can commit before it fails. Only
+        // those two errors, on a commit or on a statement that cannot commit, say the
+        // work was rolled back.
+        Engine::MySql | Engine::MariaDb => {
+            let rolls_back = matches!(code, Some("1205" | "1213"))
+                && matches!(
+                    statement.first_keyword().as_deref(),
+                    Some("select" | "insert" | "update" | "delete" | "replace" | "with")
+                );
+            !rolls_back && !is_commit(engine, statement)
+        }
+        _ => false,
+    }
 }
 
 /// What marks a point inside a transaction to go back to.

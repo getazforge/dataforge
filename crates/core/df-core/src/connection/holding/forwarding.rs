@@ -80,6 +80,10 @@ impl Session for Echo {
         echo(format!("scan {sql}"))
     }
 
+    async fn in_transaction(&mut self) -> Result<Option<bool>, DriverError> {
+        echo("in_transaction")
+    }
+
     async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError> {
         echo("list_schemas")
     }
@@ -188,6 +192,7 @@ async fn every_call_reaches_the_session_behind() {
         "execute_with_params q [None] 2",
     );
     reached(s.scan("q").await, "scan q");
+    reached(s.in_transaction().await, "in_transaction");
     reached(s.list_schemas().await, "list_schemas");
     reached(s.list_system_schemas().await, "list_system_schemas");
     reached(s.list_schema("a").await, "list_schema a");
