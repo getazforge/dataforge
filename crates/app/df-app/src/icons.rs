@@ -61,6 +61,7 @@ icon_assets!(
         LockOpen,
         LogOut,
         MessageSquareText,
+        Palette,
         Pencil,
         Pin,
         PinOff,

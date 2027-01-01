@@ -23,8 +23,7 @@ const ENVIRONMENTS: [Option<Environment>; 4] = [
 
 impl DataSourcesPanel {
     pub(super) fn colors(&self, label: SourceLabel, cx: &mut Context<Self>) -> Div {
-        let colors = std::iter::once(None).chain(SourceColor::ALL.map(Some));
-        let swatches: Vec<_> = colors
+        let swatches: Vec<_> = colors()
             .enumerate()
             .map(|(position, color)| {
                 swatch(position, color, label.color == color, cx).on_click(cx.listener(
@@ -79,6 +78,25 @@ impl DataSourcesPanel {
     }
 }
 
+/// The colours to choose from, after none.
+pub fn colors() -> impl Iterator<Item = Option<SourceColor>> {
+    std::iter::once(None).chain(SourceColor::ALL.map(Some))
+}
+
+pub fn color_title(color: Option<SourceColor>) -> &'static str {
+    color.map_or("None", color_name)
+}
+
+/// The dot of the colour, or an empty one for none.
+pub fn color_mark(color: Option<SourceColor>, cx: &App) -> Div {
+    match color {
+        Some(color) => dot(shade(color, cx)),
+        None => dot(transparent_black())
+            .border_1()
+            .border_color(cx.theme().muted_foreground),
+    }
+}
+
 pub fn ai_access_name(access: AiAccess) -> &'static str {
     match access {
         AiAccess::Off => "Off",
@@ -118,14 +136,7 @@ fn segmented<T: Copy + PartialEq + 'static, const N: usize>(
 }
 
 fn swatch(position: usize, color: Option<SourceColor>, selected: bool, cx: &App) -> Button {
-    let name = color.map_or("None", color_name);
-    let theme = cx.theme();
-    let mark = match color {
-        Some(color) => dot(shade(color, cx)),
-        None => dot(transparent_black())
-            .border_1()
-            .border_color(theme.muted_foreground),
-    };
+    let name = color_title(color);
     Button::new(("source-color", position))
         .ghost()
         .size(SWATCH)
@@ -135,7 +146,7 @@ fn swatch(position: usize, color: Option<SourceColor>, selected: bool, cx: &App)
         .toggled(selected)
         .selected(selected)
         .when(selected, |this| {
-            this.border_1().border_color(theme.foreground)
+            this.border_1().border_color(cx.theme().foreground)
         })
-        .child(mark.size(SWATCH_DOT))
+        .child(color_mark(color, cx).size(SWATCH_DOT))
 }

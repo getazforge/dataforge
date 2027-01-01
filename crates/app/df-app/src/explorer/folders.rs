@@ -251,7 +251,7 @@ impl ExplorerPanel {
             let path = this.change_layout(cx, |layout| layout.create_folder(&path))?;
             this.open_folder(&path);
             this.rebuild_tree(Some(folder_id(&path)), cx);
-            Ok(())
+            Ok::<_, FolderError>(())
         });
     }
 
@@ -265,22 +265,34 @@ impl ExplorerPanel {
             };
             this.change_layout(cx, |layout| layout.rename_folder(&path, &to))?;
             this.rebuild_tree(Some(folder_id(&to)), cx);
-            Ok(())
+            Ok::<_, FolderError>(())
         });
     }
 
-    /// Opens a dialog that asks for a name, from `current` on, and stays to say why it was
-    /// refused.
-    fn ask(
+    /// [`Self::prompt`] for a name, from `current` on.
+    pub(super) fn ask<E: ToString>(
         &mut self,
         (title, action): (&'static str, &'static str),
         current: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-        does: impl Fn(&mut Self, &str, &mut Context<Self>) -> Result<(), FolderError> + 'static,
+        does: impl Fn(&mut Self, &str, &mut Context<Self>) -> Result<(), E> + 'static,
     ) {
         let view = cx.new(|cx| PromptView::name(current, action, window, cx));
-        let events = prompt::ask(title, &view, window, cx, does);
+        self.prompt(title, &view, window, cx, does);
+    }
+
+    /// Opens a dialog on `view`, which does `does` once submitted and stays to say why it
+    /// was refused.
+    pub(super) fn prompt<E: ToString>(
+        &mut self,
+        title: &'static str,
+        view: &Entity<PromptView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        does: impl Fn(&mut Self, &str, &mut Context<Self>) -> Result<(), E> + 'static,
+    ) {
+        let events = prompt::ask(title, view, window, cx, does);
         self.confirmation = Some(OpenConfirmation { _events: events });
     }
 }

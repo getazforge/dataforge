@@ -1,5 +1,71 @@
 # Changelog
 
+## 0.1.2
+
+Settings, data sources and the table designer in windows of their own, dump and restore, structure compare, and much more in the grid and the consoles. Data sources, passwords, open tabs, history and settings from 0.1.0 and 0.1.1 stay as they were.
+
+### Changed: new Redis and SQL Server connections check the server
+
+A new Redis or SQL Server data source on another machine now uses TLS and checks the server's certificate, as PostgreSQL has done since 0.1.1. **Data sources saved with an earlier version keep the mode they have.**
+
+- **Redis:** a server without TLS is refused, also when you paste a `redis://` URL. To connect to one, turn TLS off in the SSL section.
+- **SQL Server:** a server that uses the certificate it made for itself is refused. Choose *Require*, which encrypts without checking the certificate, or give the server one that your system or a CA file vouches for.
+
+### New
+
+**Windows**
+
+- Settings, Data sources and the table designer open in their own windows, which remember their size and place.
+- **Dump** and **Restore** for PostgreSQL, MySQL and MariaDB, with the tools installed on your machine. A plain PostgreSQL script that could run programs or use files is refused before it starts, and the confirmation names the database it really connects to.
+- **Compare structure** of two schemas, with the script of the differences you choose.
+- **Open sessions:** a list of them, to see and close what is connected.
+
+**Consoles**
+
+- Two panes side by side or one above the other, which can show the same console.
+- Values for query parameters such as `:name`, asked for before the run.
+- The isolation level, next to the transaction mode.
+- Each statement of the last run shows its result and time.
+- Execute asks which statement to run when the caret is between several.
+- Completion of column names without the table, and of the current database's tables on MySQL and MariaDB.
+- Rename and duplicate a console from its tab. A name you give comes back after a restart.
+- Folders of the disk can be attached to Files.
+
+**Data**
+
+- Order and filter a table from its headers and cells.
+- Go from a cell to the rows it points to, or to those that point to it.
+- A panel that shows a long value whole, with JSON and XML indented.
+- Average, minimum, maximum and median of the selected cells.
+- Import into MySQL and MariaDB, and an option to skip the refused rows and list them.
+- Export to XLSX. Null and an empty text both give an empty cell.
+
+**Table designer**
+
+- Identity and auto-increment columns, key names, and what a foreign key does on delete and on update.
+
+**Settings and AI assistants**
+
+- Keyboard shortcuts can be changed.
+- `dataforge-mcp` can test a data source, give the DDL of views, indexes and routines, search for objects and read the next page of a result. It can also edit a data source whose AI access is on, never its password. Changing the server or weakening the encryption turns that access off.
+
+### Fixed
+
+- An import into PostgreSQL refuses a value the column would round or cut, and names its row and column. It was changed without a word.
+- Stop on MySQL and MariaDB could interrupt the next statement.
+- Closing a session with a statement running in manual mode asks first. It rolled the transaction back without a word.
+- A script that ends with its own `commit` is reported as committed.
+- PostgreSQL `infinity` dates read as `infinity`.
+- *Find usages* did not answer to its keys on GNOME and KDE. It is now Alt+Shift+F7 there.
+
+### Known limits
+
+- **MySQL and MariaDB still have no TLS.** An open padlock marks them when they are on another machine.
+- On MongoDB, *Verify CA and host* fails for a data source made from the form, which has no field for the CA file yet.
+- Imports into SQL Server and SQLite can still round a value with more decimals than the column holds.
+
+The other limits of 0.1.0 still apply. The installers are not signed: see the [first start on each system](https://github.com/getazforge/dataforge#install) in the README.
+
 ## 0.1.1
 
 Safer connections, and clearer windows to create tables, import, export and change settings. Data sources, passwords, open tabs, history and settings from 0.1.0 stay as they were.

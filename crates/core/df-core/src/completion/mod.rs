@@ -1,18 +1,21 @@
 //! What the editor offers at the caret (DG-EDT-004): the columns of the query's tables
-//! where one is expected, those of one after its alias or its name and a dot, the tables and views of a schema after its name and a
-//! dot, the tables to join after `join`, and the tables to read after `from`. MongoDB's
-//! expressions have their own.
+//! where one is expected, those of one after its alias or its name and a dot, the tables and
+//! views of a schema after its name and a dot, the tables to join after `join`, the tables to
+//! read after `from` or to write, the columns `insert into t (` lists, and the routines an
+//! expression or a call can name. MongoDB's expressions have their own.
 
 mod columns;
 mod documents;
 mod from;
 mod join;
 mod resolve;
+mod routines;
 mod schema;
 
-use df_driver_api::Engine;
+use df_driver_api::{Engine, RoutineKind};
 use df_sql::references::{
-    TableReference, column_site, from_site, join_site, qualifier_at, table_references_as,
+    TableReference, WriteSite, call_site, column_site, expression_site, from_site,
+    insert_columns_site, join_site, qualifier_at, table_references_as, write_site,
 };
 use df_sql::{Dialect, statement_at_as};
 
@@ -41,6 +44,8 @@ pub enum SuggestionKind {
     Table,
     View,
     MaterializedView,
+    Function,
+    Procedure,
     /// A MongoDB collection or view.
     Collection,
     /// A method of the MongoDB shell.
@@ -51,10 +56,14 @@ pub enum SuggestionKind {
 /// by`, `having`, `order by` and `on`, the columns of the tables of the caret's query, a
 /// name that more than one has inserted with its table's. After `join`, the tables that a
 /// foreign key connects to the query, then the other tables of its schemas and of
-/// `current_schema`. After `from`, the tables of every schema. In both, those of
-/// `current_schema`, the tab's, come first. After a dot, the columns in table order when
-/// the word before it is an alias or a table of the statement, else the tables, views and
-/// materialized views of the schema it names, or none. A table written without its schema
+/// `current_schema`. After `from`, the tables of every schema, and after `insert into`,
+/// `update`, `delete from` and `merge into` the views too; `truncate` takes only tables.
+/// In all of them, those of `current_schema`, the tab's, come first. In the parentheses of
+/// `insert into t`, the columns of `t`. Where an expression can start, the functions of
+/// every schema follow the columns, and after `call` or `exec` the procedures are offered.
+/// After a dot, the columns in table order when the word before it is an alias or a table
+/// of the statement, else the tables, views and materialized views of the schema it names,
+/// with its routines where one can be called, or none. A table written without its schema
 /// is that of `current_schema`, and on MySQL and MariaDB a table offered from it needs no
 /// database. Names are read and written by the rules of `engine`, quoted only when they
 /// have to be, and one that is not SQL has no suggestions here. All come from the
@@ -79,20 +88,34 @@ pub async fn complete(
     if let Some(site) = join_site(dialect, text, caret) {
         return join::suggest(dialect, site, statement, current_schema, explorer).await;
     }
-    if from_site(dialect, text, caret) {
-        return from::suggest(dialect, statement, current_schema, explorer).await;
+    let written = write_site(dialect, text, caret);
+    if written.is_some() || from_site(dialect, text, caret) {
+        let views = written == Some(WriteSite::Rows);
+        return from::suggest(dialect, views, statement, current_schema, explorer).await;
+    }
+    if let Some(table) = insert_columns_site(dialect, text, caret) {
+        let tables = std::slice::from_ref(&table);
+        return columns::in_tables(dialect, tables, statement, current_schema, explorer).await;
     }
     let Some(word) = qualifier_at(dialect, text, caret) else {
-        return match column_site(dialect, text, caret) {
+        let routine = routine_site(dialect, text, caret);
+        let mut offered = match column_site(dialect, text, caret) {
             Some(tables) => {
-                columns::in_tables(dialect, &tables, statement, current_schema, explorer).await
+                columns::in_tables(dialect, &tables, statement, current_schema, explorer).await?
             }
-            None => Ok(Vec::new()),
+            None => Vec::new(),
         };
+        if let Some(kind) = routine {
+            let routines =
+                routines::suggest(dialect, kind, statement, current_schema, explorer).await?;
+            offered.extend(routines);
+        }
+        return Ok(offered);
     };
     let references = table_references_as(dialect, statement);
     if !is_alias_or_table(dialect, &references, &word.name) {
-        return schema::suggest(dialect, &word.name, explorer).await;
+        let routine = routine_site(dialect, text, word.span.start);
+        return schema::suggest(dialect, &word.name, routine, explorer).await;
     }
     let current =
         columns::current_tables(dialect, &references, statement, current_schema, explorer).await?;
@@ -102,6 +125,14 @@ pub async fn complete(
         return Ok(Vec::new());
     };
     columns::of_table(dialect, schema, &table, explorer).await
+}
+
+/// The kind of routine that can be named at `caret`.
+fn routine_site(dialect: Dialect, sql: &str, caret: usize) -> Option<RoutineKind> {
+    if call_site(dialect, sql, caret) {
+        return Some(RoutineKind::Procedure);
+    }
+    expression_site(dialect, sql, caret).then_some(RoutineKind::Function)
 }
 
 /// A sort key: `false`, which sorts first, for a table of the current schema.

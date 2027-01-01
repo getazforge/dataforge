@@ -303,3 +303,19 @@ fn a_column_without_a_dot_waits_for_a_word(cx: &mut TestAppContext) {
     answer(reply, columns, cx);
     assert_eq!(offered(&editor, cx)[0], "note: text");
 }
+
+#[gpui_kit::test]
+fn a_function_waits_for_a_word_and_is_accepted_with_its_parenthesis(cx: &mut TestAppContext) {
+    let (editor, mut commands, cx) = open(cx);
+    let total = vec![named(SuggestionKind::Function, "total", "sales.total(")];
+    type_text("select ", cx);
+    let (_, reply) = asked(&mut commands, cx);
+    answer(reply, total.clone(), cx);
+    assert!(offered(&editor, cx).is_empty());
+
+    type_text("to", cx);
+    let (_, reply) = asked(&mut commands, cx);
+    answer(reply, total, cx);
+    assert_eq!(offered(&editor, cx)[0], "sales.total: function");
+    assert_eq!(accept(&editor, cx), "select sales.total(");
+}
