@@ -1,3 +1,5 @@
+mod tabs;
+
 use std::path::Path;
 
 use df_core::dump::{DumpFormat, DumpOptions, RestoreOptions, ToolRun, read_script};
