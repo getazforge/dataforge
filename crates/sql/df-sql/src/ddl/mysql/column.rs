@@ -58,6 +58,15 @@ pub fn column(name: &str, data_type: &str, attributes: &ColumnAttributes) -> Col
     }
 }
 
+/// `column` as the whole primary key, which an `auto_increment` one added to a table with
+/// rows must be from the start: each row gets its number then.
+pub fn primary_key_column(column: Column) -> Column {
+    Column {
+        data_type: column.data_type + " primary key",
+        ..column
+    }
+}
+
 /// The type and every clause that follows it, in the order MySQL takes them.
 fn declaration(data_type: &str, attributes: &ColumnAttributes) -> String {
     // A generated column takes its reference system only after the other clauses.
@@ -143,6 +152,18 @@ mod tests {
             value,
             ..ColumnAttributes::default()
         }
+    }
+
+    #[test]
+    fn an_auto_increment_column_can_be_the_primary_key() {
+        let attributes = ColumnAttributes {
+            not_null: true,
+            ..valued(ColumnValue::AutoIncrement)
+        };
+        assert_eq!(
+            primary_key_column(column("id", "int", &attributes)).data_type,
+            "int not null auto_increment primary key"
+        );
     }
 
     #[test]

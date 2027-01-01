@@ -6,7 +6,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, WindowExt, h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::dialog::{DialogBody, message};
+use crate::dialog::{DialogBody, message, open_dialog};
 
 /// The dialog was submitted, with the name typed; empty where none is asked.
 pub struct Submitted(pub SharedString);
@@ -70,6 +70,26 @@ impl PromptView {
 }
 
 impl EventEmitter<Submitted> for PromptView {}
+
+/// Opens a dialog that does `change` with what is typed, and stays to show why not. It
+/// listens for as long as the subscription is kept.
+pub fn ask<T: 'static, E: ToString>(
+    title: &'static str,
+    view: &Entity<PromptView>,
+    window: &mut Window,
+    cx: &mut Context<T>,
+    change: impl Fn(&mut T, &str, &mut Context<T>) -> Result<(), E> + 'static,
+) -> Subscription {
+    let dialog = open_dialog(title.into(), view, window, cx);
+    cx.subscribe_in(
+        view,
+        window,
+        move |this, view, Submitted(typed): &Submitted, window, cx| match change(this, typed, cx) {
+            Ok(()) => window.close_dialog_by_id(dialog, cx),
+            Err(error) => view.update(cx, |view, cx| view.failed(error.to_string(), cx)),
+        },
+    )
+}
 
 impl DialogBody for PromptView {
     fn first_input(&self) -> Option<&Entity<InputState>> {

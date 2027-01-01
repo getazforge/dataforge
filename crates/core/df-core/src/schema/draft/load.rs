@@ -9,7 +9,7 @@ use df_sql::Dialect;
 use df_sql::ddl::{check_condition, listed, mentions};
 
 use super::{ColumnId, DraftCheck, DraftColumn, DraftForeignKey, DraftIndex, DraftKey, DraftPair};
-use super::{OnServer, TableDraft};
+use super::{OnServer, TableDraft, identity};
 use crate::CoreError;
 use crate::schema::dialect;
 
@@ -37,7 +37,7 @@ impl TableDraft {
             ..Self::default()
         };
         for column in &definition.columns {
-            draft.read_column(column);
+            draft.read_column(dialect, column);
         }
         for constraint in &definition.constraints {
             draft.read_constraint(dialect, constraint);
@@ -59,7 +59,7 @@ impl TableDraft {
         self.loaded.is_some()
     }
 
-    fn read_column(&mut self, found: &ColumnDefinition) {
+    fn read_column(&mut self, dialect: Dialect, found: &ColumnDefinition) {
         let id = self.new_column_id();
         let (default, fixed_default) = match &found.default {
             ColumnDefault::None => (String::new(), false),
@@ -71,7 +71,13 @@ impl TableDraft {
             ColumnDefault::Generated { expression, .. } => {
                 (format!("generated ({expression})"), true)
             }
-            ColumnDefault::Identity { .. } => ("identity".to_owned(), true),
+            // PostgreSQL's other way to number rows, which is not an identity to change.
+            ColumnDefault::Identity { .. }
+                if dialect == Dialect::Postgres && found.identity.is_none() =>
+            {
+                ("serial".to_owned(), true)
+            }
+            ColumnDefault::Identity { .. } => (String::new(), false),
         };
         self.columns.push(DraftColumn {
             id,
@@ -79,6 +85,7 @@ impl TableDraft {
             data_type: found.type_name.clone(),
             not_null: found.not_null,
             default,
+            identity: (!fixed_default).then(|| identity::read(found)).flatten(),
             fixed_default,
             comment: found.comment.clone().unwrap_or_default(),
         });

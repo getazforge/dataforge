@@ -3,6 +3,7 @@
 //! column keeps them.
 
 mod diff;
+mod identity;
 mod load;
 mod parts;
 mod script;
@@ -155,6 +156,8 @@ impl TableDraft {
                 let mut copy = self.columns[position].clone();
                 copy.id = self.new_column_id();
                 copy.name = suffixed(&copy.name);
+                // Most engines take one in a table.
+                copy.identity = None;
                 self.columns.insert(at, copy);
             }
             Part::Key => {
@@ -216,6 +219,7 @@ impl TableDraft {
         let mut keyed = keyed.chain(self.indexes.iter().map(|index| &index.columns));
         let mut pairs = self.foreign_keys.iter().flat_map(|key| &key.pairs);
         typed.iter().all(|text| text.trim().is_empty())
+            && column.identity.is_none()
             && !keyed.any(|columns| columns.contains(&column.id))
             && !pairs.any(|pair| pair.column == Some(column.id))
     }

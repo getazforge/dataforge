@@ -35,7 +35,7 @@ pub use history::{HistoryEntry, HistoryOutcome, QueryHistory};
 pub use layouts::{LayoutError, LayoutStore, ListedLayout};
 pub use local_history::{DiffLine, LocalHistory, REVISIONS_PER_CONSOLE, Revision};
 pub use query_files::{
-    DiskFolder, QueryFile, QueryFileError, QueryFileStore, QueryFolder, read_folder,
+    DiskFolder, QueryFile, QueryFileError, QueryFileStore, QueryFolder, checked_name, read_folder,
 };
 pub use recent::{AfterClose, RecentProject, after_close};
 pub use windows::WindowPlace;
@@ -60,6 +60,8 @@ pub struct SavedTab {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenTab {
     pub tab: SavedTab,
+    /// The name the tab was given; `None` for one named after its number or its file.
+    pub title: Option<String>,
     pub file: Option<QueryFile>,
     /// The one chosen for a tab whose data source is not there to say it.
     pub dialect: Option<Dialect>,
@@ -69,6 +71,7 @@ impl From<SavedTab> for OpenTab {
     fn from(tab: SavedTab) -> Self {
         Self {
             tab,
+            title: None,
             file: None,
             dialect: None,
         }

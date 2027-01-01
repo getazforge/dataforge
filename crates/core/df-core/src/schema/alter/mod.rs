@@ -7,7 +7,7 @@ mod statement;
 
 use df_driver_api::{Engine, Session, TableDefinition};
 use df_sql::Dialect;
-use df_sql::ddl::{Column, ForeignKey, Index, TableKey};
+use df_sql::ddl::{Column, ForeignKey, Identity, Index, TableKey};
 
 use super::ScriptConfirmation;
 use super::dialect;
@@ -20,40 +20,93 @@ use statement::statement;
 /// the server gave them. A key to rename can be a foreign one, except on MySQL.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TableChange {
-    RenameColumn { name: String, new_name: String },
+    RenameColumn {
+        name: String,
+        new_name: String,
+    },
     AddColumn(Column),
-    RetypeColumn { name: String, data_type: String },
-    DropColumn { name: String },
-    SetNotNull { name: String },
-    DropNotNull { name: String },
-    SetDefault { name: String, expression: String },
-    DropDefault { name: String },
+    RetypeColumn {
+        name: String,
+        data_type: String,
+    },
+    DropColumn {
+        name: String,
+    },
+    SetNotNull {
+        name: String,
+    },
+    DropNotNull {
+        name: String,
+    },
+    SetDefault {
+        name: String,
+        expression: String,
+    },
+    DropDefault {
+        name: String,
+    },
+    /// On MySQL, `auto_increment`. Only PostgreSQL has options to alter.
+    AddIdentity {
+        name: String,
+        identity: Identity,
+    },
+    AlterIdentity {
+        name: String,
+        from: Box<Identity>,
+        to: Identity,
+    },
+    DropIdentity {
+        name: String,
+    },
     AddPrimaryKey(TableKey),
-    DropPrimaryKey { name: String },
+    DropPrimaryKey {
+        name: String,
+    },
     AddUnique(TableKey),
-    DropUnique { name: String },
+    DropUnique {
+        name: String,
+    },
     AddForeignKey(ForeignKey),
-    DropForeignKey { name: String },
-    RenameKey { name: String, new_name: String },
+    DropForeignKey {
+        name: String,
+    },
+    RenameKey {
+        name: String,
+        new_name: String,
+    },
     AddIndex(Index),
-    DropIndex { name: String },
-    AddCheck { expression: String },
-    DropCheck { name: String },
+    DropIndex {
+        name: String,
+    },
+    AddCheck {
+        expression: String,
+    },
+    DropCheck {
+        name: String,
+    },
 }
 
 impl TableChange {
     /// SQLite's `alter table` can rename, add and drop columns, and nothing else; its
-    /// indexes are objects of their own.
+    /// indexes are objects of their own. SQL Server sets an identity when it makes the
+    /// column.
     fn is_native_to(&self, dialect: Dialect) -> bool {
-        dialect != Dialect::Sqlite
-            || matches!(
+        match dialect {
+            Dialect::Postgres => true,
+            Dialect::MySql => !matches!(self, Self::AlterIdentity { .. }),
+            Dialect::SqlServer => !matches!(
+                self,
+                Self::AddIdentity { .. } | Self::AlterIdentity { .. } | Self::DropIdentity { .. }
+            ),
+            Dialect::Sqlite => matches!(
                 self,
                 Self::RenameColumn { .. }
                     | Self::AddColumn(_)
                     | Self::DropColumn { .. }
                     | Self::AddIndex(_)
                     | Self::DropIndex { .. }
-            )
+            ),
+        }
     }
 
     /// Whether it can lose data, or changes what identifies a row, and so is asked about.
@@ -84,6 +137,9 @@ impl fmt::Display for TableChange {
             Self::DropNotNull { name } => write!(f, "let column {name} be null"),
             Self::SetDefault { name, .. } => write!(f, "set the default of column {name}"),
             Self::DropDefault { name } => write!(f, "drop the default of column {name}"),
+            Self::AddIdentity { name, .. } => write!(f, "make column {name} an identity"),
+            Self::AlterIdentity { name, .. } => write!(f, "change the identity of column {name}"),
+            Self::DropIdentity { name } => write!(f, "drop the identity of column {name}"),
             Self::AddPrimaryKey(key) => {
                 write!(f, "add primary key ({})", key.columns.join(", "))
             }
@@ -188,6 +244,8 @@ fn needs_definition(dialect: Dialect, changes: &[TableChange]) -> bool {
                     change,
                     TableChange::SetDefault { .. }
                         | TableChange::DropDefault { .. }
+                        | TableChange::AddIdentity { .. }
+                        | TableChange::DropIdentity { .. }
                         | TableChange::DropCheck { .. }
                 )
         })

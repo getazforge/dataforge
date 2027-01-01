@@ -42,6 +42,7 @@ pub(super) async fn read(
             collation,
             not_null,
             default,
+            identity: None,
             comment,
             // Filled with the table's checks.
             check: None,

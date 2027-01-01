@@ -382,6 +382,34 @@ async fn a_definition_writes_the_keys_defaults_and_indexes() {
 }
 
 #[tokio::test]
+async fn only_an_autoincrement_key_is_an_identity() {
+    let db = TestDb::new("autoincrement");
+    let mut session = db.connect().await;
+    for (table, columns, numbered) in [
+        ("a", "id integer primary key autoincrement, n int", true),
+        ("b", "id integer primary key, n int", false),
+        (
+            "c",
+            "id integer primary key, \"autoincrement\" int /* autoincrement */",
+            false,
+        ),
+    ] {
+        run(&mut session, &format!("create table {table} ({columns})")).await;
+        let found = session
+            .table_definition("main", table)
+            .await
+            .unwrap()
+            .unwrap();
+        let expected = match numbered {
+            true => ColumnDefault::Identity { always: false },
+            false => ColumnDefault::None,
+        };
+        assert_eq!(found.columns[0].default, expected, "{columns}");
+        assert_eq!(found.columns[1].default, ColumnDefault::None, "{columns}");
+    }
+}
+
+#[tokio::test]
 async fn finds_the_foreign_keys_that_point_to_a_table() {
     let db = TestDb::new("referencing");
     let mut session = db.connect().await;
