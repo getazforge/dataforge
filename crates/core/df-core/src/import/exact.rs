@@ -8,7 +8,7 @@ use df_driver_api::{ColumnInfo, Engine, Session};
 use super::insert::Written;
 use super::mapping::column_named;
 use super::reader::Record;
-use super::{ProposedColumn, Rejection, mysql, postgres};
+use super::{ProposedColumn, Rejection, mssql, mysql, postgres};
 use crate::CoreError;
 
 /// What a column takes, as far as its server would change a value to make it fit.
@@ -16,6 +16,7 @@ use crate::CoreError;
 enum Takes {
     Postgres(postgres::Takes),
     MySql(mysql::Takes),
+    SqlServer(mssql::Takes),
 }
 
 #[derive(Clone, Debug)]
@@ -30,10 +31,10 @@ impl Column {
         Self {
             name: name.to_owned(),
             type_name: type_name.to_owned(),
-            takes: if engine == Engine::Postgres {
-                Takes::Postgres(postgres::Takes::of(type_name))
-            } else {
-                Takes::MySql(mysql::Takes::of(engine, type_name))
+            takes: match engine {
+                Engine::Postgres => Takes::Postgres(postgres::Takes::of(type_name)),
+                Engine::SqlServer => Takes::SqlServer(mssql::Takes::of(type_name)),
+                _ => Takes::MySql(mysql::Takes::of(engine, type_name)),
             },
         }
     }
@@ -44,12 +45,13 @@ impl Column {
         match self.takes {
             Takes::Postgres(takes) => takes.keeps(text).then_some(Cow::Borrowed(text)),
             Takes::MySql(takes) => takes.fit(&self.type_name, text),
+            Takes::SqlServer(takes) => takes.keeps(text).then_some(Cow::Borrowed(text)),
         }
     }
 
     fn written(&self) -> Written {
         match self.takes {
-            Takes::Postgres(_) => Written::Literal,
+            Takes::Postgres(_) | Takes::SqlServer(_) => Written::Literal,
             Takes::MySql(takes) => takes.written(),
         }
     }
@@ -63,12 +65,21 @@ pub(super) struct Columns(Vec<Option<Column>>);
 impl Columns {
     /// Whether the values for `engine` are checked here.
     pub fn checks(engine: Engine) -> bool {
-        engine == Engine::Postgres || engine.speaks_mysql()
+        matches!(engine, Engine::Postgres | Engine::SqlServer) || engine.speaks_mysql()
     }
 
     pub fn proposed(engine: Engine, columns: &[ProposedColumn]) -> Self {
         let column = |c: &ProposedColumn| Column::new(engine, &c.name, c.sql_type.name(engine));
         Self(columns.iter().map(|c| Some(column(c))).collect())
+    }
+
+    /// Those of columns already read: the name and type of each.
+    pub fn typed<'a>(
+        engine: Engine,
+        columns: impl Iterator<Item = Option<(&'a str, &'a str)>>,
+    ) -> Self {
+        let column = |(name, type_name)| Column::new(engine, name, type_name);
+        Self(columns.map(|c| c.map(column)).collect())
     }
 
     /// Those `names` asks for of the table `schema.table`, or all without names.
