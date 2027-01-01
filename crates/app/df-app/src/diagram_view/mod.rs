@@ -1,11 +1,19 @@
-//! The diagram of a schema in a tab of the editor area: a card per table and a line per
-//! foreign key. The cards can be moved; the database is never changed from here.
+//! The diagram of a schema in a tab of the editor area: a card per table or view, a line per
+//! foreign key and the user's notes. Cards and notes can be moved. The database is only
+//! changed by a new column, once its script is confirmed.
 
 mod camera;
+mod cards;
 mod geometry;
+mod menu;
 mod mouse;
+mod new_column;
+mod notes;
+#[cfg(test)]
+mod parts_tests;
 #[cfg(test)]
 mod tests;
+mod toolbar;
 mod view;
 mod zoom;
 
@@ -14,12 +22,14 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
 use gpui_kit::*;
 
-use crate::backend::Backend;
+use crate::backend::{Backend, SourceKey};
 use crate::console::{CloseRequested, Displayed};
 use crate::editor_area::{TabTitle, tab_list};
 use crate::popup::list_icon;
 use crate::source_label;
+use crate::table_designer::TableApplied;
 use camera::Camera;
+use geometry::{Layout, Shown};
 pub use zoom::bind_keys;
 
 /// The name the tab goes by in a captured layout.
@@ -39,11 +49,15 @@ pub struct DiagramPanel {
     /// Waits for the diagram; the read ends when it is dropped.
     waiting: Task<()>,
     camera: Camera,
+    /// What the cards show.
+    parts: Shown,
     drag: Option<mouse::Drag>,
     /// Where the canvas was last drawn in the window.
     canvas: Bounds<Pixels>,
     /// The tab is the one its group shows.
     shown: bool,
+    /// Listens to the open dialog.
+    dialog: Option<Subscription>,
     focus_handle: FocusHandle,
 }
 
@@ -56,9 +70,11 @@ impl DiagramPanel {
             backend,
             schema,
             camera: Camera::default(),
+            parts: Shown::default(),
             drag: None,
             canvas: Bounds::default(),
             shown: false,
+            dialog: None,
             focus_handle: cx.focus_handle(),
         }
     }
@@ -89,6 +105,10 @@ impl DiagramPanel {
         self.backend == *backend && self.schema == schema
     }
 
+    pub fn source(&self) -> SourceKey {
+        self.backend.key()
+    }
+
     pub fn name(&self) -> SharedString {
         self.schema.clone().into()
     }
@@ -99,10 +119,8 @@ impl DiagramPanel {
         if answer == Some(DiscardAnswer::Discard) {
             self.waiting = Task::ready(());
         }
-        match &mut self.reading {
-            Reading::Done(diagram) => diagram.close(answer),
-            Reading::Loading | Reading::Failed(_) => DiagramCloseOutcome::Closed,
-        }
+        self.diagram_mut()
+            .map_or(DiagramCloseOutcome::Closed, |diagram| diagram.close(answer))
     }
 
     fn diagram(&self) -> Option<&Diagram> {
@@ -111,6 +129,27 @@ impl DiagramPanel {
             Reading::Loading | Reading::Failed(_) => None,
         }
     }
+
+    fn diagram_mut(&mut self) -> Option<&mut Diagram> {
+        match &mut self.reading {
+            Reading::Done(diagram) => Some(diagram),
+            Reading::Loading | Reading::Failed(_) => None,
+        }
+    }
+
+    /// Does something to the diagram on screen. A card may be gone with it, so none is
+    /// dragged any more.
+    fn change(&mut self, does: impl FnOnce(&mut Diagram), cx: &mut Context<Self>) {
+        if let Some(diagram) = self.diagram_mut() {
+            does(diagram);
+            self.drag = None;
+            cx.notify();
+        }
+    }
+
+    fn layout(&self) -> Option<Layout> {
+        Some(Layout::of(self.diagram()?, self.parts))
+    }
 }
 
 impl EventEmitter<PanelEvent> for DiagramPanel {}
@@ -118,6 +157,9 @@ impl EventEmitter<PanelEvent> for DiagramPanel {}
 impl EventEmitter<CloseRequested> for DiagramPanel {}
 
 impl EventEmitter<Displayed> for DiagramPanel {}
+
+/// A column was added to a table of the schema.
+impl EventEmitter<TableApplied> for DiagramPanel {}
 
 impl Focusable for DiagramPanel {
     fn focus_handle(&self, _: &App) -> FocusHandle {
