@@ -51,7 +51,11 @@ async fn an_alias_offers_its_columns_and_join_follows_the_foreign_key() {
     )
     .await
     .expect("completes");
-    let inserts: Vec<_> = offered.iter().map(|s| s.insert.as_str()).collect();
+    // Functions follow the columns.
+    let columns = offered
+        .iter()
+        .filter(|s| matches!(s.kind, SuggestionKind::Column { .. }));
+    let inserts: Vec<_> = columns.map(|s| s.insert.as_str()).collect();
     assert_eq!(inserts, ["p.id", "[Full Name]", "c.id", "[order]"]);
 
     let text = format!("select p.[Full Name]{from} join ");
@@ -65,4 +69,63 @@ async fn an_alias_offers_its_columns_and_join_follows_the_foreign_key() {
     );
     // The server takes what was offered.
     run(&mut other, &(text + &joins[0].insert)).await;
+}
+
+#[tokio::test]
+async fn writes_and_calls_are_offered_their_names() {
+    let _turn = catalog_turn().await;
+    let Some(mut other) = session().await else {
+        return;
+    };
+    let id = std::process::id();
+    let [table, view, function, procedure] =
+        ["table", "view", "function", "procedure"].map(|kind| format!("df_it_w_{kind}_{id}"));
+    let _cleanup = DropOnExit::new([
+        format!("view dbo.{view}"),
+        format!("table dbo.{table}"),
+        format!("function dbo.{function}"),
+        format!("procedure dbo.{procedure}"),
+    ]);
+    for ddl in [
+        format!("create table dbo.{table} (id int, [Total Due] int)"),
+        format!("create view dbo.{view} as select id from dbo.{table}"),
+        format!("create function dbo.{function}() returns int as begin return 1 end"),
+        format!("create procedure dbo.{procedure} as select 1"),
+    ] {
+        run(&mut other, &ddl).await;
+    }
+    let mut explorer = Explorer::new(Box::new(session().await.expect("the port is still set")));
+
+    let (table_at, view_at) = (format!("dbo.{table}"), format!("dbo.{view}"));
+    let (called, run_it) = (format!("dbo.{function}("), format!("dbo.{procedure}"));
+    let cases = [
+        ("insert into ".to_owned(), vec![&*table_at, &*view_at]),
+        ("merge into ".to_owned(), vec![&*table_at, &*view_at]),
+        ("truncate table ".to_owned(), vec![&*table_at]),
+        (
+            format!("insert into {table_at} ("),
+            vec!["id", "[Total Due]"],
+        ),
+        ("select ".to_owned(), vec![&*called]),
+        ("exec ".to_owned(), vec![&*run_it]),
+        ("exec dbo.".to_owned(), vec![&*procedure]),
+    ];
+    for (text, expected) in cases {
+        let offered = complete(
+            Engine::SqlServer,
+            &text,
+            text.len(),
+            Some("dbo"),
+            &mut explorer,
+        )
+        .await
+        .expect("completes");
+        // Only this test's own: the database has others.
+        let own: Vec<&str> = offered
+            .iter()
+            .map(|s| s.insert.as_str())
+            .filter(|insert| insert.contains("df_it_w_") || text.ends_with('('))
+            .collect();
+        assert_eq!(own, expected, "{text}");
+    }
 }

@@ -10,7 +10,7 @@ use super::resolve::{CurrentSchema, listed_schema, named, qualifier, schema_of};
 use super::{Suggestion, SuggestionKind};
 use crate::{CoreError, Explorer};
 
-/// The current schema's tables, read only for a statement that leaves a schema out.
+/// The current schema's tables and views, read only for a statement that leaves a schema out.
 pub(super) async fn current_tables<'a>(
     dialect: Dialect,
     references: &[TableReference],
@@ -22,8 +22,9 @@ pub(super) async fn current_tables<'a>(
     else {
         return Ok(None);
     };
-    let tables = &explorer.schema(name).await?.tables;
-    let names = tables.iter().map(|t| t.name.clone());
+    let objects = explorer.schema(name).await?;
+    let tables = objects.tables.iter().map(|t| t.name.clone());
+    let names = tables.chain(objects.views.iter().cloned());
     Ok(Some(CurrentSchema::new(dialect, name, names, statement)))
 }
 

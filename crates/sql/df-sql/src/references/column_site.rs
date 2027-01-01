@@ -1,4 +1,4 @@
-//! Where a column can be typed on its own, and the tables it can come from.
+//! Where a column or an expression can be typed on its own.
 
 use super::{TableReference, Words, table_references_as};
 use crate::lexer::{TokenKind, tokenize_as};
@@ -18,10 +18,32 @@ const OPERATORS: [&str; 12] = [",", "=", "<", ">", "+", "-", "*", "/", "%", "|",
 /// without a qualifier: in its select list, `where`, `group by`, `having`, `order by` or an
 /// `on`. A subquery has only its own tables, as has each side of a `union`.
 pub fn column_site(dialect: Dialect, sql: &str, caret: usize) -> Option<Vec<TableReference>> {
-    let in_comment = tokenize_as(dialect, sql).iter().any(|token| {
-        token.kind == TokenKind::Comment && token.span.start < caret && caret <= token.span.end
+    let (words, before) = operand_at(dialect, sql, caret)?;
+    if !words.in_column_clause(before) {
+        return None;
+    }
+    let block = words.block_of(before);
+    let mut tables = table_references_as(dialect, words.source);
+    tables.retain(|reference| {
+        let start = reference.table.span.start;
+        let at = words.tokens.partition_point(|t| t.span.start < start);
+        words.block_of(at) == block && !words.is_insert_target(at)
     });
-    if in_comment {
+    Some(tables)
+}
+
+/// Whether an expression, and so a call to a function, can start at `caret`, a byte
+/// offset: where a column can, and in the values of `set` and `values`.
+pub fn expression_site(dialect: Dialect, sql: &str, caret: usize) -> bool {
+    operand_at(dialect, sql, caret).is_some_and(|(words, before)| {
+        words.in_column_clause(before) || words.in_value_clause(before)
+    })
+}
+
+/// The words of the caret's statement and the one before the caret, when an operand can
+/// follow it.
+fn operand_at(dialect: Dialect, sql: &str, caret: usize) -> Option<(Words<'_>, usize)> {
+    if in_comment(dialect, sql, caret) {
         return None;
     }
     let all = Words::new(dialect, sql);
@@ -30,17 +52,15 @@ pub fn column_site(dialect: Dialect, sql: &str, caret: usize) -> Option<Vec<Tabl
     let words = Words::new(dialect, statement.text);
     let caret = caret.checked_sub(statement.span.start)?;
     let before = words.tokens.iter().rposition(|t| t.span.start < caret)?;
-    if !words.expects_operand(before, caret) || !words.in_column_clause(before) {
-        return None;
-    }
-    let block = words.block_of(before);
-    let mut tables = table_references_as(dialect, statement.text);
-    tables.retain(|reference| {
-        let start = reference.table.span.start;
-        let at = words.tokens.partition_point(|t| t.span.start < start);
-        words.block_of(at) == block && !words.is_insert_target(at)
-    });
-    Some(tables)
+    words
+        .expects_operand(before, caret)
+        .then_some((words, before))
+}
+
+pub(super) fn in_comment(dialect: Dialect, sql: &str, caret: usize) -> bool {
+    tokenize_as(dialect, sql).iter().any(|token| {
+        token.kind == TokenKind::Comment && token.span.start < caret && caret <= token.span.end
+    })
 }
 
 impl Words<'_> {
@@ -77,6 +97,25 @@ impl Words<'_> {
                     Some("join" | "limit" | "offset" | "into" | "values" | "set") => return false,
                     _ => {}
                 },
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Whether the token at `at` is in a `set` or `values`, where a value is written.
+    /// There a comma outside parentheses comes before a column or a row.
+    fn in_value_clause(&self, at: usize) -> bool {
+        let comma = self.symbol(at, ",");
+        let (mut depth, mut inside) = (0, false);
+        for at in (0..=at).rev() {
+            match self.tokens[at].kind {
+                TokenKind::CloseParen => depth += 1,
+                TokenKind::OpenParen if depth > 0 => depth -= 1,
+                TokenKind::OpenParen => inside = true,
+                _ if depth == 0 && self.is(Some(at), &["set", "values"]) => {
+                    return inside || !comma;
+                }
                 _ => {}
             }
         }

@@ -147,8 +147,74 @@ async fn a_queries_columns_are_offered_without_a_dot() {
         let offered = complete(Engine::Postgres, &text, caret, Some(&schema), &mut explorer)
             .await
             .expect("completes");
-        let inserts: Vec<&str> = offered.iter().map(|s| s.insert.as_str()).collect();
+        let columns = offered
+            .iter()
+            .filter(|s| matches!(s.kind, SuggestionKind::Column { .. }));
+        let inserts: Vec<&str> = columns.map(|s| s.insert.as_str()).collect();
         assert_eq!(inserts.join(" "), expected, "{marked}");
+    }
+
+    run(&mut s, &drop).await;
+}
+
+#[tokio::test]
+async fn writes_and_calls_are_offered_their_names() {
+    let Some(mut s) = session().await else { return };
+    let schema = format!("df_it_writes_{}", std::process::id());
+    let drop = format!("drop schema if exists {schema} cascade");
+    run(&mut s, &drop).await;
+    for ddl in [
+        format!("create schema {schema}"),
+        format!("create table {schema}.orders (id int, \"Total Due\" int)"),
+        format!("create view {schema}.paid as select id from {schema}.orders"),
+        format!("create function {schema}.total(a int) returns int language sql as 'select a'"),
+        format!("create function {schema}.total(a text) returns text language sql as 'select a'"),
+        format!("create procedure {schema}.close() language sql as 'select 1'"),
+    ] {
+        run(&mut s, &ddl).await;
+    }
+    let session = session().await.expect("the port is still set");
+    let mut explorer = Explorer::new(Box::new(session));
+    let table = format!("{schema}.orders");
+    let (view, function) = (format!("{schema}.paid"), format!("{schema}.total("));
+    let procedure = format!("{schema}.close(");
+    // Each case is a text and what is offered first, which is the current schema's.
+    let cases = [
+        ("insert into ".to_owned(), vec![&*table, &*view]),
+        ("update ".to_owned(), vec![&*table, &*view]),
+        ("delete from ".to_owned(), vec![&*table, &*view]),
+        ("merge into ".to_owned(), vec![&*table, &*view]),
+        ("truncate ".to_owned(), vec![&*table]),
+        ("select * from ".to_owned(), vec![&*table]),
+        ("select ".to_owned(), vec![&*function]),
+        (
+            format!("insert into {schema}.orders ("),
+            vec!["id", "\"Total Due\""],
+        ),
+        ("insert into paid (".to_owned(), vec!["id"]),
+        ("call ".to_owned(), vec![&*procedure]),
+        (format!("call {schema}."), vec!["close("]),
+        (
+            format!("select {schema}."),
+            vec!["orders", "paid", "total("],
+        ),
+    ];
+    for (text, expected) in cases {
+        let offered = complete(
+            Engine::Postgres,
+            &text,
+            text.len(),
+            Some(&schema),
+            &mut explorer,
+        )
+        .await
+        .expect("completes");
+        let first: Vec<&str> = offered
+            .iter()
+            .take(expected.len())
+            .map(|s| s.insert.as_str())
+            .collect();
+        assert_eq!(first, expected, "{text}");
     }
 
     run(&mut s, &drop).await;
