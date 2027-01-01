@@ -13,12 +13,12 @@ use super::geometry::{self, COMMENT, HEADER, NOTE_LINE, NOTE_PADDING, ROW, Row, 
 use super::view::{READABLE, placed};
 use crate::explorer::object_icon;
 
-const TITLE_TEXT: Pixels = px(13.);
+pub(super) const TITLE_TEXT: Pixels = px(13.);
 /// The name of a table whose columns are not drawn, in the pixels of the screen.
 const FAR_TITLE_TEXT: Pixels = px(9.);
-const COMMENT_TEXT: Pixels = px(10.);
-const TEXT: Pixels = px(12.);
-const SIDE: Pixels = px(8.);
+pub(super) const COMMENT_TEXT: Pixels = px(10.);
+pub(super) const TEXT: Pixels = px(12.);
+pub(super) const SIDE: Pixels = px(8.);
 const KEY_ICON: Pixels = px(11.);
 
 /// A table's card, or a view's: dashed, with a header of another colour.

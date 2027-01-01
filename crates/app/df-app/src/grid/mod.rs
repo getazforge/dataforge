@@ -49,6 +49,9 @@ mod navigate;
 mod navigate_tests;
 mod pages;
 mod paging;
+mod paste;
+#[cfg(test)]
+mod paste_tests;
 mod preview;
 mod range;
 #[cfg(test)]

@@ -3,6 +3,7 @@
 //! and the values checked against them with `try_convert` before they are inserted.
 //! What it converts but changes is in `takes`.
 
+mod alias;
 mod takes;
 
 use df_driver_api::{ColumnDefault, DriverError, Engine, ExecOutcome, Session, TableDefinition};
@@ -86,25 +87,34 @@ impl TypedColumns {
     }
 
     /// Those of the table `schema.table`: the ones `names` asks for, or without names
-    /// the ones an insert without a column list fills.
+    /// the ones an insert without a column list fills. An alias type is given as the
+    /// system type it renames.
     pub async fn read(
         session: &mut dyn Session,
         schema: &str,
         table: &str,
         names: Option<&[String]>,
     ) -> Result<Self, CoreError> {
-        let Some(names) = names else {
-            let definition = session.table_definition(schema, table).await?;
-            return Ok(Self::in_table_order(definition));
+        let mut typed = match names {
+            None => Self::in_table_order(session.table_definition(schema, table).await?),
+            Some(names) => {
+                let columns = session.describe_table(schema, table).await?.columns;
+                let find = |name: &String| {
+                    column_named(&columns, name).map(|c| Column {
+                        name: c.name.clone(),
+                        type_name: c.type_name.clone(),
+                    })
+                };
+                Self(names.iter().map(find).collect())
+            }
         };
-        let columns = session.describe_table(schema, table).await?.columns;
-        let find = |name: &String| {
-            column_named(&columns, name).map(|c| Column {
-                name: c.name.clone(),
-                type_name: c.type_name.clone(),
-            })
-        };
-        Ok(Self(names.iter().map(find).collect()))
+        let bases = alias::base_types(session, schema, table).await?;
+        for column in typed.0.iter_mut().flatten() {
+            if let Some(base) = bases.get(&column.name) {
+                column.type_name.clone_from(base);
+            }
+        }
+        Ok(typed)
     }
 
     fn in_table_order(definition: Option<TableDefinition>) -> Self {

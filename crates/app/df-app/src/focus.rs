@@ -114,15 +114,15 @@ impl TextTakes {
 }
 
 impl Takes {
-    /// A grid has no undo history and takes no paste.
+    /// A grid has no undo history.
     pub fn accept(self, command: EditCommand) -> bool {
         match (command, self.text) {
             (EditCommand::Cut, Some(text)) => text.edit && text.copy,
             (EditCommand::Copy, Some(text)) => text.copy,
             // The text does not tell whether its history is empty.
-            (EditCommand::Undo | EditCommand::Redo | EditCommand::Paste, text) => {
-                text.is_some_and(|text| text.edit)
-            }
+            (EditCommand::Undo | EditCommand::Redo, text) => text.is_some_and(|text| text.edit),
+            (EditCommand::Paste, Some(text)) => text.edit,
+            (EditCommand::Paste, None) => self.grid.paste,
             (EditCommand::Cut, None) => self.grid.cut,
             (EditCommand::Copy, None) => self.grid.copy,
         }
