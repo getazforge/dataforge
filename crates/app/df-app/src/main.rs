@@ -49,6 +49,7 @@ mod table_designer;
 mod tasks;
 mod theme;
 mod title_bar;
+mod tool_window;
 mod toolbar;
 mod transfer;
 mod usages;

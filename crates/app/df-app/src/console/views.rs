@@ -298,7 +298,8 @@ impl ConsolePanel {
         });
         let bar = self.find.as_ref().filter(|bar| bar.is_on(view));
         let view = view.clone();
-        self.on_commands(v_flex(), cx)
+        let console = self.with_choice(self.on_commands(v_flex(), cx), &view, cx);
+        console
             .relative()
             .size_full()
             .key_context(query_history::CONTEXT)

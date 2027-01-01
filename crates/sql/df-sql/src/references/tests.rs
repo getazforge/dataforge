@@ -513,3 +513,130 @@ fn a_column_site_has_the_tables_of_its_query() {
         assert_eq!(found.as_deref(), expected, "{dialect} {marked}");
     }
 }
+
+/// `marked` without its `|`, and where it was.
+fn marked(marked: &str) -> (String, usize) {
+    let caret = marked.find('|').expect("every case marks its caret");
+    (marked.replacen('|', "", 1), caret)
+}
+
+#[test]
+fn tells_when_a_table_to_write_is_being_typed() {
+    use Dialect::{MySql, Postgres, SqlServer};
+    use WriteSite::{Rows, Truncate};
+    let cases = [
+        (Postgres, "insert into |", Some(Rows)),
+        (MySql, "insert into |", Some(Rows)),
+        (SqlServer, "select 1; insert into |", Some(Rows)),
+        (Postgres, "update |", Some(Rows)),
+        (MySql, "explain update |", Some(Rows)),
+        (SqlServer, "delete from |", Some(Rows)),
+        (Postgres, "with a as (select 1) delete from |", Some(Rows)),
+        (SqlServer, "merge into |", Some(Rows)),
+        (Postgres, "truncate |", Some(Truncate)),
+        (MySql, "truncate table |", Some(Truncate)),
+        (SqlServer, "TRUNCATE TABLE |", Some(Truncate)),
+        (Postgres, "select * from |", None),
+        (Postgres, "select * into |", None),
+        (Postgres, "select * from a for update |", None),
+        (
+            MySql,
+            "insert into a values (1) on duplicate key update |",
+            None,
+        ),
+        (Postgres, "create table |", None),
+        (Postgres, "insert into|", None),
+        (Postgres, "insert into a |", None),
+        (Postgres, "-- update |", None),
+    ];
+    for (dialect, case, expected) in cases {
+        let (sql, caret) = marked(case);
+        assert_eq!(
+            write_site(dialect, &sql, caret),
+            expected,
+            "{dialect} {case}"
+        );
+    }
+}
+
+#[test]
+fn finds_the_table_whose_columns_an_insert_lists() {
+    use Dialect::{MySql, Postgres, SqlServer};
+    let cases = [
+        (Postgres, "insert into orders (|", Some("- orders")),
+        (
+            Postgres,
+            "insert into Shop.Orders(id, |",
+            Some("shop orders"),
+        ),
+        (
+            Postgres,
+            "insert into orders (|) values (1)",
+            Some("- orders"),
+        ),
+        (
+            MySql,
+            "insert into `my db`.`Order Lines` (a, b,|",
+            Some("my db Order Lines"),
+        ),
+        (
+            SqlServer,
+            "insert into [dbo].[Orders] ([id], |",
+            Some("dbo Orders"),
+        ),
+        (Postgres, "insert into orders |", None),
+        (Postgres, "insert into orders (id |", None),
+        (Postgres, "insert into orders (id) values (|", None),
+        (Postgres, "insert into orders (id) select max(|", None),
+        (SqlServer, "insert into db.dbo.orders (|", None),
+        (Postgres, "create table orders (|", None),
+        (Postgres, "select count(|", None),
+        (Postgres, "insert into orders ( -- |", None),
+    ];
+    for (dialect, case, expected) in cases {
+        let (sql, caret) = marked(case);
+        let found = insert_columns_site(dialect, &sql, caret).map(|table| {
+            let schema = table.schema.map_or("-".to_owned(), |s| s.name);
+            format!("{schema} {}", table.table.name)
+        });
+        assert_eq!(found.as_deref(), expected, "{dialect} {case}");
+    }
+}
+
+#[test]
+fn tells_where_a_routine_can_be_called() {
+    use Dialect::{MySql, Postgres, SqlServer};
+    // The flags are (a procedure, an expression).
+    let (procedure, expression, neither) = ((true, false), (false, true), (false, false));
+    let cases = [
+        (Postgres, "call |", procedure),
+        (MySql, "select 1; CALL |", procedure),
+        (SqlServer, "exec |", procedure),
+        (SqlServer, "execute |", procedure),
+        (Postgres, "exec |", neither),
+        (SqlServer, "call |", neither),
+        (Postgres, "select |", expression),
+        (MySql, "select * from a where b = |", expression),
+        (SqlServer, "select * from a order by |", expression),
+        (Postgres, "insert into a values (|", expression),
+        (Postgres, "insert into a (b, c) values (1, |", expression),
+        (MySql, "insert into a values (1), (|", expression),
+        (SqlServer, "update a set b = |", expression),
+        (Postgres, "update a set b = 1, c = lower(d, |", expression),
+        (Postgres, "update a set b = 1, |", neither),
+        (Postgres, "insert into a values (1), |", neither),
+        (Postgres, "insert into a (|", neither),
+        (Postgres, "update a set |", neither),
+        (Postgres, "select * from |", neither),
+        (Postgres, "select * from a limit |", neither),
+        (Postgres, "select 'a = |", neither),
+    ];
+    for (dialect, case, expected) in cases {
+        let (sql, caret) = marked(case);
+        let found = (
+            call_site(dialect, &sql, caret),
+            expression_site(dialect, &sql, caret),
+        );
+        assert_eq!(found, expected, "{dialect} {case}");
+    }
+}

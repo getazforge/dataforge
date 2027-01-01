@@ -7,6 +7,7 @@ mod designer;
 mod frame;
 mod place;
 mod settings;
+mod source_change;
 mod structure;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -36,6 +37,8 @@ pub struct Windows {
     config_dir: Option<PathBuf>,
     settings: Option<ToolWindow<SettingsPanel>>,
     data_sources: Option<data_sources::DataSources>,
+    /// While a data source is changed without its window: what waits for that.
+    changing: Option<Vec<source_change::Act>>,
     designers: Vec<designer::Designer>,
     structures: Vec<structure::Structure>,
     /// Of the next designer or structure compare.
@@ -60,6 +63,7 @@ impl Windows {
             config_dir,
             settings: None,
             data_sources: None,
+            changing: None,
             designers: Vec::new(),
             structures: Vec::new(),
             next_number: 0,
@@ -69,7 +73,9 @@ impl Windows {
     /// Whether every window may close without losing anything. Otherwise the first that may
     /// not asks, and `then` runs in it once it may: another may still have to ask.
     pub fn may_close(&mut self, then: &Then, cx: &mut Context<Self>) -> bool {
-        self.sources_let_close(then, cx) && self.designs_let_close(then, cx)
+        self.change_lets_close(then, cx)
+            && self.sources_let_close(then, cx)
+            && self.designs_let_close(then, cx)
     }
 
     /// Closes every window, with whatever is unsaved in it.

@@ -1,6 +1,7 @@
 //! Changing the fields of a data source that are not secret. One that connects somewhere
-//! else afterwards loses its AI access, which only the user turns on again: the password
-//! would go to a server the user did not choose.
+//! else afterwards, or with weaker encryption, loses its AI access, which only the user
+//! turns on again: the password would go to a server the user did not choose, or could be
+//! read on its way.
 
 use std::collections::BTreeMap;
 
@@ -8,9 +9,9 @@ use df_driver_api::{ConnectionConfig, Engine, Properties, SslMode};
 use serde::Serialize;
 
 use super::add::{Texts, is_uri};
-use super::{AiError, Assistant};
-use crate::connection::{AiAccess, driver_properties};
-use crate::connection_form::{DataSourceEditor, check_address, ssl_modes};
+use super::{AiError, Assistant, is_shared};
+use crate::connection::{AiAccess, ProfileError, driver_properties};
+use crate::connection_form::{DataSourceEditor, EditError, check_address, is_weaker, ssl_modes};
 
 /// What to change; `None` leaves a field as it is.
 #[derive(Clone, Debug, Default)]
@@ -50,7 +51,8 @@ impl Assistant {
             .find_map(|(id, stored)| (stored == name).then_some(id))
             .ok_or_else(gone)?;
         if let Some(new_name) = &edit.name {
-            editor.rename(id, new_name)?;
+            let renamed = editor.rename(id, new_name);
+            renamed.map_err(|error| hide_unshared(error, &editor))?;
         }
         let mut edited = editor.get(id).ok_or_else(gone)?.clone();
         let after = &mut edited.profile.config;
@@ -59,13 +61,18 @@ impl Assistant {
         Properties::check(driver_properties(after.engine), &after.properties)?;
 
         let changed = changed(&before, after);
-        if connects_elsewhere(&before, after) {
+        if connects_elsewhere(&before, after) || is_weaker(&after.ssl_mode, &before.ssl_mode) {
             edited.ai_access = AiAccess::Off;
         }
         editor.edit(id, edited)?;
         let edited = editor.get(id).ok_or_else(gone)?;
         if !changed.is_empty() {
-            self.store.rewrite(name, edited)?;
+            let written = self.store.rewrite(name, edited);
+            written.map_err(|error| match error {
+                // The editor lists none by that name, so it is not known to be shared.
+                ProfileError::NameTaken(taken) => AiError::NotShared(taken),
+                other => other.into(),
+            })?;
         }
         Ok(EditedSource {
             name: edited.profile.config.name.clone(),
@@ -103,6 +110,20 @@ impl SourceEdit {
                 (None, None) => {}
             }
         }
+    }
+}
+
+/// `error`, which names a data source that is not shared only as an unknown one.
+fn hide_unshared(error: EditError, editor: &DataSourceEditor) -> AiError {
+    match error {
+        EditError::NameTaken(name)
+            if !editor
+                .sources()
+                .any(|(_, saved)| saved.profile.config.name == name && is_shared(saved)) =>
+        {
+            AiError::NotShared(name)
+        }
+        other => other.into(),
     }
 }
 

@@ -6,7 +6,7 @@ use super::fixed::use_of;
 use super::{Action, Chord, Desktop, Key, Shortcut};
 
 /// DataForge's keymap before any desktop has its say.
-const DEFAULT: [(Action, Chord); 31] = [
+const DEFAULT: [(Action, Chord); 34] = [
     (Action::Execute, Chord::ctrl(Key::Enter)),
     (Action::Refresh, Chord::ctrl(Key::Function(5))),
     (Action::OpenData, Chord::plain(Key::Function(4))),
@@ -38,6 +38,9 @@ const DEFAULT: [(Action, Chord); 31] = [
     (Action::ToggleBookmark, Chord::plain(Key::Function(11))),
     (Action::GoToRelated, Chord::ctrl_shift(Key::Char('B'))),
     (Action::ValuePanel, Chord::shift(Key::Enter)),
+    (Action::Explorer, Chord::alt(Key::Char('1'))),
+    (Action::Files, Chord::alt(Key::Char('2'))),
+    (Action::Output, Chord::alt(Key::Char('3'))),
 ];
 
 /// What an action moves to where a desktop reserves its default chord.

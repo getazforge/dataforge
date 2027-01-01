@@ -3,6 +3,7 @@
 //! half-typed text, and when it cannot tell that a name is a table it leaves the name out.
 
 mod column_site;
+mod sites;
 
 use std::ops::Range;
 
@@ -10,7 +11,8 @@ use crate::keywords::is_plain_keyword;
 use crate::lexer::{Token, TokenKind, tokenize_as};
 use crate::{Dialect, quote, statement_at_as};
 
-pub use self::column_site::column_site;
+pub use self::column_site::{column_site, expression_site};
+pub use self::sites::{WriteSite, call_site, insert_columns_site, write_site};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableReference {
@@ -118,7 +120,7 @@ pub fn table_references_as(dialect: Dialect, sql: &str) -> Vec<TableReference> {
 /// The join being written when `caret`, a byte offset, comes after `join` and a space.
 pub fn join_site(dialect: Dialect, sql: &str, caret: usize) -> Option<JoinSite> {
     let words = Words::new(dialect, sql);
-    let join = words.spaced_word_before(caret, "join")?;
+    let join = words.spaced_word_before(caret, &["join"])?;
     let statement = statement_at_as(dialect, sql, words.tokens[join].span.start)?;
     let in_statement = Words::new(dialect, statement.text);
     let names_in_use = (0..in_statement.tokens.len())
@@ -141,7 +143,7 @@ pub fn join_site(dialect: Dialect, sql: &str, caret: usize) -> Option<JoinSite> 
 pub fn from_site(dialect: Dialect, sql: &str, caret: usize) -> bool {
     let words = Words::new(dialect, sql);
     words
-        .spaced_word_before(caret, "from")
+        .spaced_word_before(caret, &["from"])
         .is_some_and(|from| words.belongs_to_query(from))
 }
 
@@ -265,15 +267,16 @@ impl<'a> Words<'a> {
             .is_some_and(|t| t.text(self.source) == symbol)
     }
 
-    /// The index of `word` when only whitespace, at least some, separates it from `caret`.
-    fn spaced_word_before(&self, caret: usize, word: &str) -> Option<usize> {
+    /// The index of one of `words` when only whitespace, at least some, separates it from
+    /// `caret`.
+    fn spaced_word_before(&self, caret: usize, words: &[&str]) -> Option<usize> {
         let at = self.tokens.iter().rposition(|t| t.span.end < caret)?;
         let spaced = tokenize_as(self.dialect, self.source).iter().any(|token| {
             token.kind == TokenKind::Whitespace
                 && token.span.start < caret
                 && caret <= token.span.end
         });
-        (spaced && self.is(Some(at), &[word])).then_some(at)
+        (spaced && self.is(Some(at), words)).then_some(at)
     }
 
     /// Whether the `from` at `from` is a clause of a `select` or `delete`, not part of

@@ -1,5 +1,7 @@
 //! The mark of a connection that is not protected, in the form and in the explorer.
 
+use std::path::PathBuf;
+
 use df_driver_api::{Engine, SslMode};
 use gpui_kit::{TestAppContext, VisualTestContext};
 
@@ -83,4 +85,26 @@ fn verified_and_takes_a_ca_file(driver: &'static str, cx: &mut TestAppContext) {
 
     click(Section::Ssl.id(), cx);
     assert!(shows(Field::RootCert.id(), cx));
+}
+
+/// Apart from the two above: a new MongoDB source is not verified until the mode is picked.
+#[gpui_kit::test]
+fn a_verified_mongodb_keeps_its_ca_file(cx: &mut TestAppContext) {
+    let folder = Folder::new("exposure-mongodb");
+    let (workspace, cx) = open(&folder, cx);
+    add("mongo", cx);
+    let panel = panel(&workspace, cx);
+    click(Section::Ssl.id(), cx);
+    panel.update(cx, |panel, cx| {
+        panel.choose_ssl_mode("Verify CA and host", cx);
+    });
+    assert!(shows(Field::RootCert.id(), cx));
+
+    fill(Field::RootCert, "/ca.pem", cx);
+    click("source-apply", cx);
+    let root_cert = Some(PathBuf::from("/ca.pem"));
+    assert_eq!(
+        on_disk(&folder)[0].ssl_mode,
+        SslMode::VerifyFull { root_cert }
+    );
 }

@@ -46,10 +46,12 @@ impl Backend {
 impl Core {
     pub(super) async fn close_session(&self, id: SessionId, opener: Opener) {
         // What an action runs can be in a transaction, so it ends by itself first.
-        if opener != Opener::Actions {
-            self.sessions.close(id).await;
+        if opener == Opener::Actions {
+            return self.forget(opener).await;
         }
-        self.forget(opener).await;
+        // Together: forgetting only after the close would let a request in between take
+        // the closed session. The close goes first, to interrupt what holds the slot.
+        tokio::join!(self.sessions.close(id), self.forget(opener));
     }
 
     /// Lets go of the session kept for `opener`, once nothing uses it. The grid keeps its
