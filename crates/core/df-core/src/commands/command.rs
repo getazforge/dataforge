@@ -15,12 +15,23 @@ pub enum Group {
     Drop,
     /// Commands of the application, which no object's menu shows.
     App,
+    /// The windows docked around the editor area, which no object's menu shows either.
+    ToolWindows,
 }
 
 impl Group {
     /// The title of the submenu that holds the group, if it has one.
     pub fn submenu(self) -> Option<&'static str> {
-        (self == Self::GenerateSql).then_some("Generate SQL")
+        match self {
+            Self::GenerateSql => Some("Generate SQL"),
+            Self::ToolWindows => Some("Tool windows"),
+            _ => None,
+        }
+    }
+
+    /// Whether its commands are the application's, and not an object's.
+    pub fn is_of_app(self) -> bool {
+        matches!(self, Self::App | Self::ToolWindows)
     }
 }
 

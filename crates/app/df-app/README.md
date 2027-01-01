@@ -11,6 +11,8 @@ buttons; macOS keeps its own. On X11 without a compositor the system draws its t
 above ours. The toolbar opens a new console, the data sources and the settings, moves the
 active console into a group to the right of or below its own, and opens and closes both
 docks, as the strip on the left edge does. The strip on the right edge opens the files.
+View > Tool windows lists the three with their shortcuts: a command opens its window and
+focuses it, or hides the one that has the focus.
 
 The status bar follows the console that has focus: its data source, database and name,
 its caret and line separator, and whether the data source is connected.

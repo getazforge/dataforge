@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use df_core::commands::{Command, Menu};
+use df_core::commands::{Command, Group, Menu};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
@@ -29,14 +29,16 @@ pub(super) fn fill(
         if position > 0 {
             popup = popup.separator();
         }
-        match section
-            .first()
-            .and_then(|command| command.group().submenu())
-        {
-            Some(title) => {
+        let group = section.first().map(|command| command.group());
+        match group.and_then(|group| Some((group, group.submenu()?))) {
+            Some((group, title)) => {
                 let (section, palette) = (section.clone(), palette.clone());
                 let submenus = submenus.clone();
-                let icon = Some(menu_icon(Some(IconName::FileCode)));
+                let icon = match group {
+                    Group::ToolWindows => IconName::PanelLeft,
+                    _ => IconName::FileCode,
+                };
+                let icon = Some(menu_icon(Some(icon)));
                 popup = popup.submenu_with_icon(icon, title, window, cx, move |submenu, _, cx| {
                     submenus.borrow_mut().push(submenu.focus_handle(cx));
                     section.iter().fold(submenu, |submenu, command| {
