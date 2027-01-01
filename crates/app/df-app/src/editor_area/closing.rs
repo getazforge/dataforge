@@ -1,6 +1,6 @@
-//! Closing a console or its session, or giving it another data source. One with an open
-//! transaction first asks what to do with it, and stays as it is unless the transaction
-//! ends as answered.
+//! Closing a console or its session, or giving it another data source. One that
+//! [may lose a transaction](ConsolePanel::may_lose_transaction) first asks what to do
+//! with it, and stays as it is unless the transaction ends as answered.
 
 use df_core::{CloseAnswer, TxState};
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -81,12 +81,8 @@ impl CloseView {
             CloseAnswer::Commit,
             state == TxState::InTransaction,
         );
-        let rollback = answer(
-            "close-rollback",
-            "Roll back",
-            CloseAnswer::Rollback,
-            state.is_open(),
-        );
+        // With nothing left to roll back it only goes on.
+        let rollback = answer("close-rollback", "Roll back", CloseAnswer::Rollback, true);
         h_flex()
             .justify_end()
             .gap_2()
@@ -111,11 +107,16 @@ impl EventEmitter<CloseEvent> for CloseView {}
 
 impl Render for CloseView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = self.console.read(cx).tx_state();
+        let console = self.console.read(cx);
+        let state = console.tx_state();
+        let on = &self.connection;
         let question = match state {
-            TxState::Idle => None,
-            TxState::InTransaction => Some(format!("Open transaction on {}", self.connection)),
-            TxState::Failed => Some(format!("Failed transaction on {}", self.connection)),
+            TxState::InTransaction => format!("Open transaction on {on}"),
+            TxState::Failed => format!("Failed transaction on {on}"),
+            TxState::Idle if console.may_lose_transaction() => {
+                format!("Statement running on {on}; its transaction will be rolled back")
+            }
+            TxState::Idle => format!("No open transaction on {on}"),
         };
         let danger = cx.theme().danger;
         let line = |id: &'static str, text: SharedString| {
@@ -128,7 +129,7 @@ impl Render for CloseView {
         };
         v_flex()
             .gap_3()
-            .children(question.map(|text| line("close-question", text.into())))
+            .child(line("close-question", question.into()))
             .children(
                 self.error
                     .clone()
@@ -140,7 +141,7 @@ impl Render for CloseView {
 
 impl EditorArea {
     /// Closes a console once its query file is saved, asking first when that fails or
-    /// its transaction is open.
+    /// a transaction may be lost.
     pub(super) fn close(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
         match self.save_file(number, cx) {
             Ok(()) => self.close_saved(number, window, cx),
@@ -152,7 +153,7 @@ impl EditorArea {
         self.end_session(number, After::Close, window, cx);
     }
 
-    /// Goes on with `then`, asking first about an open transaction.
+    /// Goes on with `then`, asking first about a transaction that may be lost.
     pub(super) fn end_session(
         &mut self,
         number: u64,
@@ -164,7 +165,7 @@ impl EditorArea {
             return;
         };
         let panel = console.panel.clone();
-        if !panel.read(cx).tx_state().is_open() {
+        if !panel.read(cx).may_lose_transaction() {
             return self.session_may_end(number, then, window, cx);
         }
         let title = match &then {
@@ -211,7 +212,7 @@ impl EditorArea {
     }
 
     /// Ends the transaction as answered, then goes on with `then`; a failure stays in the
-    /// dialog.
+    /// dialog. The run the question was about may have ended with nothing open.
     #[expect(clippy::too_many_arguments, reason = "the dialog and its answer")]
     fn end_transaction(
         &mut self,
@@ -226,6 +227,11 @@ impl EditorArea {
         let Some(console) = self.consoles.get(&number) else {
             return;
         };
+        if !console.panel.read(cx).may_lose_transaction() {
+            window.close_dialog_by_id(dialog, cx);
+            return self.session_may_end(number, then, window, cx);
+        }
+        // Answered after what is running, and a no-op if that leaves nothing open.
         let request = TxRequest::Close(answer);
         let ended = console
             .panel

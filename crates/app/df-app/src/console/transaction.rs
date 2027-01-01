@@ -35,6 +35,12 @@ impl ConsolePanel {
         self.tx_state
     }
 
+    /// Whether ending the session may roll something back. A statement running in manual
+    /// mode counts: its transaction is only known once it ends.
+    pub fn may_lose_transaction(&self) -> bool {
+        self.tx_state.is_open() || (self.mode == TxMode::Manual && self.is_running())
+    }
+
     pub(super) fn set_tx_state(&mut self, state: TxState) {
         self.tx_state = state;
         self.tx_since = state

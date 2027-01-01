@@ -8,6 +8,7 @@ use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::backend::{Backend, Command, QueryCommand, RunReport, TxReport, TxRequest};
+use crate::editor_area::tests::{choose_manual, close as close_button, start_run};
 use crate::explorer::tests::dialog_open;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{Folder, click, open_in, write};
@@ -321,4 +322,41 @@ fn an_answered_transaction_lets_the_batch_go_on(cx: &mut TestAppContext) {
 
     assert!(!dialog_open(cx));
     assert_eq!(tabs(&workspace, cx).concat(), [""; 0]);
+}
+
+#[gpui_kit::test]
+fn the_tab_of_a_statement_running_in_manual_mode_asks_before_closing(cx: &mut TestAppContext) {
+    let (workspace, mut commands, cx) = open(cx);
+    write(&workspace, "select 1;", cx);
+    choose_manual(&mut commands, cx);
+    let _run = start_run(&mut commands, cx);
+
+    close_button(1, cx);
+    settle(cx);
+    assert!(dialog_open(cx));
+    answer_dialog("close-cancel", cx);
+
+    assert_eq!(tabs(&workspace, cx), consoles(&[1]));
+    assert!(sent(&mut commands, cx).is_empty(), "the run goes on");
+}
+
+#[gpui_kit::test]
+fn a_tab_with_nothing_to_lose_closes_without_a_question(cx: &mut TestAppContext) {
+    let (workspace, mut commands, cx) = open(cx);
+    press("new-console", cx);
+    write(&workspace, "select 1;", cx);
+
+    // Running in automatic mode.
+    let _run = start_run(&mut commands, cx);
+    close_button(2, cx);
+    settle(cx);
+    assert!(!dialog_open(cx));
+    assert_eq!(closed_sessions(&mut commands, cx), [2]);
+
+    // Idle in manual mode.
+    choose_manual(&mut commands, cx);
+    close_button(1, cx);
+    settle(cx);
+    assert!(!dialog_open(cx));
+    assert_eq!(closed_sessions(&mut commands, cx), [1]);
 }
