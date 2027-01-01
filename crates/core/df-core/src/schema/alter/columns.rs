@@ -43,7 +43,9 @@ pub(super) fn redefined_by_change(
             | TableChange::SetNotNull { name }
             | TableChange::DropNotNull { name }
             | TableChange::SetDefault { name, .. }
-            | TableChange::DropDefault { name } => {
+            | TableChange::DropDefault { name }
+            | TableChange::AddIdentity { name, .. }
+            | TableChange::DropIdentity { name } => {
                 let at = position(&columns, name)?;
                 let column = &mut columns[at].1;
                 alter(column, change);
@@ -90,7 +92,10 @@ fn alter(column: &mut Redefined, change: &TableChange) {
         TableChange::SetDefault { expression, .. } => {
             column.attributes.value = ColumnValue::Default(expression.clone());
         }
-        TableChange::DropDefault { .. } => column.attributes.value = ColumnValue::Unset,
+        TableChange::AddIdentity { .. } => column.attributes.value = ColumnValue::AutoIncrement,
+        TableChange::DropDefault { .. } | TableChange::DropIdentity { .. } => {
+            column.attributes.value = ColumnValue::Unset;
+        }
         _ => {}
     }
 }

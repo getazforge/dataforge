@@ -6,11 +6,9 @@ fn column_of(type_name: &str, not_null: bool, default: ColumnDefault) -> ColumnD
     ColumnDefinition {
         name: "c".to_owned(),
         type_name: type_name.to_owned(),
-        collation: None,
         not_null,
         default,
-        comment: None,
-        check: None,
+        ..ColumnDefinition::default()
     }
 }
 
