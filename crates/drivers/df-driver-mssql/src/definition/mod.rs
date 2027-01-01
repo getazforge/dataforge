@@ -2,8 +2,7 @@
 //! Names are unquoted; types, expressions and definitions are SQL that can be written back.
 //!
 //! Comments stay `None`: SQL Server keeps them in extended properties, which are not read.
-//! Neither are an identity's seed and increment, or whether a constraint or an index is
-//! disabled.
+//! Neither is whether a constraint or an index is disabled.
 
 mod column;
 mod constraint;

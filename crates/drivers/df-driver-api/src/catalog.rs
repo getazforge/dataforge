@@ -180,11 +180,22 @@ pub struct ColumnDefinition {
     pub collation: Option<String>,
     pub not_null: bool,
     pub default: ColumnDefault,
+    /// How an identity column numbers its rows. `None` for a serial one, and where the
+    /// engine has no such options.
+    pub identity: Option<IdentityOptions>,
     pub comment: Option<String>,
     /// The condition of a check that is part of the column, as SQL. Only MariaDB has
     /// them: redefining the column without it drops it. Elsewhere every check is one of
     /// the table's constraints.
     pub check: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IdentityOptions {
+    pub start: i128,
+    pub step: i128,
+    /// The least and the greatest value, where the engine has them.
+    pub bounds: Option<(i128, i128)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

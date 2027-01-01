@@ -63,11 +63,11 @@ pub struct QueryFolder {
 
 #[derive(Debug, thiserror::Error)]
 pub enum QueryFileError {
-    #[error("a file needs a name")]
+    #[error("a name is needed")]
     EmptyName,
-    #[error("`{0}` cannot be the name of a file")]
+    #[error("`{0}` cannot be a name")]
     InvalidName(String),
-    #[error("there is already a file named `{0}`")]
+    #[error("`{0}` already exists")]
     NameTaken(String),
     /// The file is not as it was last read or written, or is gone.
     #[error("`{0}` changed on disk")]
@@ -249,6 +249,14 @@ impl QueryFileStore {
             }
         }
         Ok(path)
+    }
+}
+
+/// `name` as typed for a console without a file, which takes what a file of that name could.
+pub fn checked_name(name: &str) -> Result<&str> {
+    match name.trim() {
+        "" => Err(QueryFileError::EmptyName),
+        name => plain(name),
     }
 }
 

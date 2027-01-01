@@ -2,7 +2,7 @@
 //! creates the tables it reads, named after its process, and drops them.
 
 use crate::support::{DropOnExit, catalog_turn, run, session};
-use df_driver_api::{ColumnDefault, ErrorKind, Session, TableDefinition};
+use df_driver_api::{ColumnDefault, ErrorKind, IdentityOptions, Session, TableDefinition};
 use df_driver_mssql::MssqlSession;
 
 fn name(suffix: &str) -> String {
@@ -37,7 +37,7 @@ async fn reads_columns_keys_checks_and_indexes() {
         &mut s,
         &format!(
             "create table dbo.{child} (\
-             id bigint identity not null constraint {child}_pk primary key nonclustered, \
+             id bigint identity(5, -2) not null constraint {child}_pk primary key nonclustered, \
              [a]]b] nvarchar(20) collate Latin1_General_BIN2 null, \
              note varchar(max) null, \
              price decimal(14,2) not null default 0, \
@@ -95,6 +95,13 @@ async fn reads_columns_keys_checks_and_indexes() {
         found.columns[0].default,
         ColumnDefault::Identity { always: false }
     );
+    let numbers = IdentityOptions {
+        start: 5,
+        step: -2,
+        bounds: None,
+    };
+    assert_eq!(found.columns[0].identity, Some(numbers));
+    assert_eq!(found.columns[1].identity, None);
     assert_eq!(found.columns[1].default, ColumnDefault::None);
     let expression = |text: &str| ColumnDefault::Expression(text.to_owned());
     assert_eq!(found.columns[3].default, expression("((0))"));

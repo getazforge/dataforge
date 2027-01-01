@@ -8,6 +8,7 @@ use super::{Console, EditorArea, TextEdited};
 use crate::backend::Backend;
 use crate::console::{
     CloseRequested, ConsolePanel, Displayed, Reveal, Script, ShowObject, ShowOutput, SourceChosen,
+    numbered_name,
 };
 use crate::preferences;
 
@@ -20,6 +21,10 @@ impl EditorArea {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> u64 {
+        // A console may have been renamed to what the next one would be.
+        while self.is_named(&numbered_name(self.next_number), None, cx) {
+            self.next_number += 1;
+        }
         let number = self.next_number;
         let panel = self.create(number, script, source, window, cx);
         self.dock_tab(panel, window, cx);
