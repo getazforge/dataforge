@@ -4,7 +4,7 @@
 mod action;
 mod chord;
 mod desktop;
-mod fixed;
+pub(crate) mod fixed;
 mod scheme;
 
 pub use action::Action;

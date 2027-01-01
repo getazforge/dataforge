@@ -1,6 +1,6 @@
 use super::destructive::Destructive;
 use crate::goto::ObjectKind;
-use crate::keymap::{Action, Keymap, Shortcut};
+use crate::keymap::{Action, Chord, Keymap, Shortcut};
 
 /// The part of a menu a command sits in. A separator goes between two groups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +70,8 @@ impl Kinds {
 pub(super) enum Id {
     Action(Action),
     Own(&'static str),
+    /// With keys that no keymap changes.
+    Fixed(&'static str, Chord),
 }
 
 #[derive(Debug)]
@@ -96,7 +98,7 @@ impl Command {
     pub fn id(&self) -> &'static str {
         match self.id {
             Id::Action(action) => action.id(),
-            Id::Own(id) => id,
+            Id::Own(id) | Id::Fixed(id, _) => id,
         }
     }
 
@@ -123,6 +125,7 @@ impl Command {
         match self.id {
             Id::Action(action) => keymap.shortcut(action),
             Id::Own(_) => None,
+            Id::Fixed(_, keys) => Some(keys.into()),
         }
     }
 }
