@@ -49,6 +49,7 @@ fn source(name: &str, engine: Engine) -> SavedProfile {
                     root_cert: Some("ca.crt".into()),
                 },
                 properties: vec![("search_path".to_owned(), "sales".to_owned())],
+                trusted_certificate: None,
             },
             password: Some(SecretRef::new(format!("ref-{name}"))),
             application_name: Some("reports".to_owned()),
@@ -366,5 +367,43 @@ fn an_engine_is_given_only_what_it_has() {
             matches!(check(engine, edit), Err(AiError::Refused(_))),
             "{engine}"
         );
+    }
+}
+
+#[test]
+fn a_trusted_certificate_is_dropped_with_its_server_and_excuses_no_weaker_mode() {
+    let fixture = Fixture::new("ai-edit-trusted");
+    let assistant = assistant(&fixture);
+    let mut trusting = source("trusting", Engine::Postgres);
+    trusting.profile.password = None;
+    trusting.profile.config.trusted_certificate = text("PEM");
+    let host = SourceEdit {
+        host: text("other.example"),
+        ..SourceEdit::default()
+    };
+    let port = SourceEdit {
+        port: Some(1),
+        ..SourceEdit::default()
+    };
+    let weaker = SourceEdit {
+        ssl_mode: Some(SslMode::Require),
+        ..SourceEdit::default()
+    };
+    let user = SourceEdit {
+        user: text("reader"),
+        ..SourceEdit::default()
+    };
+    for (edit, changed, access) in [
+        (host, vec!["host", "trusted_certificate"], AiAccess::Off),
+        (port, vec!["port", "trusted_certificate"], AiAccess::Off),
+        (weaker, vec!["tls_mode"], AiAccess::Off),
+        (user, vec!["user"], AiAccess::ReadOnly),
+    ] {
+        assistant.store.save(&trusting, None).unwrap();
+        let edited = assistant.edit_source("trusting", edit).unwrap();
+        let saved = assistant.store.load("trusting").unwrap().profile.config;
+        let dropped = changed.contains(&"trusted_certificate");
+        assert_eq!(saved.trusted_certificate.is_none(), dropped, "{changed:?}");
+        assert_eq!((edited.changed, edited.ai_access), (changed, access));
     }
 }

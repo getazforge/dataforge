@@ -52,6 +52,9 @@ struct ConfigShape {
     read_only: bool,
     #[serde(with = "SslModeShape")]
     ssl_mode: SslMode,
+    // In the files of before it, as in those of a source that trusts none, it is absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trusted_certificate: Option<String>,
     // Absent from the files saved before there were any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     properties: Vec<(String, String)>,

@@ -9,6 +9,7 @@ use forge_secrets::{Secret, SecretRef};
 use super::{DataSourceEditor, Source, SourceId};
 use crate::connection::{
     AiAccess, BundledDriver, ConnectionProfile, PasswordStorage, SavedProfile, SourceLabel,
+    is_same_server,
 };
 use crate::connection_form::{default_port, default_ssl_mode, free_name};
 use crate::ddl_source::DdlSource;
@@ -47,6 +48,7 @@ impl DataSourceEditor {
                     read_only: false,
                     ssl_mode: default_ssl_mode(driver.engine, host),
                     properties: Vec::new(),
+                    trusted_certificate: None,
                 },
                 password: None,
                 application_name: None,
@@ -78,6 +80,7 @@ impl DataSourceEditor {
                     read_only: false,
                     ssl_mode: SslMode::default(),
                     properties: Vec::new(),
+                    trusted_certificate: None,
                 },
                 password: None,
                 application_name: None,
@@ -104,6 +107,12 @@ impl DataSourceEditor {
         // It is never saved, so keeping it would leave a change that applying cannot write.
         saved.profile.config.host_addr = None;
         self.settle_ssl_mode(index, &mut saved.profile.config);
+        // The certificate trusted is the other server's.
+        let draft = self.sources[index].draft.as_ref();
+        if draft.is_some_and(|draft| !is_same_server(&draft.profile.config, &saved.profile.config))
+        {
+            saved.profile.config.trusted_certificate = None;
+        }
         if saved.profile.password.is_some() {
             saved.profile.password = Some(self.reference(index));
         } else {
@@ -224,17 +233,33 @@ impl DataSourceEditor {
     /// Takes a storage mode that was written to the store by other means, as if loaded
     /// with it. Everything else that is unsaved stays so.
     pub fn storage_written(&mut self, name: &str, storage: PasswordStorage) {
-        for source in &mut self.sources {
-            let Some(stored) = &mut source.stored else {
-                continue;
-            };
-            if stored.profile.config.name == name {
-                stored.storage = storage;
-                if let Some(draft) = &mut source.draft {
-                    draft.storage = storage;
-                }
+        if let Some((stored, draft)) = self.written(name) {
+            stored.storage = storage;
+            if let Some(draft) = draft {
+                draft.storage = storage;
             }
         }
+    }
+
+    /// [`Self::storage_written`], for a certificate the user trusted while connecting. A
+    /// draft that connects elsewhere by now does not take it.
+    pub fn certificate_written(&mut self, name: &str, pem: &str) {
+        if let Some((stored, draft)) = self.written(name) {
+            let stored = &mut stored.profile.config;
+            stored.trusted_certificate = Some(pem.to_owned());
+            let draft = draft.as_mut().map(|draft| &mut draft.profile.config);
+            if let Some(draft) = draft.filter(|draft| is_same_server(draft, stored)) {
+                draft.trusted_certificate = Some(pem.to_owned());
+            }
+        }
+    }
+
+    /// The data source saved as `name`, as the store has it and as edited.
+    fn written(&mut self, name: &str) -> Option<(&mut SavedProfile, &mut Option<SavedProfile>)> {
+        self.sources.iter_mut().find_map(|source| {
+            let stored = source.stored.as_mut()?;
+            (stored.profile.config.name == name).then_some((stored, &mut source.draft))
+        })
     }
 
     /// Adds a copy under a name and a secret reference of its own, with the password.

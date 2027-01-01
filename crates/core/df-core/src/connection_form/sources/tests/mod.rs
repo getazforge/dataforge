@@ -1,4 +1,5 @@
 mod apply;
+mod trusted;
 
 use df_driver_api::{Engine, SslMode};
 use forge_secrets::{Secret, SecretRef, SecretStore};

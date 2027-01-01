@@ -28,6 +28,7 @@ impl Exposure {
             (Engine::MySql | Engine::MariaDb, _) | (_, SslMode::Disable) => {
                 Some(Self::NotEncrypted)
             }
+            (_, SslMode::Require) if config.trusted_certificate.is_some() => None,
             (_, SslMode::Require) => Some(Self::CertificateNotChecked),
             (_, SslMode::VerifyCa { .. } | SslMode::VerifyFull { .. }) => None,
         }
@@ -75,6 +76,7 @@ mod tests {
                 read_only: false,
                 ssl_mode,
                 properties: Vec::new(),
+                trusted_certificate: None,
             },
             password: None,
             application_name: None,
@@ -116,6 +118,18 @@ mod tests {
                 let found = Exposure::of(&profile(engine, "db", mode.clone()));
                 assert_eq!(found, expected, "{engine} {mode}");
             }
+        }
+    }
+
+    #[test]
+    fn a_trusted_certificate_is_checked_wherever_there_is_tls() {
+        for (mode, exposure) in [
+            (SslMode::Require, None),
+            (SslMode::Disable, Some(Exposure::NotEncrypted)),
+        ] {
+            let mut trusting = profile(Engine::Postgres, "db", mode);
+            trusting.config.trusted_certificate = Some("PEM".to_owned());
+            assert_eq!(Exposure::of(&trusting), exposure);
         }
     }
 

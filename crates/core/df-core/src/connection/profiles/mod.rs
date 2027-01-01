@@ -71,6 +71,8 @@ pub enum ProfileError {
     NameTaken(String),
     #[error("the copy of connection `{0}` needs a secret reference of its own")]
     SharedSecretReference(String),
+    #[error("connection `{0}` has another host or port now")]
+    ServerChanged(String),
     #[error(transparent)]
     Secret(#[from] SecretError),
     #[error("no password for connection `{0}`")]

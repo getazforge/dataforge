@@ -7,7 +7,7 @@ use crate::connection::ProfileError;
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
     #[error(transparent)]
-    Driver(#[from] DriverError),
+    Driver(Box<DriverError>),
     #[error(transparent)]
     Secret(#[from] SecretError),
     #[error(transparent)]
@@ -227,6 +227,12 @@ pub enum CoreError {
         "the row changed or was deleted since it was read: `{sql}` changed {rows} rows instead of 1, so nothing was saved"
     )]
     RowChanged { sql: String, rows: u64 },
+}
+
+impl From<DriverError> for CoreError {
+    fn from(error: DriverError) -> Self {
+        Self::Driver(Box::new(error))
+    }
 }
 
 fn because(failure: &Option<Box<CoreError>>) -> String {

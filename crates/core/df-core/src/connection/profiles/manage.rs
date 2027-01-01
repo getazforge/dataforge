@@ -1,8 +1,10 @@
 //! Delete, rename and duplicate: what the connections list does with a saved profile.
 
+use df_driver_api::ConnectionConfig;
 use forge_secrets::{Secret, SecretRef};
 
 use super::{AiAccess, Listing, PasswordStorage, ProfileError, ProfileStore, SavedProfile, file};
+use crate::connection::is_same_server;
 
 impl SavedProfile {
     /// The same profile as `name`. One that uses a password gets `reference`.
@@ -88,6 +90,23 @@ impl ProfileStore {
         file::write(&path, edited, listing)?;
         self.retarget_mappings(name, Some(new_name))?;
         file::remove(&file::path(&self.directory, name))
+    }
+
+    /// Trusts the certificate `pem` for the profile, as long as it still connects to the
+    /// `server` that presented it. Only for the user's own answer.
+    pub fn trust_certificate(
+        &self,
+        name: &str,
+        server: &ConnectionConfig,
+        pem: &str,
+    ) -> Result<(), ProfileError> {
+        let (mut saved, _) = self.existing(name)?;
+        let config = &mut saved.profile.config;
+        if !is_same_server(config, server) {
+            return Err(ProfileError::ServerChanged(name.to_owned()));
+        }
+        config.trusted_certificate = Some(pem.to_owned());
+        self.rewrite(name, &saved)
     }
 
     /// Saves a copy of the profile as `new_name`. The copy of a profile that uses a

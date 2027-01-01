@@ -32,7 +32,8 @@ use crate::driver_properties;
 const MARKER: &str = "# DataForge data source";
 
 /// The clipboard text of a data source. Only the profile's configuration and bastion
-/// are read, so neither the password nor its secret reference can reach it. `None` for
+/// are read, so neither the password nor its secret reference can reach it. A trusted
+/// certificate is left out: the user trusts one by its dialog alone. `None` for
 /// an engine that has no connection URL, and for a CA file, a bastion or a property that
 /// [`root_cert_line`], [`ssh_lines`] or [`property_lines`] cannot write.
 pub fn copy_data_source(profile: &ConnectionProfile) -> Option<String> {

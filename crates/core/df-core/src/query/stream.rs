@@ -92,7 +92,7 @@ impl QueryTab {
         };
         let outcome = match outcome {
             Ok(streamed) => Ok(streamed),
-            Err(CoreError::Driver(err)) => Err(err),
+            Err(CoreError::Driver(err)) => Err(*err),
             Err(of_the_caller) => return Err(of_the_caller),
         };
         self.settle(&statement, started, 0, outcome, Streamed::rows)
