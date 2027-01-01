@@ -3,10 +3,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use df_core::CoreError;
-use df_core::connection::{PasswordStorage, ProfileError, ProfileStore};
+use df_core::connection::{
+    KeptSecret, PasswordStorage, ProfileError, ProfileStore, SecretKind, SshTunnel,
+};
+use df_core::{CoreError, SshAuth, SshConfig};
 use df_driver_api::Engine;
-use forge_secrets::{MemoryStore, Secret};
+use forge_secrets::{MemoryStore, Secret, SecretRef};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::password::{PasswordRequest, Passwords};
@@ -106,6 +108,44 @@ async fn sessions_opened_together_ask_one_after_the_other() {
     let (first, second, ()) = tokio::join!(error_of(&core), error_of(&core), answers);
 
     assert!(is_missing(&first) && is_missing(&second));
+}
+
+#[tokio::test]
+async fn the_bastions_password_is_asked_for_by_its_name() {
+    let folder = Folder::new("password-ssh");
+    let mut source = source(PasswordStorage::Never, NO_SERVER);
+    let server = SshConfig {
+        host: "127.0.0.1".to_owned(),
+        port: NO_SERVER,
+        user: "jump".to_owned(),
+        auth: SshAuth::Password,
+        known_hosts: folder.0.join("known_hosts"),
+    };
+    source.saved.profile.ssh = Some(SshTunnel {
+        server,
+        secret: Some(KeptSecret {
+            reference: SecretRef::new("bastion"),
+            storage: PasswordStorage::Never,
+        }),
+    });
+    let (core, mut requests) = asking(source);
+
+    let answers = async {
+        for kind in [SecretKind::Password, SecretKind::SshPassword] {
+            let request = requests.recv().await.expect("the core is alive");
+            assert_eq!(request.kind, kind);
+            assert!(request.reply.send(secret("typed")).is_ok());
+        }
+        // Cancelled, the first is the last.
+        answer(&mut requests, None).await;
+    };
+    let sessions = async { (error_of(&core).await, error_of(&core).await) };
+    let ((refused, cancelled), ()) = tokio::join!(sessions, answers);
+
+    // It went on to connect to the bastion.
+    assert!(matches!(refused, CoreError::Ssh(_)), "{refused}");
+    assert!(is_missing(&cancelled), "{cancelled}");
+    assert!(requests.try_recv().is_err());
 }
 
 #[tokio::test]

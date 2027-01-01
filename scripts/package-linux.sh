@@ -31,5 +31,5 @@ fetch runtime-x86_64 \
 # Without it, appimagetool downloads the newest one.
 export LDAI_RUNTIME_FILE="$cache/runtime-x86_64"
 
-cargo build --release --locked -p df-app -p df-mcp
+cargo build --release --locked -p df-app -p df-mcp -p df-cli
 cargo packager --release --packages df-app --formats deb,appimage --out-dir "$out"

@@ -14,14 +14,16 @@
 //!
 //! A data source behind an SSH bastion has, after `tls`, one line for each member of
 //! its [`SshConfig`]: `ssh-host`, `ssh-port`, `ssh-user`, `ssh-key-file` and
-//! `ssh-known-hosts`.
+//! `ssh-known-hosts`. One that takes a password or the SSH agent has `ssh-auth: password` or
+//! `ssh-auth: agent` instead of the key file. Neither the password nor a passphrase is there.
 //!
 //! Each driver property has, before `read-only`, a line `property: name=value`.
 
+use std::iter::Peekable;
 use std::path::{Path, PathBuf};
 
 use df_driver_api::{Properties, SslMode};
-use forge_ssh::SshConfig;
+use forge_ssh::{SshAuth, SshConfig};
 
 use super::draft::free_name;
 use super::{ConnectionFields, DataSourceDraft};
@@ -31,8 +33,14 @@ use crate::driver_properties;
 /// The first line of a copied data source, by which a paste recognises it.
 const MARKER: &str = "# DataForge data source";
 
+/// The line of a bastion that takes a password.
+const SSH_PASSWORD: &str = "ssh-auth: password";
+
+/// The line of one entered with the keys of the SSH agent.
+const SSH_AGENT: &str = "ssh-auth: agent";
+
 /// The clipboard text of a data source. Only the profile's configuration and bastion
-/// are read, so neither the password nor its secret reference can reach it. `None` for
+/// are read, so no password or passphrase, nor its secret reference, can reach it. `None` for
 /// an engine that has no connection URL, and for a CA file, a bastion or a property that
 /// [`root_cert_line`], [`ssh_lines`] or [`property_lines`] cannot write.
 pub fn copy_data_source(profile: &ConnectionProfile) -> Option<String> {
@@ -59,7 +67,7 @@ pub fn copy_data_source(profile: &ConnectionProfile) -> Option<String> {
         _ => String::new(),
     };
     let ssh = match &profile.ssh {
-        Some(ssh) => ssh_lines(ssh)?,
+        Some(ssh) => ssh_lines(&ssh.server)?,
         None => String::new(),
     };
     let properties = property_lines(&config.properties)?;
@@ -87,17 +95,23 @@ fn ssh_lines(ssh: &SshConfig) -> Option<String> {
         host,
         port,
         user,
-        key_file,
+        auth,
         known_hosts,
     } = ssh;
-    let (key_file, known_hosts) = (key_file.to_str()?, known_hosts.to_str()?);
-    let all_writable = [host.as_str(), user, key_file, known_hosts]
-        .into_iter()
-        .all(writable);
+    let known_hosts = known_hosts.to_str()?;
+    let auth = match auth {
+        SshAuth::KeyFile(path) => {
+            let path = path.to_str().filter(|path| writable(path))?;
+            format!("ssh-key-file: {path}")
+        }
+        SshAuth::Password => SSH_PASSWORD.to_owned(),
+        SshAuth::Agent => SSH_AGENT.to_owned(),
+    };
+    let all_writable = [host.as_str(), user, known_hosts].into_iter().all(writable);
     all_writable.then(|| {
         format!(
             "ssh-host: {host}\nssh-port: {port}\nssh-user: {user}\n\
-             ssh-key-file: {key_file}\nssh-known-hosts: {known_hosts}\n"
+             {auth}\nssh-known-hosts: {known_hosts}\n"
         )
     })
 }
@@ -172,10 +186,9 @@ fn value<'a>(lines: &mut impl Iterator<Item = &'a str>, key: &str) -> Option<&'a
 }
 
 /// The bastion in the next lines, which must be all of its members, none of them empty.
-fn parse_ssh<'a>(lines: &mut impl Iterator<Item = &'a str>) -> Option<SshConfig> {
-    let mut member = |key| value(lines, key).filter(|value| !value.is_empty());
-    let host = member("ssh-host")?.to_owned();
-    let port = member("ssh-port")?;
+fn parse_ssh<'a>(lines: &mut Peekable<impl Iterator<Item = &'a str>>) -> Option<SshConfig> {
+    let host = member(lines, "ssh-host")?.to_owned();
+    let port = member(lines, "ssh-port")?;
     // `u16::from_str` alone would accept a leading `+`.
     if !port.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -183,10 +196,19 @@ fn parse_ssh<'a>(lines: &mut impl Iterator<Item = &'a str>) -> Option<SshConfig>
     Some(SshConfig {
         host,
         port: port.parse().ok()?,
-        user: member("ssh-user")?.to_owned(),
-        key_file: PathBuf::from(member("ssh-key-file")?),
-        known_hosts: PathBuf::from(member("ssh-known-hosts")?),
+        user: member(lines, "ssh-user")?.to_owned(),
+        auth: match lines.next_if(|line| [SSH_PASSWORD, SSH_AGENT].contains(line)) {
+            Some(SSH_PASSWORD) => SshAuth::Password,
+            Some(_) => SshAuth::Agent,
+            None => SshAuth::KeyFile(member(lines, "ssh-key-file")?.into()),
+        },
+        known_hosts: member(lines, "ssh-known-hosts")?.into(),
     })
+}
+
+/// [`value`], unless it is empty.
+fn member<'a>(lines: &mut impl Iterator<Item = &'a str>, key: &str) -> Option<&'a str> {
+    value(lines, key).filter(|value| !value.is_empty())
 }
 
 #[cfg(test)]

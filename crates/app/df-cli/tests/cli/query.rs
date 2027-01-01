@@ -1,6 +1,6 @@
 use std::io;
 
-use df_core::connection::{Environment, SourceLabel};
+use df_core::connection::{Asked, Environment, SourceLabel};
 use df_core::connection_form::DataSourceEditor;
 use df_driver_api::Engine;
 use serde_json::{Value, json};
@@ -31,7 +31,7 @@ impl Home {
 
     async fn query_on(&self, arguments: &[&str], input: &str) -> Ran {
         let arguments = [&["query"], arguments].concat();
-        let password = |_: &str| panic!("asked for a password");
+        let password = |_: &Asked<'_>| panic!("asked for a password");
         let mut type_name = |_: &str| panic!("asked for a name");
         self.run_on(&arguments, input, password, &mut type_name)
             .await
@@ -193,7 +193,7 @@ async fn production_asks_for_its_name_before_a_write() {
             assert_eq!(source, "Shop");
             answer.take().unwrap()
         };
-        let password = |_: &str| panic!("asked for a password");
+        let password = |_: &Asked<'_>| panic!("asked for a password");
         home.run_on(&delete, "", password, &mut type_name).await
     };
     let other = answer(Ok("shop\n")).await.error.unwrap();

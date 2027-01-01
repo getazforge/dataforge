@@ -22,7 +22,7 @@ use serde::Serialize;
 
 use crate::CoreError;
 use crate::connection::{
-    AiAccess, ConnectionProfile, ProfileError, ProfileStore, SavedProfile, open_session,
+    AiAccess, ConnectionProfile, ProfileError, ProfileStore, SavedProfile, SecretKind, open_session,
 };
 use crate::connection_form::EditError;
 
@@ -41,8 +41,8 @@ pub enum AiError {
     NotShared(String),
     #[error("{0} is not supported yet")]
     Unsupported(Engine),
-    #[error("save the password of `{0}` in the keychain: open it in DataForge")]
-    NotInKeychain(String),
+    #[error("save the {0} of `{1}` in the keychain: open it in DataForge")]
+    NotInKeychain(SecretKind, String),
     #[error("refused: {0}")]
     Refused(&'static str),
     #[error("stopped after {} seconds", .0.as_secs())]
@@ -163,7 +163,7 @@ impl Assistant {
     }
 
     /// Runs `connect` on `saved`, read-only where the server has such sessions. The
-    /// password comes from the keychain alone: nobody is there to be asked.
+    /// secrets come from the keychain alone: nobody is there to be asked.
     async fn connect<T>(
         &self,
         saved: &SavedProfile,
@@ -173,7 +173,7 @@ impl Assistant {
         profile.config.read_only = profile.config.engine != Engine::SqlServer;
         let opened = self
             .store
-            .with_password(
+            .with_secrets(
                 saved,
                 |_| None,
                 async |secrets| connect(&profile, &secrets).await,
@@ -181,7 +181,12 @@ impl Assistant {
             .await;
         opened.map_err(|error| match error {
             CoreError::Profile(ProfileError::MissingPassword(name))
-            | CoreError::MissingPassword(name) => AiError::NotInKeychain(name),
+            | CoreError::MissingPassword(name) => {
+                AiError::NotInKeychain(SecretKind::Password, name)
+            }
+            CoreError::Profile(ProfileError::MissingSshSecret { kind, connection }) => {
+                AiError::NotInKeychain(kind, connection)
+            }
             other => other.into(),
         })
     }

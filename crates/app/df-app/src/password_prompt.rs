@@ -1,5 +1,6 @@
-//! The dialog that asks for a data source's password.
+//! The dialog that asks for a data source's password, or for its bastion's.
 
+use df_core::connection::SecretKind;
 use forge_secrets::Secret;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -8,18 +9,20 @@ use gpui_kit::*;
 
 use crate::dialog::{DialogBody, open_dialog};
 
-/// Asks for the password of `source`; `action` names the button that gives it. `answer`
+/// Asks for that secret of `source`; `action` names the button that gives it. `answer`
 /// runs once, with `None` when the user cancels. It is dropped without running if the
 /// window closes first.
 pub fn ask(
+    kind: SecretKind,
     source: SharedString,
     action: &'static str,
     answer: impl FnOnce(Option<Secret>, &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let view = cx.new(|cx| PasswordView::new(action, window, cx));
-    let dialog = open_dialog(format!("Password for {source}").into(), &view, window, cx);
+    let view = cx.new(|cx| PasswordView::new(kind, action, window, cx));
+    let title = format!("{} for {source}", kind.title());
+    let dialog = open_dialog(title.into(), &view, window, cx);
     let mut answer = Some(answer);
     // Ends with the view.
     window
@@ -37,13 +40,19 @@ pub fn ask(
 struct Answered(Option<Secret>);
 
 struct PasswordView {
+    kind: SecretKind,
     password: Entity<InputState>,
     action: &'static str,
     _events: Subscription,
 }
 
 impl PasswordView {
-    fn new(action: &'static str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        kind: SecretKind,
+        action: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let events = cx.subscribe(&password, |this, _, event: &InputEvent, cx| match event {
             InputEvent::Change => cx.notify(),
@@ -51,6 +60,7 @@ impl PasswordView {
             _ => {}
         });
         Self {
+            kind,
             password,
             action,
             _events: events,
@@ -90,7 +100,7 @@ impl Render for PasswordView {
         let empty = self.password.read(cx).value().is_empty();
         v_flex()
             .gap_3()
-            .child(Input::new(&self.password).aria_label("Password"))
+            .child(Input::new(&self.password).aria_label(self.kind.title()))
             .child(
                 h_flex()
                     .justify_end()

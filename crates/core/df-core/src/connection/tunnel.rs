@@ -5,21 +5,47 @@ use std::net::SocketAddr;
 
 use df_driver_api::Session;
 use forge_secrets::SecretStore;
-use forge_ssh::{SshConfig, SshError, Tunnel};
+use forge_ssh::Tunnel;
 
 use super::holding::HoldingSession;
-use super::{ConnectionProfile, open_session};
+use super::{ConnectionProfile, ProfileError, SshTunnel, open_session};
 use crate::CoreError;
 
 /// Opens a tunnel to `profile`'s server and returns it with the profile that connects
-/// through it, which works for as long as the tunnel is kept.
+/// through it, which works for as long as the tunnel is kept. `secrets` holds the bastion's
+/// password or passphrase.
 pub(crate) async fn through(
-    ssh: &SshConfig,
+    ssh: &SshTunnel,
     profile: &ConnectionProfile,
-) -> Result<(Tunnel, ConnectionProfile), SshError> {
-    let tunnel = Tunnel::open(ssh, &profile.config.host, profile.config.port).await?;
+    secrets: &dyn SecretStore,
+) -> Result<(Tunnel, ConnectionProfile), CoreError> {
+    let secret = match ssh.secret.as_ref().zip(ssh.secret_kind()) {
+        Some((kept, kind)) => {
+            let missing = || ProfileError::missing(kind, &profile.config.name);
+            Some(secrets.get(&kept.reference)?.ok_or_else(missing)?)
+        }
+        None => None,
+    };
+    let tunnel = Tunnel::open(
+        &ssh.server,
+        secret,
+        &profile.config.host,
+        profile.config.port,
+    )
+    .await?;
     let local = at_local_end(profile, tunnel.local_addr());
     Ok((tunnel, local))
+}
+
+/// Opens a tunnel as [`through`] does and has the bastion connect to `profile`'s server, which
+/// is not logged in to. Saves nothing.
+pub async fn test_tunnel(
+    ssh: &SshTunnel,
+    profile: &ConnectionProfile,
+    secrets: &dyn SecretStore,
+) -> Result<(), CoreError> {
+    let (tunnel, _) = through(ssh, profile, secrets).await?;
+    Ok(tunnel.reach_target().await?)
 }
 
 /// `profile` dialled at a tunnel's local end. Its host stays: it is the server's name.
@@ -34,11 +60,11 @@ fn at_local_end(profile: &ConnectionProfile, local_addr: SocketAddr) -> Connecti
 /// Opens `profile`'s session through `ssh`: its host and port are the database's as the
 /// bastion sees them.
 pub(super) async fn open_tunneled(
-    ssh: &SshConfig,
+    ssh: &SshTunnel,
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
 ) -> Result<Box<dyn Session>, CoreError> {
-    let (tunnel, local) = through(ssh, profile).await?;
+    let (tunnel, local) = through(ssh, profile, secrets).await?;
     // Boxed: `open_session` calls this function.
     match Box::pin(open_session(&local, secrets)).await {
         Ok(inner) => Ok(Box::new(HoldingSession::new(inner, tunnel))),
@@ -52,6 +78,7 @@ mod tests {
 
     use df_driver_api::{ConnectionConfig, Engine, SslMode};
     use forge_secrets::SecretRef;
+    use forge_ssh::{SshAuth, SshConfig};
 
     use super::*;
 
@@ -72,13 +99,13 @@ mod tests {
             },
             password: Some(SecretRef::new("shop")),
             application_name: Some("reports".to_owned()),
-            ssh: Some(SshConfig {
+            ssh: Some(SshTunnel::from(SshConfig {
                 host: "bastion.example".to_owned(),
                 port: 22,
                 user: "tunnel".to_owned(),
-                key_file: "id_ed25519".into(),
+                auth: SshAuth::KeyFile("id_ed25519".into()),
                 known_hosts: "known_hosts".into(),
-            }),
+            })),
             ddl: None,
         };
 

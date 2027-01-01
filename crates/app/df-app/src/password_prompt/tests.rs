@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use df_core::connection::SecretKind;
 use forge_secrets::Secret;
 use gpui_kit::component::WindowExt;
 use gpui_kit::test::TestWindowExt;
@@ -23,7 +24,8 @@ fn asked(cx: &mut TestAppContext) -> (Answers, &mut VisualTestContext) {
                 .borrow_mut()
                 .push(secret.map(|secret| secret.to_string()));
         };
-        ask("shop".into(), "Save", answer, window, cx);
+        let kind = SecretKind::Password;
+        ask(kind, "shop".into(), "Save", answer, window, cx);
     });
     assert!(is_open(cx));
     (answers, cx)

@@ -72,7 +72,7 @@ impl GridDelegate {
 
     /// The value the cell would be submitted or read with; `None` for a column of a
     /// new row that was left to its default.
-    fn staged<'a>(&'a self, cell: &'a Cell) -> Option<&'a Value> {
+    pub(super) fn staged<'a>(&'a self, cell: &'a Cell) -> Option<&'a Value> {
         match cell.row {
             Place::Held(row) => {
                 let edit = match &self.source {

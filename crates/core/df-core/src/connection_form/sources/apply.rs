@@ -1,9 +1,11 @@
 //! Writing the working list to the store. Each write that succeeds is recorded at once,
 //! so after a failure the editor still holds exactly what is left to write.
 
-use super::edit::new_secret_ref;
+use super::secrets::new_secret_ref;
 use super::{DataSourceEditor, Source};
-use crate::connection::{Listing, ProfileError, ProfileStore, SavedProfile, SourceLabel};
+use crate::connection::{
+    KeptSecret, Listing, ProfileError, ProfileStore, SavedProfile, SecretKind, SourceLabel,
+};
 
 impl DataSourceEditor {
     /// Writes every change and stops at the first that fails: the ones before it are
@@ -112,15 +114,20 @@ impl DataSourceEditor {
         let reference = new_secret_ref();
         let renamed = old.copy_as(to, reference.clone());
 
-        let result = store.rename(from, to, reference.clone());
+        let result = store.rename(from, to, reference);
         if result.is_err() && !landed(store, &renamed) {
             return result;
         }
         let source = &mut self.sources[index];
-        source.stored = Some(renamed);
         if let Some(draft) = &mut source.draft {
-            draft.profile.password = draft.profile.password.take().map(|_| reference);
+            for kind in SecretKind::ALL {
+                if let (Some(new), Some(kept)) = (renamed.secret(kind), draft.secret(kind)) {
+                    let storage = kept.storage;
+                    draft.set_secret(kind, Some(KeptSecret { storage, ..new }));
+                }
+            }
         }
+        source.stored = Some(renamed);
         // A rename that failed halfway left the old profile behind: it is still to remove.
         if result.is_err() && store.contains(from)? {
             self.push(Some(old), None, SourceLabel::default());
@@ -143,13 +150,13 @@ impl DataSourceEditor {
             }
             let label = source.label;
             let labelled = |listing| Listing { label, ..listing };
-            let result = store.save_listed(draft, source.password.clone(), labelled);
+            let result = store.save_listed(draft, source.given.clone(), labelled);
             if result.is_ok() || (new && landed(store, draft)) {
                 source.stored = Some(draft.clone());
                 source.stored_label = label;
             }
             result?;
-            source.password = None;
+            source.given.clear();
             // Saved, it keeps the mode it has.
             source.default_ssl_mode = false;
             source.copy_of = None;
@@ -157,7 +164,7 @@ impl DataSourceEditor {
         Ok(())
     }
 
-    /// The saved data source whose password the unwritten copy `source` takes.
+    /// The saved data source whose secrets the unwritten copy `source` takes.
     pub(super) fn original(&self, source: &Source) -> Option<&SavedProfile> {
         let id = source.copy_of?;
         self.sources

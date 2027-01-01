@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use forge_secrets::{MemoryStore, SecretRef, SecretStore};
+use forge_secrets::{MemoryStore, Secret, SecretError, SecretRef, SecretStore};
 
 use super::ProfileStore;
 
@@ -49,5 +49,23 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.directory);
+    }
+}
+
+/// A keychain that answers nothing.
+#[derive(Debug)]
+pub(crate) struct Locked;
+
+impl SecretStore for Locked {
+    fn get(&self, _: &SecretRef) -> Result<Option<Secret>, SecretError> {
+        Err(SecretError::Unavailable("locked".into()))
+    }
+
+    fn set(&self, _: &SecretRef, _: Secret) -> Result<(), SecretError> {
+        Err(SecretError::Unavailable("locked".into()))
+    }
+
+    fn delete(&self, _: &SecretRef) -> Result<(), SecretError> {
+        Err(SecretError::Unavailable("locked".into()))
     }
 }

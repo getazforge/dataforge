@@ -12,4 +12,5 @@ mod isolation;
 mod lookups;
 mod partition_ddl;
 mod plan_tree;
+mod tunnel_alone;
 mod view_ddl;

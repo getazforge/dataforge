@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use df_cli::Console;
-use df_core::connection::ProfileStore;
+use df_core::connection::{Asked, ProfileStore};
 use df_driver_api::Engine;
 use forge_secrets::{MemoryStore, Secret};
 use serde_json::Value;
@@ -57,7 +57,7 @@ impl Home {
         &self,
         arguments: &[&str],
         input: &str,
-        password: impl FnOnce(&str) -> io::Result<Secret>,
+        password: impl FnOnce(&Asked<'_>) -> io::Result<Secret>,
         type_name: &mut dyn FnMut(&str) -> io::Result<String>,
     ) -> Ran {
         let arguments = arguments.iter().map(|text| (*text).to_owned()).collect();
@@ -82,7 +82,7 @@ impl Home {
     async fn run_with(
         &self,
         arguments: &[&str],
-        password: impl FnOnce(&str) -> io::Result<Secret>,
+        password: impl FnOnce(&Asked<'_>) -> io::Result<Secret>,
     ) -> Result<String, String> {
         let ran = self
             .run_on(arguments, "", password, &mut |_| panic!("asked for a name"))
@@ -139,7 +139,7 @@ impl Home {
     }
 }
 
-fn typed(password: &str) -> impl FnOnce(&str) -> io::Result<Secret> {
+fn typed(password: &str) -> impl FnOnce(&Asked<'_>) -> io::Result<Secret> {
     let password = Secret::new(password.to_owned());
     move |_| Ok(password)
 }
