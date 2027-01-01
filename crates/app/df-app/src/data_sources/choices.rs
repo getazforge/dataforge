@@ -1,7 +1,7 @@
 //! What a data source can be given, by its engine: the sections of its form and the
 //! values of its dropdowns.
 
-use df_core::connection::PasswordStorage;
+use df_core::connection::{PasswordStorage, SecretKind};
 use df_core::connection_form::ssl_modes;
 use df_driver_api::{Engine, SslMode};
 
@@ -69,6 +69,20 @@ pub fn storage_name(storage: PasswordStorage) -> &'static str {
         PasswordStorage::Keychain => "Forever",
         PasswordStorage::Session => "This session",
         PasswordStorage::Never => "Never",
+    }
+}
+
+const KEY_FILE: &str = "Key file";
+const PASSWORD: &str = "Password";
+
+/// How a bastion can be entered, as the dropdown names it.
+pub const SSH_AUTHS: [&str; 2] = [KEY_FILE, PASSWORD];
+
+/// The name of the kind that takes `secret`.
+pub fn ssh_auth_name(secret: SecretKind) -> &'static str {
+    match secret {
+        SecretKind::SshPassword => PASSWORD,
+        _ => KEY_FILE,
     }
 }
 

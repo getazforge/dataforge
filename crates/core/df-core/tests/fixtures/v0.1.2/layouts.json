@@ -1,0 +1,35 @@
+{
+  "layouts": [
+    {
+      "name": "Wide",
+      "docks": {
+        "left": {
+          "size": 320.5,
+          "open": true
+        },
+        "bottom": {
+          "size": 240.0,
+          "open": false
+        },
+        "right": {
+          "size": 410.0,
+          "open": true
+        }
+      }
+    },
+    {
+      "name": "Focus",
+      "docks": {
+        "left": {
+          "size": 180.0,
+          "open": false
+        },
+        "bottom": {
+          "size": 520.0,
+          "open": true
+        }
+      }
+    }
+  ],
+  "current": "Focus"
+}

@@ -1,0 +1,30 @@
+{
+  "config": {
+    "name": "shop-ddl",
+    "engine": "postgres",
+    "host": "",
+    "port": 1,
+    "database": "",
+    "user": null,
+    "read_only": false,
+    "ssl_mode": "disable"
+  },
+  "password_storage": "keychain",
+  "password_ref": null,
+  "application_name": null,
+  "ssh": null,
+  "ai_access": "off",
+  "ddl": {
+    "files": [
+      "/srv/demo/tables.sql",
+      "/srv/demo/views.sql"
+    ],
+    "mappings": [
+      {
+        "data_source": "shop-postgres",
+        "schema": "sales"
+      }
+    ]
+  },
+  "position": 7
+}
