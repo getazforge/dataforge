@@ -103,6 +103,7 @@ pub async fn sqlite() {
         )
         .await;
         sources_the_assistant_adds(&mut client, &home, file).await;
+        sources_the_assistant_edits(&mut client, &home).await;
         client.finish("Audit_pass1!").await;
         println!("sqlite: ok");
     }
@@ -249,4 +250,45 @@ async fn sources_the_assistant_adds(client: &mut Client, home: &std::path::Path,
         .await
         .unwrap_err();
     assert_eq!(error, "Redis is not supported yet");
+}
+
+/// `shop`, which ends without AI access.
+#[cfg(target_os = "linux")]
+async fn sources_the_assistant_edits(client: &mut Client, home: &std::path::Path) {
+    const SECRET: &str = "Audit_pass1!";
+    let before = crate::sources::saved(home, "shop");
+    for refused in [
+        json!({"source": "shop", "password": SECRET}),
+        json!({"source": "shop", "url": format!("sqlite://ann:{SECRET}@db")}),
+        json!({"source": "shop", "properties": {"password": SECRET}}),
+        json!({"source": "shop", "database": format!("file:shop?key={SECRET}")}),
+        json!({"source": "shop", "ai_access": "read_only"}),
+        json!({"source": "shop", "read_only": false}),
+        json!({"source": "shop", "environment": "development"}),
+        json!({"source": "shop", "tls_mode": "require"}),
+    ] {
+        let answer = client.call("edit_source", refused.clone()).await;
+        assert!(answer.is_err(), "{refused}");
+        assert!(!answer.unwrap_err().contains(SECRET), "{refused}");
+    }
+    assert_eq!(crate::sources::saved(home, "shop"), before);
+
+    let edit = json!({"source": "shop", "name": "store", "properties": {"busy_timeout": "100"}});
+    let edited = client.call("edit_source", edit).await.unwrap();
+    assert_eq!(
+        edited,
+        json!({"name": "store", "changed": ["name", "properties"], "ai_access": "read_only"})
+    );
+    let read = json!({"source": "store", "sql": "select 1"});
+    let rows = client.call("query", read.clone()).await.unwrap();
+    assert_eq!(rows["rows"], json!([["1"]]));
+
+    let edit = json!({"source": "store", "database": "other.sqlite"});
+    let edited = client.call("edit_source", edit).await.unwrap();
+    assert_eq!(
+        edited,
+        json!({"name": "store", "changed": ["database"], "ai_access": "off"})
+    );
+    let refused = client.call("query", read).await.unwrap_err();
+    assert_eq!(refused, "no data source called `store` has AI access");
 }

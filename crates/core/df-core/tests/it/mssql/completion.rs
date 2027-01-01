@@ -40,6 +40,20 @@ async fn an_alias_offers_its_columns_and_join_follows_the_foreign_key() {
     let inserts: Vec<_> = columns.iter().map(|s| s.insert.as_str()).collect();
     assert_eq!(inserts, ["id", "[Full Name]"]);
 
+    // Without a dot, the name both tables have is inserted with its alias.
+    let text = format!("select {from} join dbo.{child} c on p.id = c.[order]");
+    let offered = complete(
+        Engine::SqlServer,
+        &text,
+        "select ".len(),
+        None,
+        &mut explorer,
+    )
+    .await
+    .expect("completes");
+    let inserts: Vec<_> = offered.iter().map(|s| s.insert.as_str()).collect();
+    assert_eq!(inserts, ["p.id", "[Full Name]", "c.id", "[order]"]);
+
     let text = format!("select p.[Full Name]{from} join ");
     let joins = complete(Engine::SqlServer, &text, text.len(), None, &mut explorer)
         .await
