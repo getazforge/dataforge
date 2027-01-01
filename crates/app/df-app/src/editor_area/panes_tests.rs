@@ -15,7 +15,10 @@ use crate::workspace::Workspace;
 use crate::workspace::tests::{Folder, enabled_commands, open, open_in, write};
 
 /// Both editors of the active console: its own, and the second view's.
-fn views(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> [Entity<EditorState>; 2] {
+pub(super) fn views(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> [Entity<EditorState>; 2] {
     workspace.read_with(cx, |workspace, cx| {
         let editors = workspace.editors().read(cx);
         let console = &editors.consoles[&editors.active.expect("an active console")];
@@ -42,7 +45,12 @@ fn caret(view: &Entity<EditorState>, cx: &mut VisualTestContext) -> (u32, u32) {
 }
 
 /// Puts the user in `view`, at this place.
-fn go_to(view: &Entity<EditorState>, line: u32, column: u32, cx: &mut VisualTestContext) {
+pub(super) fn go_to(
+    view: &Entity<EditorState>,
+    line: u32,
+    column: u32,
+    cx: &mut VisualTestContext,
+) {
     cx.update(|window, cx| {
         view.focus_handle(cx).focus(window, cx);
     });
@@ -56,14 +64,18 @@ fn go_to(view: &Entity<EditorState>, line: u32, column: u32, cx: &mut VisualTest
 }
 
 /// Typed a key at a time, as a user does.
-fn type_text(text: &str, cx: &mut VisualTestContext) {
+pub(super) fn type_text(text: &str, cx: &mut VisualTestContext) {
     for key in text.chars() {
         cx.simulate_input(&key.to_string());
         cx.run_until_parked();
     }
 }
 
-fn run(command: super::PaneCommand, workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+pub(super) fn run(
+    command: super::PaneCommand,
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) {
     cx.update(|window, cx| {
         let editors = workspace.read(cx).editors().clone();
         editors.update(cx, |editors, cx| editors.run_in_panes(command, window, cx));

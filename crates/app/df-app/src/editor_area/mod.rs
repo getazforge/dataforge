@@ -12,6 +12,8 @@ mod files;
 #[cfg(test)]
 pub(crate) mod files_tests;
 mod opening;
+#[cfg(test)]
+mod options_tests;
 mod output_dock;
 mod panes;
 #[cfg(test)]
