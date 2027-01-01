@@ -332,6 +332,7 @@ impl DataSourcesPanel {
         let saved = self.shown_source().cloned();
         let profile = saved.as_ref().map(|saved| &saved.profile);
         self.inputs.show(saved.as_ref(), window, cx);
+        self.show_kept_secrets(window, cx);
         self.show_properties(profile.map(|profile| &profile.config), window, cx);
         if let Some(saved) = &saved {
             self.show_choices(saved, window, cx);

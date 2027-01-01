@@ -163,7 +163,7 @@ impl DataSourcesPanel {
         }
         if let Some(saved) = self.shown_source().cloned() {
             self.show_choices(&saved, window, cx);
-            self.inputs.show_kept_secrets(Some(&saved), window, cx);
+            self.show_kept_secrets(window, cx);
         }
     }
 
@@ -177,13 +177,19 @@ impl DataSourcesPanel {
         cx.notify();
     }
 
-    /// Turns the tunnel on with what its fields say, or off, which leaves them filled.
+    /// Turns the tunnel on with what its fields say, or off, which leaves them filled. A bastion
+    /// it already has keeps its file of known hosts.
     pub(super) fn use_ssh(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         let kind = self.ssh_secret_kind(cx);
         let (Ok(session), Some(id)) = (&mut self.session, self.selected) else {
             return;
         };
-        let server = on.then(|| self.inputs.ssh(kind, &session.known_hosts, cx));
+        let bastion = session
+            .editor
+            .get(id)
+            .and_then(|of| of.profile.ssh.as_ref());
+        let known_hosts = bastion.map_or(&session.known_hosts, |ssh| &ssh.server.known_hosts);
+        let server = on.then(|| self.inputs.ssh(kind, known_hosts, cx));
         // The data source is in the list, so it is not refused.
         let _ = session.editor.set_ssh(id, server);
         self.forget_outcome();
@@ -193,7 +199,7 @@ impl DataSourcesPanel {
         }
         if let Some(saved) = self.shown_source().cloned().filter(|_| on) {
             self.show_ssh_choices(&saved, window, cx);
-            self.inputs.show_kept_secrets(Some(&saved), window, cx);
+            self.show_kept_secrets(window, cx);
         }
         cx.notify();
     }

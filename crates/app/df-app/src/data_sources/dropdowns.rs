@@ -86,10 +86,19 @@ impl DataSourcesPanel {
         {
             // The data source is in the list, so it is not refused.
             let _ = session.editor.set_storage(shown, kind, storage);
-            self.inputs
-                .show_kept_secrets(session.editor.get(shown), window, cx);
+            self.show_kept_secrets(window, cx);
             self.forget_outcome();
             cx.notify();
+        }
+    }
+
+    /// Hints at the secrets that are kept, unless each connection asks for them.
+    pub(super) fn show_kept_secrets(&self, window: &mut Window, cx: &mut App) {
+        for kind in SecretKind::ALL {
+            let secret = self.shown_source().and_then(|saved| saved.secret(kind));
+            let kept = secret.is_some_and(|secret| secret.storage != PasswordStorage::Never)
+                && !self.lacks_secret(kind);
+            self.inputs.show_kept(kind, kept, window, cx);
         }
     }
 }

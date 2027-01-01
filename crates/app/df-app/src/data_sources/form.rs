@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use df_core::connection::{ConnectionProfile, PasswordStorage, SavedProfile, SecretKind};
+use df_core::connection::{ConnectionProfile, SavedProfile, SecretKind};
 use df_core::connection_form::{ConnectionFields, ConnectionForm};
 use df_core::{SshAuth, SshConfig};
 use df_driver_api::{ConnectionConfig, Engine, SslMode};
@@ -215,23 +215,13 @@ impl Inputs {
             self.get(field)
                 .update(cx, |input, cx| input.set_value(text, window, cx));
         }
-        self.show_kept_secrets(saved, window, cx);
     }
 
-    /// Hints at the secrets that are kept, unless each connection asks for them.
-    pub fn show_kept_secrets(
-        &self,
-        saved: Option<&SavedProfile>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        for kind in SecretKind::ALL {
-            let secret = saved.and_then(|saved| saved.secret(kind));
-            let kept = secret.is_some_and(|secret| secret.storage != PasswordStorage::Never);
-            self.get(Field::of_secret(kind)).update(cx, |input, cx| {
-                input.set_placeholder(if kept { HIDDEN } else { "" }, window, cx);
-            });
-        }
+    /// Hints at a secret that is kept.
+    pub fn show_kept(&self, kind: SecretKind, kept: bool, window: &mut Window, cx: &mut App) {
+        self.get(Field::of_secret(kind)).update(cx, |input, cx| {
+            input.set_placeholder(if kept { HIDDEN } else { "" }, window, cx);
+        });
     }
 
     /// Fills the URL from `profile`.

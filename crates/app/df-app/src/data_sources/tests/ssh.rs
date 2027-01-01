@@ -3,8 +3,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use df_core::SshAuth;
 use df_core::connection::{PasswordStorage, SecretKind};
+use df_core::{SshAuth, SshConfig};
 use forge_secrets::MemoryStore;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
@@ -43,6 +43,14 @@ fn kept(folder: &Folder, secrets: &Arc<MemoryStore>, kind: SecretKind) -> Option
     let saved = store.load("a").expect("it loads");
     let secret = store.secret(&saved, kind, |_| None).ok()?;
     secret.map(|secret| secret.to_string())
+}
+
+/// What the empty field of the bastion's password shows.
+fn hint(panel: &Entity<DataSourcesPanel>, cx: &mut VisualTestContext) -> String {
+    panel.read_with(cx, |panel, cx| {
+        let input = panel.inputs.get(Field::SshPassword).read(cx);
+        input.presentation().placeholder().to_string()
+    })
 }
 
 fn saved_auth(folder: &Folder) -> SshAuth {
@@ -85,6 +93,7 @@ fn each_way_into_the_bastion_has_its_own_fields_and_secret(cx: &mut TestAppConte
     let missing = label(SECRET_ERROR, cx);
     assert_eq!(missing.as_deref(), Some("Password required"));
     assert!(!panel.read_with(cx, |panel, _| panel.can_apply()));
+    assert_eq!(hint(&panel, cx), "", "none is kept yet");
     fill(Field::SshPassword, "swordfish", cx);
     let request = panel.read_with(cx, |panel, _| {
         panel.request(panel.selected.expect("one is shown"))
@@ -100,6 +109,7 @@ fn each_way_into_the_bastion_has_its_own_fields_and_secret(cx: &mut TestAppConte
     assert_no_file_holds(&folder.0, "swordfish");
     let shown = panel.read_with(cx, |panel, cx| panel.inputs.text(Field::SshPassword, cx));
     assert_eq!(shown, "");
+    assert_ne!(hint(&panel, cx), "", "one is kept");
 
     // Off and on again, before it is applied, is no change.
     click("source-use-ssh", cx);
@@ -154,4 +164,33 @@ fn an_ssh_password_that_cannot_be_kept_says_why_and_stays_typed(cx: &mut TestApp
         store(&folder).load("a").expect("it loads").profile.ssh,
         None
     );
+}
+
+#[gpui_kit::test]
+fn another_way_into_the_bastion_keeps_its_known_hosts(cx: &mut TestAppContext) {
+    let folder = Folder::new("ssh-known-hosts");
+    save(&folder, &["a"]);
+    let mut saved = store(&folder).load("a").expect("it loads");
+    let server = SshConfig {
+        host: "bastion".into(),
+        port: 22,
+        user: "ops".into(),
+        auth: SshAuth::KeyFile("/keys/id_rsa".into()),
+        known_hosts: "/keys/known_hosts".into(),
+    };
+    saved.profile.ssh = Some(server.clone().into());
+    store(&folder).save(&saved, None).expect("it saves");
+    let (workspace, cx) = open_on(&folder, Arc::new(MemoryStore::default()), cx);
+    let panel = panel(&workspace, cx);
+    click(Section::Ssh.id(), cx);
+    choose_auth(&panel, "Password", cx);
+    fill(Field::SshPassword, "swordfish", cx);
+    click("source-apply", cx);
+
+    let ssh = store(&folder).load("a").expect("it loads").profile.ssh;
+    let expected = SshConfig {
+        auth: SshAuth::Password,
+        ..server
+    };
+    assert_eq!(ssh.expect("it has a bastion").server, expected);
 }
