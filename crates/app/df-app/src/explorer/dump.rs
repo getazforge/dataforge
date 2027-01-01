@@ -1,7 +1,7 @@
 //! "Dump" of a schema, or of the database that holds the schemas, and "Restore" into it.
 
 use df_core::commands::Command;
-use df_core::dump::{RestoreOptions, Script, dump_tools};
+use df_core::dump::{RestoreOptions, dump_tools};
 use df_driver_api::Engine;
 use gpui_kit::component::WindowExt;
 use gpui_kit::*;
@@ -108,13 +108,13 @@ impl ExplorerPanel {
         cx: &mut Context<Self>,
     ) {
         let source = backend.source_name();
-        // A script that connects goes there, and not into the database chosen.
-        let connected = options.script.as_ref().map(Script::databases);
-        let databases = match connected {
-            Some(databases) if !databases.is_empty() => databases,
-            _ => std::slice::from_ref(&options.database),
+        // A script that connects goes there too, or only there.
+        let chosen = options.database.as_str();
+        let databases = match &options.script {
+            Some(script) => script.databases(chosen),
+            None => vec![chosen],
         };
-        let last = databases.last().cloned().unwrap_or_default();
+        let last = databases.last().copied().unwrap_or(chosen).to_owned();
         let production = production::is_production(&source, cx);
         let title = format!("Restore into {} on {source}?", databases.join(", "));
         let shown = command_line.clone();
