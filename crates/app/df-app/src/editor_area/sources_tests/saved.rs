@@ -9,11 +9,11 @@ fn save(store: &ProfileStore, name: &str) {
     store.save(&saved, None).expect("the folder is writable");
 }
 
-fn store(folder: &Folder) -> ProfileStore {
+pub(super) fn store(folder: &Folder) -> ProfileStore {
     profile_store(&folder.0, Arc::new(MemoryStore::default()))
 }
 
-fn tab(source: &str, text: &str) -> SavedTab {
+pub(super) fn tab(source: &str, text: &str) -> SavedTab {
     SavedTab {
         data_source: source.to_owned(),
         text: text.to_owned(),
@@ -22,7 +22,7 @@ fn tab(source: &str, text: &str) -> SavedTab {
 }
 
 /// A window on the sources `a`, `b` and `c` as saved, with these tabs from last time.
-fn open_saved<'a>(
+pub(super) fn open_saved<'a>(
     folder: &Folder,
     tabs: &[SavedTab],
     cx: &'a mut TestAppContext,
@@ -57,7 +57,10 @@ fn reload(sources: &Entity<Sources>, renamed: &[(&str, &str)], cx: &mut VisualTe
 }
 
 /// The ids in the explorer of the sources, in order, by name.
-fn roots(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(String, String)> {
+pub(super) fn roots(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Vec<(String, String)> {
     workspace.read_with(cx, |workspace, cx| {
         let explorer = workspace.explorer().read(cx);
         let sources = explorer.sources();
@@ -175,7 +178,7 @@ fn the_tree_follows_the_saved_sources_and_keeps_what_is_expanded(cx: &mut TestAp
 }
 
 /// A window with `s.t` of `b` open and one change waiting, and one with the form of `b`.
-fn open_form_of_b<'a>(
+pub(super) fn open_form_of_b<'a>(
     folder: &Folder,
     cx: &'a mut TestAppContext,
 ) -> (
@@ -196,7 +199,7 @@ fn open_form_of_b<'a>(
 }
 
 /// Types `text` over what the input `id` holds.
-fn retype(id: &'static str, text: &str, cx: &mut VisualTestContext) {
+pub(super) fn retype(id: &'static str, text: &str, cx: &mut VisualTestContext) {
     click(id, cx);
     cx.simulate_keystrokes("secondary-a");
     type_text(text, cx);
@@ -228,7 +231,7 @@ fn page() -> Page {
     })
 }
 
-fn port_of_b(folder: &Folder) -> u16 {
+pub(super) fn port_of_b(folder: &Folder) -> u16 {
     let saved = store(folder).load("b").expect("it is saved");
     saved.profile.config.port
 }

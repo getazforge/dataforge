@@ -7,6 +7,7 @@ use df_core::connection::BundledDriver;
 use df_core::connection_form::SourceId;
 use gpui_kit::*;
 
+use super::change::saved_as;
 use super::choices::Section;
 use super::form::Field;
 use super::picker::{EnginePicker, PickerEvent};
@@ -86,11 +87,7 @@ impl DataSourcesPanel {
         let Ok(session) = &self.session else {
             return;
         };
-        let mut names = session.editor.stored_names();
-        let saved = names.find_map(|(id, stored)| (stored == name).then_some(id));
-        drop(names);
-        let saved = saved.filter(|id| session.editor.get(*id).is_some());
-        if let Some(saved) = saved {
+        if let Some(saved) = saved_as(&session.editor, name) {
             self.switch_to(saved, window, cx);
         }
     }
