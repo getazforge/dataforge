@@ -77,6 +77,7 @@ pub(super) fn may_have_moved(
         _ if !succeeded => true,
         TxEffect::Ends | TxEffect::RollsBack | TxEffect::Chains => true,
         TxEffect::Begins => goes_on_to_move(engine, statement),
+        TxEffect::ReturnsToSavepoint => false,
         TxEffect::None => engine == Engine::SqlServer && moves_from_inside(&words(statement.text)),
     }
 }

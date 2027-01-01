@@ -69,8 +69,9 @@ fn words(statement: &[Token], script: &str) -> Vec<String> {
 
 fn statement_may_write(dialect: Dialect, words: &[String]) -> bool {
     let has = |listed: &[&str]| words.iter().any(|word| listed.contains(&word.as_str()));
-    let Some(first) = words.first() else {
-        return false;
+    // `(select 1) union (select 2)` reads.
+    let Some(first) = words.iter().find(|word| *word != "(") else {
+        return !words.is_empty();
     };
     match first.as_str() {
         // What it shows can be named as a change is: `show create table`.
@@ -94,6 +95,7 @@ mod tests {
             (Postgres, "select * from orders"),
             (Postgres, "with a as (select 1) select * from a"),
             (Postgres, "explain select 1"),
+            (Postgres, "(select 1) union (select 2)"),
             (Postgres, "begin; commit"),
             (Postgres, "start transaction; release savepoint a"),
             (Postgres, "set search_path to sales"),
@@ -145,6 +147,7 @@ mod tests {
             (SqlServer, "select [open"),
             (Postgres, "frobnicate the table"),
             (Postgres, "?"),
+            (Postgres, "("),
         ] {
             assert!(may_write(dialect, sql), "{sql}");
         }

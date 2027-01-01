@@ -27,6 +27,8 @@ pub struct Diagram {
 pub struct Node {
     pub table: String,
     pub columns: Vec<ColumnInfo>,
+    /// The names of the primary key's columns; empty without one.
+    pub primary_key: Vec<String>,
     pub position: Position,
     opened_at: Position,
 }
@@ -108,8 +110,10 @@ impl Diagram {
                     column: index % width,
                     row: index / width,
                 };
+                let primary_key = details.primary_key().map(|key| key.columns.clone());
                 Node {
                     table,
+                    primary_key: primary_key.unwrap_or_default(),
                     columns: details.columns,
                     position,
                     opened_at: position,

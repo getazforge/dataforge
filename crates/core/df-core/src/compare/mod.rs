@@ -115,7 +115,8 @@ pub struct Comparison {
     pub tables: Vec<ComparedTable>,
     pub differences: Vec<Difference>,
     /// The positions in `differences` of those chosen to be left as they are; with them go
-    /// the indexes that [`Comparison::held_by`] gives.
+    /// the differences that [`Comparison::held_by`] gives, and the foreign keys of new
+    /// tables that need them.
     pub left_out: BTreeSet<usize>,
     /// Tables of either side that are not ordinary ones, so were not compared.
     pub skipped: Vec<String>,
@@ -123,6 +124,8 @@ pub struct Comparison {
     pub not_compared: Vec<NotCompared>,
 }
 
+#[cfg(test)]
+mod held_tests;
 #[cfg(test)]
 mod read_tests;
 #[cfg(test)]

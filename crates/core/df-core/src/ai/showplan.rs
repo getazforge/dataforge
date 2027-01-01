@@ -10,6 +10,9 @@ use super::AiError;
 
 const NOT_A_SELECT: &str = "SQL Server does not see a single plain select";
 
+/// What the plan calls a `select`; the second is one that reads no table.
+const SELECTS: [&str; 2] = ["SELECT", "SELECT WITHOUT QUERY"];
+
 /// The estimated plan of `sql`, which is not run, once it shows exactly one `select`.
 pub(super) async fn of_one_select(session: &mut dyn Session, sql: &str) -> Result<RowSet, AiError> {
     session.execute(SET_MSSQL_SHOWPLAN_ON, 1).await?;
@@ -50,7 +53,7 @@ fn is_one_select(xml: &str) -> bool {
     first.tag_name().name() == "StmtSimple"
         && first
             .attribute("StatementType")
-            .is_some_and(|kind| kind == "SELECT")
+            .is_some_and(|kind| SELECTS.contains(&kind))
 }
 
 #[cfg(test)]
@@ -68,6 +71,8 @@ mod tests {
     fn only_one_select_statement_counts() {
         let select = "<StmtSimple StatementType=\"SELECT\"/>";
         assert!(is_one_select(&plan(select)));
+        let no_table = "<StmtSimple StatementType=\"SELECT WITHOUT QUERY\"/>";
+        assert!(is_one_select(&plan(no_table)));
         for refused in [
             "",
             "<StmtSimple StatementType=\"SELECT INTO\"/>",

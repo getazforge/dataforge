@@ -1,6 +1,6 @@
 [package]
 name = "df-cli"
-description = "`dataforge-cli`: the saved data sources from the command line"
+description = "`dataforge-cli`: the saved data sources and their queries from the command line"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,10 +15,11 @@ path = "src/main.rs"
 anyhow.workspace = true
 df-core.workspace = true
 df-driver-api.workspace = true
+df-sql.workspace = true
 forge-secrets.workspace = true
 rpassword.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-std"] }
 
 [lints]
 workspace = true

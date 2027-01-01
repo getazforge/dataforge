@@ -8,7 +8,7 @@ use super::{Setup, Workspace};
 use crate::backend::{PasswordRequest, Sources};
 use crate::explorer::{
     AddDataSourceRequested, CompareRequested, DataSourcesRequested, DesignerRequested,
-    DisconnectRequested, ExplorerPanel, NewQueryFileRequested, NewQueryRequested,
+    DiagramRequested, DisconnectRequested, ExplorerPanel, NewQueryFileRequested, NewQueryRequested,
     SourceChangeRequested, UsagesRequested,
 };
 use crate::notifications::{self, Notice};
@@ -28,6 +28,7 @@ pub(super) struct Events {
     _change_source: Subscription,
     _new_file: Subscription,
     _designer: Subscription,
+    _diagram: Subscription,
     _structure: Subscription,
     _passwords: Task<()>,
 }
@@ -105,6 +106,15 @@ pub(super) fn watch(
                 .update(cx, |windows, cx| windows.open_designer(requested, cx));
         },
     );
+    let diagram = cx.subscribe_in(
+        explorer,
+        window,
+        |this, _, requested: &DiagramRequested, window, cx| {
+            this.editors.update(cx, |editors, cx| {
+                editors.open_diagram(requested, window, cx)
+            });
+        },
+    );
     let structure = cx.subscribe_in(
         explorer,
         window,
@@ -133,6 +143,7 @@ pub(super) fn watch(
         _data_sources: data_sources,
         _new_file: new_file,
         _designer: designer,
+        _diagram: diagram,
         _structure: structure,
         _disconnect: disconnect,
         _new_query: new_query,

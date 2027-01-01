@@ -13,6 +13,7 @@ mod update;
 mod where_clause;
 mod xlsx;
 
+pub use crate::dump::file::Output as NewFile;
 pub use in_list::to_in_list;
 pub use insert::to_insert;
 pub use markdown::to_markdown;
@@ -103,6 +104,16 @@ pub async fn to_file(
 ) -> Result<u64, CoreError> {
     let output = Output::File(path);
     export_table(session, sql, None, output, options, cancel, progress).await
+}
+
+/// Writes the rows of a running statement to `out` as they are read, and returns how many.
+pub async fn to_writer(
+    rows: &mut dyn RowStream,
+    out: &mut (dyn AsyncWrite + Send + Unpin),
+    options: ExportOptions,
+) -> Result<u64, CoreError> {
+    let cancel = AtomicBool::new(false);
+    write(rows, None, out, options, &cancel, &mut |_| {}).await
 }
 
 /// [`to_file`] for the rows of `table`, which INSERT statements write into and UPDATE

@@ -58,11 +58,15 @@ impl Comparison {
         });
         for (_, difference) in scripted {
             match difference {
-                Difference::MissingTable { table, definition } => missing.push(Named {
-                    schema,
-                    name: table,
-                    definition: definition.clone(),
-                }),
+                Difference::MissingTable { table, definition } => {
+                    let mut definition = definition.clone();
+                    definition.constraints.retain(|key| !self.holds_key(key));
+                    missing.push(Named {
+                        schema,
+                        name: table,
+                        definition,
+                    });
+                }
                 Difference::ExtraTable { table, definition } => extra.push((table, definition)),
                 Difference::MissingColumn { table, column } => {
                     add_columns.push(ddl::add_column(schema, table, &table::column(column)));
