@@ -344,7 +344,10 @@ async fn a_script_that_creates_its_database_is_restored_into_the_one_it_names() 
 
     let (script, untouched) = restored.unwrap();
     let script = script.expect("psql restores it");
-    assert_eq!(script.databases(), [database]);
+    assert_eq!(
+        script.databases("postgres"),
+        ["postgres", database.as_str()]
+    );
     assert!(untouched);
 }
 
