@@ -1,4 +1,4 @@
-use df_core::diagram::Diagram;
+use df_core::diagram::{Described, Diagram};
 use df_core::{CoreError, DiagramCloseOutcome, Position};
 use df_driver_api::{ColumnInfo, ForeignKey, KeyInfo, TableDetails};
 use gpui_kit::test::TestWindowExt;
@@ -9,7 +9,7 @@ use gpui_kit::{
 
 use super::DiagramPanel;
 use super::camera::Camera;
-use super::geometry::Layout;
+use super::geometry::{Layout, Shown};
 use super::mouse::move_card;
 use crate::backend::{BrowseCommand, Command};
 use crate::explorer::tests::{
@@ -17,7 +17,7 @@ use crate::explorer::tests::{
 };
 use crate::workspace::Workspace;
 
-type Reply = tokio::sync::oneshot::Sender<Result<Diagram, CoreError>>;
+pub(super) type Reply = tokio::sync::oneshot::Sender<Result<Diagram, CoreError>>;
 
 fn column(name: &str) -> ColumnInfo {
     ColumnInfo {
@@ -29,7 +29,7 @@ fn column(name: &str) -> ColumnInfo {
 }
 
 /// A table with the key `id` and a column `<table>_id` per table it points to.
-fn table(name: &str, points_to: &[&str]) -> (String, TableDetails) {
+pub(super) fn table(name: &str, points_to: &[&str]) -> Described {
     let pointing = |to: &str| format!("{to}_id");
     let mut columns = vec![column("id"), column("note")];
     columns.extend(points_to.iter().map(|to| column(&pointing(to))));
@@ -50,12 +50,12 @@ fn table(name: &str, points_to: &[&str]) -> (String, TableDetails) {
         }],
         ..TableDetails::default()
     };
-    (name.to_owned(), details)
+    Described::table(name, details)
 }
 
 /// Three tables on a grid of two columns, and a key of each kind: to a table at the left,
 /// to one above, and to itself.
-fn shop() -> Diagram {
+pub(super) fn shop() -> Diagram {
     let tables = vec![
         table("customers", &[]),
         table("orders", &["customers"]),
@@ -64,7 +64,10 @@ fn shop() -> Diagram {
     Diagram::from_tables("s", tables)
 }
 
-fn asked(commands: &mut Commands, cx: &mut VisualTestContext) -> Option<(String, Reply)> {
+pub(super) fn asked(
+    commands: &mut Commands,
+    cx: &mut VisualTestContext,
+) -> Option<(String, Reply)> {
     cx.run_until_parked();
     std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
         Command::Browse(BrowseCommand::Diagram(schema, reply)) => Some((schema, reply)),
@@ -72,7 +75,7 @@ fn asked(commands: &mut Commands, cx: &mut VisualTestContext) -> Option<(String,
     })
 }
 
-fn draw(cx: &mut VisualTestContext) {
+pub(super) fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| window.render_frame(cx));
     cx.run_until_parked();
@@ -90,12 +93,15 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &mut VisualTes
     (workspace, commands, cx)
 }
 
-fn panels(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<Entity<DiagramPanel>> {
+pub(super) fn panels(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Vec<Entity<DiagramPanel>> {
     cx.run_until_parked();
     workspace.read_with(cx, |workspace, cx| workspace.editors().read(cx).diagrams())
 }
 
-fn card(index: usize, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+pub(super) fn card(index: usize, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
     draw(cx);
     cx.update(|window, _| {
         let card = window.try_find(("diagram-card", index))?;
@@ -104,14 +110,14 @@ fn card(index: usize, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
 }
 
 /// Drags a card by its title this far.
-fn drag(index: usize, by: (f32, f32), cx: &mut VisualTestContext) {
+pub(super) fn drag(index: usize, by: (f32, f32), cx: &mut VisualTestContext) {
     let card = card(index, cx).expect("the card is on screen");
     let from = card.origin + point(px(20.), px(10.));
     cx.update(|window, cx| window.drag(from, from + point(px(by.0), px(by.1)), cx));
     draw(cx);
 }
 
-fn close(panel: &Entity<DiagramPanel>, cx: &mut VisualTestContext) {
+pub(super) fn close(panel: &Entity<DiagramPanel>, cx: &mut VisualTestContext) {
     let id = panel.entity_id();
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -120,7 +126,7 @@ fn close(panel: &Entity<DiagramPanel>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn cell(column: usize, row: usize) -> Position {
+pub(super) fn cell(column: usize, row: usize) -> Position {
     Position { column, row }
 }
 
@@ -305,7 +311,7 @@ fn a_cell_is_the_one_nearest_to_where_a_card_is() {
     let mut diagram = shop();
     // An empty row between two with cards.
     move_card(&mut diagram, 2, cell(3, 2));
-    let layout = Layout::of(&diagram);
+    let layout = Layout::of(&diagram, Shown::default());
     for row in 0..6 {
         for column in 0..4 {
             let origin = layout.origin_of(cell(column, row));
@@ -321,7 +327,7 @@ fn a_cell_is_the_one_nearest_to_where_a_card_is() {
 #[test]
 fn the_cards_do_not_overlap_and_the_lines_touch_their_sides() {
     let diagram = shop();
-    let layout = Layout::of(&diagram);
+    let layout = Layout::of(&diagram, Shown::default());
     let [customers, orders, staff] = layout.cards() else {
         panic!("three cards");
     };
@@ -341,7 +347,8 @@ fn the_cards_do_not_overlap_and_the_lines_touch_their_sides() {
         ]
     );
     // Two keys of a table start at rows of their own, and so do their names.
-    assert!(!lines[1].label.intersects(&lines[2].label));
+    let [first, second] = [lines[1], lines[2]].map(|line| line.label.expect("it is named"));
+    assert!(!first.intersects(&second));
 }
 
 #[test]

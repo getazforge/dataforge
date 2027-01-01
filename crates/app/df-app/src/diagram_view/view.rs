@@ -1,29 +1,24 @@
 //! Drawing the diagram: only what is on screen, and the columns only at a size they can be
 //! read at.
 
-use df_core::diagram::{Diagram, Edge, Node};
-use gpui_kit::assets::IconName;
+use df_core::diagram::{Diagram, Edge};
 use gpui_kit::component::button::Button;
+use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme, ElementExt, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, ElementExt, Sizable, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::camera::Camera;
-use super::geometry::{self, HEADER, Layout, Line, ROW, Row};
+use super::cards::{card, note_card};
+use super::geometry::{Layout, Line};
 use super::mouse::Drag;
-use super::{DiagramPanel, Reading, zoom};
+use super::{DiagramPanel, Reading, menu, zoom};
 use crate::dialog::message;
 
 /// The smallest size the columns and the names of the lines are drawn at.
-const READABLE: f32 = 0.35;
-const TITLE_TEXT: Pixels = px(13.);
-/// The name of a table whose columns are not drawn, in the pixels of the screen.
-const FAR_TITLE_TEXT: Pixels = px(9.);
-const TEXT: Pixels = px(12.);
+pub(super) const READABLE: f32 = 0.35;
 const LABEL_TEXT: Pixels = px(10.);
-const SIDE: Pixels = px(8.);
-const KEY_ICON: Pixels = px(11.);
 /// The arrow at the table a line points to.
 const ARROW: Size<Pixels> = size(px(8.), px(8.));
 
@@ -57,10 +52,10 @@ impl Render for DiagramPanel {
                             .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
                     )
                     .into_any_element(),
-                Reading::Done(diagram) if diagram.nodes().is_empty() => centred()
+                Reading::Done(diagram) if layout_is_empty(diagram) => centred()
                     .child(message(
                         "diagram-empty",
-                        "No tables".into(),
+                        "No tables or views".into(),
                         cx.theme().muted_foreground,
                     ))
                     .into_any_element(),
@@ -91,7 +86,7 @@ impl DiagramPanel {
 
     fn drawing(&self, diagram: &Diagram, cx: &Context<Self>) -> impl IntoElement + use<> {
         let camera = self.camera;
-        let mut layout = Layout::of(diagram);
+        let mut layout = Layout::of(diagram, self.parts);
         let mut target = None;
         let mut dragged = None;
         if let Some(Drag::Card { index, at, .. }) = self.drag {
@@ -107,34 +102,56 @@ impl DiagramPanel {
             .iter()
             .enumerate()
             .filter_map(|(index, edge)| Some((index, edge, layout.line(diagram, edge)?)))
-            .filter(|(.., line)| on_screen(line.bounds()) || on_screen(line.label))
+            .filter(|(.., line)| on_screen(line.bounds()) || line.label.is_some_and(on_screen))
             .collect();
         let readable = camera.zoom() >= READABLE;
-        let labels = lines
-            .iter()
-            .filter(|(.., line)| readable && on_screen(line.label));
-        let labels: Vec<_> = labels
-            .map(|(index, edge, line)| label(*index, edge, line, camera, cx))
-            .collect();
-        let mut cards: Vec<usize> = (0..diagram.nodes().len())
+        let labels = lines.iter().filter_map(|(index, edge, line)| {
+            let at = line.label.filter(|at| readable && on_screen(*at))?;
+            Some(label(*index, edge, line, at, camera, cx))
+        });
+        let labels: Vec<_> = labels.collect();
+        let mut cards: Vec<usize> = (0..layout.cards().len())
             .filter(|index| on_screen(layout.cards()[*index]))
             .collect();
         // The one being dragged goes over the others.
         cards.sort_by_key(|index| Some(*index) == dragged);
         let cards = cards.into_iter().map(|index| {
             let bounds = camera.bounds_on_canvas(layout.cards()[index]);
-            card(index, &diagram.nodes()[index], bounds, camera, cx).on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    // The canvas would be dragged too.
-                    cx.stop_propagation();
-                    this.focus_handle.focus(window, cx);
-                    this.grab_card(index, event.position);
-                }),
-            )
+            let note = index.checked_sub(diagram.nodes().len());
+            let drawn = match note {
+                Some(at) => note_card(at, &diagram.notes()[at], bounds, camera, cx),
+                None => card(
+                    index,
+                    &diagram.nodes()[index],
+                    self.parts,
+                    bounds,
+                    camera,
+                    cx,
+                ),
+            };
+            let panel = cx.weak_entity();
+            drawn
+                .test_support()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        // The canvas would be dragged too.
+                        cx.stop_propagation();
+                        this.focus_handle.focus(window, cx);
+                        match note {
+                            Some(at) if event.click_count == 2 => this.edit_note(at, window, cx),
+                            _ => this.grab_card(index, event.position),
+                        }
+                    }),
+                )
+                .context_menu(move |menu, _, cx| match note {
+                    Some(at) => menu::of_note(menu, &panel, at),
+                    None => menu::of_card(menu, &panel, index, cx),
+                })
         });
         let cards: Vec<_> = cards.collect();
         let lines = lines.into_iter().map(|(.., line)| line).collect();
+        let panel = cx.weak_entity();
         div()
             .id("diagram-canvas")
             .test_support()
@@ -161,10 +178,15 @@ impl DiagramPanel {
             .child(curves(lines, camera, cx))
             .children(labels)
             .children(cards)
+            .context_menu(move |menu, window, _| menu::of_canvas(menu, &panel, window))
     }
 }
 
-fn placed(bounds: Bounds<Pixels>) -> Div {
+fn layout_is_empty(diagram: &Diagram) -> bool {
+    diagram.nodes().is_empty() && diagram.notes().is_empty()
+}
+
+pub(super) fn placed(bounds: Bounds<Pixels>) -> Div {
     div()
         .absolute()
         .left(bounds.left())
@@ -173,89 +195,12 @@ fn placed(bounds: Bounds<Pixels>) -> Div {
         .h(bounds.size.height)
 }
 
-fn card(
-    index: usize,
-    node: &Node,
-    bounds: Bounds<Pixels>,
-    camera: Camera,
-    cx: &App,
-) -> impl InteractiveElement + IntoElement + use<> {
-    let theme = cx.theme();
-    let zoom = camera.zoom();
-    let readable = zoom >= READABLE;
-    let title = h_flex()
-        .px(SIDE * zoom)
-        .bg(theme.secondary)
-        .font_weight(FontWeight::SEMIBOLD)
-        .map(|title| {
-            if readable {
-                title.h(HEADER * zoom).text_size(TITLE_TEXT * zoom)
-            } else {
-                title.size_full().text_size(FAR_TITLE_TEXT)
-            }
-        })
-        .child(div().min_w_0().truncate().child(node.table.clone()));
-    let contents = readable.then(|| geometry::contents(node));
-    let (rows, divider) = contents.map_or_else(Default::default, |it| (it.rows, it.divider));
-    placed(bounds)
-        .id(("diagram-card", index))
-        .test_support()
-        .role(Role::Group)
-        .aria_label(node.table.clone())
-        .overflow_hidden()
-        .rounded(px(4.) * zoom)
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.popover)
-        .cursor_grab()
-        .text_size(TEXT * zoom)
-        .child(title)
-        .children(divider.map(|top| {
-            let line = div().absolute().left_0().right_0().top(top * zoom);
-            line.border_t_1().border_color(theme.border)
-        }))
-        // Each at its own height: one after the other, what is rounded off would add up.
-        .children(rows.iter().map(|shown| row(shown, zoom, cx)))
-}
-
-fn row(row: &Row<'_>, zoom: f32, cx: &App) -> impl IntoElement + use<> {
-    let theme = cx.theme();
-    h_flex()
-        .absolute()
-        .left_0()
-        .right_0()
-        .top(row.top * zoom)
-        .h(ROW * zoom)
-        .px(SIDE * zoom)
-        .gap(px(6.) * zoom)
-        .line_height(ROW * zoom)
-        .children(row.is_key.then(|| {
-            Icon::new(IconName::KeyRound)
-                .with_size(KEY_ICON * zoom)
-                .flex_none()
-                .text_color(theme.primary)
-        }))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(row.column.name.clone()),
-        )
-        .child(
-            div()
-                .max_w(relative(0.6))
-                .truncate()
-                .text_color(theme.muted_foreground)
-                .child(row.column.type_name.clone()),
-        )
-}
-
 /// The columns of a foreign key and those they point to.
 fn label(
     index: usize,
     edge: &Edge,
     line: &Line,
+    at: Bounds<Pixels>,
     camera: Camera,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -264,9 +209,9 @@ fn label(
         edge.columns.join(", "),
         edge.referenced_columns.join(", ")
     );
-    let bounds = camera.bounds_on_canvas(line.label);
+    let bounds = camera.bounds_on_canvas(at);
     // Beside the card the line leaves.
-    let to_the_left = line.label.left() < line.from.x;
+    let to_the_left = at.left() < line.from.x;
     placed(bounds)
         .id(("diagram-line", index))
         .test_support()
