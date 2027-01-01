@@ -1,4 +1,4 @@
-//! Values PostgreSQL would round or cut without saying so.
+//! Values a server would round or cut without saying so.
 
 use df_core::Format;
 use df_core::import::{ImportOptions, OnError};
@@ -158,4 +158,37 @@ async fn a_domain_refuses_what_its_base_type_does() {
     let select = format!("select total::text, code::text from {schema}.exact");
     let stored = ["1.50", "abc"].map(|text| Some(text.to_owned()));
     assert_eq!(place.rows(&select).await, [stored]);
+}
+
+#[tokio::test]
+async fn sqlite_refuses_the_digits_a_number_would_lose() {
+    // SQLite's is the first, and always there.
+    let mut place = places("sqlite_exact").await.swap_remove(0);
+    place
+        .run("create table exact (price decimal, count integer)")
+        .await;
+    for (column, type_name, value) in [
+        ("price", "decimal", "12345678901234567890.5"),
+        ("price", "decimal", "0.1234567890123456789"),
+        ("count", "INTEGER", "18446744073709551616"),
+    ] {
+        let path = place.write(&format!("{column}\n{value}\n"));
+        let stopped = place.import(&path, "exact", options(Format::Csv)).await;
+        let stopped = stopped.expect_err(value).to_string();
+        let told = format!("line 2, column {column}, invalid {type_name} `{value}`");
+        assert_eq!(stopped, format!("no row was imported: {told}"));
+    }
+    let path = place.write("price,count\n1.5,9223372036854775807\n42,\nabc,\n");
+    let report = place.import(&path, "exact", options(Format::Csv)).await;
+    assert_eq!(report.unwrap().imported, 3);
+    let stored = place
+        .rows("select quote(price), quote(count) from exact")
+        .await;
+    let expected = [
+        ["1.5", "9223372036854775807"],
+        ["42", "NULL"],
+        ["'abc'", "NULL"],
+    ];
+    let expected = expected.map(|row| row.map(|text| Some(text.to_owned())));
+    assert_eq!(stored, expected);
 }
