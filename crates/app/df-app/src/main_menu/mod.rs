@@ -6,6 +6,8 @@ mod items;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]
+pub(crate) mod tests_edit;
+#[cfg(test)]
 mod tests_navigation;
 
 pub use bar::main_menu;

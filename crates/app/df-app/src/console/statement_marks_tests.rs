@@ -47,6 +47,7 @@ fn answer(sql: &str, reply: Reply, failing: Option<usize>, cx: &mut VisualTestCo
             statements: statements.collect(),
             not_run: split.len() - ran,
             transaction: None,
+            stored_by_chain: 0,
         },
         tx_state: TxState::Idle,
     };

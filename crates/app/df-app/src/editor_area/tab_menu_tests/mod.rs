@@ -161,6 +161,7 @@ fn begin_transaction(commands: &mut Commands, cx: &mut VisualTestContext) {
             statements: Vec::new(),
             not_run: 0,
             transaction: None,
+            stored_by_chain: 0,
         },
         tx_state: TxState::InTransaction,
     };

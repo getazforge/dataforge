@@ -1,6 +1,7 @@
 //! The data sources window: the saved connection profiles, edited as a whole and written
 //! when applied.
 
+mod change;
 mod choices;
 mod connection_test;
 mod ddl;
@@ -28,13 +29,13 @@ use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::*;
 
 use crate::backend::{SourceKey, Sources};
-use crate::source_label;
 use crate::windows::CloseRequested;
+pub use change::{SourceChange, not_saved, removal_question};
 pub use choices::{STORAGES, storage_name};
 use choices::{Section, ssl_mode_name, ssl_mode_names};
 use connection_test::Test;
 use form::{Field, Inputs};
-pub use label::ai_access_name;
+pub use label::{ai_access_name, color_mark, color_title, colors};
 pub use picker::{EnginePicker, PICKER_WIDTH, PickerEvent};
 use session::{Session, Written};
 
@@ -241,11 +242,8 @@ impl DataSourcesPanel {
         let Ok(session) = &mut self.session else {
             return;
         };
+        written.show(&session.store, &self.sources, cx);
         session.editor = written.editor;
-        // Also when something failed: the rest is written.
-        source_label::reload(&session.store, cx);
-        self.sources
-            .update(cx, |sources, cx| sources.reload(&written.renamed, cx));
         session.forget_written();
         // A password that is still to write stays in its field.
         let unwritten = self.selected.filter(|selected| {

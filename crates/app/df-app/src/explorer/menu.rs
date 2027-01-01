@@ -12,6 +12,7 @@ use super::bookmarks::Target;
 use super::dump::runs_on_database;
 use super::folders::{self, Arranged, folder_path};
 use super::model::{Kind, Node};
+use super::source_changes;
 use super::{
     Connection, DataSourcesRequested, DisconnectRequested, ExplorerPanel, NewQueryRequested,
 };
@@ -93,9 +94,12 @@ pub fn build(
     };
     match source.and_then(|key| explorer.root(key)) {
         Some(root) => {
-            let target = Target::Source(root.backend.key());
+            let (key, connection) = (root.backend.key(), root.connection);
+            let target = Target::Source(key);
             let bookmarked = explorer.is_bookmarked(&target);
-            let menu = source_menu(menu, root.backend.key(), root.connection, panel).separator();
+            let menu = source_changes::new_submenu(menu, panel, window, cx).separator();
+            let menu = source_menu(menu, key, connection, panel).separator();
+            let menu = source_changes::change_items(menu, key, panel, window, cx).separator();
             let bookmark = folders::item(
                 "source-bookmark",
                 "Bookmark",
@@ -103,14 +107,15 @@ pub fn build(
                 panel,
                 move |this, _, cx| this.toggle_bookmark(&target, cx),
             );
-            let what = Arranged::Source(root.backend.key());
-            folders::move_submenu(
+            let what = Arranged::Source(key);
+            let menu = folders::move_submenu(
                 menu.item(bookmark.checked(bookmarked)),
                 what,
                 panel,
                 window,
                 cx,
-            )
+            );
+            source_changes::remove_item(menu.separator(), key, panel)
         }
         None => menu,
     }

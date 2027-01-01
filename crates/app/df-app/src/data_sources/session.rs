@@ -6,7 +6,10 @@ use std::sync::Arc;
 use df_core::connection::{ProfileStore, SavedProfile};
 use df_core::connection_form::{DataSourceEditor, SourceId};
 use forge_secrets::Secret;
-use gpui_kit::SharedString;
+use gpui_kit::{App, Entity, SharedString};
+
+use crate::backend::Sources;
+use crate::source_label;
 
 /// The saved profiles and the working copy of them.
 pub struct Session {
@@ -69,5 +72,12 @@ impl Written {
             editor,
             applied,
         }
+    }
+
+    /// Has the app follow what is saved now, also when something failed: the rest is
+    /// written.
+    pub fn show(&self, store: &ProfileStore, sources: &Entity<Sources>, cx: &mut App) {
+        source_label::reload(store, cx);
+        sources.update(cx, |sources, cx| sources.reload(&self.renamed, cx));
     }
 }

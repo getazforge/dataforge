@@ -56,6 +56,15 @@ impl ExplorerPanel {
         true
     }
 
+    /// Gives the focus to the tree, or to the panel while there is no tree in it.
+    pub fn take_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sources.read(cx).nothing_saved() {
+            self.focus_handle.focus(window, cx);
+        } else {
+            self.focus_selected(window, cx);
+        }
+    }
+
     fn scroll_to_selected(&self, cx: &mut Context<Self>) {
         self.tree.update(cx, |tree, _| {
             if let Some(ix) = tree.selected_index() {

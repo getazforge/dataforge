@@ -183,7 +183,10 @@ impl QueryTab {
     pub(super) async fn ready_for(&mut self, effect: TxEffect) -> Result<(), DriverError> {
         self.send_isolation().await?;
         // PostgreSQL refuses `and chain` with no transaction to end.
-        let needs_one = matches!(effect, TxEffect::None | TxEffect::Chains);
+        let needs_one = matches!(
+            effect,
+            TxEffect::None | TxEffect::Chains | TxEffect::ReturnsToSavepoint
+        );
         if self.mode == TxMode::Manual && self.state == TxState::Idle && needs_one {
             self.session
                 .execute(begin_statement(self.engine), 0)
@@ -196,7 +199,9 @@ impl QueryTab {
 
 fn next_state(state: TxState, effect: TxEffect, succeeded: bool) -> TxState {
     match (effect, succeeded) {
-        (TxEffect::Begins | TxEffect::Chains, true) => TxState::InTransaction,
+        (TxEffect::Begins | TxEffect::Chains | TxEffect::ReturnsToSavepoint, true) => {
+            TxState::InTransaction
+        }
         (TxEffect::Ends, true) => TxState::Idle,
         (_, false) if state.is_open() => TxState::Failed,
         _ => state,
@@ -287,6 +292,14 @@ mod tests {
             next_state(TxState::Idle, TxEffect::None, false),
             TxState::Idle
         );
+    }
+
+    #[test]
+    fn only_a_rollback_to_a_savepoint_that_succeeds_recovers_a_failed_transaction() {
+        let after =
+            |succeeded| next_state(TxState::Failed, TxEffect::ReturnsToSavepoint, succeeded);
+        assert_eq!(after(true), TxState::InTransaction);
+        assert_eq!(after(false), TxState::Failed);
     }
 
     #[test]

@@ -78,9 +78,9 @@ impl CompletionProvider for ConsoleCompletions {
             text.offset_to_position(offset),
         );
         let before = text.slice(0..start).to_string();
-        // A column written on its own waits for a word that is no keyword, as keywords do:
-        // the menu would take the Enter that only breaks the line.
-        let bare_columns = self.dialect.is_none_or(|dialect| {
+        // A column or a function written on its own waits for a word that is no keyword, as
+        // keywords do: the menu would take the Enter that only breaks the line.
+        let in_expressions = self.dialect.is_none_or(|dialect| {
             before.ends_with('.') || (!word.is_empty() && !is_plain_keyword(dialect, &word))
         });
         let (keywords, named) = match self.dialect {
@@ -113,7 +113,11 @@ impl CompletionProvider for ConsoleCompletions {
                 .into_iter()
                 .filter(|suggestion| suggestion.name.to_lowercase().starts_with(&word))
                 .filter(|suggestion| {
-                    bare_columns || !matches!(suggestion.kind, SuggestionKind::Column { .. })
+                    in_expressions
+                        || !matches!(
+                            suggestion.kind,
+                            SuggestionKind::Column { .. } | SuggestionKind::Function
+                        )
                 })
                 .map(|suggestion| item(suggestion, &word, range))
                 .chain(keywords)
@@ -145,6 +149,8 @@ fn item(suggestion: Suggestion, word: &str, range: Range) -> CompletionItem {
         SuggestionKind::Table => (inserted, "table".to_owned()),
         SuggestionKind::View => (inserted, "view".to_owned()),
         SuggestionKind::MaterializedView => (inserted, "materialized view".to_owned()),
+        SuggestionKind::Function => (called(inserted), "function".to_owned()),
+        SuggestionKind::Procedure => (called(inserted), "procedure".to_owned()),
         SuggestionKind::Collection => (suggestion.name, "collection".to_owned()),
         SuggestionKind::Method => (suggestion.name, "method".to_owned()),
     };
@@ -164,6 +170,11 @@ fn item(suggestion: Suggestion, word: &str, range: Range) -> CompletionItem {
         ))),
         ..Default::default()
     }
+}
+
+/// A routine's name as listed, without the parenthesis that accepting it opens.
+fn called(inserted: String) -> String {
+    inserted.trim_end_matches('(').to_owned()
 }
 
 /// Whether an expression may name something after `before`. A bracket, a comma or a space

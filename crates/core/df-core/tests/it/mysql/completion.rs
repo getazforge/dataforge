@@ -43,7 +43,11 @@ async fn an_alias_offers_its_columns_and_join_follows_the_foreign_key() {
     let offered = complete(Engine::MySql, &text, "select ".len(), None, &mut explorer)
         .await
         .expect("completes");
-    let inserts: Vec<_> = offered.iter().map(|s| s.insert.as_str()).collect();
+    // Functions follow the columns.
+    let columns = offered
+        .iter()
+        .filter(|s| matches!(s.kind, SuggestionKind::Column { .. }));
+    let inserts: Vec<_> = columns.map(|s| s.insert.as_str()).collect();
     assert_eq!(inserts, ["p.id", "`Full Name`", "c.id", "`order`"]);
 
     let text = format!("select p.`Full Name`{from} join ");
@@ -94,4 +98,66 @@ async fn after_use_the_tables_of_that_database_are_offered_without_it() {
     let select = format!("{text}{}", own[0]);
     let selected = tab.run_statement(&select, &values).await;
     selected.outcome.expect("runs");
+}
+
+#[tokio::test]
+async fn writes_and_calls_are_offered_their_names() {
+    let _turn = shared_turn().await;
+    let Some(mut other) = session().await else {
+        return;
+    };
+    let database = var("DF_TEST_MYSQL_DB", "shop");
+    let id = std::process::id();
+    let [table, view, function, procedure] =
+        ["table", "view", "function", "procedure"].map(|kind| format!("df_it_w_{kind}_{id}"));
+    let _cleanup = DropOnExit::new([
+        format!("view {view}"),
+        format!("table {table}"),
+        format!("function {function}"),
+        format!("procedure {procedure}"),
+    ]);
+    // As in `actions`: with binary logging on, creating a function takes `SUPER`.
+    let functions = std::env::var_os("DF_TEST_MYSQL_CREATE_FUNCTION").is_some();
+    for ddl in [
+        format!("create table {table} (id int, `Total Due` int)"),
+        format!("create view {view} as select id from {table}"),
+        format!("create procedure {procedure}() select 1"),
+    ] {
+        run(&mut other, &ddl).await;
+    }
+    if functions {
+        let create = format!("create function {function}() returns int deterministic return 1");
+        run(&mut other, &create).await;
+    }
+    let mut explorer = Explorer::new(Box::new(session().await.expect("the port is still set")));
+
+    let (called, run_it) = (format!("{function}("), format!("{procedure}("));
+    let cases = [
+        ("insert into ".to_owned(), vec![&*table, &*view]),
+        ("update ".to_owned(), vec![&*table, &*view]),
+        ("truncate table ".to_owned(), vec![&*table]),
+        (format!("insert into {table} ("), vec!["id", "`Total Due`"]),
+        (format!("insert into {view} ("), vec!["id"]),
+        ("call ".to_owned(), vec![&*run_it]),
+        (format!("call {database}."), vec![&*run_it]),
+    ];
+    let select = functions.then(|| ("select ".to_owned(), vec![&*called]));
+    for (text, expected) in cases.into_iter().chain(select) {
+        let offered = complete(
+            Engine::MySql,
+            &text,
+            text.len(),
+            Some(&database),
+            &mut explorer,
+        )
+        .await
+        .expect("completes");
+        // Only this test's own: the database has others.
+        let own: Vec<&str> = offered
+            .iter()
+            .map(|s| s.insert.as_str())
+            .filter(|insert| insert.contains("df_it_w_") || text.ends_with('('))
+            .collect();
+        assert_eq!(own, expected, "{text}");
+    }
 }

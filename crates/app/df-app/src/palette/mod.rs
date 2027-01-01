@@ -15,10 +15,10 @@ use gpui_kit::*;
 use crate::about;
 use crate::editor_area::EditorArea;
 use crate::explorer::{ExplorerPanel, runs_on_database};
-use crate::files::FilesPanel;
-use crate::grid::Takes;
+use crate::focus::{Focus, Takes};
 use crate::layouts::Layouts;
 use crate::popup;
+use crate::tool_window::ToolWindow;
 use crate::windows::Windows;
 pub use keys::{CONTEXT, OpenCommands, OpenObjects, OpenSettings, Quit, bind_keys};
 pub use results::kind_name;
@@ -32,14 +32,17 @@ pub struct CloseProjectRequested;
 /// Quit was chosen; the window does it.
 pub struct QuitRequested;
 
+/// A tool window was chosen; the window opens or hides it.
+pub struct ToolWindowRequested(pub ToolWindow);
+
 /// Opens the palette and does what is chosen in it.
 pub struct PaletteHost {
     explorer: Entity<ExplorerPanel>,
     editors: Entity<EditorArea>,
     windows: Entity<Windows>,
     layouts: Entity<Layouts>,
-    /// `None` without a configuration folder, which query files need.
-    files: Option<Entity<FilesPanel>>,
+    /// False without a configuration folder, which query files need.
+    has_files: bool,
     can_close_project: bool,
     /// Command ids, the latest used first. Kept only while the window lives: where
     /// the app's local store is, is undecided.
@@ -53,7 +56,7 @@ impl PaletteHost {
         editors: Entity<EditorArea>,
         windows: Entity<Windows>,
         layouts: Entity<Layouts>,
-        files: Option<Entity<FilesPanel>>,
+        has_files: bool,
         can_close_project: bool,
     ) -> Self {
         Self {
@@ -61,7 +64,7 @@ impl PaletteHost {
             editors,
             windows,
             layouts,
-            files,
+            has_files,
             can_close_project,
             recent: Vec::new(),
             open: None,
@@ -76,43 +79,42 @@ impl PaletteHost {
         }
         let explorer = self.explorer.clone();
         let recent = self.recent.clone();
-        let focus = window.focused(cx);
-        let grid = Takes::of(focus.as_ref(), window, cx);
-        let available = self.available(grid, cx);
+        let focus = Focus::now(window, cx).takes(window, cx);
+        let available = self.available(focus, cx);
         let palette = cx.new(|cx| Palette::new(query, explorer, recent, available, window, cx));
         let events = cx.subscribe_in(&palette, window, Self::chosen);
         let dialog = popup::open_search(&palette, window, cx);
         self.open = Some((dialog, events));
     }
 
-    fn available(&self, grid: Takes, cx: &App) -> Available {
+    fn available(&self, focus: Takes, cx: &App) -> Available {
         let console = self.editors.read(cx).active_console();
         Available {
-            grid,
+            focus,
             console: console
                 .map_or_else(Default::default, |console| console.read(cx).available(cx)),
             new: self.explorer.read(cx).offers_new(cx),
             layouts: self.layouts.read(cx).available(),
             panes: self.editors.read(cx).panes(cx),
             project: self.can_close_project,
-            files: self.files.is_some(),
+            files: self.has_files,
             movable: self.explorer.read(cx).moves_selected(cx),
             database: self.explorer.read(cx).selected_database(cx).is_some(),
         }
     }
 
     /// Whether the palette would offer `command` as enabled now, with the focus
-    /// in what takes `grid`.
-    pub fn can_run(&self, command: &Command, grid: Takes, cx: &App) -> bool {
-        self.targets(grid, cx).accept(command)
+    /// in what takes `focus`.
+    pub fn can_run(&self, command: &Command, focus: Takes, cx: &App) -> bool {
+        self.targets(focus, cx).accept(command)
     }
 
-    fn targets<'a>(&self, grid: Takes, cx: &'a App) -> Targets<'a> {
+    fn targets<'a>(&self, focus: Takes, cx: &'a App) -> Targets<'a> {
         let explorer = self.explorer.read(cx);
         Targets {
             node: explorer.selected_node(cx),
             explorer,
-            available: self.available(grid, cx),
+            available: self.available(focus, cx),
         }
     }
 
@@ -174,11 +176,7 @@ impl PaletteHost {
             Some(AppCommand::NewQueryFile) => self
                 .editors
                 .update(cx, |editors, cx| editors.new_query_file(window, cx)),
-            Some(AppCommand::Files) => {
-                if let Some(panel) = &self.files {
-                    panel.update(cx, |panel, cx| panel.show(window, cx));
-                }
-            }
+            Some(AppCommand::ToolWindow(tool)) => cx.emit(ToolWindowRequested(tool)),
             Some(AppCommand::Sessions) => self
                 .editors
                 .update(cx, |editors, cx| editors.show_sessions(window, cx)),
@@ -196,8 +194,9 @@ impl PaletteHost {
             Some(AppCommand::Pane(command)) => self
                 .editors
                 .update(cx, |editors, cx| editors.run_in_panes(command, window, cx)),
-            // The focus is back in the grid, whose handlers take it from there.
+            // The focus is back in the grid or the text, whose handlers take it from there.
             Some(AppCommand::Grid(command)) => window.dispatch_action(command.action(), cx),
+            Some(AppCommand::Edit(command)) => window.dispatch_action(command.action(), cx),
             None => self.explorer.update(cx, |explorer, cx| {
                 if let Some(node) = explorer.selected_node(cx).cloned() {
                     explorer.run_command(command, &node, window, cx);
@@ -213,3 +212,4 @@ impl PaletteHost {
 
 impl EventEmitter<CloseProjectRequested> for PaletteHost {}
 impl EventEmitter<QuitRequested> for PaletteHost {}
+impl EventEmitter<ToolWindowRequested> for PaletteHost {}

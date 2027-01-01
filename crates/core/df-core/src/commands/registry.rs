@@ -1,6 +1,7 @@
 use super::command::{Command, Group, Id, Kinds};
 use super::destructive::Destructive;
-use crate::keymap::Action;
+use crate::keymap::fixed::{COPY, CUT, PASTE, REDO, UNDO};
+use crate::keymap::{Action, Chord};
 
 const TABLES: Kinds = Kinds::TABLE.and(Kinds::PARTITION);
 /// The kinds that hold rows to read.
@@ -19,6 +20,11 @@ const fn own(id: &'static str, title: &'static str, group: Group, kinds: Kinds) 
     Command::new(Id::Own(id), title, group, kinds)
 }
 
+/// A command on what has the focus, whose keys are the text's.
+const fn edit(id: &'static str, keys: Chord, title: &'static str) -> Command {
+    Command::new(Id::Fixed(id, keys), title, Group::App, Kinds::NONE)
+}
+
 /// A command that changes an existing object, confirmed before it runs.
 const fn destructive(
     operation: Destructive,
@@ -34,7 +40,7 @@ const fn destructive(
 
 /// In menu order, with the commands of a group next to each other.
 #[rustfmt::skip]
-static COMMANDS: [Command; 65] = [
+static COMMANDS: [Command; 72] = [
     action(Action::OpenData, "Open data", Group::Open, RELATIONS),
     own("new_query", "New query", Group::Open, EVERY_KIND),
     own("new_table", "New table", Group::Open, Kinds::SCHEMA),
@@ -63,12 +69,16 @@ static COMMANDS: [Command; 65] = [
     action(Action::Execute, "Execute", Group::App, Kinds::NONE),
     own("run_script", "Run script", Group::App, Kinds::NONE),
     own("explain", "Explain", Group::App, Kinds::NONE),
+    edit("undo", UNDO, "Undo"),
+    edit("redo", REDO, "Redo"),
+    edit("cut", CUT, "Cut"),
+    edit("copy", COPY, "Copy"),
+    edit("paste", PASTE, "Paste"),
     action(Action::Find, "Find", Group::App, Kinds::NONE),
     action(Action::Replace, "Replace", Group::App, Kinds::NONE),
     action(Action::ReformatCode, "Reformat code", Group::App, Kinds::NONE),
     action(Action::New, "New", Group::App, Kinds::NONE),
     own("new_query_file", "New query file", Group::App, Kinds::NONE),
-    own("files", "Files", Group::App, Kinds::NONE),
     own("sessions", "Sessions", Group::App, Kinds::NONE),
     action(Action::FindObject, "Find object", Group::App, Kinds::NONE),
     action(Action::GoToDefinition, "Go to definition", Group::App, Kinds::NONE),
@@ -103,6 +113,9 @@ static COMMANDS: [Command; 65] = [
     action(Action::ValuePanel, "Value panel", Group::App, Kinds::NONE),
     action(Action::GoToRelated, "Go to related rows", Group::App, Kinds::NONE),
     own("about", "About DataForge", Group::App, Kinds::NONE),
+    action(Action::Explorer, "Explorer", Group::ToolWindows, Kinds::NONE),
+    action(Action::Files, "Files", Group::ToolWindows, Kinds::NONE),
+    action(Action::Output, "Output", Group::ToolWindows, Kinds::NONE),
 ];
 
 /// Every registered command.

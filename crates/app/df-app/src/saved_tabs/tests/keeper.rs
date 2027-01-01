@@ -99,6 +99,7 @@ fn an_executed_statement_and_the_docks_are_saved(cx: &mut TestAppContext) {
             statements: vec![result],
             not_run: 0,
             transaction: None,
+            stored_by_chain: 0,
         },
         tx_state: TxState::Idle,
     };

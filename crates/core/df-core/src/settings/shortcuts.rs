@@ -48,7 +48,7 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keymap::{Chord, Key, Scheme};
+    use crate::keymap::{Chord, Key, Problem, Scheme};
 
     const KDE: Option<Desktop> = Some(Desktop::Kde);
 
@@ -77,6 +77,38 @@ mod tests {
         let keymap = settings.keymap(None);
         assert_eq!(keymap.shortcut(Action::Refresh), taken);
         assert_eq!(keymap.shortcut(Action::Find), None);
+    }
+
+    #[test]
+    fn keys_saved_before_a_command_had_them_by_default_are_kept_and_reported() {
+        let settings = Settings {
+            shortcuts: [("execute".to_owned(), Some("Alt+1".to_owned()))].into(),
+            ..Settings::default()
+        };
+
+        let keymap = settings.keymap(None);
+
+        let taken = Some(Chord::alt(Key::Char('1')).into());
+        assert_eq!(keymap.shortcut(Action::Execute), taken);
+        let clash = |problem: &Problem| problem.clash_with(Action::Execute);
+        let clashes: Vec<_> = keymap.problems(&[]).iter().filter_map(clash).collect();
+        assert_eq!(clashes, [Action::Explorer]);
+    }
+
+    #[test]
+    fn keys_saved_before_the_grid_cut_with_them_are_kept_and_reported() {
+        let settings = Settings {
+            shortcuts: [("delete_rows".to_owned(), Some("Ctrl+X".to_owned()))].into(),
+            ..Settings::default()
+        };
+
+        let keymap = settings.keymap(None);
+
+        let chord = Chord::ctrl(Key::Char('X'));
+        assert_eq!(keymap.shortcut(Action::DeleteRows), Some(chord.into()));
+        let action = Action::DeleteRows;
+        let by = "Cut";
+        assert_eq!(keymap.problems(&[]), [Problem::Fixed { action, chord, by }]);
     }
 
     #[test]
