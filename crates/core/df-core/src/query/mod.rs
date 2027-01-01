@@ -23,7 +23,7 @@ pub use isolation::{Isolation, isolation_levels};
 pub use results::{ResultTab, ResultTabs};
 pub use script::{OnError, ScriptMode, ScriptRun, TxEnd};
 pub(crate) use statements::mask_secrets;
-pub use statements::{losses, may_write, parameters, split, statement_at};
+pub use statements::{AtCaret, at_caret, losses, may_write, parameters, split, statement_at};
 pub use tab::{ParamValues, QueryTab, StatementResult};
 pub(crate) use transaction::{
     TxEffect, after_failed_commit, begin_statement, effect_of, release_statement,

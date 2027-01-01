@@ -26,6 +26,57 @@ pub fn statement_at(engine: Engine, script: &str, offset: usize) -> Option<State
     }
 }
 
+/// How many statements [`at_caret`] offers on each side of a caret, and altogether.
+const OFFERED: usize = 5;
+
+/// What a caret says of which statement to run.
+#[derive(Debug, PartialEq, Eq)]
+pub enum AtCaret<'a> {
+    /// It is on a line of this statement.
+    On(Statement<'a>),
+    /// It is on none: those around it, the nearest first, or nothing in a script
+    /// without statements.
+    Between(Vec<Statement<'a>>),
+}
+
+/// Reads a caret at byte `offset` by its line: a statement takes the lines from its first
+/// to its last, or to its `;`. Of two on one line, the last that starts before the caret.
+pub fn at_caret(engine: Engine, script: &str, offset: usize) -> AtCaret<'_> {
+    let line_start = script[..offset].rfind('\n').map_or(0, |at| at + 1);
+    let line_end = script[offset..]
+        .find('\n')
+        .map_or(script.len(), |at| offset + at);
+    let end_of = |statement: &Statement| {
+        let rest = script[statement.span.end..].trim_start();
+        match rest.starts_with(';') {
+            true => script.len() - rest.len() + 1,
+            false => statement.span.end,
+        }
+    };
+
+    let mut statements = split(engine, script);
+    let first = statements.partition_point(|s| end_of(s) <= line_start);
+    let on_line = statements[first..].partition_point(|s| s.span.start <= line_end);
+    if on_line > 0 {
+        let started = statements[first..first + on_line]
+            .iter()
+            .rposition(|s| s.span.start <= offset);
+        return AtCaret::On(statements.swap_remove(first + started.unwrap_or(0)));
+    }
+
+    // None is on the line: `first` is the first statement below it.
+    let lines = |from: usize, to: usize| script[from..to].matches('\n').count();
+    let mut around: Vec<_> = statements
+        .drain(first.saturating_sub(OFFERED)..statements.len().min(first + OFFERED))
+        .collect();
+    around.sort_by_cached_key(|s| match s.span.start < offset {
+        true => lines(end_of(s), line_start),
+        false => lines(line_end, s.span.start),
+    });
+    around.truncate(OFFERED);
+    AtCaret::Between(around)
+}
+
 /// The names of the `:name` parameters of `script` whose values a run needs, each once,
 /// in the order they appear. Redis and MongoDB bind none, and say so.
 pub fn parameters(engine: Engine, script: &str) -> Result<Vec<String>, CoreError> {
@@ -142,6 +193,44 @@ mod tests {
         ] {
             assert_eq!(mask_secrets(engine, statement), masked);
         }
+    }
+
+    #[test]
+    fn a_caret_is_on_the_statement_of_its_line_or_between_statements() {
+        // `|` is the caret.
+        let read = |marked: &str| {
+            let offset = marked.find('|').expect("a caret");
+            let script = marked.replacen('|', "", 1);
+            match at_caret(Engine::Postgres, &script, offset) {
+                AtCaret::On(statement) => Ok(statement.text.to_owned()),
+                AtCaret::Between(around) => {
+                    Err(around.iter().map(|s| s.text.to_owned()).collect::<Vec<_>>())
+                }
+            }
+        };
+        let on = |text: &str| Ok(text.to_owned());
+        let between = |texts: &[&str]| Err(texts.iter().map(|t| (*t).to_owned()).collect());
+
+        assert_eq!(read("sel|ect 1;\nselect 2"), on("select 1"));
+        assert_eq!(read("select 1;|\nselect 2"), on("select 1"));
+        assert_eq!(read("select 1;\n  |  select 2"), on("select 2"));
+        assert_eq!(read("select 1; |select 2"), on("select 2"));
+        assert_eq!(read("select 1; | select 2"), on("select 1"));
+        assert_eq!(read("select 1; -- one|"), on("select 1"));
+        assert_eq!(read("select 1\n;|"), on("select 1"));
+        assert_eq!(read("select\n|\n1"), on("select\n\n1"));
+        let body = "create function f() returns int begin atomic\n select 1;\n\n end";
+        assert_eq!(read(&body.replace("\n\n", "\n|\n")), on(body));
+
+        assert_eq!(read("a;\n|\nb;\nc"), between(&["a", "b", "c"]));
+        assert_eq!(read("a;\n\n\n|\nb;\nc"), between(&["b", "c", "a"]));
+        assert_eq!(read("a;\nb;\n|"), between(&["b", "a"]));
+        assert_eq!(read("|\na"), between(&["a"]));
+        assert_eq!(
+            read("1;2;3;4;5;6;7;\n|"),
+            between(&["3", "4", "5", "6", "7"])
+        );
+        assert_eq!(read(" |\n-- nothing"), between(&[]));
     }
 
     #[test]
