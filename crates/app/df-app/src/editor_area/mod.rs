@@ -43,6 +43,7 @@ use crate::backend::{Backend, Sources};
 use crate::console::{ConsolePanel, Script};
 use crate::explorer::{ExplorerPanel, Node};
 use crate::output::{ConsoleOutput, OutputPanel};
+use crate::tool_window::{ToolWindow, show_dock};
 use crate::usages::UsagesDialog;
 
 pub(crate) use closing_window::ask_about_pending;
@@ -260,13 +261,7 @@ impl EditorArea {
 
     /// Opens the explorer's dock when it is closed.
     pub fn show_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dock_area.update(cx, |area, cx| {
-            // A zoomed panel covers the docks.
-            area.set_zoomed_out(window, cx);
-            if !area.is_dock_open(DockPlacement::Left) {
-                area.toggle_dock(DockPlacement::Left, window, cx);
-            }
-        });
+        show_dock(&self.dock_area, ToolWindow::Explorer.dock(), window, cx);
     }
 
     /// Puts a console's output on screen, opening the output dock when it is closed.

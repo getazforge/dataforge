@@ -34,7 +34,7 @@ const fn destructive(
 
 /// In menu order, with the commands of a group next to each other.
 #[rustfmt::skip]
-static COMMANDS: [Command; 65] = [
+static COMMANDS: [Command; 67] = [
     action(Action::OpenData, "Open data", Group::Open, RELATIONS),
     own("new_query", "New query", Group::Open, EVERY_KIND),
     own("new_table", "New table", Group::Open, Kinds::SCHEMA),
@@ -68,7 +68,6 @@ static COMMANDS: [Command; 65] = [
     action(Action::ReformatCode, "Reformat code", Group::App, Kinds::NONE),
     action(Action::New, "New", Group::App, Kinds::NONE),
     own("new_query_file", "New query file", Group::App, Kinds::NONE),
-    own("files", "Files", Group::App, Kinds::NONE),
     own("sessions", "Sessions", Group::App, Kinds::NONE),
     action(Action::FindObject, "Find object", Group::App, Kinds::NONE),
     action(Action::GoToDefinition, "Go to definition", Group::App, Kinds::NONE),
@@ -103,6 +102,9 @@ static COMMANDS: [Command; 65] = [
     action(Action::ValuePanel, "Value panel", Group::App, Kinds::NONE),
     action(Action::GoToRelated, "Go to related rows", Group::App, Kinds::NONE),
     own("about", "About DataForge", Group::App, Kinds::NONE),
+    action(Action::Explorer, "Explorer", Group::ToolWindows, Kinds::NONE),
+    action(Action::Files, "Files", Group::ToolWindows, Kinds::NONE),
+    action(Action::Output, "Output", Group::ToolWindows, Kinds::NONE),
 ];
 
 /// Every registered command.
