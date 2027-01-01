@@ -49,8 +49,8 @@ async fn pg_dump_takes_the_trusted_certificate_as_its_ca_file() {
         return;
     };
     let file = folder.join(format!("dump-trusted-{}.sql", std::process::id()));
-    let mut options = DumpOptions::new(DumpFormat::Plain, "", &file);
-    options.schemas.clear();
+    // No test changes this schema; a dump of them all fails when another test drops a table.
+    let options = DumpOptions::new(DumpFormat::Plain, "sales", &file);
     trust(&mut profile, &secrets).await;
     for mode in [
         SslMode::VerifyFull { root_cert: None },
@@ -61,6 +61,7 @@ async fn pg_dump_takes_the_trusted_certificate_as_its_ca_file() {
         let run = dump::dump(&profile, &secrets, &options, &mut |_| {}).await;
         run.expect("libpq accepts it");
         let script = std::fs::read_to_string(&file).expect("the dump");
+        assert!(script.contains("CREATE TABLE sales.orders"));
         assert!(script.contains("PostgreSQL database dump complete"));
         std::fs::remove_file(&file).expect("removable");
     }
