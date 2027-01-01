@@ -3,6 +3,8 @@
 
 mod types;
 
+use std::collections::BTreeMap;
+
 use df_driver_api::{
     ColumnDefault, ColumnDefinition, ConstraintDefinition, DriverError, IdentityOptions,
     PartitionOf, SequenceDefinition, TableDefinition,
@@ -11,20 +13,21 @@ use tokio_postgres::Row;
 use tokio_postgres::types::ToSql;
 
 use crate::PgSession;
-use crate::catalog::{TABLE_OID, describe_index, get, query};
+use crate::catalog::{TABLE_OIDS, describe_indexes, get, list_schema, query};
 pub(crate) use types::types;
 
-const TABLE: &str = "\
+/// The last column of this query and of the four after it names the table of the row.
+const TABLES: &str = "\
 select c.relkind = 'r', pg_catalog.obj_description(c.oid, 'pg_class'),
   case when c.relkind = 'p' then pg_catalog.pg_get_partkeydef(c.oid) end,
-  pn.nspname, p.relname, pg_catalog.pg_get_expr(c.relpartbound, c.oid)
+  pn.nspname, p.relname, pg_catalog.pg_get_expr(c.relpartbound, c.oid), t.relname
 from t join pg_catalog.pg_class c on c.oid = t.oid
 left join pg_catalog.pg_inherits i on c.relispartition and i.inhrelid = c.oid
 left join pg_catalog.pg_class p on p.oid = i.inhparent
 left join pg_catalog.pg_namespace pn on pn.oid = p.relnamespace";
 
 const PARTITIONS: &str = "\
-select n.nspname, c.relname
+select n.nspname, c.relname, t.relname
 from t join pg_catalog.pg_inherits i on i.inhparent = t.oid
 join pg_catalog.pg_class c on c.oid = i.inhrelid and c.relispartition
 join pg_catalog.pg_namespace n on n.oid = c.relnamespace
@@ -65,7 +68,7 @@ select a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
     serial!(),
     ",
   pg_catalog.col_description(a.attrelid, a.attnum),
-  numbers.seqstart, numbers.seqincrement, numbers.seqmin, numbers.seqmax
+  numbers.seqstart, numbers.seqincrement, numbers.seqmin, numbers.seqmax, t.relname
 from t join pg_catalog.pg_class c on c.oid = t.oid
 join pg_catalog.pg_attribute a on a.attrelid = t.oid
 join pg_catalog.pg_type ty on ty.oid = a.atttypid
@@ -91,7 +94,7 @@ order by a.attnum"
 /// A constraint with a parent is a copy the server made: a partition's of its parent's,
 /// or a foreign key's for one partition of the table it points to.
 const CONSTRAINTS: &str = "\
-select con.conname, pg_catalog.pg_get_constraintdef(con.oid), rn.nspname, rc.relname
+select con.conname, pg_catalog.pg_get_constraintdef(con.oid), rn.nspname, rc.relname, t.relname
 from t join pg_catalog.pg_class c on c.oid = t.oid
 join pg_catalog.pg_constraint con on con.conrelid = t.oid
 left join pg_catalog.pg_class rc on rc.oid = con.confrelid
@@ -100,9 +103,9 @@ where con.contype in ('p', 'u', 'x', 'c', 'f') and con.conparentid = 0
   and (not c.relispartition or con.conislocal)
 order by pg_catalog.strpos('puxcf', con.contype::text), con.conname";
 
-/// Only the names: each index is then read by `describe_index`.
+/// Only the names: the indexes are then read by `describe_indexes`.
 const INDEXES: &str = "\
-select ic.relname
+select ic.relname, t.relname
 from t join pg_catalog.pg_index ix on ix.indrelid = t.oid
 join pg_catalog.pg_class ic on ic.oid = ix.indexrelid
 where ix.indisvalid and not exists (
@@ -172,40 +175,82 @@ pub(crate) async fn table(
     schema: &str,
     table: &str,
 ) -> Result<Option<TableDefinition>, DriverError> {
-    let params: [&(dyn ToSql + Sync); 2] = [&schema, &table];
-    let Some(row) = of_table(session, TABLE, &params).await?.pop() else {
-        return Ok(None);
-    };
-    let mut definition = TableDefinition {
-        ordinary: get(&row, 0)?,
-        comment: get(&row, 1)?,
-        partition_key: get(&row, 2)?,
-        partition_of: partition_of(&row)?,
-        ..TableDefinition::default()
-    };
-    if definition.partition_key.is_some() {
-        for row in of_table(session, PARTITIONS, &params).await? {
-            definition.partitions.push((get(&row, 0)?, get(&row, 1)?));
+    Ok(tables(session, schema, &[table]).await?.remove(table))
+}
+
+/// The tables of `schema` that are not listed under another one, by name.
+pub(crate) async fn listed_tables(
+    session: &mut PgSession,
+    schema: &str,
+) -> Result<Vec<(String, TableDefinition)>, DriverError> {
+    let listed = list_schema(session, schema).await?.tables;
+    let names: Vec<&str> = listed.iter().map(|entry| entry.name.as_str()).collect();
+    Ok(tables(session, schema, &names).await?.into_iter().collect())
+}
+
+/// Those of the tables `names` that `schema` has. Each query reads all of them, so a
+/// schema takes as many as a table.
+async fn tables(
+    session: &mut PgSession,
+    schema: &str,
+    names: &[&str],
+) -> Result<BTreeMap<String, TableDefinition>, DriverError> {
+    let params: [&(dyn ToSql + Sync); 2] = [&schema, &names];
+    let mut tables = BTreeMap::new();
+    for row in of_tables(session, TABLES, &params).await? {
+        let definition = TableDefinition {
+            ordinary: get(&row, 0)?,
+            comment: get(&row, 1)?,
+            partition_key: get(&row, 2)?,
+            partition_of: partition_of(&row)?,
+            ..TableDefinition::default()
+        };
+        tables.insert(table_name(&row)?, definition);
+    }
+    if tables.is_empty() {
+        return Ok(tables);
+    }
+    if tables.values().any(|table| table.partition_key.is_some()) {
+        for row in of_tables(session, PARTITIONS, &params).await? {
+            if let Some(table) = tables.get_mut(&table_name(&row)?) {
+                table.partitions.push((get(&row, 0)?, get(&row, 1)?));
+            }
         }
     }
-    for row in of_table(session, COLUMNS, &params).await? {
-        definition.columns.push(column(&row)?);
+    for row in of_tables(session, COLUMNS, &params).await? {
+        if let Some(table) = tables.get_mut(&table_name(&row)?) {
+            table.columns.push(column(&row)?);
+        }
     }
-    for row in of_table(session, CONSTRAINTS, &params).await? {
-        let referenced: (Option<String>, Option<String>) = (get(&row, 2)?, get(&row, 3)?);
-        definition.constraints.push(ConstraintDefinition {
-            name: get(&row, 0)?,
-            definition: get(&row, 1)?,
-            references: referenced.0.zip(referenced.1),
-        });
+    for row in of_tables(session, CONSTRAINTS, &params).await? {
+        if let Some(table) = tables.get_mut(&table_name(&row)?) {
+            table.constraints.push(constraint(&row)?);
+        }
     }
-    for row in of_table(session, INDEXES, &params).await? {
-        let name: String = get(&row, 0)?;
-        definition
-            .indexes
-            .extend(describe_index(session, schema, &name).await?);
+    let rows = of_tables(session, INDEXES, &params).await?;
+    let indexes: Vec<&str> = rows
+        .iter()
+        .map(|row| get(row, 0))
+        .collect::<Result<_, _>>()?;
+    for index in describe_indexes(session, schema, &indexes).await? {
+        if let Some(table) = tables.get_mut(&index.table) {
+            table.indexes.push(index);
+        }
     }
-    Ok(Some(definition))
+    Ok(tables)
+}
+
+fn table_name(row: &Row) -> Result<String, DriverError> {
+    get(row, row.len() - 1)
+}
+
+fn constraint(row: &Row) -> Result<ConstraintDefinition, DriverError> {
+    let referenced: (Option<String>, Option<String>) = (get(row, 2)?, get(row, 3)?);
+    Ok(ConstraintDefinition {
+        name: get(row, 0)?,
+        definition: get(row, 1)?,
+        references: referenced.0.zip(referenced.1),
+    })
 }
 
 fn partition_of(row: &Row) -> Result<Option<PartitionOf>, DriverError> {
@@ -222,12 +267,12 @@ fn partition_of(row: &Row) -> Result<Option<PartitionOf>, DriverError> {
         }))
 }
 
-async fn of_table(
+async fn of_tables(
     session: &mut PgSession,
     select: &str,
     params: &[&(dyn ToSql + Sync)],
 ) -> Result<Vec<Row>, DriverError> {
-    query(session, &format!("{TABLE_OID}\n{select}"), params).await
+    query(session, &format!("{TABLE_OIDS}\n{select}"), params).await
 }
 
 fn column(row: &Row) -> Result<ColumnDefinition, DriverError> {

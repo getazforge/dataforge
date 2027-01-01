@@ -120,6 +120,13 @@ impl Session for Echo {
         echo(format!("table_definition {s} {t}"))
     }
 
+    async fn table_definitions(
+        &mut self,
+        s: &str,
+    ) -> Result<Vec<(String, TableDefinition)>, DriverError> {
+        echo(format!("table_definitions {s}"))
+    }
+
     async fn type_definitions(&mut self, s: &str) -> Result<Vec<TypeDefinition>, DriverError> {
         echo(format!("type_definitions {s}"))
     }
@@ -200,6 +207,7 @@ async fn every_call_reaches_the_session_behind() {
     reached(s.referencing_keys("a", "t").await, "referencing_keys a t");
     reached(s.schema_defaults("a").await, "schema_defaults a");
     reached(s.table_definition("a", "t").await, "table_definition a t");
+    reached(s.table_definitions("a").await, "table_definitions a");
     reached(s.type_definitions("a").await, "type_definitions a");
     reached(s.sequence_definitions("a").await, "sequence_definitions a");
     reached(s.describe_index("a", "i").await, "describe_index a i");

@@ -58,12 +58,12 @@ join pg_catalog.pg_namespace n on n.oid = p.pronamespace
 where n.nspname = $1 and p.prokind in ('f', 'p')
 order by p.proname, 3";
 
-/// Resolves the table once; every detail query starts from it.
-pub(crate) const TABLE_OID: &str = "\
+/// Resolves the tables of one schema named in an array; every detail query starts from it.
+pub(crate) const TABLE_OIDS: &str = "\
 with t as (
-  select c.oid from pg_catalog.pg_class c
+  select c.oid, c.relname from pg_catalog.pg_class c
   join pg_catalog.pg_namespace n on n.oid = c.relnamespace
-  where n.nspname = $1 and c.relname = $2
+  where n.nspname = $1 and c.relname = any($2)
 )";
 
 /// `ctid` names one row only in a plain table: a partitioned table repeats it across
@@ -103,7 +103,8 @@ join pg_catalog.pg_class t on t.oid = ix.indrelid
 join pg_catalog.pg_namespace n on n.oid = c.relnamespace
 join pg_catalog.pg_am am on am.oid = c.relam
 left join pg_catalog.pg_tablespace ts on ts.oid = c.reltablespace
-where n.nspname = $1 and c.relname = $2";
+where n.nspname = $1 and c.relname = any($2)
+order by c.relname";
 
 /// What the view reads is what its `_RETURN` rule depends on; any other rule on a view
 /// is about writing to it. The two arrays pair up by position.
@@ -215,9 +216,10 @@ pub(crate) async fn describe_table(
     schema: &str,
     table: &str,
 ) -> Result<TableDetails, DriverError> {
-    let params: [&(dyn ToSql + Sync); 2] = [&schema, &table];
+    let names: &[&str] = &[table];
+    let params: [&(dyn ToSql + Sync); 2] = [&schema, &names];
     let mut details = TableDetails::default();
-    for row in query(session, &format!("{TABLE_OID}\n{COLUMNS}"), &params).await? {
+    for row in query(session, &format!("{TABLE_OIDS}\n{COLUMNS}"), &params).await? {
         details.columns.push(ColumnInfo {
             name: get(&row, 0)?,
             type_name: get(&row, 1)?,
@@ -225,13 +227,13 @@ pub(crate) async fn describe_table(
             enum_labels: get(&row, 3)?,
         });
     }
-    for row in query(session, &format!("{TABLE_OID}\n{IS_PLAIN_TABLE}"), &params).await? {
+    for row in query(session, &format!("{TABLE_OIDS}\n{IS_PLAIN_TABLE}"), &params).await? {
         if get::<bool>(&row, 0)? {
             details.row_locator = Some("ctid".to_owned());
         }
     }
     constraints::describe(session, &params, &mut details).await?;
-    for row in query(session, &format!("{TABLE_OID}\n{INDEXES}"), &params).await? {
+    for row in query(session, &format!("{TABLE_OIDS}\n{INDEXES}"), &params).await? {
         details.indexes.push(IndexInfo {
             name: get(&row, 0)?,
             unique: get(&row, 1)?,
@@ -245,23 +247,37 @@ pub(crate) async fn describe_index(
     schema: &str,
     index: &str,
 ) -> Result<Option<IndexDefinition>, DriverError> {
-    let rows = query(session, INDEX_DEFINITION, &[&schema, &index]).await?;
-    let Some(row) = rows.first() else {
-        return Ok(None);
-    };
+    Ok(describe_indexes(session, schema, &[index]).await?.pop())
+}
+
+/// Those of `indexes` that `schema` has, by name.
+pub(crate) async fn describe_indexes(
+    session: &mut PgSession,
+    schema: &str,
+    indexes: &[&str],
+) -> Result<Vec<IndexDefinition>, DriverError> {
+    query(session, INDEX_DEFINITION, &[&schema, &indexes])
+        .await?
+        .iter()
+        .map(|row| index_definition(schema, row))
+        .collect()
+}
+
+fn index_definition(schema: &str, row: &Row) -> Result<IndexDefinition, DriverError> {
+    let name: String = get(row, 0)?;
     let (definition, prefix): (&str, &str) = (get(row, 4)?, get(row, 5)?);
-    Ok(Some(IndexDefinition {
+    Ok(IndexDefinition {
         schema: schema.to_owned(),
-        name: get(row, 0)?,
         table: get(row, 1)?,
         unique: get(row, 2)?,
         method: get(row, 3)?,
-        elements: index_elements(index, definition, prefix)?,
+        elements: index_elements(&name, definition, prefix)?,
+        name,
         comment: get(row, 6)?,
         tablespace: get(row, 7)?,
         clustered: get(row, 8)?,
         replica_identity: get(row, 9)?,
-    }))
+    })
 }
 
 /// What follows `prefix` in an index definition: the column list and its clauses. A
