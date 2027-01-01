@@ -1,5 +1,7 @@
-//! The size of the diagram, what its cards show, and a new note.
+//! The size of the diagram, what its cards show, a new note, the automatic layout, reading the
+//! schema again and the export.
 
+use df_core::Diagram;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex};
@@ -84,7 +86,28 @@ impl DiagramPanel {
                         this.add_note(this.canvas.center(), window, cx);
                     })),
             )
+            .child(
+                icon_button("diagram-layout", IconName::LayoutDashboard, "Layout")
+                    .disabled(!drawn)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.change(Diagram::arrange, cx);
+                        this.fit(cx);
+                    })),
+            )
+            .child(divider(cx))
+            .child(
+                icon_button("diagram-refresh", IconName::RefreshCw, "Refresh")
+                    .loading(self.refreshing)
+                    .disabled(!drawn || self.refreshing)
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+            )
+            .child(
+                icon_button("diagram-export", IconName::Upload, "Export as SVG")
+                    .disabled(!drawn)
+                    .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
+            )
     }
+
     /// Shows or hides a part of every card.
     fn toggle(
         &self,
@@ -99,6 +122,7 @@ impl DiagramPanel {
             .selected(*part(&mut parts))
             .disabled(self.diagram().is_none())
             .on_click(cx.listener(move |this, _, _, cx| {
+                this.drawn.take();
                 let shown = part(&mut this.parts);
                 *shown = !*shown;
                 cx.notify();

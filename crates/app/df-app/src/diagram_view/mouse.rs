@@ -107,16 +107,9 @@ impl DiagramPanel {
     }
 }
 
-/// Where each card is, and then each note.
-pub(super) fn cells(diagram: &Diagram) -> Vec<Position> {
-    let nodes = diagram.nodes().iter().map(|node| node.position);
-    let notes = diagram.notes().iter().map(|note| note.position);
-    nodes.chain(notes).collect()
-}
-
 /// Moves a card or a note to a cell; the one that was there takes its place.
 pub(super) fn move_card(diagram: &mut Diagram, index: usize, to: Position) {
-    let cells = cells(diagram);
+    let cells = diagram.cells();
     let Some(from) = cells.get(index) else {
         return;
     };

@@ -332,12 +332,9 @@ fn the_cards_do_not_overlap_and_the_lines_touch_their_sides() {
         panic!("three cards");
     };
     assert!(!customers.intersects(orders) && !customers.intersects(staff));
-    let lines: Vec<_> = diagram
-        .edges()
-        .iter()
-        .filter_map(|edge| layout.line(&diagram, edge))
-        .collect();
-    let sides: Vec<_> = lines.iter().map(|line| (line.from.x, line.to.x)).collect();
+    let lines = layout.lines(&diagram);
+    let ends = lines.iter().map(|line| (line.from().x, line.to().x));
+    let sides: Vec<_> = ends.collect();
     assert_eq!(
         sides,
         [
