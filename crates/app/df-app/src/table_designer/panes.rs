@@ -2,8 +2,11 @@
 //! picks, each marked when it keeps the table from being created.
 
 use df_core::{ColumnId, Field, Part};
+use df_driver_api::Engine;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::{ActiveTheme, Disableable, v_flex};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -64,13 +67,14 @@ impl TableDesigner {
         id: &'static str,
         label: &'static str,
         checked: bool,
+        fixed: bool,
         set: impl Fn(&mut Self, bool) + 'static,
         cx: &mut Context<Self>,
     ) -> Div {
         let checkbox = Checkbox::new(id)
             .label(label)
             .checked(checked)
-            .disabled(self.running || self.locked().is_some())
+            .disabled(self.running || fixed || self.locked().is_some())
             .on_click(cx.listener(move |this, &checked, _, cx| {
                 set(this, checked);
                 // A key's name depends on its kind.
@@ -78,6 +82,43 @@ impl TableDesigner {
                 this.changed(cx);
             }));
         check_row(checkbox)
+    }
+
+    /// A button with the one chosen of `options`, which lists them. `refusal` is why none
+    /// other can be.
+    pub(super) fn choice_menu<T, F>(
+        &self,
+        id: &'static str,
+        options: Vec<(&'static str, T)>,
+        chosen: T,
+        refusal: Option<&'static str>,
+        set: F,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<T, F>
+    where
+        T: Copy + PartialEq + 'static,
+        F: Fn(&mut Self, T, &mut Window, &mut Context<Self>) + Clone + 'static,
+    {
+        let label = options.iter().find(|(_, option)| *option == chosen);
+        let designer = cx.entity();
+        Button::new(id)
+            .small()
+            .label(label.map_or("", |(label, _)| label))
+            .dropdown_caret(true)
+            .disabled(self.running || refusal.is_some())
+            .when_some(refusal, |button, why| button.tooltip(why))
+            .dropdown_menu(move |menu, _, _| {
+                options.iter().fold(menu, |menu, &(label, option)| {
+                    let (designer, set) = (designer.clone(), set.clone());
+                    let item = PopupMenuItem::new(label).checked(option == chosen);
+                    menu.item(item.on_click(move |_, window, cx| {
+                        designer.update(cx, |this, cx| {
+                            set(this, option, window, cx);
+                            this.changed(cx);
+                        });
+                    }))
+                })
+            })
     }
 
     /// One box per column, numbered in the order they are picked in when there are
@@ -137,6 +178,8 @@ impl TableDesigner {
                     "designer-not-null",
                     "Not null",
                     column.not_null,
+                    // An identity is never null, but for SQLite's.
+                    self.engine != Engine::Sqlite && self.draft.has_identity(self.engine, column),
                     move |this, checked| {
                         if let Some(column) = this.draft.columns.get_mut(at) {
                             column.not_null = checked;
@@ -148,10 +191,14 @@ impl TableDesigner {
                     "designer-primary-key",
                     "Primary key",
                     self.draft.in_primary_key(id),
+                    false,
                     move |this, checked| this.draft.set_in_primary_key(id, checked),
                     cx,
                 )));
                 push(text(Slot::Default, cx));
+                self.identity_rows(at, cx)
+                    .into_iter()
+                    .for_each(|row| push(Some(row)));
                 push(text(Slot::Comment, cx));
             }
             Node::Item(Part::Key, at) => {
@@ -163,6 +210,7 @@ impl TableDesigner {
                     "designer-primary-key",
                     "Primary key",
                     key.primary,
+                    false,
                     move |this, checked| this.draft.set_primary_key(at, checked),
                     cx,
                 )));
@@ -215,6 +263,7 @@ impl TableDesigner {
                     "designer-unique",
                     "Unique",
                     index.unique,
+                    false,
                     move |this, checked| {
                         if let Some(index) = this.draft.indexes.get_mut(at) {
                             index.unique = checked;

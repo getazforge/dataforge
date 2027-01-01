@@ -3,6 +3,7 @@
 
 mod alter;
 mod create;
+mod identity;
 mod index;
 mod key;
 pub mod mssql;
@@ -26,6 +27,7 @@ pub use create::{
     Column, Constraint, Index, PartitionOf, Partitioning, TableDesign, create_design_index,
     create_partitioned_table, create_table,
 };
+pub use identity::{Identity, add_identity, alter_identity, drop_identity, identity_clause};
 pub use index::{
     cluster_on_index, comment_on_index, create_index, drop_index, replica_identity_using_index,
     set_index_tablespace,

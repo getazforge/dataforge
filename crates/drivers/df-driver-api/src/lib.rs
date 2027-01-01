@@ -10,10 +10,10 @@ pub mod result;
 pub mod session;
 
 pub use catalog::{
-    ColumnDefault, ColumnDefinition, ColumnInfo, ConstraintDefinition, ForeignKey, IndexDefinition,
-    IndexInfo, KeyInfo, PartitionOf, ReferencingKey, RoutineEntry, RoutineKind, SchemaDefaults,
-    SchemaObjects, SequenceDefinition, TableDefinition, TableDetails, TableEntry, TypeAttribute,
-    TypeDefinition, TypeKind, ViewDefinition,
+    ColumnDefault, ColumnDefinition, ColumnInfo, ConstraintDefinition, ForeignKey, IdentityOptions,
+    IndexDefinition, IndexInfo, KeyInfo, PartitionOf, ReferencingKey, RoutineEntry, RoutineKind,
+    SchemaDefaults, SchemaObjects, SequenceDefinition, TableDefinition, TableDetails, TableEntry,
+    TypeAttribute, TypeDefinition, TypeKind, ViewDefinition,
 };
 pub use config::{ConnectionConfig, Engine, SslMode};
 pub use error::{DriverError, ErrorKind, character_position, line};

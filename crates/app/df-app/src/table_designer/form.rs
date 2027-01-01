@@ -5,6 +5,7 @@ use df_core::{DraftColumn, Field, Part};
 use df_driver_api::Engine;
 use gpui_kit::*;
 
+use super::identity::number_of;
 use super::{Node, TableDesigner};
 use crate::suggest::{SuggestEvent, SuggestInput};
 
@@ -14,6 +15,12 @@ pub(super) enum Slot {
     Name,
     Type,
     Default,
+    /// Where an identity starts, which SQL Server calls its seed.
+    Start,
+    Seed,
+    Step,
+    Minimum,
+    Maximum,
     Comment,
     RefSchema,
     RefTable,
@@ -32,6 +39,10 @@ impl Slot {
             Self::Name => "designer-name",
             Self::Type => "designer-type",
             Self::Default => "designer-default",
+            Self::Start | Self::Seed => "designer-start",
+            Self::Step => "designer-step",
+            Self::Minimum => "designer-minimum",
+            Self::Maximum => "designer-maximum",
             Self::Comment => "designer-comment",
             Self::RefSchema => "designer-ref-schema",
             Self::RefTable => "designer-ref-table",
@@ -45,6 +56,11 @@ impl Slot {
             Self::Name => "Name",
             Self::Type => "Type",
             Self::Default => "Default",
+            Self::Start => "Start",
+            Self::Seed => "Seed",
+            Self::Step => "Step",
+            Self::Minimum => "Minimum",
+            Self::Maximum => "Maximum",
             Self::Comment => "Comment",
             Self::RefSchema => "Schema",
             Self::RefTable => "Table",
@@ -59,6 +75,10 @@ impl Slot {
         match self {
             Self::Name => Some(Field::Name),
             Self::Type => Some(Field::Type),
+            Self::Start | Self::Seed => Some(Field::Start),
+            Self::Step => Some(Field::Step),
+            Self::Minimum => Some(Field::Minimum),
+            Self::Maximum => Some(Field::Maximum),
             Self::RefTable => Some(Field::Target),
             Self::Column(ix) => Some(Field::PairColumn(ix)),
             Self::TargetColumn(ix) => Some(Field::PairTarget(ix)),
@@ -92,15 +112,11 @@ impl TableDesigner {
         let comment = self.has_comments().then_some(Slot::Comment);
         match self.selected {
             Node::Table => [Some(Slot::Name), comment].into_iter().flatten().collect(),
-            Node::Item(Part::Column, _) => [
-                Some(Slot::Name),
-                Some(Slot::Type),
-                Some(Slot::Default),
-                comment,
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
+            Node::Item(Part::Column, at) => [Slot::Name, Slot::Type, Slot::Default]
+                .into_iter()
+                .chain(self.identity_slots(at).iter().copied())
+                .chain(comment)
+                .collect(),
             Node::Item(Part::ForeignKey, at) => {
                 let schema = (self.engine != Engine::Sqlite).then_some(Slot::RefSchema);
                 let key = self.draft.foreign_keys.get(at);
@@ -118,6 +134,9 @@ impl TableDesigner {
     }
 
     fn value(&self, slot: Slot) -> String {
+        if let Some(number) = self.identity_number(slot) {
+            return number;
+        }
         let value = match (self.selected, slot) {
             (Node::Table, Slot::Name) => Some(&self.draft.name),
             (Node::Table, Slot::Comment) => Some(&self.draft.comment),
@@ -158,6 +177,10 @@ impl TableDesigner {
             (Node::Table, Slot::Comment) => draft.comment = value,
             (Node::Item(Part::Column, at), _) => {
                 if let Some(column) = draft.columns.get_mut(at) {
+                    if let (Some(of), Some(identity)) = (number_of(slot), &mut column.identity) {
+                        value.trim().clone_into(of(identity));
+                        return self.changed(cx);
+                    }
                     match slot {
                         Slot::Type => column.data_type = value,
                         Slot::Default => column.default = value,
@@ -185,6 +208,10 @@ impl TableDesigner {
                 }
             }
             _ => {}
+        }
+        if slot == Slot::Type {
+            // On SQLite the type decides whether the column numbers its rows.
+            self.lock_inputs(cx);
         }
         self.changed(cx);
     }
@@ -276,6 +303,16 @@ impl TableDesigner {
             (self.selected, self.engine)
         {
             return self.draft.keys.get(at).is_some_and(|key| key.primary);
+        }
+        if let Node::Item(Part::Column, at) = self.selected
+            && let Some(column) = self.draft.columns.get(at)
+        {
+            if number_of(slot).is_some() {
+                return self.draft.identity_refusal(self.engine, column).is_some();
+            }
+            if slot == Slot::Default && self.draft.has_identity(self.engine, column) {
+                return true;
+            }
         }
         if !self.draft.is_existing() {
             return false;

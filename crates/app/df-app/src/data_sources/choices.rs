@@ -2,6 +2,7 @@
 //! values of its dropdowns.
 
 use df_core::connection::PasswordStorage;
+use df_core::connection_form::ssl_modes;
 use df_driver_api::{Engine, SslMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,19 +77,9 @@ const REQUIRE: &str = "Require";
 const VERIFY_CA: &str = "Verify CA";
 const VERIFY_FULL: &str = "Verify CA and host";
 
-/// Whether the engine's driver checks certificates, against a CA file of the user's too.
-pub fn checks_certificates(engine: Engine) -> bool {
-    matches!(engine, Engine::Postgres | Engine::Redis | Engine::SqlServer)
-}
-
 /// The modes the engine's driver connects with, as the dropdown names them.
-pub fn ssl_modes(engine: Engine) -> Vec<&'static str> {
-    match engine {
-        Engine::Postgres | Engine::Redis => vec![OFF, REQUIRE, VERIFY_CA, VERIFY_FULL],
-        // Their drivers cannot check the certificate without its name.
-        Engine::SqlServer | Engine::MongoDb => vec![OFF, REQUIRE, VERIFY_FULL],
-        _ => vec![OFF, REQUIRE],
-    }
+pub fn ssl_mode_names(engine: Engine) -> Vec<&'static str> {
+    ssl_modes(engine).iter().map(ssl_mode_name).collect()
 }
 
 pub fn ssl_mode_name(mode: &SslMode) -> &'static str {

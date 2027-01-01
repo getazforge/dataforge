@@ -11,7 +11,9 @@ mod view;
 
 use std::borrow::Cow;
 
-pub use column::{ColumnAttributes, ColumnValue, column, literal, retype_column};
+pub use column::{
+    ColumnAttributes, ColumnValue, column, literal, primary_key_column, retype_column,
+};
 pub use sequence::create_sequence;
 pub use table::{TableIndex, create_design_index, create_table, create_table_with_indexes};
 pub use view::{ViewClauses, create_view};

@@ -3,9 +3,11 @@
 
 use df_driver_api::{DriverError, Engine};
 use df_sql::Dialect;
-use df_sql::ddl::{self, Column, ForeignKey, Index, TableDesign, TableKey, mysql};
+use df_sql::ddl::{self, Column, ForeignKey, Index, TableDesign, TableKey, mssql, mysql};
 
-use super::{DraftColumn, DraftForeignKey, DraftIndex, DraftKey, OnServer, Part, TableDraft};
+use super::{
+    DraftColumn, DraftForeignKey, DraftIndex, DraftKey, OnServer, Part, TableDraft, identity,
+};
 use crate::CoreError;
 use crate::schema::{ScriptConfirmation, create, dialect};
 
@@ -21,6 +23,11 @@ pub enum Field {
     PairColumn(usize),
     PairTarget(usize),
     Expression,
+    /// The numbers of an identity column.
+    Start,
+    Step,
+    Minimum,
+    Maximum,
 }
 
 /// A field that keeps the table from being created: it is blank, or its name is taken.
@@ -65,6 +72,9 @@ impl TableDraft {
                 at,
                 Field::Type,
             );
+            for field in identity::wrong_numbers(column) {
+                check(true, part, at, field);
+            }
         }
         let locked = |server: &Option<OnServer>| {
             server
@@ -175,7 +185,10 @@ impl TableDraft {
                 &self.changes(engine),
             );
         }
-        let design = self.design(dialect);
+        let mut design = self.design(dialect);
+        if dialect == Dialect::Sqlite {
+            self.declare_autoincrement(&mut design);
+        }
         let comment = Some(self.comment.as_str()).filter(|comment| !comment.is_empty());
         let mut statements = create::table_statements(dialect, &design, comment);
         statements.extend(self.comments(dialect));
@@ -265,7 +278,7 @@ impl TableDraft {
                     Some(ddl::comment_on_column(schema, table, column, comment))
                 }
                 (Dialect::SqlServer, column) => {
-                    Some(ddl::mssql::add_comment(schema, table, column, comment))
+                    Some(mssql::add_comment(schema, table, column, comment))
                 }
                 (Dialect::MySql | Dialect::Sqlite, _) => None,
             })
@@ -285,9 +298,11 @@ pub(super) fn declared(column: &DraftColumn, dialect: Dialect) -> Column {
     if dialect == Dialect::MySql {
         let attributes = mysql::ColumnAttributes {
             not_null: column.not_null,
-            value: default.map_or(mysql::ColumnValue::Unset, |default| {
-                mysql::ColumnValue::Default(default.to_owned())
-            }),
+            value: match default {
+                _ if column.identity.is_some() => mysql::ColumnValue::AutoIncrement,
+                Some(default) => mysql::ColumnValue::Default(default.to_owned()),
+                None => mysql::ColumnValue::Unset,
+            },
             comment: Some(column.comment.clone()).filter(|comment| !comment.is_empty()),
             ..mysql::ColumnAttributes::default()
         };
@@ -296,6 +311,15 @@ pub(super) fn declared(column: &DraftColumn, dialect: Dialect) -> Column {
     let mut data_type = column.data_type.clone();
     if let Some(default) = default {
         data_type = format!("{data_type} default {default}");
+    }
+    let clause = column.identity.as_ref().and_then(|identity| match dialect {
+        Dialect::Postgres => Some(ddl::identity_clause(identity)),
+        Dialect::SqlServer => Some(mssql::identity_clause(identity)),
+        // SQLite's goes with the table's primary key.
+        Dialect::Sqlite | Dialect::MySql => None,
+    });
+    if let Some(clause) = clause {
+        data_type = format!("{data_type} {clause}");
     }
     Column {
         name: column.name.clone(),

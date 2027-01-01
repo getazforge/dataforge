@@ -42,6 +42,31 @@ pub(crate) fn designer_window(
     window
 }
 
+/// The designer of `target` in the schema `s` of an `engine` server.
+pub(super) fn open_on(
+    engine: Engine,
+    target: Target,
+    cx: &mut TestAppContext,
+) -> (Commands, &'static mut VisualTestContext) {
+    let (backend, commands) = Backend::fake_on(engine);
+    let (workspace, cx) = open_with(backend.clone(), cx);
+    let title = match &target {
+        Target::New => NEW.to_owned(),
+        Target::Table { name, .. } => name.clone(),
+    };
+    workspace.update(cx, |workspace, cx| {
+        workspace.windows().clone().update(cx, |windows, cx| {
+            let requested = DesignerRequested {
+                backend,
+                schema: "s".into(),
+                target,
+            };
+            windows.open_designer(&requested, cx);
+        });
+    });
+    (commands, designer_window(&title, cx))
+}
+
 /// The designer of the explorer's "New table" on the schema `s`.
 fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &'static mut VisualTestContext) {
     let (workspace, commands, cx) = open_listing(objects(), cx);
@@ -61,7 +86,7 @@ pub(super) fn script(cx: &mut VisualTestContext) -> String {
 }
 
 /// Types `u (id int)`; the table's name has the focus.
-fn fill(cx: &mut VisualTestContext) {
+pub(super) fn fill(cx: &mut VisualTestContext) {
     for text in ["u", "id"] {
         type_text(text, cx);
         keys("enter", cx);
@@ -372,19 +397,8 @@ fn closing_the_main_window_asks_in_each_designer(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn sqlite_offers_no_comment(cx: &mut TestAppContext) {
-    let (backend, _commands) = Backend::fake_on(Engine::Sqlite);
-    let (workspace, cx) = open_with(backend.clone(), cx);
-    workspace.update(cx, |workspace, cx| {
-        workspace.windows().clone().update(cx, |windows, cx| {
-            let requested = DesignerRequested {
-                backend,
-                schema: "main".into(),
-                target: Target::New,
-            };
-            windows.open_designer(&requested, cx);
-        });
-    });
-    designer_window(NEW, cx).update(|window, cx| {
+    let (_commands, cx) = open_on(Engine::Sqlite, Target::New, cx);
+    cx.update(|window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("designer-name").is_some());
         assert!(window.try_find("designer-comment").is_none());

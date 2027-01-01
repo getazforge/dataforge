@@ -6,6 +6,7 @@ mod add;
 mod catalog;
 mod cursor;
 mod ddl;
+mod edit;
 mod guard;
 mod limits;
 mod read;
@@ -23,12 +24,14 @@ use crate::CoreError;
 use crate::connection::{
     AiAccess, ConnectionProfile, ProfileError, ProfileStore, SavedProfile, open_session,
 };
+use crate::connection_form::EditError;
 
 use cursor::Cursors;
 
 pub use add::NewSource;
 pub use catalog::{Description, Entry, ObjectFilter, Page};
 pub use ddl::Ddl;
+pub use edit::{EditedSource, SourceEdit};
 pub use read::ReadAnswer;
 pub use source_test::SourceTest;
 
@@ -53,6 +56,8 @@ pub enum AiError {
     CursorGone(String),
     #[error("DataForge cannot write the DDL of this kind of object on {0} yet")]
     NoDdl(Engine),
+    #[error(transparent)]
+    Edit(#[from] EditError),
     #[error(transparent)]
     Core(#[from] CoreError),
 }

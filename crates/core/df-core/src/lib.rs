@@ -71,9 +71,9 @@ pub use query::{
 };
 pub use schema::{
     Column, ColumnId, ConfirmAnswer, Confirmation, Constraint, DbObject, DraftCheck, DraftColumn,
-    DraftForeignKey, DraftIndex, DraftKey, DraftPair, Field, ForeignKey, Index, ObjectAction,
-    OnServer, Part, Problem, ReferentialAction, ScriptConfirmation, Status, TableChange,
-    TableDesign, TableDraft, TableKey, ViewChange, column_types, referential_actions,
+    DraftForeignKey, DraftIndex, DraftKey, DraftPair, Field, ForeignKey, Identity, Index,
+    ObjectAction, OnServer, Part, Problem, ReferentialAction, ScriptConfirmation, Status,
+    TableChange, TableDesign, TableDraft, TableKey, ViewChange, column_types, referential_actions,
 };
 pub use settings::{Setting, Settings, SettingsError, SettingsStore};
 pub use value_panel::ValuePanel;

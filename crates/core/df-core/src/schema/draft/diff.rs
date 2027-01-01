@@ -3,6 +3,7 @@
 
 use df_driver_api::Engine;
 use df_sql::Dialect;
+use df_sql::ddl::mysql;
 
 use super::script::declared;
 use super::{ColumnId, Part, TableDraft};
@@ -214,6 +215,7 @@ impl TableDraft {
         changes.extend(old.map(|key| TableChange::DropForeignKey {
             name: name(&key.server),
         }));
+        changes.extend(self.dropped_identities(before));
         let old = not_in(&before.indexes, &self.indexes);
         changes.extend(old.map(|index| TableChange::DropIndex {
             name: name(&index.server),
@@ -252,16 +254,32 @@ impl TableDraft {
         let renamed = renames(&names).into_iter();
         changes
             .extend(renamed.map(|(name, new_name)| TableChange::RenameColumn { name, new_name }));
+        let keyed = self.made_with_its_key(before, dialect);
         for column in &self.columns {
             if before.column(column.id).is_none() && !self.is_unused(column) {
-                changes.push(TableChange::AddColumn(declared(column, dialect)));
+                let added = match dialect {
+                    _ if keyed == Some(column.id) => {
+                        mysql::primary_key_column(declared(column, dialect))
+                    }
+                    // It takes its identity later: see `new_identities`.
+                    Dialect::MySql => {
+                        let plain = DraftColumn {
+                            identity: None,
+                            ..column.clone()
+                        };
+                        declared(&plain, dialect)
+                    }
+                    _ => declared(column, dialect),
+                };
+                changes.push(TableChange::AddColumn(added));
             }
         }
         for (old, new) in kept {
             changes.extend(altered(old, new));
         }
 
-        changes.extend(not_in(&self.keys, &old_keys).map(|key| {
+        let new = not_in(&self.keys, &old_keys).filter(|key| !key.primary || keyed.is_none());
+        changes.extend(new.map(|key| {
             let built = self.built_key(key);
             match key.primary {
                 true => TableChange::AddPrimaryKey(built),
@@ -270,6 +288,7 @@ impl TableDraft {
         }));
         let new = not_in(&self.indexes, &before.indexes);
         changes.extend(new.map(|index| TableChange::AddIndex(self.built_index(index))));
+        changes.extend(self.new_identities(before, dialect));
         let new = not_in(&self.checks, &before.checks);
         changes.extend(new.map(|check| TableChange::AddCheck {
             expression: check.expression.clone(),

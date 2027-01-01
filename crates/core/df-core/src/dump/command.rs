@@ -3,11 +3,12 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use df_driver_api::ConnectionConfig;
+use df_driver_api::{ConnectionConfig, Engine};
 use df_driver_postgres::{CLIENT_PROPERTIES, startup_options};
 use df_sql::quote;
 
 use super::{DumpFormat, DumpOptions, RestoreOptions};
+use crate::CoreError;
 use crate::transfer::TableId;
 
 /// The settings `pg_dump` and `pg_restore` set again once connected, whatever the session
@@ -124,6 +125,17 @@ pub(super) fn dump(config: &ConnectionConfig, options: &DumpOptions) -> ToolComm
     command
 }
 
+/// Refuses what `psql` has no option for.
+pub(super) fn check_restore(options: &RestoreOptions) -> Result<(), CoreError> {
+    if options.drop_first && options.format == DumpFormat::Plain {
+        return Err(CoreError::UnsupportedOption {
+            engine: Engine::Postgres,
+            option: "dropping first what a script creates",
+        });
+    }
+    Ok(())
+}
+
 pub(super) fn restore(config: &ConnectionConfig, options: &RestoreOptions) -> ToolCommand {
     let mut command = ToolCommand::new(&options.tool, config);
     match options.format {
@@ -132,7 +144,15 @@ pub(super) fn restore(config: &ConnectionConfig, options: &RestoreOptions) -> To
             // Without it psql carries on after an error and still exits with 0.
             command.arg("--set=ON_ERROR_STOP=1");
         }
-        DumpFormat::Custom => command.arg("--exit-on-error"),
+        DumpFormat::Custom => {
+            // It says nothing of its progress otherwise.
+            command.arg("--verbose");
+            command.arg("--exit-on-error");
+        }
+    }
+    if options.drop_first {
+        command.arg("--clean");
+        command.arg("--if-exists");
     }
     if options.single_transaction {
         command.arg("--single-transaction");
@@ -195,7 +215,7 @@ fn shell_word(word: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use df_driver_api::{Engine, SslMode};
+    use df_driver_api::SslMode;
 
     use super::*;
 
@@ -312,13 +332,13 @@ mod tests {
                 DumpFormat::Custom,
                 false,
                 "pg_restore",
-                "--exit-on-error --dbname=copy in.sql",
+                "--verbose --exit-on-error --dbname=copy in.sql",
             ),
             (
                 DumpFormat::Custom,
                 true,
                 "pg_restore",
-                "--exit-on-error --single-transaction --dbname=copy in.sql",
+                "--verbose --exit-on-error --single-transaction --dbname=copy in.sql",
             ),
         ];
         for (format, single_transaction, tool, rest) in cases {
@@ -329,6 +349,18 @@ mod tests {
                 format!("{tool} {CONNECTION} {rest}")
             );
         }
+    }
+
+    #[test]
+    fn only_an_archive_is_told_to_drop_first() {
+        let mut options = RestoreOptions::new(DumpFormat::Custom, "copy", "in.dump");
+        options.drop_first = true;
+        assert!(check_restore(&options).is_ok());
+        let shown = restore(&config(), &options).shown();
+        assert!(shown.contains(" --clean --if-exists "), "{shown}");
+        options.format = DumpFormat::Plain;
+        let refused = check_restore(&options);
+        assert!(matches!(refused, Err(CoreError::UnsupportedOption { .. })));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use df_core::compare::data::DataDiff;
-use df_core::dump::{DumpOptions, ToolRun};
+use df_core::dump::{RestoreOptions, Script, ToolRun};
 use df_core::grid::Dml;
 use df_core::grid::full_text::{TextFound, TextQuery};
 use df_core::grid::related::Relation;
@@ -21,9 +21,9 @@ use tokio::sync::oneshot;
 use super::completion::CompletionRequest;
 use super::{
     ActiveSource, CellEdit, Changed, CompareRequest, CopyRequest, DdlRequest, DocumentRequest,
-    Documentation, DumpRequest, Edited, Export, ExportText, Import, KeyAt, KeySearch, Lent,
-    ListedSchemas, Opener, Page, QueryCommand, Staging, StructureRequest, SubmitFrom, Submitted,
-    TableRows, ValueAt,
+    Documentation, Edited, Export, ExportText, Import, KeyAt, KeySearch, Lent, ListedSchemas,
+    Opener, Page, QueryCommand, Staging, StructureRequest, SubmitFrom, Submitted, TableRows,
+    ToolJob, ToolRequest, ValueAt,
 };
 
 pub(super) type Reply<T> = oneshot::Sender<Result<T, CoreError>>;
@@ -74,9 +74,11 @@ pub enum BrowseCommand {
     Compare(CompareRequest, Reply<DataDiff>),
     CompareStructure(StructureRequest, Reply<Comparison>),
     /// Runs the tool until it ends or the answer is dropped.
-    Dump(DumpRequest, Reply<ToolRun>),
-    /// The command line of a dump, or why it is refused.
-    DumpCommand(DumpOptions, Reply<String>),
+    RunTool(ToolRequest, Reply<ToolRun>),
+    /// The command line of a dump or a restore, or why it is refused.
+    ToolCommand(ToolJob, Reply<String>),
+    /// Reads the script of a restore, if it has one, until its end or the answer is dropped.
+    ReadScript(RestoreOptions, Reply<Option<Script>>),
     /// Cancels the count on the server.
     StopCount,
     /// Runs the statement the user confirmed.

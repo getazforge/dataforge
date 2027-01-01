@@ -94,6 +94,7 @@ impl EditorArea {
             None => file.data_source(),
         };
         let open = OpenTab {
+            title: None,
             tab: SavedTab {
                 data_source,
                 text,
@@ -102,7 +103,7 @@ impl EditorArea {
             file: Some(file.clone()),
             dialect: store.dialect(file),
         };
-        let number = self.open_tab(None, open, window, cx);
+        let number = self.open_tab(open, window, cx);
         self.focus(number, window, cx);
     }
 
@@ -158,7 +159,7 @@ impl EditorArea {
         editor.update(cx, |editor, cx| editor.replace_all(text, window, cx));
     }
 
-    /// Renames the file, and the tab it is open in.
+    /// Renames the file, and the tab it is open in or was closed in.
     pub fn rename_file(
         &mut self,
         file: &QueryFile,
@@ -169,6 +170,12 @@ impl EditorArea {
             return Ok(());
         };
         let renamed = store.rename(file, name)?;
+        for closed in &mut self.closed {
+            if closed.file.as_ref() == Some(file) {
+                closed.title = Some(renamed.name().to_owned());
+                closed.file = Some(renamed.clone());
+            }
+        }
         let console = self
             .console_of(file)
             .and_then(|number| self.consoles.get_mut(&number));

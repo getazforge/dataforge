@@ -1,10 +1,11 @@
 //! The tools: their arguments, their descriptions and their answers as JSON.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use df_core::ai::{AiError, Assistant, NewSource, ObjectFilter};
-use df_driver_api::Engine;
+use df_core::ai::{AiError, Assistant, NewSource, ObjectFilter, SourceEdit};
+use df_driver_api::{Engine, SslMode};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{schemars, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
@@ -143,6 +144,47 @@ struct SourceArguments {
     user: Option<String>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+enum TlsMode {
+    Disable,
+    Require,
+    VerifyCa,
+    VerifyFull,
+}
+
+impl From<TlsMode> for SslMode {
+    fn from(mode: TlsMode) -> Self {
+        match mode {
+            TlsMode::Disable => Self::Disable,
+            TlsMode::Require => Self::Require,
+            TlsMode::VerifyCa => Self::VerifyCa { root_cert: None },
+            TlsMode::VerifyFull => Self::VerifyFull { root_cert: None },
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+// A `password` or a `read_only` argument is refused, not dropped in silence.
+#[serde(deny_unknown_fields)]
+struct EditArguments {
+    /// The data source's name, as `list_sources` gives it.
+    source: String,
+    /// Its new name.
+    name: Option<String>,
+    /// The server's host name or address; not for SQLite.
+    host: Option<String>,
+    port: Option<u16>,
+    /// The database; for SQLite, the path of its file.
+    database: Option<String>,
+    /// Empty for none.
+    user: Option<String>,
+    tls_mode: Option<TlsMode>,
+    /// Driver properties to set, by name; `null` removes one. The others stay.
+    #[serde(default)]
+    properties: BTreeMap<String, Option<String>>,
+}
+
 #[tool_router]
 impl Server {
     pub(crate) fn new(assistant: Assistant) -> Self {
@@ -180,6 +222,25 @@ impl Server {
             user: new.user,
         });
         answer(added.map(|name| json!({ "added": name, "ai_access": "off" })))
+    }
+
+    #[tool(
+        description = "Change a data source's name, host, port, database, user, TLS mode or \
+        driver properties; what you leave out stays. It takes no password and no connection \
+        URI. The answer lists what changed. Another host, port or SQLite file turns the data \
+        source's AI access off: you cannot use it until the user turns it on again in DataForge."
+    )]
+    fn edit_source(&self, Parameters(wanted): Parameters<EditArguments>) -> Answer {
+        let edit = SourceEdit {
+            name: wanted.name,
+            host: wanted.host,
+            port: wanted.port,
+            database: wanted.database,
+            user: wanted.user,
+            ssl_mode: wanted.tls_mode.map(Into::into),
+            properties: wanted.properties,
+        };
+        answer(self.assistant.edit_source(&wanted.source, edit))
     }
 
     #[tool(

@@ -5,6 +5,7 @@ mod active;
 mod batch;
 mod closing;
 mod closing_window;
+mod duplicate;
 mod file_dialog;
 mod files;
 #[cfg(test)]
@@ -14,6 +15,7 @@ mod output_dock;
 mod panes;
 #[cfg(test)]
 mod panes_tests;
+mod rename;
 mod reopen;
 mod restore;
 mod saved;
@@ -32,7 +34,7 @@ mod usages;
 
 use std::collections::BTreeMap;
 
-use df_core::workspace::{QueryFileStore, QueryHistory};
+use df_core::workspace::{OpenTab, QueryFileStore, QueryHistory};
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::dock::{DockArea, DockPlacement, NodeId, PaneRef, PanelId};
 use gpui_kit::*;
@@ -68,7 +70,9 @@ pub struct EditorArea {
     disconnecting: Option<Subscription>,
     /// The tabs being closed together.
     batch: batch::Batch,
-    closed: Vec<reopen::ClosedConsole>,
+    closed: Vec<OpenTab>,
+    /// Listens to the dialog asking for a console's new name.
+    renaming: Option<Subscription>,
     /// The last list of usages opened.
     usages: Option<UsagesDialog>,
     /// The project's query files; `None` without a configuration folder.
@@ -85,7 +89,7 @@ struct Console {
     _subscriptions: [Subscription; 10],
 }
 
-/// The text of a console changed, or its data source.
+/// The text of a console changed, or its name or data source.
 pub struct TextEdited;
 
 impl EventEmitter<TextEdited> for EditorArea {}
@@ -121,6 +125,7 @@ impl EditorArea {
             disconnecting: None,
             batch: Default::default(),
             closed: Vec::new(),
+            renaming: None,
             usages: None,
             files: None,
         }

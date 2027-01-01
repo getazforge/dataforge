@@ -67,6 +67,7 @@ impl WorkspaceFile {
                         column: shape.column,
                     },
                 },
+                title: shape.title,
                 file: shape.file,
                 dialect: shape.dialect.and_then(|name| Dialect::named(&name)),
             })
@@ -78,14 +79,22 @@ impl WorkspaceFile {
         self.split = split;
         self.tabs = tabs
             .iter()
-            .map(|OpenTab { tab, file, dialect }| TabShape {
-                data_source: tab.data_source.clone(),
-                text: tab.text.clone(),
-                line: tab.caret.line,
-                column: tab.caret.column,
-                file: file.clone(),
-                dialect: dialect.map(|dialect| dialect.to_string()),
-            })
+            .map(
+                |OpenTab {
+                     tab,
+                     title,
+                     file,
+                     dialect,
+                 }| TabShape {
+                    data_source: tab.data_source.clone(),
+                    text: tab.text.clone(),
+                    line: tab.caret.line,
+                    column: tab.caret.column,
+                    title: title.clone(),
+                    file: file.clone(),
+                    dialect: dialect.map(|dialect| dialect.to_string()),
+                },
+            )
             .collect();
     }
 }
@@ -96,6 +105,9 @@ struct TabShape {
     text: String,
     line: usize,
     column: usize,
+    /// Absent unless one was given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
     /// Absent in files written before there were query files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     file: Option<QueryFile>,
