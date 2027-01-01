@@ -154,6 +154,34 @@ pub(super) fn fraction_digits(text: &str) -> i64 {
     digits.saturating_sub(exponent.trim().parse().unwrap_or(0))
 }
 
+/// The time of day in `text`, and what follows it. A date has many forms, some with
+/// spaces, points or a year at the end, so the time is told by its colon. Without one it
+/// is the digits after a whole date, or a time alone with a fraction: `030405.7`.
+pub(super) fn clock(text: &str) -> Option<&str> {
+    let text = text.trim();
+    let is_digit = |c: char| c.is_ascii_digit();
+    if let Some(colon) = text.find(':') {
+        let hour = text[..colon].trim_end_matches(is_digit).len();
+        return Some(&text[hour..]);
+    }
+    if text.find('.') == Some(6) && text[..6].chars().all(is_digit) {
+        return Some(text);
+    }
+    let (date, time) = text.split_once([' ', 'T', 't'])?;
+    let is_whole_date = date.len() >= 6 && date.starts_with(is_digit);
+    (is_whole_date && time.starts_with(is_digit)).then_some(time)
+}
+
+/// Whether `time`, as `clock` finds it, is the one a date alone stands for.
+pub(super) fn is_midnight(time: &str) -> bool {
+    let time = time.to_ascii_lowercase();
+    let time = match time.strip_suffix("am") {
+        Some(morning) => morning.strip_prefix("12").unwrap_or(morning),
+        None => &time,
+    };
+    !time.ends_with("pm") && !time.bytes().any(|b| matches!(b, b'1'..=b'9'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
