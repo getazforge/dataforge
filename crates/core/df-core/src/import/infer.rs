@@ -3,6 +3,8 @@
 use df_driver_api::Engine;
 
 use super::reader::Record;
+use super::sqlite;
+use crate::affinity::Affinity;
 
 /// The fraction digits of a new `decimal(38,10)` column, and the digits left for the whole
 /// part. On SQL Server and MySQL a bare `decimal` keeps no fraction at all.
@@ -86,7 +88,9 @@ impl SqlType {
             Self::Bigint => value.parse::<i64>().is_ok(),
             Self::Numeric => {
                 let bounded = engine == Engine::SqlServer || engine.speaks_mysql();
-                is_decimal(value) && (!bounded || fits(value))
+                let rounded = engine == Engine::Sqlite
+                    && !sqlite::keeps(Affinity::of(self.name(engine)), value);
+                is_decimal(value) && (!bounded || fits(value)) && !rounded
             }
             Self::Boolean => boolean(value).is_some(),
             Self::Date => is_date(value),
@@ -178,6 +182,9 @@ mod tests {
             assert_eq!(of("0.12345678901"), SqlType::Text);
             assert_eq!(of("12345678901234567890123456789.5"), SqlType::Text);
         }
+        let of = |value| SqlType::of(Engine::Sqlite, [value]);
+        assert_eq!(of("2.50"), SqlType::Numeric);
+        assert_eq!(of("0.1234567890123456789"), SqlType::Text);
     }
 
     #[test]

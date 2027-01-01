@@ -8,8 +8,9 @@ use df_driver_api::{ColumnInfo, Engine, Session};
 use super::insert::Written;
 use super::mapping::column_named;
 use super::reader::Record;
-use super::{ProposedColumn, Rejection, mssql, mysql, postgres};
+use super::{ProposedColumn, Rejection, mssql, mysql, postgres, sqlite};
 use crate::CoreError;
+use crate::affinity::Affinity;
 
 /// What a column takes, as far as its server would change a value to make it fit.
 #[derive(Clone, Copy, Debug)]
@@ -17,6 +18,7 @@ enum Takes {
     Postgres(postgres::Takes),
     MySql(mysql::Takes),
     SqlServer(mssql::Takes),
+    Sqlite(Affinity),
 }
 
 #[derive(Clone, Debug)]
@@ -34,6 +36,7 @@ impl Column {
             takes: match engine {
                 Engine::Postgres => Takes::Postgres(postgres::Takes::of(type_name)),
                 Engine::SqlServer => Takes::SqlServer(mssql::Takes::of(type_name)),
+                Engine::Sqlite => Takes::Sqlite(Affinity::of(type_name)),
                 _ => Takes::MySql(mysql::Takes::of(engine, type_name)),
             },
         }
@@ -46,12 +49,13 @@ impl Column {
             Takes::Postgres(takes) => takes.keeps(text).then_some(Cow::Borrowed(text)),
             Takes::MySql(takes) => takes.fit(&self.type_name, text),
             Takes::SqlServer(takes) => takes.keeps(text).then_some(Cow::Borrowed(text)),
+            Takes::Sqlite(affinity) => sqlite::keeps(affinity, text).then_some(Cow::Borrowed(text)),
         }
     }
 
     fn written(&self) -> Written {
         match self.takes {
-            Takes::Postgres(_) | Takes::SqlServer(_) => Written::Literal,
+            Takes::Postgres(_) | Takes::SqlServer(_) | Takes::Sqlite(_) => Written::Literal,
             Takes::MySql(takes) => takes.written(),
         }
     }
@@ -63,11 +67,6 @@ impl Column {
 pub(super) struct Columns(Vec<Option<Column>>);
 
 impl Columns {
-    /// Whether the values for `engine` are checked here.
-    pub fn checks(engine: Engine) -> bool {
-        matches!(engine, Engine::Postgres | Engine::SqlServer) || engine.speaks_mysql()
-    }
-
     pub fn proposed(engine: Engine, columns: &[ProposedColumn]) -> Self {
         let column = |c: &ProposedColumn| Column::new(engine, &c.name, c.sql_type.name(engine));
         Self(columns.iter().map(|c| Some(column(c))).collect())
