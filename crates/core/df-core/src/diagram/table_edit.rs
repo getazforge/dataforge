@@ -50,6 +50,15 @@ impl TableEdit {
         &self.changes
     }
 
+    /// What the user typed for the new column.
+    pub fn set_column(&mut self, name: impl Into<String>, data_type: impl Into<String>) {
+        self.changes = vec![TableChange::AddColumn(Column {
+            name: name.into(),
+            data_type: data_type.into(),
+            not_null: false,
+        })];
+    }
+
     /// Applying goes through the same confirmation as any other table change.
     pub fn confirmation(&self, engine: Engine) -> Result<ScriptConfirmation, CoreError> {
         ScriptConfirmation::modify_table(engine, &self.schema, &self.table, &self.changes)
