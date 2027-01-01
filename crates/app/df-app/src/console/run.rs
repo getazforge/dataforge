@@ -3,7 +3,7 @@
 use gpui_kit::*;
 
 use df_core::ParamValues;
-use df_core::query;
+use df_core::query::{self, AtCaret};
 use df_core::workspace::HistoryEntry;
 
 use super::{ConsolePanel, ShowOutput, parameters};
@@ -13,7 +13,7 @@ use crate::source_label;
 
 impl ConsolePanel {
     /// What Run does: the console takes the focus and runs the statement under the
-    /// caret, or the selection.
+    /// caret or the selection, or asks which.
     pub fn execute(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Buttons take no focus, and the console that runs is the one the status bar
         // and a new tab should follow.
@@ -21,9 +21,31 @@ impl ConsolePanel {
         self.run_at_caret(window, cx);
     }
 
+    /// Runs the selection, or else the statement of the caret's line. Between statements
+    /// it asks which, and asked again runs the one highlighted.
     pub(super) fn run_at_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((offset, sql)) = self.statement_at_caret(cx) {
-            self.run(sql, offset, window, cx);
+        if self.run_choice(None, window, cx) {
+            return;
+        }
+        let editor = self.editor.read(cx);
+        let selection = editor.selected_range();
+        if !selection.is_empty() {
+            let sql = editor.selected_value().to_string();
+            return self.run(sql, selection.start, window, cx);
+        }
+        let script = editor.value();
+        match query::at_caret(self.engine(), &script, editor.cursor()) {
+            AtCaret::On(statement) => {
+                let (sql, offset) = (statement.text.to_owned(), statement.span.start);
+                self.run(sql, offset, window, cx);
+            }
+            AtCaret::Between(around) => {
+                let around = around
+                    .into_iter()
+                    .map(|statement| (statement.span.start, statement.text.to_owned()))
+                    .collect();
+                self.offer_statements(around, window, cx);
+            }
         }
     }
 
@@ -50,7 +72,13 @@ impl ConsolePanel {
 
     /// Runs `sql`, which starts at byte `offset` of the editor's text, once the user
     /// gave the values of its parameters.
-    fn run(&mut self, sql: String, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn run(
+        &mut self,
+        sql: String,
+        offset: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Suggestions left open would be drawn over a dialog that asks about the run.
         self.editor
             .update(cx, |editor, cx| editor.dismiss_completion_overlay(cx));

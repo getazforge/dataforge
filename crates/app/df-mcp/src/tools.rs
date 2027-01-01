@@ -227,8 +227,9 @@ impl Server {
     #[tool(
         description = "Change a data source's name, host, port, database, user, TLS mode or \
         driver properties; what you leave out stays. It takes no password and no connection \
-        URI. The answer lists what changed. Another host, port or SQLite file turns the data \
-        source's AI access off: you cannot use it until the user turns it on again in DataForge."
+        URI. The answer lists what changed. Another host, port or SQLite file, or a weaker \
+        TLS mode, turns the data source's AI access off: you cannot use it until the user \
+        turns it on again in DataForge."
     )]
     fn edit_source(&self, Parameters(wanted): Parameters<EditArguments>) -> Answer {
         let edit = SourceEdit {
