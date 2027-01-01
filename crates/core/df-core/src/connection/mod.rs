@@ -29,7 +29,7 @@ pub use profiles::{
     AiAccess, Environment, PasswordStorage, ProfileError, ProfileStore, SavedProfile, SourceColor,
     SourceLabel,
 };
-pub use test_connection::test_connection;
+pub use test_connection::{SourceTest, test_connection, test_source};
 pub(crate) use tunnel::through;
 
 /// The name DataForge's passwords go by in the OS keychain.

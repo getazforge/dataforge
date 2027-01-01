@@ -104,6 +104,9 @@ fn a_created_data_source_is_named_after_its_engine() {
     assert_eq!((config.host.as_str(), config.port), ("", 0));
     assert!(editor.has_unsaved_changes());
     assert_eq!(changes(&editor)[1], (ChangeKind::Added, "SQLite".into()));
+    let sql_server = editor.create(driver("sql server"));
+    let config = &editor.get(sql_server).unwrap().profile.config;
+    assert_eq!((config.host.as_str(), config.port), ("localhost", 1433));
     assert!(!fixture.directory.exists());
 }
 
