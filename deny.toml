@@ -53,6 +53,20 @@ multiple-versions = "warn"
 wildcards = "deny"
 # Workspace crates refer to each other by path and are never published.
 allow-wildcard-paths = true
+# The app sends nothing about its use or its crashes anywhere.
+deny = [
+    { crate = "sentry", reason = "crash reporting client" },
+    { crate = "sentry-core", reason = "crash reporting client" },
+    { crate = "opentelemetry", reason = "telemetry client" },
+    { crate = "opentelemetry-otlp", reason = "telemetry client" },
+    { crate = "posthog", reason = "telemetry client" },
+    { crate = "posthog-rs", reason = "telemetry client" },
+    { crate = "mixpanel-rs", reason = "telemetry client" },
+    { crate = "segment", reason = "telemetry client" },
+    { crate = "amplitude", reason = "telemetry client" },
+    { crate = "datadog-apm", reason = "telemetry client" },
+    { crate = "minidumper", reason = "crash reporting client" },
+]
 
 [sources]
 unknown-registry = "deny"
