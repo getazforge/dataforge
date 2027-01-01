@@ -1,6 +1,9 @@
 //! A schema seen as a diagram: one node per table or view, one edge per foreign key. The
 //! diagram is a view: changing it never changes the database.
 
+mod arrange;
+#[cfg(test)]
+mod arrange_tests;
 mod described;
 mod discard;
 mod layout;

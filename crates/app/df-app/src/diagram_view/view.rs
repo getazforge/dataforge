@@ -11,14 +11,14 @@ use gpui_kit::*;
 
 use super::camera::Camera;
 use super::cards::{card, note_card};
-use super::geometry::{Layout, Line};
 use super::mouse::Drag;
+use super::routes::Line;
 use super::{DiagramPanel, Reading, menu, zoom};
 use crate::dialog::message;
 
 /// The smallest size the columns and the names of the lines are drawn at.
 pub(super) const READABLE: f32 = 0.35;
-const LABEL_TEXT: Pixels = px(10.);
+pub(super) const LABEL_TEXT: Pixels = px(10.);
 /// The arrow at the table a line points to.
 const ARROW: Size<Pixels> = size(px(8.), px(8.));
 
@@ -86,28 +86,31 @@ impl DiagramPanel {
 
     fn drawing(&self, diagram: &Diagram, cx: &Context<Self>) -> impl IntoElement + use<> {
         let camera = self.camera;
-        let mut layout = Layout::of(diagram, self.parts);
+        let mut drawn = self.drawn(diagram);
+        let moved;
         let mut target = None;
         let mut dragged = None;
         if let Some(Drag::Card { index, at, .. }) = self.drag {
+            let mut layout = drawn.0.clone();
             let size = layout.cards()[index].size;
             target = Some(Bounds::new(layout.origin_of(layout.cell_at(at)), size));
             layout.place(index, at);
+            let lines = layout.lines(diagram);
+            moved = (layout, lines);
+            drawn = &moved;
             dragged = Some(index);
         }
+        let (layout, lines) = drawn;
         let screen = Bounds::new(Point::default(), self.canvas.size);
         let on_screen = |bounds| camera.bounds_on_canvas(bounds).intersects(&screen);
-        let lines: Vec<(usize, &Edge, Line)> = diagram
-            .edges()
-            .iter()
-            .enumerate()
-            .filter_map(|(index, edge)| Some((index, edge, layout.line(diagram, edge)?)))
-            .filter(|(.., line)| on_screen(line.bounds()) || line.label.is_some_and(on_screen))
+        let lines = lines.iter().copied();
+        let lines: Vec<Line> = lines
+            .filter(|line| on_screen(line.bounds()) || line.label.is_some_and(on_screen))
             .collect();
         let readable = camera.zoom() >= READABLE;
-        let labels = lines.iter().filter_map(|(index, edge, line)| {
+        let labels = lines.iter().filter_map(|line| {
             let at = line.label.filter(|at| readable && on_screen(*at))?;
-            Some(label(*index, edge, line, at, camera, cx))
+            Some(label(&diagram.edges()[line.edge], line, at, camera, cx))
         });
         let labels: Vec<_> = labels.collect();
         let mut cards: Vec<usize> = (0..layout.cards().len())
@@ -150,7 +153,6 @@ impl DiagramPanel {
                 })
         });
         let cards: Vec<_> = cards.collect();
-        let lines = lines.into_iter().map(|(.., line)| line).collect();
         let panel = cx.weak_entity();
         div()
             .id("diagram-canvas")
@@ -175,7 +177,7 @@ impl DiagramPanel {
                     .rounded(px(4.) * camera.zoom())
                     .bg(cx.theme().drop_target)
             }))
-            .child(curves(lines, camera, cx))
+            .child(routes(lines, camera, cx))
             .children(labels)
             .children(cards)
             .context_menu(move |menu, window, _| menu::of_canvas(menu, &panel, window))
@@ -196,24 +198,27 @@ pub(super) fn placed(bounds: Bounds<Pixels>) -> Div {
 }
 
 /// The columns of a foreign key and those they point to.
+pub(super) fn line_name(edge: &Edge) -> String {
+    format!(
+        "{} → {}",
+        edge.columns.join(", "),
+        edge.referenced_columns.join(", ")
+    )
+}
+
 fn label(
-    index: usize,
     edge: &Edge,
     line: &Line,
     at: Bounds<Pixels>,
     camera: Camera,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let text = format!(
-        "{} → {}",
-        edge.columns.join(", "),
-        edge.referenced_columns.join(", ")
-    );
+    let text = line_name(edge);
     let bounds = camera.bounds_on_canvas(at);
     // Beside the card the line leaves.
-    let to_the_left = at.left() < line.from.x;
+    let to_the_left = at.left() < line.from().x;
     placed(bounds)
-        .id(("diagram-line", index))
+        .id(("diagram-line", line.edge))
         .test_support()
         .role(Role::Label)
         .aria_label(text.clone())
@@ -226,28 +231,32 @@ fn label(
 }
 
 /// Every line in one path, and every arrow in another.
-fn curves(lines: Vec<Line>, camera: Camera, cx: &App) -> impl IntoElement + use<> {
+fn routes(lines: Vec<Line>, camera: Camera, cx: &App) -> impl IntoElement + use<> {
     let color = cx.theme().muted_foreground.opacity(0.7);
     let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
         let at = |place| camera.on_canvas(place) + bounds.origin;
-        let mut curves = PathBuilder::stroke(px(1.));
-        let mut arrows = PathBuilder::fill();
+        let mut routes = PathBuilder::stroke(px(1.));
+        // Those at the same place are one: the default rule leaves out what two of them cover.
+        let mut arrows = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
+            fill_rule: FillRule::NonZero,
+        }));
         for line in &lines {
-            let [out, into] = line.controls;
-            let tip = line.to;
-            let behind = if into.x < tip.x {
+            let tip = line.to();
+            let behind = if line.points[4].x < tip.x {
                 tip.x - ARROW.width
             } else {
                 tip.x + ARROW.width
             };
-            curves.move_to(at(line.from));
-            curves.cubic_bezier_to(at(tip), at(out), at(into));
+            routes.move_to(at(line.from()));
+            for turn in &line.points[1..] {
+                routes.line_to(at(*turn));
+            }
             arrows.move_to(at(tip));
             arrows.line_to(at(point(behind, tip.y - ARROW.height / 2.)));
             arrows.line_to(at(point(behind, tip.y + ARROW.height / 2.)));
             arrows.close();
         }
-        for path in [curves, arrows] {
+        for path in [routes, arrows] {
             // One that cannot be drawn, as an empty one, is left out.
             if let Ok(path) = path.build() {
                 window.paint_path(path, color);
