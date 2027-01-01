@@ -44,13 +44,15 @@ fn bastion() -> SshConfig {
     }
 }
 
-/// None, one that takes a key file and one that takes a password.
-fn bastions() -> [Option<SshConfig>; 3] {
-    let password = SshConfig {
-        auth: SshAuth::Password,
-        ..bastion()
-    };
-    [None, Some(bastion()), Some(password)]
+/// None, and one entered in each way.
+fn bastions() -> [Option<SshConfig>; 4] {
+    let entered = |auth| Some(SshConfig { auth, ..bastion() });
+    [
+        None,
+        Some(bastion()),
+        entered(SshAuth::Password),
+        entered(SshAuth::Agent),
+    ]
 }
 
 #[test]

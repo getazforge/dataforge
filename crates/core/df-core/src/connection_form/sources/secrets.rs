@@ -60,7 +60,7 @@ impl DataSourceEditor {
     pub fn set_ssh(&mut self, id: SourceId, server: Option<SshConfig>) -> Result<(), EditError> {
         let index = self.index(id)?;
         let tunnel = server.map(SshTunnel::from);
-        let kind = tunnel.as_ref().map(SshTunnel::secret_kind);
+        let kind = tunnel.as_ref().and_then(SshTunnel::secret_kind);
         let source = &mut self.sources[index];
         source.given.retain(|kind, _| *kind == SecretKind::Password);
         if let Some(draft) = &mut source.draft {
