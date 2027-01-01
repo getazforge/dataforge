@@ -3,7 +3,7 @@ use super::*;
 /// What `pg_dump --create` of version 18 writes for a database with commands in its data,
 /// comments and functions.
 const DUMP: &str = include_str!("pg_dump.sql");
-const DUMPED: [&str; 1] = ["df_restore_window"];
+const DUMPED: &str = "df_restore_window";
 
 /// The line refused and its command.
 fn refused(script: &[u8]) -> Option<(usize, String)> {
@@ -118,6 +118,50 @@ fn each_database_connected_to_is_told_once_and_the_last_one_last() {
     assert_eq!(connected(quoted), ["c"]);
 }
 
+/// Where a script that is taken runs, started on `shop`.
+fn run_in(script: &str) -> Vec<String> {
+    let mut scanner = Scanner::default();
+    for line in script.as_bytes().split(|&b| b == b'\n') {
+        scanner.line(line).expect("it is taken");
+    }
+    let script = Script {
+        databases: scanner.databases,
+        runs_first: scanner.runs_first,
+        stamp: None,
+    };
+    script
+        .databases("shop")
+        .into_iter()
+        .map(Into::into)
+        .collect()
+}
+
+#[test]
+fn the_chosen_database_is_named_when_something_runs_in_it() {
+    for first in [
+        "select 1;",
+        "drop database a;",
+        "set a = 1; drop table t;",
+        "(select 1);",
+        "select pg_catalog.set_config('search_path', '', false), now();",
+        "copy t from stdin;\n1\n\\.",
+    ] {
+        let script = format!("{first}\n\\connect a\n");
+        assert_eq!(run_in(&script), ["shop", "a"], "{script}");
+    }
+    let header = "--\n/* x\n */ ;\n\n\\restrict k\nSET a = 'b';\nset c = d;\r\n\
+                  SELECT pg_catalog.set_config('search_path', '', false);\r\n\\unrestrict k\n";
+    assert_eq!(run_in(&format!("{header}\\connect a\nselect 1;")), ["a"]);
+    assert_eq!(run_in("select 1;"), ["shop"]);
+    assert_eq!(run_in(""), ["shop"]);
+    // Named once, and still the last one when the script ends there.
+    assert_eq!(run_in("select 1;\n\\connect shop"), ["shop"]);
+    assert_eq!(
+        run_in("select 1;\n\\connect a\n\\connect shop"),
+        ["a", "shop"]
+    );
+}
+
 #[test]
 fn a_command_that_is_data_is_taken() {
     for script in [
@@ -196,7 +240,8 @@ async fn a_file_is_read_to_its_end() {
         read(&path).await
     };
     let script = checked(DUMP.as_bytes()).await.expect("it is safe");
-    assert_eq!(script.databases(), DUMPED);
+    // A "Create database" dump runs `create database` where `psql` is started.
+    assert_eq!(script.databases("shop"), ["shop", DUMPED]);
     let last = checked(b"select 1;\n\\! id").await;
     assert!(matches!(last, Err(CoreError::UnsafeScript { line: 2, .. })));
     let binary = checked(b"select 1;\n\0").await;

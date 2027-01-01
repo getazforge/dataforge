@@ -1,3 +1,5 @@
+mod tabs;
+
 use std::path::Path;
 
 use df_core::dump::{DumpFormat, DumpOptions, RestoreOptions, ToolRun, read_script};
@@ -413,6 +415,10 @@ fn a_script_that_connects_is_confirmed_with_the_databases_it_goes_to(cx: &mut Te
     assert_eq!(dialog_title(cx), "Restore into Copy on fixture?");
     press("confirm-cancel", cx);
 
+    asked("select 1;\n\\connect b\n", cx);
+    assert_eq!(dialog_title(cx), "Restore into shop, b on fixture?");
+    press("confirm-cancel", cx);
+
     asked("\\connect a\n\\connect b\n", cx);
     assert_eq!(dialog_title(cx), "Restore into a, b on fixture?");
     for not_the_last in ["shop", "a"] {
@@ -429,7 +435,7 @@ fn a_script_that_connects_is_confirmed_with_the_databases_it_goes_to(cx: &mut Te
         panic!("expected a restore, got {job:?}");
     };
     let script = options.script.expect("only what was read is restored");
-    assert_eq!(script.databases(), ["a", "b"]);
+    assert_eq!(script.databases("shop"), ["a", "b"]);
 }
 
 #[gpui_kit::test]

@@ -22,6 +22,8 @@ use crate::CoreError;
 use stamp::Stamp;
 
 const BUFFER: usize = 1 << 20;
+/// `pg_dump`'s header runs this; like a `set`, it stores nothing.
+const SEARCH_PATH: &[u8] = b"SELECT pg_catalog.set_config('search_path', '', false);";
 /// Of a refused command, as it is told.
 const SHOWN: usize = 40;
 
@@ -65,15 +67,21 @@ const DANGEROUS: [&str; 31] = [
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Script {
     databases: Vec<String>,
+    /// Some statement runs before the first `\connect`.
+    runs_first: bool,
     /// Of the file as it was read; `None` when it was missing.
     stamp: Option<Stamp>,
 }
 
 impl Script {
-    /// The databases it connects to, each once and the last one last. With none, all of it
-    /// goes into the database `psql` is started on.
-    pub fn databases(&self) -> &[String] {
-        &self.databases
+    /// The databases it runs in when `psql` is started on `chosen`: each once, in order and
+    /// the last one last.
+    pub fn databases<'a>(&'a self, chosen: &'a str) -> Vec<&'a str> {
+        let mut databases: Vec<&str> = self.databases.iter().map(String::as_str).collect();
+        if databases.is_empty() || (self.runs_first && !databases.contains(&chosen)) {
+            databases.insert(0, chosen);
+        }
+        databases
     }
 
     /// Fails unless `path` is still the file that was read.
@@ -94,6 +102,7 @@ pub(super) async fn read(path: &Path) -> Result<Script, CoreError> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             return Ok(Script {
                 databases: Vec::new(),
+                runs_first: false,
                 stamp: None,
             });
         }
@@ -121,6 +130,7 @@ pub(super) async fn read(path: &Path) -> Result<Script, CoreError> {
     }
     Ok(Script {
         databases: scanner.databases,
+        runs_first: scanner.runs_first,
         stamp: Some(Stamp::of(&found)),
     })
 }
@@ -167,6 +177,8 @@ struct Scanner {
     doubt: bool,
     /// Those connected to, each once and the last one last.
     databases: Vec<String>,
+    /// A statement that may store something began before the first `\connect`.
+    runs_first: bool,
 }
 
 impl Scanner {
@@ -179,7 +191,10 @@ impl Scanner {
             }
         } else if matches!(self.inside, Inside::Sql) && line.starts_with(b"\\") {
             return self.command(line);
-        } else {
+        } else if !(matches!(self.inside, Inside::Sql)
+            && self.statement == Statement::Start
+            && line.trim_ascii_end() == SEARCH_PATH)
+        {
             // In some encodings it takes the byte after it along, a quote for instance.
             self.doubt |= !line.is_ascii();
             self.sql(line)?;
@@ -329,6 +344,10 @@ impl Scanner {
 
     fn word(&mut self, word: &[u8]) {
         let is = |name: &str| word.eq_ignore_ascii_case(name.as_bytes());
+        // A `set` lasts no longer than the session.
+        if !is("set") {
+            self.begin();
+        }
         self.statement = match self.statement {
             Statement::Start if is("copy") => Statement::Copy,
             Statement::Start if is("create") => Statement::Create,
@@ -344,9 +363,15 @@ impl Scanner {
 
     /// Anything that is not a word.
     fn symbol(&mut self) {
+        self.begin();
         if matches!(self.statement, Statement::Start | Statement::CopyFrom) {
             self.statement = Statement::Other;
         }
+    }
+
+    /// Notes what starts a statement while still in the database `psql` was started on.
+    fn begin(&mut self) {
+        self.runs_first |= self.statement == Statement::Start && self.databases.is_empty();
     }
 }
 
