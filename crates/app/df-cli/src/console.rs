@@ -2,8 +2,11 @@
 
 use std::io;
 
+use df_core::connection::Asked;
 use forge_secrets::Secret;
 use tokio::io::AsyncWrite;
+
+pub type Password<'a> = &'a mut dyn FnMut(&Asked<'_>) -> io::Result<Secret>;
 
 /// The process's own, or a test's.
 #[expect(missing_debug_implementations, reason = "it holds closures")]
@@ -12,8 +15,8 @@ pub struct Console<'a> {
     /// The answer, and nothing else.
     pub output: &'a mut (dyn AsyncWrite + Send + Unpin),
     pub remarks: &'a mut dyn io::Write,
-    /// Asks for the password of the data source it is given the name of.
-    pub password: &'a mut dyn FnMut(&str) -> io::Result<Secret>,
+    /// Asks for the password of a data source, or for its bastion's.
+    pub password: Password<'a>,
     /// Asks for the name of the production data source it is given to be typed, and fails
     /// without a terminal.
     pub type_name: &'a mut dyn FnMut(&str) -> io::Result<String>,

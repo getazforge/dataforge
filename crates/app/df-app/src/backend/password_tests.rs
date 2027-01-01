@@ -3,11 +3,13 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use df_core::CoreError;
-use df_core::connection::{PasswordStorage, ProfileError, ProfileStore};
+use df_core::connection::{
+    KeptSecret, PasswordStorage, ProfileError, ProfileStore, SecretKind, SshTunnel,
+};
+use df_core::{CoreError, SshAuth, SshConfig, SshError};
 use df_driver_api::{Engine, SslMode};
 use df_test_tls::{Identity, Protocol, front};
-use forge_secrets::{MemoryStore, Secret};
+use forge_secrets::{MemoryStore, Secret, SecretRef};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::password::{CertificateRequest, Question, Questions};
@@ -110,6 +112,55 @@ async fn sessions_opened_together_ask_one_after_the_other() {
     let (first, second, ()) = tokio::join!(error_of(&core), error_of(&core), answers);
 
     assert!(is_missing(&first) && is_missing(&second));
+}
+
+/// A bastion on `port` of this machine whose password is never kept.
+fn bastion(folder: &Folder, port: u16) -> SshTunnel {
+    SshTunnel {
+        server: SshConfig {
+            host: "127.0.0.1".to_owned(),
+            port,
+            user: "tunnel".to_owned(),
+            auth: SshAuth::Password,
+            known_hosts: folder.0.join("known_hosts"),
+        },
+        secret: Some(KeptSecret {
+            reference: SecretRef::new("bastion"),
+            storage: PasswordStorage::Never,
+        }),
+    }
+}
+
+/// Answers the next two requests: the database's password, then the bastion's.
+async fn answer_both(requests: &mut UnboundedReceiver<Question>, typed: &str) {
+    for kind in [SecretKind::Password, SecretKind::SshPassword] {
+        let Some(Question::Password(request)) = requests.recv().await else {
+            panic!("expected a secret to be asked for");
+        };
+        assert_eq!(request.kind, kind);
+        assert!(request.reply.send(secret(typed)).is_ok());
+    }
+}
+
+#[tokio::test]
+async fn the_bastions_password_is_asked_for_by_its_name() {
+    let folder = Folder::new("password-ssh");
+    let mut source = source(PasswordStorage::Never, NO_SERVER);
+    source.saved.profile.ssh = Some(bastion(&folder, NO_SERVER));
+    let (core, mut requests) = asking(source);
+
+    let answers = async {
+        answer_both(&mut requests, "typed").await;
+        // Cancelled, the first is the last.
+        answer(&mut requests, None).await;
+    };
+    let sessions = async { (error_of(&core).await, error_of(&core).await) };
+    let ((refused, cancelled), ()) = tokio::join!(sessions, answers);
+
+    // It went on to connect to the bastion.
+    assert!(matches!(refused, CoreError::Ssh(_)), "{refused}");
+    assert!(is_missing(&cancelled), "{cancelled}");
+    assert!(requests.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -264,4 +315,47 @@ async fn sessions_refused_together_ask_once_about_the_certificate() {
         assert!(!is_refused_certificate(&error), "{error}");
     }
     assert!(requests.try_recv().is_err());
+}
+
+#[tokio::test]
+#[ignore = "needs the dfaudit-pg-b and dfaudit-sshd containers"]
+async fn a_live_server_behind_a_bastion_asks_for_each_secret_and_keeps_its_certificate() {
+    let folder = Folder::new("certificate-bastion");
+    let store = Arc::new(profile_store(&folder.0, Arc::new(MemoryStore::default())));
+    let mut saved = profile("asked", Engine::Postgres, 5432, PasswordStorage::Never);
+    saved.profile.config.host = "pg-b".to_owned();
+    saved.profile.config.ssl_mode = SslMode::VerifyFull { root_cert: None };
+    saved.profile.ssh = Some(bastion(&folder, 52222));
+    store.save(&saved, None).expect("the folder is writable");
+    let (core, mut requests) = asking(ActiveSource {
+        store: store.clone(),
+        saved,
+    });
+
+    let (error, ()) = tokio::join!(error_of(&core), answer_both(&mut requests, "Audit_pass1!"));
+    let CoreError::Ssh(SshError::UnknownHostKey(key)) = error else {
+        panic!("expected an unknown host key, got {error}");
+    };
+    key.accept().expect("the folder is writable");
+
+    // The secrets typed serve both attempts, and the next session finds it trusted.
+    for trusts in [true, false] {
+        let answers = async {
+            answer_both(&mut requests, "Audit_pass1!").await;
+            if trusts {
+                answer_certificate(&mut requests, &store, true).await;
+            }
+        };
+        let (session, ()) = tokio::join!(core.session(Opener::Explorer), answers);
+        let mut session = session.expect("it connects");
+        session.server_info().await.expect("the server answers");
+        assert!(requests.try_recv().is_err());
+    }
+    let kept = store.load("asked").expect("it loads").profile;
+    assert!(kept.config.trusted_certificate.is_some());
+    let secret = kept
+        .ssh
+        .and_then(|ssh| ssh.secret)
+        .expect("still asked for");
+    assert_eq!(secret.storage, PasswordStorage::Never);
 }

@@ -5,7 +5,6 @@ use df_core::{CoreError, ObjectKind};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{ElementId, Entity, TestAppContext, VisualTestContext, point, px};
 
-use super::notes::free_cell;
 use super::tests::{asked, card, cell, close, drag, draw, panels, shop, table};
 use crate::backend::{BrowseCommand, Command};
 use crate::data_sources::tests::type_text;
@@ -36,7 +35,7 @@ fn commented() -> Diagram {
     Diagram::from_tables("s", vec![customers, table("orders", &["customers"]), view])
 }
 
-fn open(
+pub(super) fn open(
     diagram: Diagram,
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, Commands, &mut VisualTestContext) {
@@ -287,6 +286,6 @@ fn a_new_note_goes_to_the_nearest_free_cell() {
         (cell(0, 0), cell(2, 0)),
         (cell(7, 9), cell(7, 9)),
     ] {
-        assert_eq!(free_cell(&shop(), near), expected, "{near:?}");
+        assert_eq!(shop().free_cell(near), expected, "{near:?}");
     }
 }

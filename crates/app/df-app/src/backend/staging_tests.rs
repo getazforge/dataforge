@@ -9,8 +9,8 @@ use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::MemoryStore;
 
 use super::{
-    ActiveSource, Changed, Core, Opener, Original, Page, Place, RowAt, Staging, SubmitFrom,
-    Submitted, TableRows,
+    ActiveSource, Changed, Core, Opener, Original, Page, PasteAt, PasteRow, Pasted, Place, RowAt,
+    Staging, SubmitFrom, Submitted, TableRows,
 };
 use crate::workspace::tests::Folder;
 
@@ -311,4 +311,50 @@ async fn a_refused_submit_says_which_row_it_stopped_at() {
     stage(&core, Staging::AddRow).await;
     let failure = failed(core.submit(from(&[0])).await);
     assert_eq!(failure.row, Some(Place::New(0)));
+}
+
+fn paste_row(at: PasteAt, number: usize, column: &str, value: &str) -> PasteRow {
+    PasteRow {
+        at,
+        number,
+        cells: vec![(column.to_owned(), Some(value.to_owned()))],
+    }
+}
+
+#[tokio::test]
+async fn a_paste_is_pending_as_a_whole_or_not_at_all() {
+    let folder = Folder::new("staging-paste");
+    let (core, page) = open(&folder).await;
+    stage(&core, Staging::AddRow).await;
+
+    let rows = vec![
+        paste_row(PasteAt::Held(at(&page, 0)), 1, "name", "amy"),
+        paste_row(PasteAt::New(0), 3, "nothing", "x"),
+    ];
+    let Pasted::Refused { row, column, .. } = core.paste(rows).await.expect("an answer") else {
+        panic!("expected a refusal");
+    };
+    assert_eq!((row, column.as_str()), (3, "nothing"));
+    assert_eq!(core.preview().await.expect("a preview").len(), 1);
+
+    let mut stale = at(&page, 1);
+    stale.shown[1] = Some("other".into());
+    let rows = vec![
+        paste_row(PasteAt::Held(at(&page, 0)), 1, "name", "amy"),
+        paste_row(PasteAt::Held(stale), 2, "name", "ben"),
+    ];
+    assert!(matches!(core.paste(rows).await, Ok(Pasted::Moved(_))));
+    assert_eq!(core.preview().await.expect("a preview").len(), 1);
+
+    let rows = vec![
+        paste_row(PasteAt::Held(at(&page, 0)), 1, "name", "amy"),
+        paste_row(PasteAt::New(0), 3, "name", "cat"),
+    ];
+    let Ok(Pasted::Staged(staged)) = core.paste(rows).await else {
+        panic!("expected the rows to be pending");
+    };
+    assert_eq!(
+        (staged.pending, names(&staged)),
+        (2, vec!["cat".to_owned()])
+    );
 }

@@ -49,7 +49,7 @@ pub(crate) fn is_remote(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use df_driver_api::ConnectionConfig;
-    use forge_ssh::SshConfig;
+    use forge_ssh::{SshAuth, SshConfig};
 
     use super::*;
     use crate::ddl_source::DdlSource;
@@ -138,13 +138,16 @@ mod tests {
         for engine in NETWORKED {
             for mode in [SslMode::Disable, SslMode::Require] {
                 let mut tunneled = profile(engine, "db", mode);
-                tunneled.ssh = Some(SshConfig {
-                    host: "bastion.test".to_owned(),
-                    port: 22,
-                    user: "ops".to_owned(),
-                    key_file: "id_ed25519".into(),
-                    known_hosts: "known_hosts".into(),
-                });
+                tunneled.ssh = Some(
+                    SshConfig {
+                        host: "bastion.test".to_owned(),
+                        port: 22,
+                        user: "ops".to_owned(),
+                        auth: SshAuth::KeyFile("id_ed25519".into()),
+                        known_hosts: "known_hosts".into(),
+                    }
+                    .into(),
+                );
                 assert_eq!(Exposure::of(&tunneled), None, "{engine}");
             }
         }

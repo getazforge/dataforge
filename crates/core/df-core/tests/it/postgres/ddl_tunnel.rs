@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use df_core::{
-    ConnectionProfile, CoreError, SshConfig, SshError, open_session, schema_ddl, view_ddl,
+    ConnectionProfile, CoreError, SshAuth, SshConfig, SshError, open_session, schema_ddl, view_ddl,
 };
 use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::{MemoryStore, Secret, SecretRef, SecretStore};
@@ -39,15 +39,20 @@ fn profile(ssh_port: &str, dir: &Path) -> (ConnectionProfile, MemoryStore) {
         },
         password: Some(reference),
         application_name: None,
-        ssh: Some(SshConfig {
-            host: "127.0.0.1".to_owned(),
-            port: ssh_port.parse().expect("DF_TEST_SSH_PORT is a port number"),
-            user: "tunnel".to_owned(),
-            key_file: std::env::var_os("DF_TEST_SSH_KEY")
-                .expect("DF_TEST_SSH_KEY names the private key")
-                .into(),
-            known_hosts: dir.join("known_hosts"),
-        }),
+        ssh: Some(
+            SshConfig {
+                host: "127.0.0.1".to_owned(),
+                port: ssh_port.parse().expect("DF_TEST_SSH_PORT is a port number"),
+                user: "tunnel".to_owned(),
+                auth: SshAuth::KeyFile(
+                    std::env::var_os("DF_TEST_SSH_KEY")
+                        .expect("DF_TEST_SSH_KEY names the private key")
+                        .into(),
+                ),
+                known_hosts: dir.join("known_hosts"),
+            }
+            .into(),
+        ),
         ddl: None,
     };
     (profile, secrets)

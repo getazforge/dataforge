@@ -89,7 +89,7 @@ fn a_new_password_reaches_the_copy_only_if_it_came_first() {
     let mut editor = DataSourceEditor::load(&store).unwrap();
     let a = id(&editor, "a");
     editor.duplicate(a).unwrap();
-    editor.set_password(a, secret("new")).unwrap();
+    editor.set_secret(a, Password, secret("new")).unwrap();
     editor.duplicate(a).unwrap();
     assert_eq!(changes(&editor)[0], (ChangeKind::Changed, "a".into()));
 
@@ -113,7 +113,9 @@ fn a_session_password_goes_to_the_store_and_not_to_disk() {
     let mut saved = editor.get(added).unwrap().clone();
     saved.storage = PasswordStorage::Session;
     editor.edit(added, saved).unwrap();
-    editor.set_password(added, secret("pw-session")).unwrap();
+    editor
+        .set_secret(added, Password, secret("pw-session"))
+        .unwrap();
     editor.apply(&store).unwrap();
 
     editor.rename(added, "renamed").unwrap();
@@ -190,7 +192,7 @@ fn a_failed_write_keeps_what_is_left_unsaved() {
     let mut editor = DataSourceEditor::load(&store).unwrap();
     editor.delete(id(&editor, "gone")).unwrap();
     let added = editor.create(driver("postgres"));
-    editor.set_password(added, secret("typed")).unwrap();
+    editor.set_secret(added, Password, secret("typed")).unwrap();
 
     keychain.refuse_set.store(true, Ordering::Relaxed);
     let error = editor.apply(&store).unwrap_err();

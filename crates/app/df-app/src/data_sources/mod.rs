@@ -5,6 +5,7 @@ mod change;
 mod choices;
 mod connection_test;
 mod ddl;
+mod dropdowns;
 mod edits;
 mod form;
 mod label;
@@ -23,7 +24,7 @@ mod view;
 use std::path::Path;
 use std::rc::Rc;
 
-use df_core::connection::SavedProfile;
+use df_core::connection::SecretKind;
 use df_core::connection_form::SourceId;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::select::{SelectEvent, SelectState};
@@ -32,8 +33,8 @@ use gpui_kit::*;
 use crate::backend::{SourceKey, Sources};
 use crate::windows::CloseRequested;
 pub use change::{SourceChange, not_saved, removal_question};
+use choices::Section;
 pub use choices::{STORAGES, storage_name};
-use choices::{Section, ssl_mode_name, ssl_mode_names};
 use connection_test::Test;
 use form::{Field, Inputs};
 pub use label::{ai_access_name, color_mark, color_title, colors};
@@ -78,6 +79,10 @@ pub struct DataSourcesPanel {
     ssl_mode: Choice,
     /// How the password is kept.
     storage: Choice,
+    /// How the bastion is entered.
+    ssh_auth: Choice,
+    /// How the bastion's secret is kept.
+    ssh_storage: Choice,
     properties: Vec<properties::Row>,
     /// The data source a DDL one is mapped to.
     mapping: ddl::MappingChoice,
@@ -141,7 +146,27 @@ impl DataSourcesPanel {
             window,
             |this, _, event: &SelectEvent<Vec<&'static str>>, window, cx| {
                 if let SelectEvent::Confirm(Some(name)) = event {
-                    this.choose_storage(name, window, cx);
+                    this.choose_storage(SecretKind::Password, name, window, cx);
+                }
+            },
+        ));
+        let ssh_auth = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        events.push(cx.subscribe_in(
+            &ssh_auth,
+            window,
+            |this, _, event: &SelectEvent<Vec<&'static str>>, window, cx| {
+                if let SelectEvent::Confirm(Some(_)) = event {
+                    this.use_ssh(true, window, cx);
+                }
+            },
+        ));
+        let ssh_storage = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        events.push(cx.subscribe_in(
+            &ssh_storage,
+            window,
+            |this, _, event: &SelectEvent<Vec<&'static str>>, window, cx| {
+                if let SelectEvent::Confirm(Some(name)) = event {
+                    this.choose_storage(this.ssh_secret_kind(cx), name, window, cx);
                 }
             },
         ));
@@ -155,6 +180,8 @@ impl DataSourcesPanel {
             inputs,
             ssl_mode,
             storage,
+            ssh_auth,
+            ssh_storage,
             properties: Vec::new(),
             mapping,
             name_before: String::new(),
@@ -188,16 +215,18 @@ impl DataSourcesPanel {
         self.name_error.is_some()
             || self.host_error.is_some()
             || self.url_error.is_some()
-            || self.lacks_password()
+            || SecretKind::ALL
+                .into_iter()
+                .any(|kind| self.lacks_secret(kind))
             || self.refused_property().is_some()
     }
 
-    /// Whether a password is to be kept that nobody gave.
-    fn lacks_password(&self) -> bool {
+    /// Whether a secret of that kind is to be kept that nobody gave.
+    fn lacks_secret(&self, kind: SecretKind) -> bool {
         let session = self.session.as_ref().ok();
         session
             .zip(self.selected)
-            .is_some_and(|(session, shown)| session.editor.lacks_password(shown))
+            .is_some_and(|(session, shown)| session.editor.lacks_secret(shown, kind))
     }
 
     /// Whether the changes are being written.
@@ -246,18 +275,18 @@ impl DataSourcesPanel {
         written.show(&session.store, &self.sources, cx);
         session.editor = written.editor;
         session.forget_written();
-        // A password that is still to write stays in its field.
-        let unwritten = self.selected.filter(|selected| {
+        // A secret that is still to write stays in its field.
+        let unwritten = self.selected.is_some_and(|selected| {
             let changes = session.editor.changes();
-            changes.iter().any(|change| change.id == *selected)
+            changes.iter().any(|change| change.id == selected)
         });
-        let password = self.inputs.get(Field::Password);
-        let typed = unwritten.map(|_| password.read(cx).value());
+        let secrets = SecretKind::ALL.map(|kind| self.inputs.get(Field::of_secret(kind)).clone());
+        let typed = secrets.each_ref().map(|input| input.read(cx).value());
         self.select(self.selected, window, cx);
-        if let Some(typed) = typed {
-            self.inputs
-                .get(Field::Password)
-                .update(cx, |input, cx| input.set_value(typed, window, cx));
+        if unwritten {
+            for (input, typed) in secrets.iter().zip(typed) {
+                input.update(cx, |input, cx| input.set_value(typed, window, cx));
+            }
         }
         self.failure = written.applied.err().map(Into::into);
         cx.emit(match self.failure {
@@ -304,9 +333,11 @@ impl DataSourcesPanel {
         let saved = self.shown_source().cloned();
         let profile = saved.as_ref().map(|saved| &saved.profile);
         self.inputs.show(saved.as_ref(), window, cx);
+        self.show_kept_secrets(window, cx);
         self.show_properties(profile.map(|profile| &profile.config), window, cx);
         if let Some(saved) = &saved {
             self.show_choices(saved, window, cx);
+            self.show_ssh_choices(saved, window, cx);
             self.show_mapping(saved, window, cx);
         }
         self.name_before = profile.map(|p| p.config.name.clone()).unwrap_or_default();
@@ -317,42 +348,4 @@ impl DataSourcesPanel {
         self.picker = None;
         cx.notify();
     }
-
-    /// Sets the dropdowns, and leaves a section the engine does not have.
-    fn show_choices(&mut self, saved: &SavedProfile, window: &mut Window, cx: &mut Context<Self>) {
-        let config = &saved.profile.config;
-        if !Section::of(config.engine).contains(&self.section) {
-            self.section = Section::General;
-        }
-        let mode = ssl_mode_name(&config.ssl_mode);
-        choose(
-            &self.ssl_mode,
-            ssl_mode_names(config.engine),
-            mode,
-            window,
-            cx,
-        );
-        let storages = STORAGES.map(storage_name).to_vec();
-        choose(
-            &self.storage,
-            storages,
-            storage_name(saved.storage),
-            window,
-            cx,
-        );
-    }
-}
-
-/// Fills `choice` and shows `name` in it.
-fn choose(
-    choice: &Choice,
-    names: Vec<&'static str>,
-    name: &'static str,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    choice.update(cx, |choice, cx| {
-        choice.set_items(names, window, cx);
-        choice.set_selected_value(&name, window, cx);
-    });
 }

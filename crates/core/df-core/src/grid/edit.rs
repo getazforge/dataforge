@@ -164,6 +164,13 @@ impl TableGrid {
         Ok(())
     }
 
+    /// Takes the pending changes back to `before`, as [`Self::pending`] held them, for
+    /// changes made together to be kept all or none.
+    pub fn restore_pending(&mut self, before: Vec<Change>) {
+        self.pending = before;
+        self.failed = None;
+    }
+
     /// Drops the pending change at `index` without touching the others.
     pub fn revert(&mut self, index: usize) -> Option<Change> {
         (index < self.pending.len()).then(|| {

@@ -183,15 +183,20 @@ fn ask_questions(
 }
 
 async fn ask_password(request: PasswordRequest, cx: &mut AsyncWindowContext) -> Result<()> {
+    let PasswordRequest {
+        kind,
+        source,
+        reply,
+    } = request;
     let (answer, answered) = oneshot::channel();
     cx.update(|window, cx| {
         let answer = move |password, _: &mut Window, _: &mut App| {
             // Not waited for only while the window closes.
             let _ = answer.send(password);
         };
-        password_prompt::ask(request.source.into(), "Connect", answer, window, cx);
+        password_prompt::ask(kind, source.into(), "Connect", answer, window, cx);
     })?;
-    let _ = request.reply.send(answered.await.ok().flatten());
+    let _ = reply.send(answered.await.ok().flatten());
     Ok(())
 }
 

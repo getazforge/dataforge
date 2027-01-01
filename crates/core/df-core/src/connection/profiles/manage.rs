@@ -3,27 +3,41 @@
 use df_driver_api::ConnectionConfig;
 use forge_secrets::{Secret, SecretRef};
 
-use super::{AiAccess, Listing, PasswordStorage, ProfileError, ProfileStore, SavedProfile, file};
+use super::{
+    AiAccess, GivenSecrets, Listing, PasswordStorage, ProfileError, ProfileStore, SavedProfile,
+    SecretKind, file,
+};
 use crate::connection::is_same_server;
 
 impl SavedProfile {
-    /// The same profile as `name`. One that uses a password gets `reference`.
+    /// The same profile as `name`. Its password gets `reference`, and the bastion's secret
+    /// one of its own made from it.
     pub(crate) fn copy_as(&self, name: &str, reference: SecretRef) -> Self {
         let mut copy = self.clone();
         copy.profile.config.name = name.to_owned();
+        if let Some(secret) = copy
+            .profile
+            .ssh
+            .as_mut()
+            .and_then(|ssh| ssh.secret.as_mut())
+        {
+            secret.reference = SecretRef::new(format!("{}-ssh", reference.id()));
+        }
         copy.profile.password = copy.profile.password.map(|_| reference);
         copy
     }
 }
 
 impl ProfileStore {
-    /// Forgets the profile's password and removes its file.
+    /// Forgets the profile's secrets and removes its file.
     pub fn delete(&self, name: &str) -> Result<(), ProfileError> {
         let (saved, _) = self.existing(name)?;
-        // The password goes first: a crash in between leaves a profile that can be
-        // deleted again, never a password that no profile points to.
-        if let Some(reference) = &saved.profile.password {
-            self.forget(reference)?;
+        // The secrets go first: a crash in between leaves a profile that can be deleted
+        // again, never a secret that no profile points to.
+        for kind in SecretKind::ALL {
+            if let Some(kept) = saved.secret(kind) {
+                self.forget(&kept.reference)?;
+            }
         }
         file::remove(&file::path(&self.directory, name))?;
         self.retarget_mappings(name, None)
@@ -57,10 +71,11 @@ impl ProfileStore {
         self.save(&saved, password)
     }
 
-    /// Moves the profile and its password to `new_name`, under `new_reference`.
+    /// Moves the profile and its secrets to `new_name`, under `new_reference`, as
+    /// [`SavedProfile::copy_as`] says.
     ///
     /// The reference changes so that no two files ever share one: if the old file
-    /// outlives a crash, deleting it leaves the renamed profile's password alone.
+    /// outlives a crash, deleting it leaves the renamed profile's secrets alone.
     pub fn rename(
         &self,
         name: &str,
@@ -74,8 +89,8 @@ impl ProfileStore {
     }
 
     /// Writes `edited` over the profile called `name`, which takes the name `edited` has.
-    /// Its password stays where it is, neither read nor written, so `edited` keeps the
-    /// storage mode and the reference.
+    /// Its secrets stay where they are, neither read nor written, so `edited` keeps the
+    /// storage modes and the references.
     pub(crate) fn rewrite(&self, name: &str, edited: &SavedProfile) -> Result<(), ProfileError> {
         let (_, listing) = self.existing(name)?;
         let new_name = &edited.profile.config.name;
@@ -111,8 +126,8 @@ impl ProfileStore {
 
     /// Saves a copy of the profile as `new_name`. The copy of a profile that uses a
     /// password keeps it under `new_reference`, which no other profile may hold, and
-    /// gets the one remembered for the original, if any. It is listed among the new ones,
-    /// and no AI assistant may use it yet.
+    /// gets the one remembered for the original, if any; so does the bastion's secret. It is
+    /// listed among the new ones, and no AI assistant may use it yet.
     pub fn duplicate(
         &self,
         name: &str,
@@ -140,16 +155,24 @@ impl ProfileStore {
         if self.contains(new_name)? {
             return Err(ProfileError::NameTaken(new_name.to_owned()));
         }
-        let password = match &original.profile.password {
-            Some(reference) if *reference == new_reference => {
+        let mut copy = original.copy_as(new_name, new_reference);
+        let mut secrets = GivenSecrets::new();
+        for kind in SecretKind::ALL {
+            let Some(kept) = original.secret(kind) else {
+                continue;
+            };
+            if copy
+                .secret(kind)
+                .is_some_and(|new| new.reference == kept.reference)
+            {
                 return Err(ProfileError::SharedSecretReference(name.to_owned()));
             }
-            Some(reference) => self.remembered(reference)?,
-            None => None,
-        };
-        let mut copy = original.copy_as(new_name, new_reference);
+            if let Some(secret) = self.remembered(&kept.reference)? {
+                secrets.insert(kind, secret);
+            }
+        }
         let listing = adjust(&mut copy, listed);
-        self.save_listed(&copy, password, |_| listing)
+        self.save_listed(&copy, secrets, |_| listing)
     }
 
     /// Whether a profile is saved as `name`, readable or not.

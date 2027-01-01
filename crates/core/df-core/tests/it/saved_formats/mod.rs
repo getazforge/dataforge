@@ -228,7 +228,7 @@ fn project() {
         let tabs = project::tabs(file.expect("a query file"));
         let check = || {
             assert_eq!(store.load_tabs(name).expect("tabs"), tabs);
-            // These versions had one pane.
+            // None of them was saved with two panes.
             assert_eq!(store.load_split(name).expect("split"), None);
             assert_eq!(
                 store.load_docks(name).expect("docks"),

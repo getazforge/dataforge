@@ -195,11 +195,12 @@ fn passwords_are_asked_for_one_at_a_time(cx: &mut TestAppContext) {
     let [mut first, mut second] = ["a", "b"].map(|source| {
         let (reply, answer) = oneshot::channel();
         let source = source.to_owned();
-        assert!(
-            requests
-                .send(Question::Password(PasswordRequest { source, reply }))
-                .is_ok()
-        );
+        let request = PasswordRequest {
+            kind: df_core::connection::SecretKind::Password,
+            source,
+            reply,
+        };
+        assert!(requests.send(Question::Password(request)).is_ok());
         answer
     });
 

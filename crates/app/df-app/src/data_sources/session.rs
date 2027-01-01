@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use df_core::connection::{ProfileStore, SavedProfile};
+use df_core::connection::{ProfileStore, SavedProfile, SecretKind};
 use df_core::connection_form::{DataSourceEditor, SourceId};
 use forge_secrets::Secret;
 use gpui_kit::{App, Entity, SharedString};
@@ -17,9 +17,9 @@ pub struct Session {
     /// Where the keys of the bastions are kept.
     pub known_hosts: PathBuf,
     pub editor: DataSourceEditor,
-    /// The passwords the editor holds and does not give back, for testing with them.
-    pub typed_passwords: Vec<(SourceId, Secret)>,
-    /// The unsaved copies, with the data source each takes its password from.
+    /// The secrets the editor holds and does not give back, for testing with them.
+    pub typed_secrets: Vec<(SourceId, SecretKind, Secret)>,
+    /// The unsaved copies, with the data source each takes its secrets from.
     pub copies: Vec<(SourceId, SavedProfile)>,
 }
 
@@ -30,16 +30,15 @@ impl Session {
             store,
             known_hosts: config_dir.join("known_hosts"),
             editor,
-            typed_passwords: Vec::new(),
+            typed_secrets: Vec::new(),
             copies: Vec::new(),
         })
     }
 
-    /// Lets go of the passwords that are written, or dropped.
+    /// Lets go of the secrets that are written, or dropped.
     pub fn forget_written(&mut self) {
         let unwritten: Vec<_> = self.editor.changes().iter().map(|c| c.id).collect();
-        self.typed_passwords
-            .retain(|(id, _)| unwritten.contains(id));
+        self.typed_secrets.retain(|(id, ..)| unwritten.contains(id));
         self.copies.retain(|(id, _)| unwritten.contains(id));
     }
 }

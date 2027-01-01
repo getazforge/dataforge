@@ -1,13 +1,13 @@
 //! What the user does to the data source shown: typing, choosing, testing.
 
-use df_core::connection::{AiAccess, SavedProfile, SourceLabel};
+use df_core::connection::{AiAccess, SavedProfile, SecretKind, SourceLabel};
 use df_core::connection_form::check_host;
 use df_driver_api::SslMode;
 use forge_secrets::Secret;
 use gpui_kit::*;
 
 use super::DataSourcesPanel;
-use super::choices::{STORAGES, ssl_mode, storage_name};
+use super::choices::ssl_mode;
 use super::form::{Field, address, set_field, set_root_cert, take_address};
 use crate::settings_page::StorageChanged;
 
@@ -19,9 +19,12 @@ impl DataSourcesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(kind) = field.secret() {
+            self.typed_secret(kind, text);
+            return cx.notify();
+        }
         match field {
             Field::Name => self.typed_name(text),
-            Field::Password => self.typed_password(text),
             Field::Host => self.typed_host(text, window, cx),
             Field::Url => self.typed_url(text, window, cx),
             _ => self.edit(|saved| set_field(&mut saved.profile, field, text)),
@@ -91,19 +94,20 @@ impl DataSourcesPanel {
         }
     }
 
-    pub(super) fn typed_password(&mut self, text: &str) {
+    pub(super) fn typed_secret(&mut self, kind: SecretKind, text: &str) {
         let (Ok(session), Some(id)) = (&mut self.session, self.selected) else {
             return;
         };
-        session.typed_passwords.retain(|(other, _)| *other != id);
+        let secrets = &mut session.typed_secrets;
+        secrets.retain(|(other, of, _)| (*other, *of) != (id, kind));
         // The data source is in the list, so neither is refused. An empty field leaves
-        // the saved password as it is.
+        // the saved secret as it is.
         let _ = if text.is_empty() {
-            session.editor.unset_password(id)
+            session.editor.unset_secret(id, kind)
         } else {
-            let password = Secret::new(text.to_owned());
-            session.typed_passwords.push((id, password.clone()));
-            session.editor.set_password(id, password)
+            let secret = Secret::new(text.to_owned());
+            secrets.push((id, kind, secret.clone()));
+            session.editor.set_secret(id, kind, secret)
         };
         self.forget_outcome();
     }
@@ -145,25 +149,6 @@ impl DataSourcesPanel {
         self.forget_outcome();
     }
 
-    pub(super) fn choose_storage(
-        &mut self,
-        name: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let storage = STORAGES.into_iter().find(|of| storage_name(*of) == name);
-        if let (Ok(session), Some(shown), Some(storage)) =
-            (&mut self.session, self.selected, storage)
-        {
-            // The data source is in the list, so it is not refused.
-            let _ = session.editor.set_storage(shown, storage);
-            self.inputs
-                .show_kept_password(session.editor.get(shown), window, cx);
-            self.forget_outcome();
-            cx.notify();
-        }
-    }
-
     /// Takes a storage mode the settings have written.
     pub fn storage_changed(
         &mut self,
@@ -177,7 +162,7 @@ impl DataSourcesPanel {
         }
         if let Some(saved) = self.shown_source().cloned() {
             self.show_choices(&saved, window, cx);
-            self.inputs.show_kept_password(Some(&saved), window, cx);
+            self.show_kept_secrets(window, cx);
         }
     }
 
@@ -191,13 +176,30 @@ impl DataSourcesPanel {
         cx.notify();
     }
 
-    /// Turns the tunnel on with what its fields say, or off, which leaves them filled.
-    pub(super) fn use_ssh(&mut self, on: bool, cx: &mut Context<Self>) {
-        let Ok(session) = &self.session else {
+    /// Turns the tunnel on with what its fields say, or off, which leaves them filled. A bastion
+    /// it already has keeps its file of known hosts.
+    pub(super) fn use_ssh(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let kind = self.ssh_secret_kind(cx);
+        let (Ok(session), Some(id)) = (&mut self.session, self.selected) else {
             return;
         };
-        let ssh = on.then(|| self.inputs.ssh(&session.known_hosts, cx));
-        self.edit(|saved| saved.profile.ssh = ssh);
+        let bastion = session
+            .editor
+            .get(id)
+            .and_then(|of| of.profile.ssh.as_ref());
+        let known_hosts = bastion.map_or(&session.known_hosts, |ssh| &ssh.server.known_hosts);
+        let server = on.then(|| self.inputs.ssh(kind, known_hosts, cx));
+        // The data source is in the list, so it is not refused.
+        let _ = session.editor.set_ssh(id, server);
+        self.forget_outcome();
+        let typed = self.inputs.text(Field::of_secret(kind), cx);
+        if on && !typed.is_empty() {
+            self.typed_secret(kind, &typed);
+        }
+        if let Some(saved) = self.shown_source().cloned().filter(|_| on) {
+            self.show_ssh_choices(&saved, window, cx);
+            self.show_kept_secrets(window, cx);
+        }
         cx.notify();
     }
 

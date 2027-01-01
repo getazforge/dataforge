@@ -1,6 +1,6 @@
-//! Where the cards, the notes and the lines go, in the pixels of the diagram at its real size.
+//! Where the cards and the notes go, in the pixels of the diagram at its real size.
 
-use df_core::diagram::{Diagram, Edge, Node, Position};
+use df_core::diagram::{Diagram, Node, Position};
 use df_driver_api::ColumnInfo;
 use gpui_kit::*;
 
@@ -12,17 +12,11 @@ pub const ROW: Pixels = px(20.);
 pub const COMMENT: Pixels = px(15.);
 /// Above and below the columns of a section.
 const PADDING: Pixels = px(4.);
-/// Between two columns of cards, where the names of the lines go.
-const GAP_ACROSS: Pixels = px(160.);
-const GAP_DOWN: Pixels = px(48.);
+/// Between two columns of cards, where the lines turn past their names.
+pub const GAP_ACROSS: Pixels = px(220.);
+pub const GAP_DOWN: Pixels = px(48.);
 /// The height of a row of the grid without cards.
 const EMPTY_ROW: Pixels = px(120.);
-const LABEL: Size<Pixels> = size(px(144.), px(14.));
-/// Between a card and the name of a line that leaves it.
-const LABEL_GAP: Pixels = px(6.);
-/// How far a line reaches out of its cards, at least, and when it goes around by the right.
-const BEND: Pixels = px(60.);
-const BEND_AROUND: Pixels = px(150.);
 
 /// The height of a line of a note.
 pub const NOTE_LINE: Pixels = px(18.);
@@ -116,19 +110,42 @@ pub fn contents(node: &Node, shown: Shown) -> Contents<'_> {
 }
 
 /// The middle of the column's row, from the top of its card; `None` when it is not drawn.
-fn column_middle(node: &Node, name: Option<&String>, shown: Shown) -> Option<Pixels> {
+pub fn column_middle(node: &Node, name: Option<&String>, shown: Shown) -> Option<Pixels> {
     let rows = contents(node, shown).rows;
     let row = rows.iter().find(|row| Some(&row.column.name) == name)?;
     Some(row.top + ROW / 2.)
 }
 
+/// The text of a note in lines that surely fit in it.
+pub fn note_lines(text: &str) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut used = NOTE_LETTERS;
+    for word in text.split_whitespace() {
+        let letters: Vec<char> = word.chars().collect();
+        for part in letters.chunks(NOTE_LETTERS) {
+            match lines.last_mut() {
+                Some(line) if used + 1 + part.len() <= NOTE_LETTERS => {
+                    line.push(' ');
+                    line.extend(part);
+                    used += 1 + part.len();
+                }
+                _ => {
+                    lines.push(part.iter().collect());
+                    used = part.len();
+                }
+            }
+        }
+    }
+    lines
+}
+
 /// The height of a note, with room for its text however it is wrapped.
 fn note_height(text: &str) -> Pixels {
-    let lines = text.chars().count().div_ceil(NOTE_LETTERS).max(1);
-    NOTE_LINE * lines as f32 + NOTE_PADDING * 2.
+    NOTE_LINE * note_lines(text).len().max(1) as f32 + NOTE_PADDING * 2.
 }
 
 /// The place of every card and note. A row of the grid is as high as the highest of them.
+#[derive(Clone)]
 pub struct Layout {
     /// In the order of the nodes, and then of the notes.
     cards: Vec<Bounds<Pixels>>,
@@ -178,6 +195,10 @@ impl Layout {
         &self.cards
     }
 
+    pub fn shown(&self) -> Shown {
+        self.shown
+    }
+
     /// Puts a card anywhere, as while it is dragged.
     pub fn place(&mut self, index: usize, origin: Point<Pixels>) {
         if let Some(card) = self.cards.get_mut(index) {
@@ -213,81 +234,5 @@ impl Layout {
             .iter()
             .copied()
             .reduce(|all, card| all.union(&card))
-    }
-
-    /// The line of a foreign key, from the row of its first column to the one it points to.
-    /// `None` when the diagram lacks either table, which its edges rule out.
-    pub fn line(&self, diagram: &Diagram, edge: &Edge) -> Option<Line> {
-        let end = |table: &str, column: Option<&String>| {
-            let at = diagram
-                .nodes()
-                .iter()
-                .position(|node| node.table == table)?;
-            let card = *self.cards.get(at)?;
-            let middle = column_middle(&diagram.nodes()[at], column, self.shown);
-            Some((card, middle))
-        };
-        let from = end(&edge.table, edge.columns.first())?;
-        let to = end(&edge.referenced_table, edge.referenced_columns.first())?;
-        Some(Line::between(from, to))
-    }
-}
-
-/// A curve that leaves a card and enters another by their sides.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Line {
-    pub from: Point<Pixels>,
-    /// The curve's control points.
-    pub controls: [Point<Pixels>; 2],
-    pub to: Point<Pixels>,
-    /// Where its name goes, over its start; `None` when it starts at no column.
-    pub label: Option<Bounds<Pixels>>,
-}
-
-impl Line {
-    /// Each end is a card and where its column is in it, or the title without one. Between
-    /// cards one over the other, or from a card to itself, the line goes around by the right.
-    fn between(
-        from: (Bounds<Pixels>, Option<Pixels>),
-        to: (Bounds<Pixels>, Option<Pixels>),
-    ) -> Self {
-        let ((from, column), (to, referenced)) = (from, to);
-        let from_y = from.top() + column.unwrap_or(HEADER / 2.);
-        let to_y = to.top() + referenced.unwrap_or(HEADER / 2.);
-        let by_right = to.right() >= from.left();
-        let into_left = to.left() >= from.right();
-        let start = point(if by_right { from.right() } else { from.left() }, from_y);
-        let end = point(if into_left { to.left() } else { to.right() }, to_y);
-        let bend = if by_right && !into_left {
-            // Past the name of the line.
-            BEND_AROUND
-        } else {
-            ((end.x - start.x).abs() / 2.).max(BEND)
-        };
-        let aside = |right: bool| if right { bend } else { -bend };
-        let left = if by_right {
-            start.x + LABEL_GAP
-        } else {
-            start.x - LABEL_GAP - LABEL.width
-        };
-        Self {
-            from: start,
-            controls: [
-                point(start.x + aside(by_right), start.y),
-                point(end.x + aside(!into_left), end.y),
-            ],
-            to: end,
-            label: column.map(|_| Bounds::new(point(left, start.y - LABEL.height), LABEL)),
-        }
-    }
-
-    /// What holds the curve.
-    pub fn bounds(&self) -> Bounds<Pixels> {
-        let [out, into] = self.controls;
-        let points = [out, into, self.to];
-        let corner = |at: Point<Pixels>| Bounds::from_corners(at, at);
-        points.into_iter().fold(corner(self.from), |all, at| {
-            Bounds::from_corners(all.origin.min(&at), all.bottom_right().max(&at))
-        })
     }
 }

@@ -1,7 +1,8 @@
 use df_driver_api::ConnectionConfig;
+use forge_ssh::{SshAuth, SshConfig};
 
 use super::*;
-use crate::connection::ProfileError;
+use crate::connection::{ProfileError, SecretKind};
 
 const PEM: &str = "a certificate";
 
@@ -54,6 +55,32 @@ fn a_trusted_certificate_goes_with_the_server() {
         let config = saved.profile.config;
         assert_eq!(config.trusted_certificate.as_deref(), Some(PEM));
     }
+}
+
+#[test]
+fn a_bastions_password_and_a_trusted_certificate_are_kept_together() {
+    let fixture = Fixture::new("editor-trusted-ssh");
+    let (store, mut editor, a) = trusting(&fixture);
+    let server = SshConfig {
+        host: "bastion.example".into(),
+        port: 22,
+        user: "jump".into(),
+        auth: SshAuth::Password,
+        known_hosts: "known_hosts".into(),
+    };
+    editor.set_ssh(a, Some(server)).unwrap();
+    editor
+        .set_storage(a, SecretKind::SshPassword, PasswordStorage::Never)
+        .unwrap();
+    editor.apply(&store).unwrap();
+
+    let server = store.load("a").unwrap().profile.config;
+    store.trust_certificate("a", &server, "another").unwrap();
+    let saved = store.load("a").unwrap();
+    let certificate = saved.profile.config.trusted_certificate.as_deref();
+    assert_eq!(certificate, Some("another"));
+    let bastion = saved.secret(SecretKind::SshPassword).unwrap();
+    assert_eq!(bastion.storage, PasswordStorage::Never);
 }
 
 #[test]

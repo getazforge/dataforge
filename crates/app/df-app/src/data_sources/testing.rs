@@ -42,15 +42,15 @@ impl DataSourcesPanel {
     pub(super) fn request(&self, id: SourceId) -> Option<Request> {
         let session = self.session.as_ref().ok()?;
         let saved = session.editor.get(id)?.clone();
-        let typed = session.typed_passwords.iter();
+        let typed = session.typed_secrets.iter();
         let mut copies = session.copies.iter();
         let original = copies.find_map(|(copy, original)| (*copy == id).then_some(original));
         Some(Request {
             typed: typed
-                .filter(|(other, _)| *other == id)
-                .map(|(_, password)| password.clone())
-                .next(),
-            password_of: original.unwrap_or(&saved).clone(),
+                .filter(|(other, ..)| *other == id)
+                .map(|(_, kind, secret)| (*kind, secret.clone()))
+                .collect(),
+            secrets_of: original.unwrap_or(&saved).clone(),
             saved,
             store: session.store.clone(),
         })

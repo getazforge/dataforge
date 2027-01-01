@@ -1,15 +1,12 @@
 //! The changes the dialog makes to the working list. Nothing here touches the store.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use df_driver_api::{ConnectionConfig, Engine, SslMode};
-use forge_secrets::{Secret, SecretRef};
 
-use super::{DataSourceEditor, Source, SourceId};
+use super::secrets::new_secret_ref;
+use super::{DataSourceEditor, SourceId};
 use crate::connection::{
-    AiAccess, BundledDriver, ConnectionProfile, PasswordStorage, SavedProfile, SourceLabel,
-    is_same_server,
+    AiAccess, BundledDriver, ConnectionProfile, KeptSecret, PasswordStorage, SavedProfile,
+    SecretKind, SourceLabel, is_same_server,
 };
 use crate::connection_form::{default_port, default_ssl_mode, free_name};
 use crate::ddl_source::DdlSource;
@@ -93,8 +90,8 @@ impl DataSourceEditor {
         self.push(None, Some(saved), SourceLabel::default())
     }
 
-    /// Replaces the data source. The editor owns the secret references: a `password`
-    /// of `Some` only says that the data source uses one, whatever it refers to.
+    /// Replaces the data source. The editor owns the secret references: one that is
+    /// `Some` only says that the data source uses that secret, whatever it refers to.
     pub fn edit(&mut self, id: SourceId, mut saved: SavedProfile) -> Result<(), EditError> {
         let index = self.index(id)?;
         let name = &saved.profile.config.name;
@@ -113,10 +110,13 @@ impl DataSourceEditor {
         {
             saved.profile.config.trusted_certificate = None;
         }
-        if saved.profile.password.is_some() {
-            saved.profile.password = Some(self.reference(index));
-        } else {
-            self.sources[index].password = None;
+        for kind in SecretKind::ALL {
+            if let Some(kept) = saved.secret(kind) {
+                let reference = self.reference(index, kind);
+                saved.set_secret(kind, Some(KeptSecret { reference, ..kept }));
+            } else {
+                self.sources[index].given.remove(&kind);
+            }
         }
         let old_name = self.sources[index]
             .draft
@@ -154,39 +154,6 @@ impl DataSourceEditor {
         self.edit(id, saved)
     }
 
-    /// Gives the data source a password, kept as its [`PasswordStorage`] says once
-    /// applied.
-    pub fn set_password(&mut self, id: SourceId, password: Secret) -> Result<(), EditError> {
-        let index = self.index(id)?;
-        let reference = self.reference(index);
-        let source = &mut self.sources[index];
-        if let Some(draft) = &mut source.draft {
-            draft.profile.password = Some(reference);
-            source.password = Some(password);
-        }
-        Ok(())
-    }
-
-    /// Takes back a password given and not yet applied: the saved one, if any, stays.
-    pub fn unset_password(&mut self, id: SourceId) -> Result<(), EditError> {
-        let index = self.index(id)?;
-        if self.sources[index].password.take().is_some() {
-            self.settle_password(index);
-        }
-        Ok(())
-    }
-
-    /// Keeps the password as `storage` says once applied. One that is not kept for good is
-    /// asked for, so the data source uses one from then on.
-    pub fn set_storage(&mut self, id: SourceId, storage: PasswordStorage) -> Result<(), EditError> {
-        let index = self.index(id)?;
-        if let Some(draft) = &mut self.sources[index].draft {
-            draft.storage = storage;
-        }
-        self.settle_password(index);
-        Ok(())
-    }
-
     /// Sets the SSL mode picked for the data source. `None` is the default for its host,
     /// which it follows until one is picked.
     pub fn set_ssl_mode(&mut self, id: SourceId, mode: Option<SslMode>) -> Result<(), EditError> {
@@ -198,19 +165,6 @@ impl DataSourceEditor {
             config.ssl_mode = mode.unwrap_or_else(|| default_ssl_mode(config.engine, &config.host));
         }
         Ok(())
-    }
-
-    /// Whether the data source is to keep for good a password that was never given to keep.
-    pub fn lacks_password(&self, id: SourceId) -> bool {
-        let Some(source) = self.sources.iter().find(|source| source.id == id) else {
-            return false;
-        };
-        let kept = |saved: &SavedProfile| {
-            saved.profile.password.is_some() && saved.storage == PasswordStorage::Keychain
-        };
-        source.password.is_none()
-            && source.draft.as_ref().is_some_and(kept)
-            && !self.saved(source).is_some_and(kept)
     }
 
     /// Goes back to what the store holds of the data source, which leaves the list when
@@ -225,24 +179,13 @@ impl DataSourceEditor {
         let source = &mut self.sources[index];
         source.draft = Some(stored);
         source.label = source.stored_label;
-        source.password = None;
+        source.given.clear();
         source.default_ssl_mode = false;
         Ok(())
     }
 
-    /// Takes a storage mode that was written to the store by other means, as if loaded
-    /// with it. Everything else that is unsaved stays so.
-    pub fn storage_written(&mut self, name: &str, storage: PasswordStorage) {
-        if let Some((stored, draft)) = self.written(name) {
-            stored.storage = storage;
-            if let Some(draft) = draft {
-                draft.storage = storage;
-            }
-        }
-    }
-
-    /// [`Self::storage_written`], for a certificate the user trusted while connecting. A
-    /// draft that connects elsewhere by now does not take it.
+    /// Takes a certificate the user trusted while connecting, which is in the store, as if
+    /// loaded with it. A draft that connects elsewhere by now does not take it.
     pub fn certificate_written(&mut self, name: &str, pem: &str) {
         if let Some((stored, draft)) = self.written(name) {
             let stored = &mut stored.profile.config;
@@ -255,28 +198,31 @@ impl DataSourceEditor {
     }
 
     /// The data source saved as `name`, as the store has it and as edited.
-    fn written(&mut self, name: &str) -> Option<(&mut SavedProfile, &mut Option<SavedProfile>)> {
+    pub(super) fn written(
+        &mut self,
+        name: &str,
+    ) -> Option<(&mut SavedProfile, &mut Option<SavedProfile>)> {
         self.sources.iter_mut().find_map(|source| {
             let stored = source.stored.as_mut()?;
             (stored.profile.config.name == name).then_some((stored, &mut source.draft))
         })
     }
 
-    /// Adds a copy under a name and a secret reference of its own, with the password.
+    /// Adds a copy under a name and secret references of its own, with the secrets.
     pub fn duplicate(&mut self, id: SourceId) -> Result<SourceId, EditError> {
         let source = &self.sources[self.index(id)?];
         let original = source.draft.as_ref().ok_or(EditError::UnknownSource)?;
         let name = self.free_name(original.profile.config.name.clone());
         let mut copy = original.copy_as(&name, new_secret_ref());
         copy.ai_access = AiAccess::Off;
-        let password = source.password.clone();
+        let given = source.given.clone();
         let copy_of = source.stored.as_ref().map(|_| id).or(source.copy_of);
         let label = source.label;
         let default_ssl_mode = source.default_ssl_mode;
 
         let copy = self.push(None, Some(copy), label);
         if let Some(added) = self.sources.last_mut() {
-            added.password = password;
+            added.given = given;
             added.default_ssl_mode = default_ssl_mode;
             added.copy_of = copy_of;
         }
@@ -312,7 +258,7 @@ impl DataSourceEditor {
             self.sources.remove(index);
         } else {
             source.draft = None;
-            source.password = None;
+            source.given.clear();
         }
         Ok(())
     }
@@ -325,16 +271,11 @@ impl DataSourceEditor {
     }
 
     /// Where the listed data source `id` is.
-    fn index(&self, id: SourceId) -> Result<usize, EditError> {
+    pub(super) fn index(&self, id: SourceId) -> Result<usize, EditError> {
         self.sources
             .iter()
             .position(|source| source.id == id && source.draft.is_some())
             .ok_or(EditError::UnknownSource)
-    }
-
-    /// What the store holds of `source`, or of the data source it is an unwritten copy of.
-    fn saved<'a>(&'a self, source: &'a Source) -> Option<&'a SavedProfile> {
-        source.stored.as_ref().or_else(|| self.original(source))
     }
 
     /// Has the mode of an edited data source follow its host, unless the edit or the user
@@ -354,34 +295,6 @@ impl DataSourceEditor {
         }
     }
 
-    /// Says whether the data source at `index` uses a password: one was given or saved, or
-    /// it is to be asked for.
-    fn settle_password(&mut self, index: usize) {
-        let source = &self.sources[index];
-        let saved = self.saved(source);
-        let asks = source
-            .draft
-            .as_ref()
-            .is_some_and(|draft| draft.storage != PasswordStorage::Keychain);
-        let used = asks
-            || source.password.is_some()
-            || saved.is_some_and(|saved| saved.profile.password.is_some());
-        let reference = used.then(|| self.reference(index));
-        if let Some(draft) = &mut self.sources[index].draft {
-            draft.profile.password = reference;
-        }
-    }
-
-    /// The reference the data source at `index` has, or had when saved, or a new one.
-    fn reference(&self, index: usize) -> SecretRef {
-        let source = &self.sources[index];
-        [&source.draft, &source.stored]
-            .into_iter()
-            .flatten()
-            .find_map(|saved| saved.profile.password.clone())
-            .unwrap_or_else(new_secret_ref)
-    }
-
     fn free_name(&self, name: String) -> String {
         let taken: Vec<_> = self
             .sources()
@@ -389,20 +302,4 @@ impl DataSourceEditor {
             .collect();
         free_name(name, &taken)
     }
-}
-
-/// A reference no other data source has: secrets outlive the process, so it is told
-/// apart by when and by which process it was made.
-pub(super) fn new_secret_ref() -> SecretRef {
-    static MADE: AtomicU64 = AtomicU64::new(0);
-
-    // A clock set before 1970 still leaves the process and the count.
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos());
-    SecretRef::new(format!(
-        "data-source-{now:x}-{:x}-{:x}",
-        std::process::id(),
-        MADE.fetch_add(1, Ordering::Relaxed)
-    ))
 }

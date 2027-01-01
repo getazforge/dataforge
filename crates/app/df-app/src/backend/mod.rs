@@ -25,6 +25,7 @@ mod lookups;
 mod password;
 #[cfg(test)]
 mod password_tests;
+mod paste;
 mod query;
 mod sessions;
 mod source;
@@ -62,6 +63,7 @@ pub use import::Import;
 pub use keys::{KeyAt, KeySearch};
 pub use lookups::{DocumentRequest, Documentation, ListedSchemas};
 pub use password::{CertificateRequest, PasswordRequest, Question};
+pub use paste::{PasteAt, PasteRow, Pasted};
 pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
 pub use sessions::{OpenSession, Opener};
 pub use source::{ActiveSource, DataSource, SourceKey, profile_store};
