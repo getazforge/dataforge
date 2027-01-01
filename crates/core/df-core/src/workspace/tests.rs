@@ -299,7 +299,7 @@ fn a_file_that_cannot_be_read_is_an_error() {
 }
 
 #[test]
-fn a_tab_keeps_its_query_file_and_one_from_before_them_has_none() {
+fn a_tab_keeps_its_query_file_and_name_and_one_from_before_them_has_none() {
     let folder = Folder::new("tab-files");
     let store = folder.open();
     let file = QueryFileStore::new(&folder.0, "shop")
@@ -309,6 +309,7 @@ fn a_tab_keeps_its_query_file_and_one_from_before_them_has_none() {
     let tabs = [
         OpenTab {
             tab: tab("pg-a", "select 2", 1, 9),
+            title: None,
             file: Some(file),
             dialect: Some(df_sql::Dialect::MySql),
         },
@@ -318,11 +319,21 @@ fn a_tab_keeps_its_query_file_and_one_from_before_them_has_none() {
     store.save_tabs("shop", &tabs).unwrap();
     assert_eq!(folder.open().load_tabs("shop").unwrap(), tabs);
 
+    let named = OpenTab {
+        title: Some("Monthly report".into()),
+        ..plain.clone().into()
+    };
+    store
+        .save_tabs("named", std::slice::from_ref(&named))
+        .unwrap();
+    assert_eq!(folder.open().load_tabs("named").unwrap(), [named]);
+
     // What an older version wrote has no `file` key.
     store.save("old", std::slice::from_ref(&plain)).unwrap();
     let written = fs::read_to_string(folder.0.join("projects/old.json")).unwrap();
     assert!(!written.contains("file"), "{written}");
     assert!(!written.contains("dialect"), "{written}");
+    assert!(!written.contains("title"), "{written}");
     assert_eq!(folder.open().load_tabs("old").unwrap(), [plain.into()]);
 }
 
