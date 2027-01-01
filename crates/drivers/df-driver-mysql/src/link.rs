@@ -2,6 +2,7 @@
 //! server again and to tell a busy session that it was cancelled or closed.
 
 use std::future::Future;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use df_driver_api::{DriverError, ErrorKind};
@@ -9,6 +10,7 @@ use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Opts};
 use tokio::sync::{Mutex, watch};
 
+use crate::connect::CONNECT_TIMEOUT;
 use crate::error;
 
 pub(crate) struct Link {
@@ -18,7 +20,7 @@ pub(crate) struct Link {
     closed: watch::Sender<bool>,
     cancel_requested: AtomicBool,
     /// Held while a cancel is on its way to the server.
-    cancelling: Mutex<()>,
+    cancelling: Arc<Mutex<()>>,
 }
 
 // `Opts` holds the password: never print it.
@@ -37,7 +39,7 @@ impl Link {
             connection_id,
             closed: watch::Sender::new(false),
             cancel_requested: AtomicBool::new(false),
-            cancelling: Mutex::new(()),
+            cancelling: Arc::default(),
         }
     }
 
@@ -49,15 +51,36 @@ impl Link {
         self.closed.send_replace(true);
     }
 
-    pub(crate) fn start_statement(&self) {
-        self.cancel_requested.store(false, Ordering::Release);
+    /// Forgets the cancel of the statement before. Waits for one still on its way, as its
+    /// `KILL QUERY` would stop the statement about to be sent.
+    pub(crate) async fn start_statement(&self) -> Result<(), DriverError> {
+        self.guard(async {
+            let _cancelling = self.cancelling.lock().await;
+            self.cancel_requested.store(false, Ordering::Release);
+            Ok(())
+        })
+        .await
     }
 
     /// Stops the running statement, whether the server is executing it or only prepared it.
     pub(crate) async fn cancel_statement(&self) -> Result<(), DriverError> {
-        let _cancelling = self.cancelling.lock().await;
+        let cancelling = self.cancelling.clone().lock_owned().await;
         self.cancel_requested.store(true, Ordering::Release);
-        self.kill("QUERY").await
+        let kill = tokio::time::timeout(CONNECT_TIMEOUT, self.kill("QUERY"));
+        // On a task of its own: a caller that stops polling this, or drops it, must
+        // neither leave the `KILL` half sent nor keep others waiting for it.
+        let sent = tokio::spawn(async move {
+            let sent = kill.await;
+            drop(cancelling);
+            sent
+        });
+        match sent.await {
+            Ok(Ok(sent)) => sent,
+            _ => Err(DriverError::new(
+                ErrorKind::Connection,
+                "the cancel did not reach the server",
+            )),
+        }
     }
 
     pub(crate) fn cancel_requested(&self) -> bool {
@@ -76,15 +99,19 @@ impl Link {
     }
 
     /// Runs `KILL <what> <this session>` on a connection of its own.
-    pub(crate) async fn kill(&self, what: &str) -> Result<(), DriverError> {
-        let mut control = Conn::new(self.opts.clone())
-            .await
-            .map_err(error::from_connect)?;
-        control
-            .query_drop(format!("KILL {what} {}", self.connection_id))
-            .await
-            .map_err(error::from_mysql)?;
-        control.disconnect().await.map_err(error::from_mysql)
+    pub(crate) fn kill(
+        &self,
+        what: &'static str,
+    ) -> impl Future<Output = Result<(), DriverError>> + Send + use<> {
+        let (opts, id) = (self.opts.clone(), self.connection_id);
+        async move {
+            let mut control = Conn::new(opts).await.map_err(error::from_connect)?;
+            control
+                .query_drop(format!("KILL {what} {id}"))
+                .await
+                .map_err(error::from_mysql)?;
+            control.disconnect().await.map_err(error::from_mysql)
+        }
     }
 
     /// Runs `work` on the session's connection, giving up as soon as the session is

@@ -10,7 +10,7 @@ use super::tests::{
     Commands, SEP, browse, choose, click, dialog_open, label, objects, press, routine_id,
     schema_id, table_id,
 };
-use crate::backend::{Backend, BrowseCommand, SourceKey, Sources};
+use crate::backend::{Backend, BrowseCommand, Command, SourceKey, Sources, ToolJob};
 use crate::output::OutputPanel;
 
 /// A window with only an explorer of `engine`, which lists the schema `s` and its table.
@@ -148,4 +148,27 @@ fn a_mysql_routine_is_dropped_without_cascade_and_not_renamed(cx: &mut TestAppCo
         Some("drop procedure `s`.`p`")
     );
     assert!(commands.try_recv().is_err());
+}
+
+#[gpui_kit::test]
+fn a_mysql_script_is_restored_into_the_database_of_the_menu(cx: &mut TestAppContext) {
+    assert_restores_into_its_database(Engine::MySql, cx);
+}
+
+#[gpui_kit::test]
+fn a_mariadb_script_is_restored_as_mysqls_is(cx: &mut TestAppContext) {
+    assert_restores_into_its_database(Engine::MariaDb, cx);
+}
+
+fn assert_restores_into_its_database(engine: Engine, cx: &mut TestAppContext) {
+    let (mut commands, cx) = open(engine, cx);
+    choose(schema_id(), "restore", cx);
+    assert!(!drawn("restore-format", cx) && !drawn("restore-single-transaction", cx));
+    let mut asked = None;
+    while let Ok(command) = commands.try_recv() {
+        if let Command::Browse(BrowseCommand::ToolCommand(ToolJob::Restore(options), _)) = command {
+            asked = Some(options);
+        }
+    }
+    assert_eq!(asked.expect("the command line is asked for").database, "s");
 }

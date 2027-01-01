@@ -36,7 +36,7 @@ impl EditorArea {
         let Some(&first) = numbers.first() else {
             return;
         };
-        if let Some(id) = self.panel_id(first) {
+        if let Some(id) = self.panel_id(first, cx) {
             self.dock_area
                 .update(cx, |area, cx| area.select_panel(id, window, cx));
         }
@@ -86,12 +86,23 @@ impl EditorArea {
 
     /// The open consoles in the order of their tabs, group after group.
     pub fn open_tabs(&self, cx: &App) -> Vec<OpenTab> {
-        self.groups(cx)
-            .into_iter()
-            .flat_map(|group| group.tabs)
-            .filter_map(|id| self.consoles.get(&self.number_of(id)?))
+        self.numbers(cx)
+            .iter()
+            .filter_map(|number| self.consoles.get(number))
             .map(|console| console.saved(cx))
             .collect()
+    }
+
+    /// Their numbers, in the same order. One with two tabs is where its first tab is.
+    pub(super) fn numbers(&self, cx: &App) -> Vec<u64> {
+        let tabs = self.groups(cx).into_iter().flat_map(|group| group.tabs);
+        let mut numbers = Vec::new();
+        for number in tabs.filter_map(|id| self.number_of(id)) {
+            if !numbers.contains(&number) {
+                numbers.push(number);
+            }
+        }
+        numbers
     }
 
     /// [`Self::open_tabs`] without their query files.

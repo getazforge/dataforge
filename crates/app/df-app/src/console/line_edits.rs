@@ -98,6 +98,17 @@ fn apply(
 /// The whole lines of `before` that differ in `after`, and what `after` has there.
 /// Whole lines, because the editor would close a bracket inserted on its own.
 fn changed_lines<'a>(before: &str, after: &'a str) -> (Range<usize>, &'a str) {
+    let (old, _) = difference(before, after);
+    let start = before[..old.start].rfind('\n').map_or(0, |at| at + 1);
+    let end = before[old.end..]
+        .find('\n')
+        .map_or(before.len(), |at| old.end + at);
+    let after_end = after.len() - (before.len() - end);
+    (start..end, &after[start..after_end])
+}
+
+/// The bytes of `before` that are not in `after`, and those of `after` in their place.
+pub(super) fn difference(before: &str, after: &str) -> (Range<usize>, Range<usize>) {
     let same_start: usize = before
         .chars()
         .zip(after.chars())
@@ -111,13 +122,10 @@ fn changed_lines<'a>(before: &str, after: &'a str) -> (Range<usize>, &'a str) {
         .take_while(|(a, b)| a == b)
         .map(|(a, _)| a.len_utf8())
         .sum();
-    let start = before[..same_start].rfind('\n').map_or(0, |at| at + 1);
-    let changed = before.len() - same_end;
-    let end = before[changed..]
-        .find('\n')
-        .map_or(before.len(), |at| changed + at);
-    let after_end = after.len() - (before.len() - end);
-    (start..end, &after[start..after_end])
+    (
+        same_start..before.len() - same_end,
+        same_start..after.len() - same_end,
+    )
 }
 
 /// The buffer's selections as the editor takes them, the active one first. When none

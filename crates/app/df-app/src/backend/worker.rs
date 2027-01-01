@@ -170,10 +170,8 @@ impl Core {
             BrowseCommand::CompareStructure(request, reply) => {
                 answer(reply, self.compare_structure(request).await)
             }
-            BrowseCommand::Dump(request, reply) => self.dump(request, reply).await,
-            BrowseCommand::DumpCommand(options, reply) => {
-                answer(reply, self.dump_command(&options))
-            }
+            BrowseCommand::RunTool(request, reply) => self.run_tool(request, reply).await,
+            BrowseCommand::ToolCommand(job, reply) => answer(reply, self.tool_command(&job)),
             BrowseCommand::StopCount => self.stop_grid(),
             BrowseCommand::RunAction(confirmation, reply) => {
                 answer(reply, self.run_action(confirmation).await)

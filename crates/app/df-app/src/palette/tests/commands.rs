@@ -26,6 +26,7 @@ fn commands_are_enabled_as_the_selection_allows(cx: &mut TestAppContext) {
             "Generate DDL",
             "Import",
             "Dump…",
+            "Restore…",
             "Compare structure…",
             "Refresh",
             "Rename",
@@ -44,6 +45,8 @@ fn commands_are_enabled_as_the_selection_allows(cx: &mut TestAppContext) {
             "Duplicate line or selection",
             "Join lines",
             "Toggle case",
+            "Split right",
+            "Split down",
             "Data sources",
             "Settings",
             "Quit",
@@ -91,6 +94,8 @@ fn commands_are_enabled_as_the_selection_allows(cx: &mut TestAppContext) {
             "Duplicate line or selection",
             "Join lines",
             "Toggle case",
+            "Split right",
+            "Split down",
             "Data sources",
             "Settings",
             "Quit",
@@ -117,6 +122,8 @@ fn commands_are_enabled_as_the_selection_allows(cx: &mut TestAppContext) {
             "Duplicate line or selection",
             "Join lines",
             "Toggle case",
+            "Split right",
+            "Split down",
             "Data sources",
             "Settings",
             "Quit",
@@ -171,7 +178,7 @@ fn each_query_starts_at_its_first_enabled_result(cx: &mut TestAppContext) {
     // Here the second row is enabled too, but it is not the first.
     type_in("r", cx);
 
-    assert_eq!(highlighted(cx).as_deref(), Some("Refresh"));
+    assert_eq!(highlighted(cx).as_deref(), Some("Restore…"));
 }
 
 #[gpui_kit::test]

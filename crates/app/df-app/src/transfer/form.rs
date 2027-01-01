@@ -1,7 +1,8 @@
-//! What the import, export and dump dialogs share: the choice of a format and the preview.
+//! What the import, export, dump and restore dialogs share: the choice of a format and the preview.
 
 use std::rc::Rc;
 
+use df_core::dump::DumpFormat;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
@@ -41,6 +42,19 @@ pub fn format_menu<F: Clone + PartialEq + 'static>(
                 })
         })
         .into_any_element()
+}
+
+/// [`format_menu`] of a dump's formats.
+pub fn dump_format_menu(
+    id: &'static str,
+    chosen: DumpFormat,
+    choose: impl Fn(DumpFormat, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let formats = vec![
+        ("Plain SQL".into(), DumpFormat::Plain),
+        ("Custom".into(), DumpFormat::Custom),
+    ];
+    format_menu(id, formats, &chosen, choose)
 }
 
 /// The frame `rows` scroll in.

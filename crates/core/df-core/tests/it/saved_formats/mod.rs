@@ -15,7 +15,7 @@ use df_core::connection::ProfileStore;
 use df_core::connection_form::DataSourceEditor;
 use df_core::keymap::{Action, Shortcut};
 use df_core::settings::SettingsStore;
-use df_core::workspace::{LayoutStore, QueryFile, QueryFileStore, WorkspaceStore};
+use df_core::workspace::{LayoutStore, QueryFile, QueryFileStore, SavedSplit, WorkspaceStore};
 use df_driver_api::SslMode;
 use forge_secrets::MemoryStore;
 use serde_json::Value;
@@ -210,6 +210,8 @@ fn project() {
         let tabs = project::tabs(file.expect("a query file"));
         let check = || {
             assert_eq!(store.load_tabs(name).expect("tabs"), tabs);
+            // These versions had one pane.
+            assert_eq!(store.load_split(name).expect("split"), None);
             assert_eq!(
                 store.load_docks(name).expect("docks"),
                 Some(project::docks())
@@ -246,7 +248,7 @@ fn project() {
 
         let history = project::history();
         store
-            .save_open(name, &tabs, Some(project::docks()), Some(&history))
+            .save_open(name, &tabs, None, Some(project::docks()), Some(&history))
             .expect("saved");
         store
             .save_local_history(name, project::CONSOLE, &project::local_history())
@@ -266,6 +268,18 @@ fn project() {
             store.save_export(name, &choice).expect("saved");
         }
         check();
+        folder.assert_kept();
+
+        // The panes, which came later, are added to what the file holds.
+        let split = SavedSplit {
+            down: false,
+            panes: [vec![0, 1], vec![1, 2]],
+        };
+        store
+            .save_open(name, &tabs, Some(split.clone()), None, None)
+            .expect("saved");
+        assert_eq!(store.load_split(name).expect("split"), Some(split));
+        assert_eq!(store.load_tabs(name).expect("tabs"), tabs);
         folder.assert_kept();
     }
 }

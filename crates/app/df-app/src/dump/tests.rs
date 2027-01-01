@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use df_core::dump::{DumpFormat, DumpOptions, ToolRun};
+use df_core::dump::{DumpFormat, DumpOptions, RestoreOptions, ToolRun};
 use df_driver_api::Engine;
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt;
@@ -9,28 +9,30 @@ use tokio::sync::oneshot;
 
 use super::DumpOf;
 use super::dialog::DumpView;
-use crate::backend::{Backend, BrowseCommand, Command, DumpRequest};
+use crate::backend::{Backend, BrowseCommand, Command, ToolJob, ToolRequest};
 use crate::dialog::open_dialog;
 use crate::explorer::tests::{
-    Commands, SEP, choose, click, dialog_open, label, objects, open_listing, press, schema_id,
+    Commands, SEP, browse, choose, click, dialog_open, label, objects, open_listing, press,
+    schema_id,
 };
 use crate::notifications;
 use crate::palette::tests::run_command;
+use crate::workspace::event_tests::{PRODUCTION, label_source};
 use crate::workspace::tests::Folder;
 
 type Reply = oneshot::Sender<Result<ToolRun, df_core::CoreError>>;
 
-/// Answers what the dialog asks until it asks for no more, and returns the options it asked
+/// Answers what the dialog asks until it asks for no more, and returns the job it asked
 /// about last.
-fn settle(commands: &mut Commands, cx: &mut VisualTestContext) -> Option<DumpOptions> {
+fn settle_job(commands: &mut Commands, cx: &mut VisualTestContext) -> Option<ToolJob> {
     let mut last = None;
     cx.run_until_parked();
     while let Ok(command) = commands.try_recv() {
         match command {
-            Command::Browse(BrowseCommand::DumpCommand(options, reply)) => {
+            Command::Browse(BrowseCommand::ToolCommand(job, reply)) => {
                 // Dropped when something else was chosen meanwhile.
                 let _ = reply.send(Ok("the command line".into()));
-                last = Some(options);
+                last = Some(job);
             }
             Command::Browse(BrowseCommand::Schema(_, reply)) => {
                 let _ = reply.send(Ok(objects()));
@@ -40,6 +42,20 @@ fn settle(commands: &mut Commands, cx: &mut VisualTestContext) -> Option<DumpOpt
         cx.run_until_parked();
     }
     last
+}
+
+fn settle(commands: &mut Commands, cx: &mut VisualTestContext) -> Option<DumpOptions> {
+    match settle_job(commands, cx)? {
+        ToolJob::Dump(options) => Some(options),
+        ToolJob::Restore(_) => panic!("expected a dump"),
+    }
+}
+
+fn settle_restore(commands: &mut Commands, cx: &mut VisualTestContext) -> RestoreOptions {
+    match settle_job(commands, cx) {
+        Some(ToolJob::Restore(options)) => options,
+        other => panic!("expected a restore, got {other:?}"),
+    }
 }
 
 fn enabled(id: &'static str, cx: &mut VisualTestContext) -> bool {
@@ -66,14 +82,19 @@ fn fill(folder: &Folder, cx: &mut VisualTestContext) {
 }
 
 /// Presses Dump and takes what is sent.
-fn run(commands: &mut Commands, cx: &mut VisualTestContext) -> (DumpRequest, Reply) {
+fn run(commands: &mut Commands, cx: &mut VisualTestContext) -> (ToolRequest, Reply) {
     press("dump-run", cx);
+    sent(commands, cx)
+}
+
+/// The run that was asked for, with no dialog left.
+fn sent(commands: &mut Commands, cx: &mut VisualTestContext) -> (ToolRequest, Reply) {
     assert!(!dialog_open(cx));
     let sent = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
-        Command::Browse(BrowseCommand::Dump(request, reply)) => Some((request, reply)),
+        Command::Browse(BrowseCommand::RunTool(request, reply)) => Some((request, reply)),
         _ => None,
     });
-    sent.expect("expected a dump")
+    sent.expect("expected a tool to run")
 }
 
 fn ended(exit_code: i32, stderr: &str) -> ToolRun {
@@ -120,8 +141,8 @@ fn a_schema_is_dumped_as_chosen_and_its_output_is_followed(cx: &mut TestAppConte
     assert_eq!(shown.tables.len(), 1);
     assert_eq!(shown.tables[0].table, "t");
 
-    let (DumpRequest { options, messages }, reply) = run(&mut commands, cx);
-    assert_eq!(options, shown);
+    let (ToolRequest { job, messages }, reply) = run(&mut commands, cx);
+    assert_eq!(job, ToolJob::Dump(shown));
     assert_eq!(label("tool-status", cx).as_deref(), Some("Running…"));
     messages.send("reading s.t".into()).expect("it is read");
     reply.send(Ok(ended(0, ""))).expect("it is waited for");
@@ -279,7 +300,8 @@ fn mysql_offers_databases_with_the_tables_of_only_one(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let asked = std::iter::from_fn(|| commands.try_recv().ok()).filter_map(|command| {
-        let Command::Browse(BrowseCommand::DumpCommand(options, reply)) = command else {
+        let Command::Browse(BrowseCommand::ToolCommand(ToolJob::Dump(options), reply)) = command
+        else {
             return None;
         };
         Some((options, reply))
@@ -291,4 +313,68 @@ fn mysql_offers_databases_with_the_tables_of_only_one(cx: &mut TestAppContext) {
     let why = label("dump-refusal", cx).expect("it says why");
     assert!(why.starts_with("choose the database to dump"));
     assert!(!enabled("dump-run", cx));
+}
+
+/// Names a program that is there and `file` of `folder`, holding `text`.
+fn fill_restore(folder: &Folder, file: &str, text: &str, cx: &mut VisualTestContext) {
+    std::fs::create_dir_all(&folder.0).expect("the folder is made");
+    let path = folder.0.join(file);
+    std::fs::write(&path, text).expect("the file is written");
+    type_path("restore-path", &path, cx);
+    let program = std::env::current_exe().expect("the tests are a program");
+    type_path("restore-program", &program, cx);
+}
+
+#[gpui_kit::test]
+fn a_restore_asks_first_and_then_lists_the_source_again(cx: &mut TestAppContext) {
+    let folder = Folder::new("restore-run");
+    let (_, mut commands, cx) = open_listing(objects(), cx);
+    choose(schema_id(), "restore", cx);
+    assert_eq!(settle_restore(&mut commands, cx).database, "shop");
+    assert!(!enabled("restore-run", cx), "no file is chosen");
+    assert!(!enabled("restore-drop-first", cx), "a script takes none");
+
+    fill_restore(&folder, "s.dump", "PGDMP and more", cx);
+    settle_restore(&mut commands, cx);
+    press("restore-drop-first", cx);
+    press("restore-single-transaction", cx);
+    let shown = settle_restore(&mut commands, cx);
+    assert_eq!(shown.format, DumpFormat::Custom, "told by the file");
+    assert!(shown.drop_first && shown.single_transaction);
+
+    press("restore-run", cx);
+    assert!(dialog_open(cx) && commands.try_recv().is_err(), "it asks");
+    let asked = label("confirm-statement", cx);
+    assert_eq!(asked.as_deref(), Some("the command line"));
+    press("confirm-run", cx);
+    let (ToolRequest { job, messages }, reply) = sent(&mut commands, cx);
+    assert_eq!(job, ToolJob::Restore(shown));
+    drop(messages);
+    reply.send(Ok(ended(0, ""))).expect("it is waited for");
+    assert_eq!(told(cx), Some(("Restored s.dump".into(), String::new())));
+    assert!(matches!(browse(&mut commands), BrowseCommand::Schemas(_)));
+}
+
+#[gpui_kit::test]
+fn a_restore_into_production_wants_the_database_typed(cx: &mut TestAppContext) {
+    let folder = Folder::new("restore-production");
+    let (_, mut commands, cx) = open_listing(objects(), cx);
+    label_source(PRODUCTION, cx);
+    let database = SharedString::from(format!("0{SEP}database"));
+    click(database.clone(), cx);
+    run_command("Restore…", cx);
+    fill_restore(&folder, "s.sql", "select 1;", cx);
+    settle_restore(&mut commands, cx);
+    press("restore-run", cx);
+    press("confirm-run", cx);
+    assert!(dialog_open(cx) && commands.try_recv().is_err());
+    cx.simulate_input("shop");
+    press("confirm-run", cx);
+    let (ToolRequest { job, .. }, _) = sent(&mut commands, cx);
+    assert!(matches!(job, ToolJob::Restore(_)));
+
+    choose(database, "restore", cx);
+    settle_restore(&mut commands, cx);
+    press("transfer-cancel", cx);
+    assert!(!dialog_open(cx), "nothing was changed");
 }

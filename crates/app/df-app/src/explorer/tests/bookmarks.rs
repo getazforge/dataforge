@@ -2,6 +2,7 @@
 
 use super::folders::rows;
 use super::*;
+use crate::backend::ToolJob;
 
 fn bookmark(position: usize) -> SharedString {
     format!("bookmark{SEP}{position}").into()
@@ -78,9 +79,10 @@ fn a_bookmarked_schema_not_listed_yet_is_dumped_alone(cx: &mut TestAppContext) {
 
     choose(bookmark(0), "dump", cx);
 
-    let BrowseCommand::DumpCommand(options, _) = std::iter::from_fn(|| Some(browse(&mut commands)))
-        .find(|command| matches!(command, BrowseCommand::DumpCommand(..)))
-        .expect("the command line is asked for")
+    let BrowseCommand::ToolCommand(ToolJob::Dump(options), _) =
+        std::iter::from_fn(|| Some(browse(&mut commands)))
+            .find(|command| matches!(command, BrowseCommand::ToolCommand(..)))
+            .expect("the command line is asked for")
     else {
         unreachable!("just found");
     };
