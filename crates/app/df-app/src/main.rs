@@ -18,6 +18,7 @@ mod engine_icon;
 mod explorer;
 mod exposure_mark;
 mod files;
+mod focus;
 mod form_layout;
 mod grid;
 mod highlighter;

@@ -23,6 +23,7 @@ const APP_MENUS: [Layout; 6] = [
         &["quit"],
     ]),
     ("Edit", &[
+        &["undo", "redo", "cut", "copy", "paste"],
         &["find", "replace"],
         &["toggle_line_comment", "duplicate_line", "join_lines", "toggle_case"],
         &["reformat_code"],
@@ -75,7 +76,7 @@ pub fn main_menu() -> Vec<Menu> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keymap::Keymap;
+    use crate::keymap::{Keymap, fixed};
 
     #[test]
     fn the_menus_come_in_a_fixed_order() {
@@ -108,6 +109,31 @@ mod tests {
             ]
         );
         assert_eq!(windows[0].group().submenu(), Some("Tool windows"));
+    }
+
+    #[test]
+    fn edit_starts_with_undo_and_the_clipboard_on_their_fixed_keys() {
+        let menus = main_menu();
+        let edit = menus.iter().find(|menu| menu.title == "Edit");
+        let sections = &edit.expect("there is an Edit menu").sections;
+        let listed: Vec<_> = sections[0]
+            .iter()
+            .map(|command| {
+                let keys = command.shortcut(&Keymap::base());
+                (command.title(), keys.map(|keys| keys.first))
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("Undo", Some(fixed::UNDO)),
+                ("Redo", Some(fixed::REDO)),
+                ("Cut", Some(fixed::CUT)),
+                ("Copy", Some(fixed::COPY)),
+                ("Paste", Some(fixed::PASTE)),
+            ]
+        );
+        assert_eq!(sections[1][0].title(), "Find");
     }
 
     #[test]

@@ -15,7 +15,7 @@ use gpui_kit::*;
 use crate::about;
 use crate::editor_area::EditorArea;
 use crate::explorer::{ExplorerPanel, runs_on_database};
-use crate::grid::Takes;
+use crate::focus::{Focus, Takes};
 use crate::layouts::Layouts;
 use crate::popup;
 use crate::tool_window::ToolWindow;
@@ -79,19 +79,18 @@ impl PaletteHost {
         }
         let explorer = self.explorer.clone();
         let recent = self.recent.clone();
-        let focus = window.focused(cx);
-        let grid = Takes::of(focus.as_ref(), window, cx);
-        let available = self.available(grid, cx);
+        let focus = Focus::now(window, cx).takes(window, cx);
+        let available = self.available(focus, cx);
         let palette = cx.new(|cx| Palette::new(query, explorer, recent, available, window, cx));
         let events = cx.subscribe_in(&palette, window, Self::chosen);
         let dialog = popup::open_search(&palette, window, cx);
         self.open = Some((dialog, events));
     }
 
-    fn available(&self, grid: Takes, cx: &App) -> Available {
+    fn available(&self, focus: Takes, cx: &App) -> Available {
         let console = self.editors.read(cx).active_console();
         Available {
-            grid,
+            focus,
             console: console
                 .map_or_else(Default::default, |console| console.read(cx).available(cx)),
             new: self.explorer.read(cx).offers_new(cx),
@@ -105,17 +104,17 @@ impl PaletteHost {
     }
 
     /// Whether the palette would offer `command` as enabled now, with the focus
-    /// in what takes `grid`.
-    pub fn can_run(&self, command: &Command, grid: Takes, cx: &App) -> bool {
-        self.targets(grid, cx).accept(command)
+    /// in what takes `focus`.
+    pub fn can_run(&self, command: &Command, focus: Takes, cx: &App) -> bool {
+        self.targets(focus, cx).accept(command)
     }
 
-    fn targets<'a>(&self, grid: Takes, cx: &'a App) -> Targets<'a> {
+    fn targets<'a>(&self, focus: Takes, cx: &'a App) -> Targets<'a> {
         let explorer = self.explorer.read(cx);
         Targets {
             node: explorer.selected_node(cx),
             explorer,
-            available: self.available(grid, cx),
+            available: self.available(focus, cx),
         }
     }
 
@@ -195,8 +194,9 @@ impl PaletteHost {
             Some(AppCommand::Pane(command)) => self
                 .editors
                 .update(cx, |editors, cx| editors.run_in_panes(command, window, cx)),
-            // The focus is back in the grid, whose handlers take it from there.
+            // The focus is back in the grid or the text, whose handlers take it from there.
             Some(AppCommand::Grid(command)) => window.dispatch_action(command.action(), cx),
+            Some(AppCommand::Edit(command)) => window.dispatch_action(command.action(), cx),
             None => self.explorer.update(cx, |explorer, cx| {
                 if let Some(node) = explorer.selected_node(cx).cloned() {
                     explorer.run_command(command, &node, window, cx);

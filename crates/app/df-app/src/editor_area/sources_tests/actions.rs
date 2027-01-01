@@ -61,6 +61,7 @@ fn done(sql: &str, reply: oneshot::Sender<Result<RunReport, CoreError>>) {
             statements: vec![statement],
             not_run: 0,
             transaction: None,
+            stored_by_chain: 0,
         },
         tx_state: TxState::Idle,
     };

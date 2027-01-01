@@ -60,6 +60,7 @@ fn run_leaving(state: TxState, commands: &mut Commands, cx: &mut VisualTestConte
             statements: Vec::new(),
             not_run: 0,
             transaction: None,
+            stored_by_chain: 0,
         },
         tx_state: state,
     };
