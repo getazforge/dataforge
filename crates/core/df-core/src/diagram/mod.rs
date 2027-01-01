@@ -1,6 +1,5 @@
-//! A schema seen as a diagram: one node per table or view, one edge per
-//! foreign key. The diagram
-//! is a view: changing it never changes the database.
+//! A schema seen as a diagram: one node per table or view, one edge per foreign key. The
+//! diagram is a view: changing it never changes the database.
 
 mod described;
 mod discard;

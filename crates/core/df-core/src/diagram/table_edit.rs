@@ -27,15 +27,13 @@ impl TableEdit {
             suffix += 1;
             name = format!("{NEW_COLUMN_NAME}_{suffix}");
         }
-        Self {
+        let mut edit = Self {
             schema: schema.to_owned(),
             table: node.table.clone(),
-            changes: vec![TableChange::AddColumn(Column {
-                name,
-                data_type: NEW_COLUMN_TYPE.to_owned(),
-                not_null: false,
-            })],
-        }
+            changes: Vec::new(),
+        };
+        edit.set_column(name, NEW_COLUMN_TYPE);
+        edit
     }
 
     pub fn schema(&self) -> &str {

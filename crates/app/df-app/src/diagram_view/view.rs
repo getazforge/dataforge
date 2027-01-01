@@ -52,7 +52,7 @@ impl Render for DiagramPanel {
                             .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
                     )
                     .into_any_element(),
-                Reading::Done(diagram) if layout_is_empty(diagram) => centred()
+                Reading::Done(diagram) if is_empty(diagram) => centred()
                     .child(message(
                         "diagram-empty",
                         "No tables or views".into(),
@@ -182,7 +182,7 @@ impl DiagramPanel {
     }
 }
 
-fn layout_is_empty(diagram: &Diagram) -> bool {
+fn is_empty(diagram: &Diagram) -> bool {
     diagram.nodes().is_empty() && diagram.notes().is_empty()
 }
 
