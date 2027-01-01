@@ -1,10 +1,11 @@
-//! The consoles open as tabs in the editor area, the centre of the dock area, and
+//! The consoles and diagrams open as tabs in the editor area, the centre of the dock area, and
 //! the tab groups they are split into.
 
 mod active;
 mod batch;
 mod closing;
 mod closing_window;
+mod diagrams;
 mod duplicate;
 mod file_dialog;
 mod files;
@@ -63,6 +64,7 @@ pub struct EditorArea {
     /// What every console records its runs into.
     history: Entity<QueryHistory>,
     consoles: BTreeMap<u64, Console>,
+    diagrams: Vec<diagrams::DiagramTab>,
     active: Option<u64>,
     next_number: u64,
     /// Listens to the dialog asking about a console's open transaction.
@@ -120,6 +122,7 @@ impl EditorArea {
             explorer,
             history,
             consoles: BTreeMap::new(),
+            diagrams: Vec::new(),
             active: None,
             next_number: 1,
             closing: None,

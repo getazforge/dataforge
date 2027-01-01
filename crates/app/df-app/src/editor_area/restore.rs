@@ -10,6 +10,7 @@ use gpui_kit::*;
 
 use super::{Console, EditorArea};
 use crate::console::{PANEL_NAME, VIEW_NAME};
+use crate::diagram_view;
 
 impl EditorArea {
     /// Loads `layout` into the dock area. A console that is still open is reused,
@@ -21,6 +22,7 @@ impl EditorArea {
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
         skip_tabs(&mut layout.center);
+        self.diagrams.clear();
         // The layout brings back each console's own tab.
         for number in self.numbers(cx) {
             let second = self.consoles.get(&number).and_then(Console::second_id);
@@ -88,13 +90,14 @@ impl EditorArea {
     }
 }
 
-/// The tabs that are not brought back: those of version 0.1 that are windows now, and the
-/// second views of the consoles.
-const SKIPPED: [&str; 4] = [
+/// The tabs that are not brought back: those of version 0.1 that are windows now, the
+/// second views of the consoles, and the diagrams.
+const SKIPPED: [&str; 5] = [
     "SettingsPanel",
     "DataSourcesPanel",
     "TableDesigner",
     VIEW_NAME,
+    diagram_view::PANEL_NAME,
 ];
 
 /// Takes the [`SKIPPED`] tabs out of the layout. The tab shown stays so, or the one that

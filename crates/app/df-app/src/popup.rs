@@ -167,6 +167,7 @@ pub fn command_icon(command: &Command) -> Option<IconName> {
         "explain" => IconName::ListTree,
         "quick_documentation" => IconName::BookOpenText,
         "find_usages" => IconName::SearchCode,
+        "diagram" => IconName::Workflow,
         "full_text_search" => IconName::TextSearch,
         "toggle_bookmark" => IconName::Bookmark,
         "move_to_folder" => IconName::FolderInput,

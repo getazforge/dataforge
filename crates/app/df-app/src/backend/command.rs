@@ -11,7 +11,7 @@ use df_core::import::{ImportReport, Sample};
 use df_core::usages::Usages;
 use df_core::value_panel::Part;
 use df_core::{
-    Comparison, Confirmation, CoreError, Format, ObjectPath, ScriptConfirmation, SessionId,
+    Comparison, Confirmation, CoreError, Diagram, Format, ObjectPath, ScriptConfirmation, SessionId,
 };
 use df_driver_api::{
     Engine, HashFieldEdit, KeyPage, KeyValue, RowSet, SchemaObjects, TableDefinition, TableDetails,
@@ -46,6 +46,8 @@ pub enum BrowseCommand {
     TableDetails(String, String, Reply<TableDetails>),
     /// Reads the names of the types a PostgreSQL schema declares.
     Types(String, Reply<Vec<String>>),
+    /// Reads every table of a schema, until its end or the answer is dropped.
+    Diagram(String, Reply<Diagram>),
     OpenTable(String, String, Reply<Page>),
     /// Reads which tables point to this one.
     Referencing(String, String, Reply<Vec<Relation>>),
