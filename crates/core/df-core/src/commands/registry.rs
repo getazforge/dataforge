@@ -40,7 +40,7 @@ const fn destructive(
 
 /// In menu order, with the commands of a group next to each other.
 #[rustfmt::skip]
-static COMMANDS: [Command; 72] = [
+static COMMANDS: [Command; 73] = [
     action(Action::OpenData, "Open data", Group::Open, RELATIONS),
     own("new_query", "New query", Group::Open, EVERY_KIND),
     own("new_table", "New table", Group::Open, Kinds::SCHEMA),
@@ -51,6 +51,7 @@ static COMMANDS: [Command; 72] = [
     own("copy_qualified_name", "Copy qualified name", Group::Copy, IN_SCHEMA),
     action(Action::QuickDocumentation, "Quick documentation", Group::Navigate, IN_SCHEMA),
     action(Action::FindUsages, "Find usages", Group::Navigate, IN_SCHEMA),
+    own("diagram", "Diagram", Group::Navigate, Kinds::SCHEMA),
     action(Action::FullTextSearch, "Full-text search", Group::Navigate, SEARCHED),
     action(Action::ToggleBookmark, "Bookmark", Group::Navigate, EVERY_KIND),
     own("generate_ddl", "Generate DDL", Group::GenerateSql, EVERY_KIND),

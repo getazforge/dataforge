@@ -133,6 +133,7 @@ impl Core {
                 answer(reply, self.table_details(&schema, &table).await)
             }
             BrowseCommand::Types(schema, reply) => answer(reply, self.types(&schema).await),
+            BrowseCommand::Diagram(schema, reply) => self.diagram(&schema, reply).await,
             BrowseCommand::OpenTable(schema, table, reply) => {
                 answer(reply, self.open_table(&schema, &table).await)
             }

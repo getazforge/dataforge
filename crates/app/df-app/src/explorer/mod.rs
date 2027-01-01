@@ -76,6 +76,12 @@ pub struct DataSourcesRequested(pub String);
 /// What uses this object is wanted.
 pub struct UsagesRequested(pub Node);
 
+/// The diagram of a schema is wanted.
+pub struct DiagramRequested {
+    pub backend: Backend,
+    pub schema: String,
+}
+
 /// Every session of the source is to end.
 pub struct DisconnectRequested(pub SourceKey);
 
@@ -278,6 +284,8 @@ impl EventEmitter<NewQueryFileRequested> for ExplorerPanel {}
 impl EventEmitter<DataSourcesRequested> for ExplorerPanel {}
 
 impl EventEmitter<UsagesRequested> for ExplorerPanel {}
+
+impl EventEmitter<DiagramRequested> for ExplorerPanel {}
 
 impl EventEmitter<DisconnectRequested> for ExplorerPanel {}
 
