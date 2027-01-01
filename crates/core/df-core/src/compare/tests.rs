@@ -4,7 +4,7 @@ use super::diff::differences;
 use super::read::move_to;
 use super::*;
 
-fn column(name: &str, type_name: &str, not_null: bool) -> ColumnDefinition {
+pub(super) fn column(name: &str, type_name: &str, not_null: bool) -> ColumnDefinition {
     ColumnDefinition {
         name: name.to_owned(),
         type_name: type_name.to_owned(),
@@ -21,7 +21,7 @@ fn defaulted(type_name: &str, default: ColumnDefault) -> ColumnDefinition {
 }
 
 /// A `btree` index on table `t` of the target, as the catalog describes it.
-fn index(name: &str, elements: &str) -> IndexDefinition {
+pub(super) fn index(name: &str, elements: &str) -> IndexDefinition {
     IndexDefinition {
         schema: "b".to_owned(),
         name: name.to_owned(),
@@ -36,7 +36,7 @@ fn index(name: &str, elements: &str) -> IndexDefinition {
     }
 }
 
-fn table(
+pub(super) fn table(
     name: &str,
     columns: &[ColumnDefinition],
     indexes: &[IndexDefinition],
@@ -63,7 +63,7 @@ type Case<'a> = (
 );
 
 /// Of the schema `a` with `b`.
-fn comparison(
+pub(super) fn comparison(
     origin: Vec<(String, TableDefinition)>,
     target: Vec<(String, TableDefinition)>,
 ) -> Comparison {
@@ -107,75 +107,6 @@ fn what_is_left_out_keeps_the_target_as_it_is() {
     assert!(comparison.confirmation(false).is_none());
     let confirmation = comparison.confirmation(true).expect("a table to drop");
     assert_eq!(confirmation.script(), format!("{drop_u};"));
-}
-
-#[test]
-fn an_index_is_left_out_with_a_column_it_uses() {
-    let id = || column("id", "integer", true);
-    let text = |name: &str| column(name, "text", false);
-    for elements in [
-        "(price)",
-        "(id, \"price\" DESC)",
-        "(lower((price)::text))",
-        "(id) INCLUDE (price)",
-        "(id) WHERE (price IS NOT NULL)",
-    ] {
-        let mut comparison = comparison(
-            vec![table(
-                "t",
-                &[id(), text("price")],
-                &[index("on_price", elements), index("on_id", "(id)")],
-            )],
-            vec![table("t", &[id()], &[])],
-        );
-        comparison.left_out.insert(0);
-        assert_eq!(
-            comparison.statements(true),
-            ["create index on_id on b.t (id)"],
-            "missing column, {elements}"
-        );
-        comparison.left_out.clear();
-        assert_eq!(comparison.statements(true).len(), 3, "{elements}");
-
-        let mut comparison = self::comparison(
-            vec![table("t", &[id()], &[])],
-            vec![table(
-                "t",
-                &[id(), text("price")],
-                &[index("on_price", elements), index("on_id", "(id)")],
-            )],
-        );
-        comparison.left_out.insert(0);
-        assert_eq!(
-            comparison.statements(true),
-            ["drop index b.on_id"],
-            "extra column, {elements}"
-        );
-    }
-}
-
-#[test]
-fn a_name_that_is_not_the_column_holds_no_index() {
-    let id = || column("id", "integer", true);
-    for (name, elements) in [
-        ("text", "(((id)::text))"),
-        ("lower", "(lower(id))"),
-        ("last", "(id DESC NULLS LAST)"),
-        ("Price", "(price)"),
-        ("price", "(\"Price\")"),
-        ("price", "(id) WHERE (id <> 'price'::text)"),
-    ] {
-        let mut comparison = comparison(
-            vec![table(
-                "t",
-                &[id(), column(name, "text", false)],
-                &[index("i", elements)],
-            )],
-            vec![table("t", &[id()], &[])],
-        );
-        comparison.left_out.insert(0);
-        assert_eq!(comparison.statements(true).len(), 1, "{name} in {elements}");
-    }
 }
 
 #[test]
