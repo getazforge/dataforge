@@ -192,6 +192,41 @@ async fn a_cancelled_export_stops_the_server_and_removes_its_file() {
     }
 }
 
+#[tokio::test]
+async fn a_file_is_replaced_only_by_a_whole_export() {
+    let folder = file("replace");
+    std::fs::create_dir_all(&folder).expect("the folder is made");
+    let path = folder.join("out.csv");
+    std::fs::write(&path, "older export").expect("the file is written");
+    let rows = result(BATCH_ROWS * 3);
+    let whole = to_text(&columns(), &rows, options(Format::Csv));
+
+    // Stopped after the first batch is written, then let run.
+    for (stop, expected) in [(true, "older export"), (false, whole.as_str())] {
+        let cancel = AtomicBool::new(false);
+        let written = export_table(
+            &mut session(rows.clone()),
+            "select",
+            None,
+            Output::File(&path),
+            options(Format::Csv),
+            &cancel,
+            &mut |_| cancel.store(stop, Ordering::Relaxed),
+        )
+        .await;
+
+        assert_eq!(written.is_err(), stop);
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("the file is read"),
+            expected
+        );
+        // Nothing is left beside it.
+        let entries = std::fs::read_dir(&folder).expect("the folder is read");
+        assert_eq!(entries.count(), 1);
+    }
+    std::fs::remove_dir_all(folder).expect("the folder is removed");
+}
+
 fn key() -> Vec<String> {
     vec!["id".to_owned()]
 }
