@@ -4,7 +4,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use forge_secrets::Secret;
+use pkcs8::{EncryptedPrivateKeyInfoRef, SecretDocument};
 use russh::client::{Handle, Handler};
+use russh::keys::ssh_key::Cipher;
 use russh::keys::{Algorithm, Error, HashAlg, PrivateKey, PrivateKeyWithHashAlg};
 
 use crate::{SshAuth, SshConfig, SshError};
@@ -89,11 +91,33 @@ fn load_key(path: &Path, passphrase: Option<&str>) -> Result<PrivateKey, SshErro
         (true, None) => return Err(SshError::PassphraseNeeded { path: path_buf() }),
         // What a wrong passphrase decrypts to fails in as many ways as there are formats.
         (true, Some(passphrase)) => russh::keys::decode_secret_key(&text, Some(passphrase))
-            .map_err(|_| SshError::WrongPassphrase { path: path_buf() })?,
+            .map_err(|_| match unsupported_encryption(&text) {
+                Some(reason) => SshError::UnsupportedKeyEncryption {
+                    path: path_buf(),
+                    reason,
+                },
+                None => SshError::WrongPassphrase { path: path_buf() },
+            })?,
     };
     match key.algorithm() {
         Algorithm::Ed25519 | Algorithm::Ecdsa { .. } | Algorithm::Rsa { .. } => Ok(key),
         other => Err(unusable(path, format!("{other} keys are not supported"))),
+    }
+}
+
+/// The encryption an encrypted key says it has, if no passphrase could open it here. russh
+/// fails on those as on a wrong passphrase.
+fn unsupported_encryption(text: &str) -> Option<String> {
+    if text.contains("BEGIN EC PRIVATE KEY") {
+        return Some("an ECDSA key in the PEM format".to_owned());
+    }
+    if let Ok(key) = PrivateKey::from_openssh(text) {
+        return (key.cipher() == Cipher::TdesCbc).then(|| key.cipher().to_string());
+    }
+    let (_, container) = SecretDocument::from_pem(text).ok()?;
+    match container.decode_msg::<EncryptedPrivateKeyInfoRef<'_>>() {
+        Ok(key) => key.encryption_algorithm.pbes1().map(|_| "PBES1".to_owned()),
+        Err(err) => Some(err.to_string()),
     }
 }
 
