@@ -11,14 +11,15 @@ use df_driver_api::Engine;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::input::{
-    EditorState, InputEdit, InputEditsEvent, LineDecoration, LineDecorationCollection,
-    LineDecorationProvider, Rope, RopeExt,
+    EditorState, GutterDecoration, GutterDecorationCollection, InputEdit, InputEditsEvent,
+    LineDecoration, LineDecorationCollection, LineDecorationProvider, Rope, RopeExt,
 };
 use gpui_kit::*;
 
 use super::{ConsolePanel, error_mark};
 use crate::backend::RunReport;
 use crate::output::log;
+use crate::preferences;
 
 struct StatementMark {
     /// The statement's bytes in the editor's text.
@@ -57,7 +58,14 @@ impl StatementMark {
 pub(super) struct StatementMarks {
     marks: Vec<StatementMark>,
     /// One for each view of the text.
-    gutters: Vec<LineDecorationCollection>,
+    gutters: Vec<Gutters>,
+}
+
+struct Gutters {
+    view: Entity<EditorState>,
+    icons: LineDecorationCollection,
+    /// In place of the icons, which the editor only draws beside line numbers.
+    bars: Option<GutterDecorationCollection>,
 }
 
 impl StatementMarks {
@@ -71,11 +79,15 @@ impl StatementMarks {
     }
 
     pub(super) fn add_view(&mut self, view: &Entity<EditorState>, cx: &mut App) {
-        let gutter = view.update(cx, |view, cx| {
-            let rows = Gutter(self.rows(view.text()));
-            view.create_line_decorations_collection(Rc::new(rows), cx)
+        let icons = view.update(cx, |view, cx| {
+            view.create_line_decorations_collection(Rc::new(Gutter(Vec::new())), cx)
         });
-        self.gutters.push(gutter);
+        self.gutters.push(Gutters {
+            view: view.clone(),
+            icons,
+            bars: None,
+        });
+        self.draw(view, cx);
     }
 
     /// Forgets the view added last.
@@ -97,6 +109,13 @@ impl StatementMarks {
         }
         self.marks = marks;
         self.draw(editor, cx);
+    }
+
+    /// The bars of each view that has them.
+    #[cfg(test)]
+    pub fn bar_ranges(&self, cx: &App) -> Vec<Vec<Range<usize>>> {
+        let bars = self.gutters.iter().filter_map(|view| view.bars.as_ref());
+        bars.map(|bars| bars.get_ranges(cx)).collect()
     }
 
     /// Keeps the marks of the statements `edits` left alone.
@@ -121,11 +140,44 @@ impl StatementMarks {
         self.draw(editor, cx);
     }
 
-    fn draw(&self, editor: &Entity<EditorState>, cx: &mut App) {
+    /// Shows the marks of the text of `editor` in every view.
+    pub(super) fn draw(&mut self, editor: &Entity<EditorState>, cx: &mut App) {
         let rows = Rc::new(Gutter(self.rows(editor.read(cx).text())));
-        for gutter in &self.gutters {
-            gutter.set_provider(rows.clone(), cx);
+        let line_numbers = preferences::get(cx).line_numbers;
+        let bars = self.bars(cx);
+        for gutters in &mut self.gutters {
+            gutters.icons.set_provider(rows.clone(), cx);
+            if line_numbers {
+                if let Some(drawn) = gutters.bars.take() {
+                    drawn.dispose(cx);
+                }
+            } else {
+                let drawn = gutters.bars.get_or_insert_with(|| {
+                    gutters.view.update(cx, |view, cx| {
+                        view.create_gutter_decorations_collection(Vec::new(), cx)
+                    })
+                });
+                drawn.set(bars.clone(), cx);
+            }
         }
+    }
+
+    /// A bar beside the lines of each marked statement, a failed one over the others.
+    fn bars(&self, cx: &App) -> Vec<GutterDecoration> {
+        let theme = cx.theme();
+        let mut marks: Vec<_> = self.marks.iter().collect();
+        marks.sort_by_key(|mark| mark.failed);
+        marks
+            .into_iter()
+            .map(|mark| {
+                let color = if mark.failed {
+                    theme.danger
+                } else {
+                    theme.success
+                };
+                GutterDecoration::new(mark.span.clone()).with_color(color)
+            })
+            .collect()
     }
 
     /// Each row where a marked statement starts, and whether one of those failed: the

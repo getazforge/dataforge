@@ -39,6 +39,10 @@ pub fn reformat(dialect: Dialect, source: &str, style: &Style) -> String {
     let pieces = pieces(dialect, source);
     let mut clauses = Clauses::new(style);
     let mut out = String::with_capacity(source.len());
+    let (blank, width) = match style.indent_with_tabs {
+        true => ('\t', 1),
+        false => (' ', style.indent),
+    };
     for (i, piece) in pieces.iter().enumerate() {
         let place = clauses.track(&pieces, i);
         let separator = spacing::before(&pieces, i, place);
@@ -48,7 +52,7 @@ pub fn reformat(dialect: Dialect, source: &str, style: &Style) -> String {
             Separator::Line => out.push('\n'),
         }
         if matches!(separator, Separator::Line | Separator::LineStarted) {
-            out.extend(std::iter::repeat_n(' ', place.level * style.indent));
+            out.extend(std::iter::repeat_n(blank, place.level * width));
         }
         out.push_str(&written(dialect, piece, style.keyword_case));
     }

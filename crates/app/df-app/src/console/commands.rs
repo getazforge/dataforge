@@ -7,6 +7,7 @@ use df_core::definition::definition_at;
 use df_core::keymap::Action;
 use df_sql::Dialect;
 use df_sql::references::name_at;
+use gpui_kit::component::input::ShowCompletions;
 use gpui_kit::*;
 
 use super::reformat::Reformat;
@@ -28,6 +29,7 @@ pub enum ConsoleCommand {
     Explain,
     Find,
     Replace,
+    Complete,
     Reformat,
     ToggleLineComment,
     DuplicateLine,
@@ -46,6 +48,7 @@ impl ConsoleCommand {
             ("explain", Self::Explain),
             (Action::Find.id(), Self::Find),
             (Action::Replace.id(), Self::Replace),
+            (Action::Complete.id(), Self::Complete),
             (Action::ReformatCode.id(), Self::Reformat),
             (Action::ToggleLineComment.id(), Self::ToggleLineComment),
             (Action::DuplicateLine.id(), Self::DuplicateLine),
@@ -82,6 +85,8 @@ impl Available {
 
 pub(super) fn bind_keys(cx: &mut App) {
     shortcuts::bind(Action::Execute, Execute, CONTEXT, cx);
+    // The editor itself does it.
+    shortcuts::bind(Action::Complete, ShowCompletions, CONTEXT, cx);
     shortcuts::bind(Action::GoToDefinition, GoToDefinition, CONTEXT, cx);
     shortcuts::bind(Action::FindUsages, FindUsages, CONTEXT, cx);
     shortcuts::bind(Action::QuickDocumentation, Document, CONTEXT, cx);
@@ -112,6 +117,10 @@ impl ConsolePanel {
             ConsoleCommand::Explain => self.explain(window, cx),
             ConsoleCommand::Find => self.find(&Find, window, cx),
             ConsoleCommand::Replace => self.replace(&Replace, window, cx),
+            ConsoleCommand::Complete => {
+                self.editor
+                    .update(cx, |editor, cx| editor.show_completions(window, cx));
+            }
             ConsoleCommand::Reformat => self.reformat(&Reformat, window, cx),
             ConsoleCommand::ToggleLineComment => {
                 self.toggle_line_comment(&ToggleLineComment, window, cx);

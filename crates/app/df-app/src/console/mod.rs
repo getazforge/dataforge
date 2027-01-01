@@ -26,6 +26,7 @@ mod line_edits;
 mod line_edits_tests;
 #[cfg(test)]
 mod mongodb_tests;
+mod options;
 mod parameters;
 #[cfg(test)]
 mod parameters_tests;
@@ -148,6 +149,8 @@ pub struct ConsolePanel {
     runs: u64,
     /// The result and time of each statement of the last run.
     statement_marks: statement_marks::StatementMarks,
+    /// The frame of the caret's statement, one for each view.
+    current_statements: Vec<options::CurrentStatement>,
     /// The statements Execute offers, while it asks which to run.
     choice: Option<choose::Choice>,
     /// The Find and Replace bar, while it is open.
@@ -226,12 +229,15 @@ impl ConsolePanel {
             history_dialog: None,
             runs: 0,
             statement_marks,
+            current_statements: Vec::new(),
             choice: None,
             find: None,
             explorer,
             _unknown_tables: Vec::new(),
         };
         this.watch_tables(cx);
+        this.follow_settings(window, cx);
+        this.add_current_statement(&this.first.clone(), cx);
         this
     }
 
