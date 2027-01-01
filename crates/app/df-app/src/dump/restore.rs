@@ -7,12 +7,13 @@ use df_core::dump::{DumpFormat, RestoreOptions, find_tool, restore_tools};
 use df_driver_api::Engine;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::backend::{Backend, ToolJob};
-use crate::data_transfer::{dialog_buttons, discard_buttons};
+use crate::data_transfer::{cancel_button, discard_buttons};
 use crate::dialog::{DialogBody, message};
 use crate::form_layout::{check_row, row, script_block};
 use crate::transfer::{self, PathChanged, PathField, PathFor, Transfer};
@@ -37,6 +38,12 @@ pub(super) struct RestoreView {
     first_database: String,
     /// Asking whether to lose what was changed.
     discarding: bool,
+    /// The one this is in, closed once there is something to ask.
+    pub dialog: Option<DialogId>,
+    /// Reading the script, to ask with the databases it goes to.
+    reading: Option<Task<()>>,
+    /// Why the script is not restored.
+    refused: Option<SharedString>,
     run: Run,
     asking: Task<()>,
     finding: Task<()>,
@@ -88,6 +95,9 @@ impl RestoreView {
             command: None,
             first_database,
             discarding: false,
+            dialog: None,
+            reading: None,
+            refused: None,
             run,
             asking: Task::ready(()),
             finding: Task::ready(()),
@@ -174,7 +184,37 @@ impl RestoreView {
             file: self.file.read(cx).path(cx),
             drop_first: self.drop_first(),
             single_transaction: self.single_transaction,
+            script: None,
         }
+    }
+
+    /// Reads the script, then closes the dialog and hands on what was chosen.
+    fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Ok(command)) = self.command.clone() else {
+            return;
+        };
+        let mut options = self.options(cx);
+        let script = self.source.read_script(options.clone());
+        self.refused = None;
+        self.reading = Some(cx.spawn_in(window, async move |this, cx| {
+            let script = script.await;
+            // The view goes with its dialog.
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.reading = None;
+                cx.notify();
+                match script {
+                    Ok(script) => {
+                        options.script = script;
+                        if let Some(dialog) = this.dialog {
+                            window.close_dialog_by_id(dialog, cx);
+                        }
+                        (this.run)(options, command, window, cx);
+                    }
+                    Err(why) => this.refused = Some(why.into()),
+                }
+            });
+        }));
+        cx.notify();
     }
 
     /// Asks for the command line of what is chosen now.
@@ -183,6 +223,8 @@ impl RestoreView {
         let command = self.source.tool_command(job);
         // The one shown is no longer what would run.
         self.command = None;
+        self.reading = None;
+        self.refused = None;
         self.asking = cx.spawn(async move |this, cx| {
             let command = command.await;
             // The view goes with its dialog.
@@ -230,13 +272,17 @@ impl RestoreView {
             && self.program.read(cx).is_usable()
             && !self.database.read(cx).value().is_empty()
             && matches!(self.command, Some(Ok(_)));
-        let action = Button::new("restore-run").label("Restore…").primary();
-        let run = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            if let Some(Ok(command)) = &this.command {
-                (this.run)(this.options(cx), command.clone(), window, cx);
-            }
-        };
-        dialog_buttons(action, ready, run, cx)
+        let action = Button::new("restore-run")
+            .label("Restore…")
+            .primary()
+            .loading(self.reading.is_some())
+            .disabled(!ready || self.reading.is_some())
+            .on_click(cx.listener(|this, _, window, cx| this.read(window, cx)));
+        h_flex()
+            .justify_end()
+            .gap_2()
+            .child(cancel_button(cx))
+            .child(action)
     }
 }
 
@@ -256,6 +302,7 @@ impl DialogBody for RestoreView {
         if unchanged {
             return true;
         }
+        self.reading = None;
         self.discarding = !self.discarding;
         cx.notify();
         false
@@ -274,6 +321,8 @@ impl Render for RestoreView {
             Ok(command) => script_block("restore-command", command, cx).into_any_element(),
             Err(why) => message("restore-refusal", why.into(), danger).into_any_element(),
         });
+        let refused = self.refused.clone();
+        let refused = refused.map(|why| message("restore-refused", why, danger));
         let database = Input::new(&self.database).small().aria_label("Database");
         let database = div().id("restore-database").test_support().child(database);
         v_flex()
@@ -283,6 +332,7 @@ impl Render for RestoreView {
             .child(row("Database").child(database.flex_1()))
             .children(options.into_iter().flatten())
             .children(command)
+            .children(refused)
             .child(match self.discarding {
                 true => discard_buttons(|this: &mut Self| this.discarding = false, cx),
                 false => self.buttons(cx),

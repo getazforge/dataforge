@@ -145,7 +145,8 @@ impl ConfirmView {
         }
     }
 
-    /// For a restore into `database`, whose name has to be typed on a `production` source.
+    /// For a restore that ends in `database`, whose name has to be typed on a `production`
+    /// source.
     pub fn restore(
         command_line: String,
         database: String,

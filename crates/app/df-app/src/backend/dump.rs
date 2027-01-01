@@ -4,7 +4,7 @@
 use std::future::Future;
 
 use df_core::CoreError;
-use df_core::dump::{self, DumpOptions, RestoreOptions, ToolRun};
+use df_core::dump::{self, DumpOptions, RestoreOptions, Script, ToolRun};
 use tokio::sync::mpsc;
 
 use super::command::Reply;
@@ -39,6 +39,14 @@ impl Backend {
     ) -> impl Future<Output = Result<String, String>> + use<> {
         self.browse(move |reply| BrowseCommand::ToolCommand(job, reply))
     }
+
+    /// The script a restore hands to `psql`, if it does, or why it is refused.
+    pub fn read_script(
+        &self,
+        options: RestoreOptions,
+    ) -> impl Future<Output = Result<Option<Script>, String>> + use<> {
+        self.browse(move |reply| BrowseCommand::ReadScript(options, reply))
+    }
 }
 
 impl Core {
@@ -47,6 +55,17 @@ impl Core {
         match job {
             ToolJob::Dump(options) => dump::command_line(profile, options),
             ToolJob::Restore(options) => dump::restore_command_line(profile, options),
+        }
+    }
+
+    pub(super) async fn read_script(
+        &self,
+        options: RestoreOptions,
+        mut reply: Reply<Option<Script>>,
+    ) {
+        tokio::select! {
+            script = dump::read_script(self.config().engine, &options) => answer(reply, script),
+            () = reply.closed() => {}
         }
     }
 

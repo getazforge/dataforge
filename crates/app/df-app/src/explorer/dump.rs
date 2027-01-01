@@ -1,7 +1,7 @@
 //! "Dump" of a schema, or of the database that holds the schemas, and "Restore" into it.
 
 use df_core::commands::Command;
-use df_core::dump::{RestoreOptions, dump_tools};
+use df_core::dump::{RestoreOptions, Script, dump_tools};
 use df_driver_api::Engine;
 use gpui_kit::component::WindowExt;
 use gpui_kit::*;
@@ -107,11 +107,18 @@ impl ExplorerPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (source, database) = (backend.source_name(), options.database.clone());
+        let source = backend.source_name();
+        // A script that connects goes there, and not into the database chosen.
+        let connected = options.script.as_ref().map(Script::databases);
+        let databases = match connected {
+            Some(databases) if !databases.is_empty() => databases,
+            _ => std::slice::from_ref(&options.database),
+        };
+        let last = databases.last().cloned().unwrap_or_default();
         let production = production::is_production(&source, cx);
-        let title = format!("Restore into {database} on {source}?");
+        let title = format!("Restore into {} on {source}?", databases.join(", "));
         let shown = command_line.clone();
-        let view = cx.new(|cx| ConfirmView::restore(shown, database, production, window, cx));
+        let view = cx.new(|cx| ConfirmView::restore(shown, last, production, window, cx));
         let dialog = open_dialog(title.into(), &view, window, cx);
         let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
             // It is followed in the output, so there is nothing to stop here.

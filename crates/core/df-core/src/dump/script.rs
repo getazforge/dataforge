@@ -1,4 +1,5 @@
-//! Refuses a script that would make `psql` run a program, or read or write a file (SEC-27).
+//! Refuses a script that would make `psql` run a program, or read or write a file (SEC-27),
+//! and finds the databases it connects to.
 //!
 //! `psql` obeys a backslash command wherever its own lexer sees one outside quotes, comments
 //! and `copy` data. This follows that lexer line by line, and takes only the commands
@@ -10,12 +11,15 @@
 //! can rule that out. So from the first line where it could matter, [`Scanner::doubt`], a
 //! dangerous command is refused inside quotes and data too.
 
+mod stamp;
+
 use std::path::Path;
 
 use tokio::fs::File;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::CoreError;
+use stamp::Stamp;
 
 const BUFFER: usize = 1 << 20;
 /// Of a refused command, as it is told.
@@ -57,11 +61,42 @@ const DANGEROUS: [&str; 31] = [
     "write",
 ];
 
+/// A script that was read to its end and is safe to hand to `psql`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Script {
+    databases: Vec<String>,
+    /// Of the file as it was read; `None` when it was missing.
+    stamp: Option<Stamp>,
+}
+
+impl Script {
+    /// The databases it connects to, each once and the last one last. With none, all of it
+    /// goes into the database `psql` is started on.
+    pub fn databases(&self) -> &[String] {
+        &self.databases
+    }
+
+    /// Fails unless `path` is still the file that was read.
+    pub(super) fn check_unchanged(&self, path: &Path) -> Result<(), CoreError> {
+        let found = std::fs::metadata(path).ok();
+        if found.as_ref().map(Stamp::of) == self.stamp {
+            return Ok(());
+        }
+        Err(CoreError::ScriptChanged(path.to_owned()))
+    }
+}
+
 /// Reads `path` to its end, one line at a time.
-pub(super) async fn check(path: &Path) -> Result<(), CoreError> {
-    match tokio::fs::metadata(path).await {
+pub(super) async fn read(path: &Path) -> Result<Script, CoreError> {
+    // Taken before the first line, so a change while it is read counts too.
+    let found = match tokio::fs::metadata(path).await {
         // `psql` itself says that it is missing.
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Script {
+                databases: Vec::new(),
+                stamp: None,
+            });
+        }
         // A pipe would give `psql` something else than what was read here.
         Ok(found) if !found.is_file() => {
             let message = format!("{} is not a file", path.display());
@@ -84,7 +119,10 @@ pub(super) async fn check(path: &Path) -> Result<(), CoreError> {
         read.map_err(|command| CoreError::UnsafeScript { line, command })?;
         text.clear();
     }
-    Ok(())
+    Ok(Script {
+        databases: scanner.databases,
+        stamp: Some(Stamp::of(&found)),
+    })
 }
 
 /// What the next byte is part of.
@@ -127,6 +165,8 @@ struct Scanner {
     restricted: bool,
     /// `psql` may be reading the script otherwise than this.
     doubt: bool,
+    /// Those connected to, each once and the last one last.
+    databases: Vec<String>,
 }
 
 impl Scanner {
@@ -155,10 +195,15 @@ impl Scanner {
         let text = std::str::from_utf8(line).unwrap_or_default().trim_end();
         let (name, argument) = text.split_once(' ').unwrap_or((text, ""));
         let is_key = !argument.is_empty() && argument.bytes().all(|b| b.is_ascii_alphanumeric());
+        if name == "\\connect" {
+            let database = database(argument).ok_or_else(|| shown(line))?;
+            self.databases.retain(|known| known != database);
+            self.databases.push(database.to_owned());
+            return Ok(());
+        }
         match name {
             "\\restrict" if is_key => self.restricted = !self.doubt,
             "\\unrestrict" if is_key => self.restricted = false,
-            "\\connect" if is_database(argument) => {}
             // Before the name of a database that is not ASCII.
             "\\encoding" if argument == "SQL_ASCII" => {}
             _ => return Err(shown(line)),
@@ -348,21 +393,23 @@ fn shown(text: &[u8]) -> String {
     format!("\\{}", name.chars().take(SHOWN).collect::<String>())
 }
 
-/// Whether `\connect` is only given a database, as `pg_dump` names it. Another server would
-/// be handed the password.
-fn is_database(argument: &str) -> bool {
+/// The database `\connect` goes to, as `psql` reads its name: it takes quotes off and keeps
+/// the case of a name without them. `None` unless the argument is only a database, as
+/// `pg_dump` names it. Another server would be handed the password.
+fn database(argument: &str) -> Option<&str> {
     let unquoted = argument
         .strip_prefix('"')
         .and_then(|name| name.strip_suffix('"'))
         .unwrap_or(argument);
     let simple = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.');
     if !unquoted.is_empty() && unquoted.chars().all(simple) {
-        return true;
+        return Some(unquoted);
     }
     argument
         .strip_prefix("-reuse-previous=on \"dbname='")
         .and_then(|name| name.strip_suffix("'\""))
-        .is_some_and(|name| !name.contains(['\'', '"', '\\']))
+        // An empty one would stay in the database before it.
+        .filter(|name| !name.is_empty() && !name.contains(['\'', '"', '\\']))
 }
 
 fn is_word(b: u8) -> bool {

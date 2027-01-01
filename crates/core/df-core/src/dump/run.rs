@@ -74,9 +74,10 @@ pub(super) fn check(profile: &ConnectionProfile) -> Result<(), CoreError> {
 }
 
 /// Runs the tool for `profile`. `command` builds its command line from the address it has
-/// to connect to. Dropping the future kills the tool and closes the tunnel.
+/// to connect to, right before it starts. Dropping the future kills the tool and closes
+/// the tunnel.
 pub(super) async fn run(
-    command: impl FnOnce(&ConnectionConfig) -> ToolCommand,
+    command: impl FnOnce(&ConnectionConfig) -> Result<ToolCommand, CoreError>,
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
     messages: Messages<'_>,
@@ -92,7 +93,7 @@ pub(super) async fn run(
     let config = tunneled
         .as_ref()
         .map_or(&profile.config, |(_, local)| &local.config);
-    let command = command(config);
+    let command = command(config)?;
     let run = finish(&command, child(&command, config, password), messages).await?;
     if run.exit_code == Some(0) {
         return Ok(run);
@@ -217,7 +218,9 @@ mod tests {
     use forge_secrets::{MemoryStore, Secret, SecretRef};
 
     use super::*;
-    use crate::dump::{DumpFormat, DumpOptions, RestoreOptions, command_line, dump, restore};
+    use crate::dump::{
+        DumpFormat, DumpOptions, RestoreOptions, command_line, dump, read_script, restore,
+    };
 
     const PASSWORD: &str = "s3cret-Pass";
 
@@ -432,5 +435,26 @@ mod tests {
             result,
             Err(CoreError::UnsafeScript { line: 2, .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn a_script_that_changed_since_it_was_read_starts_no_tool() {
+        let (profile, secrets) = profile();
+        let file = std::env::temp_dir().join(format!("df-changed-{}.sql", std::process::id()));
+        std::fs::write(&file, "\\connect a\n").expect("a writable folder");
+        let mut options = RestoreOptions::new(DumpFormat::Plain, "copy", &file);
+        options.tool = "no-such-psql".into();
+        let script = read_script(Engine::Postgres, &options).await;
+        options.script = script.expect("it is safe");
+        let same = restore(&profile, &secrets, &options, &mut |_| {}).await;
+        assert!(matches!(same, Err(CoreError::ToolNotStarted { .. })));
+
+        std::fs::write(&file, "\\connect other\n").expect("a writable folder");
+        let longer = restore(&profile, &secrets, &options, &mut |_| {}).await;
+        assert!(matches!(longer, Err(CoreError::ScriptChanged(_))));
+
+        std::fs::remove_file(&file).expect("it was written");
+        let gone = restore(&profile, &secrets, &options, &mut |_| {}).await;
+        assert!(matches!(gone, Err(CoreError::ScriptChanged(_))));
     }
 }
