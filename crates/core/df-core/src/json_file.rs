@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
@@ -34,6 +34,17 @@ pub(crate) fn unescape(escaped: &str) -> Option<String> {
     (escape(&name) == escaped).then_some(name)
 }
 
+/// A name beside `path` for the file that is to replace it, unique among this process's
+/// writes and other processes'.
+pub(crate) fn temporary_beside(path: &Path) -> PathBuf {
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    path.with_extension(format!(
+        "{}-{}.tmp",
+        std::process::id(),
+        WRITES.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
 /// Replaces the JSON file whole, as [`replace_with`] does.
 pub(crate) fn replace(path: &Path, content: &impl Serialize) -> io::Result<()> {
     replace_with(path, |out| {
@@ -49,14 +60,7 @@ pub(crate) fn replace_with(
     path: &Path,
     fill: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> io::Result<()> {
-    static WRITES: AtomicU64 = AtomicU64::new(0);
-
-    // Unique among this process's writes and other processes'.
-    let temporary = path.with_extension(format!(
-        "{}-{}.tmp",
-        std::process::id(),
-        WRITES.fetch_add(1, Ordering::Relaxed)
-    ));
+    let temporary = temporary_beside(path);
     let write = || -> io::Result<()> {
         if let Some(directory) = path.parent() {
             forge_files::create_dir(directory)?;
