@@ -7,6 +7,9 @@ mod catalog;
 mod edit_tests;
 mod foreign_key;
 mod form;
+mod identity;
+#[cfg(test)]
+mod identity_tests;
 mod panes;
 #[cfg(test)]
 pub(crate) mod tests;

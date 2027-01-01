@@ -3,8 +3,6 @@
 
 use df_core::{ColumnId, DraftPair, Field, Part, ReferentialAction, referential_actions};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
@@ -124,27 +122,13 @@ impl TableDesigner {
     ) -> impl IntoElement + use<> {
         let offered = referential_actions(self.engine);
         let usual = offered.first().copied();
-        let current = chosen.or(usual);
-        let designer = cx.entity();
-        Button::new(id)
-            .small()
-            .label(current.map_or("", ReferentialAction::sql))
-            .dropdown_caret(true)
-            .disabled(self.running)
-            .dropdown_menu(move |menu, _, _| {
-                offered.iter().fold(menu, |menu, &action| {
-                    let designer = designer.clone();
-                    let item = PopupMenuItem::new(action.sql()).checked(Some(action) == current);
-                    menu.item(item.on_click(move |_, _, cx| {
-                        designer.update(cx, |this, cx| {
-                            if let Some(key) = this.draft.foreign_keys.get_mut(at) {
-                                *of(key) = (Some(action) != usual).then_some(action);
-                            }
-                            this.changed(cx);
-                        });
-                    }))
-                })
-            })
+        let options = offered.iter().map(|&action| (action.sql(), Some(action)));
+        let set = move |this: &mut Self, action, _: &mut Window, _: &mut Context<Self>| {
+            if let Some(key) = this.draft.foreign_keys.get_mut(at) {
+                *of(key) = Some(action).filter(|action| *action != usual).flatten();
+            }
+        };
+        self.choice_menu(id, options.collect(), chosen.or(usual), None, set, cx)
     }
 
     /// The columns that can still be chosen for one side of a pair: those no other pair of
