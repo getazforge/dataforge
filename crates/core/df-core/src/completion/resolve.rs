@@ -73,6 +73,21 @@ pub(super) fn qualified(dialect: Dialect, schema: &str, table: &str) -> String {
     format!("{schema}.{table}")
 }
 
+/// How the statement names a column's table: by its alias, else as it wrote the table,
+/// which `schema` and `table` spell.
+pub(super) fn qualifier(
+    dialect: Dialect,
+    reference: &TableReference,
+    schema: &str,
+    table: &str,
+) -> String {
+    match &reference.alias {
+        Some(alias) => ident_for(dialect, &alias.name).into_owned(),
+        None if reference.schema.is_some() => qualified(dialect, schema, table),
+        None => ident_for(dialect, table).into_owned(),
+    }
+}
+
 /// The name to insert for a table the statement does not have yet. MySQL and MariaDB need
 /// no database for one of the session's own, unless the statement's `with` takes its name.
 pub(super) fn offered_name(

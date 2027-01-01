@@ -2,11 +2,15 @@
 //! exist and for completion. It reads tokens, not a syntax tree, so it works on
 //! half-typed text, and when it cannot tell that a name is a table it leaves the name out.
 
+mod column_site;
+
 use std::ops::Range;
 
 use crate::keywords::is_plain_keyword;
 use crate::lexer::{Token, TokenKind, tokenize_as};
 use crate::{Dialect, quote, statement_at_as};
+
+pub use self::column_site::column_site;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableReference {
@@ -94,10 +98,19 @@ pub fn table_references_as(dialect: Dialect, sql: &str) -> Vec<TableReference> {
             Some("update") if words.starts_statement(at) => words.name_at(at + 1),
             _ => None,
         };
-        found.extend(reference.map(|(mut reference, end)| {
+        // `from a, b` names both.
+        let listed = words.is(Some(at), &["from", "join"]);
+        let mut next = reference;
+        while let Some((mut reference, end)) = next.take() {
             reference.alias = words.alias_at(end);
-            reference
-        }));
+            let after = end
+                + usize::from(words.is(Some(end), &["as"]))
+                + usize::from(reference.alias.is_some());
+            if listed && words.symbol(after, ",") {
+                next = words.source_at(after + 1);
+            }
+            found.push(reference);
+        }
     }
     found
 }
