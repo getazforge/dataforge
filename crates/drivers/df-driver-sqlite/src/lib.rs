@@ -61,6 +61,11 @@ impl Session for SqliteSession {
         Ok(Box::new(stream))
     }
 
+    async fn in_transaction(&mut self) -> Result<Option<bool>, DriverError> {
+        let autocommit = self.link.call(|conn| Ok(conn.is_autocommit())).await?;
+        Ok(Some(!autocommit))
+    }
+
     async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError> {
         catalog::list_schemas(self).await
     }
