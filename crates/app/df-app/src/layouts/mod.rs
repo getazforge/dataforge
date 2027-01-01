@@ -19,7 +19,7 @@ use crate::dialog::{DialogBody, open_dialog};
 use crate::editor_area::EditorArea;
 use crate::saved_tabs::docks;
 use list::{ListEvent, ListView};
-use prompt::{PromptView, Submitted};
+use prompt::PromptView;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutCommand {
@@ -214,7 +214,7 @@ impl Layouts {
         }
     }
 
-    /// Opens a dialog that makes `change` when submitted, and stays to show why not.
+    /// Opens a dialog that makes `change` when submitted.
     fn ask(
         &mut self,
         title: &'static str,
@@ -223,23 +223,20 @@ impl Layouts {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let dialog = open_dialog(title.into(), &view, window, cx);
-        let events = cx.subscribe_in(
+        let ask = prompt::ask(
+            title,
             &view,
             window,
-            move |this, view, Submitted(typed): &Submitted, window, cx| match this
-                .make(&change, typed, cx)
-            {
-                Ok(()) => {
-                    window.close_dialog_by_id(dialog, cx);
-                    if let Some((list, ..)) = &this.list {
-                        this.refresh(&list.clone(), cx);
-                    }
+            cx,
+            move |this: &mut Self, typed, cx| {
+                this.make(&change, typed, cx)?;
+                if let Some((list, ..)) = &this.list {
+                    this.refresh(&list.clone(), cx);
                 }
-                Err(error) => view.update(cx, |view, cx| view.failed(error.to_string(), cx)),
+                Ok::<_, LayoutError>(())
             },
         );
-        self.prompt = Some(events);
+        self.prompt = Some(ask);
     }
 
     fn make(&self, change: &Change, typed: &str, cx: &App) -> Result<(), LayoutError> {
