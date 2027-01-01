@@ -56,7 +56,7 @@ fn icon(kind: Kind) -> IconName {
 }
 
 impl StructureCompare {
-    /// Those of `differences` the script can remove, as it may drop or not. An index held
+    /// Those of `differences` the script can remove, as it may drop or not. One held
     /// back by a column is one only together with that column.
     fn scriptable(&self, differences: &[usize]) -> Vec<usize> {
         let Some(comparison) = self.comparison() else {
