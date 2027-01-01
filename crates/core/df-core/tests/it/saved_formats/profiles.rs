@@ -24,6 +24,7 @@ fn source(name: &str, engine: Engine, host: &str, port: u16) -> SavedProfile {
                 read_only: false,
                 ssl_mode: SslMode::Disable,
                 properties: Vec::new(),
+                trusted_certificate: None,
             },
             password: Some(SecretRef::new(format!("demo-ref-{port}"))),
             application_name: None,

@@ -38,7 +38,10 @@ impl Dialer {
         let tls = match config.ssl_mode {
             SslMode::Disable => None,
             _ => {
-                let client = df_driver_tls::client_config(&config.ssl_mode)?;
+                let client = df_driver_tls::client_config(
+                    &config.ssl_mode,
+                    config.trusted_certificate.as_deref(),
+                )?;
                 let name = ServerName::try_from(config.host.clone())
                     .map_err(|err| failed(format!("invalid host name: {err}")))?;
                 Some(Tls {

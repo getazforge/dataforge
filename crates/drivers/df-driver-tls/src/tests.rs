@@ -3,17 +3,21 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use df_driver_api::{ErrorKind, SslMode};
+use df_driver_api::{DriverError, ErrorKind, SslMode};
+use df_test_tls::{Identity, Protocol, front};
 use rustls::CertificateError;
 use rustls::crypto::aws_lc_rs;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use tokio::net::TcpStream;
+use tokio_rustls::TlsConnector;
 
-use super::client_config;
 use super::common_name::common_name;
 use super::verify::{NameCheck, RootsVerifier};
+use super::{client_config, fingerprint, from_handshake};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -166,7 +170,7 @@ fn types_the_errors_of_the_ca_file() {
             root_cert: root_cert.clone(),
         };
         for mode in [verify_ca, SslMode::VerifyFull { root_cert }] {
-            let err = client_config(&mode).expect_err("a refusal");
+            let err = client_config(&mode, None).expect_err("a refusal");
             assert_eq!(err.kind, ErrorKind::Connection, "{err}");
             assert!(err.message.contains(message), "{err}");
         }
@@ -192,4 +196,85 @@ fn a_refusal_carries_the_fingerprint_openssl_prints() {
             "26:0C:2C:2B:1D:08:C4:DA:E3:D3:FD:9B:9C:AC:0A:62:93:57:2E:70:31:BA:17:45:69:A4:A1:81:58:9A:11:0A"
         )
     );
+}
+
+/// The handshake of a client that verifies everything but trusts `trusted` with a server
+/// that presents `identity`, and how many bytes the client sent after it.
+async fn handshake(identity: &Identity, trusted: Option<&str>) -> (Result<(), DriverError>, usize) {
+    let (port, received) = front(identity, Protocol::Tls, "127.0.0.1:1".to_owned()).await;
+    let mode = SslMode::VerifyFull { root_cert: None };
+    let config = client_config(&mode, trusted).expect("a configuration");
+    let socket = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("a server");
+    let host = ServerName::try_from("localhost").expect("a host name");
+    let connected = TlsConnector::from(Arc::new(config))
+        .connect(host, socket)
+        .await;
+    let connected = connected.map(drop);
+    let refused = connected.map_err(|err| from_handshake(&err, "localhost").expect("a refusal"));
+    (refused, received.load(Ordering::SeqCst))
+}
+
+fn identity(name: &str) -> Identity {
+    Identity::new(&std::env::temp_dir(), &file(name), 2)
+}
+
+fn file(name: &str) -> String {
+    format!("df-driver-tls-{}-{name}", std::process::id())
+}
+
+#[tokio::test]
+async fn a_refused_certificate_can_be_trusted_and_no_other_is() {
+    // Self-signed, so the system does not know it.
+    let (server, other) = (identity("server"), identity("other"));
+    let refused = handshake(&server, None).await.0.expect_err("a refusal");
+    let shown = refused
+        .refused_certificate
+        .clone()
+        .expect("it can be trusted");
+    assert!(refused.message.starts_with(&shown.reason), "{refused:?}");
+    assert!(refused.message.contains(&shown.fingerprint), "{refused:?}");
+    assert_eq!(shown.subject, "CN=localhost");
+    assert_eq!(shown.issuer, "CN=localhost");
+    assert!(shown.not_before < shown.not_after, "{shown:?}");
+    assert!(shown.not_after.ends_with(" UTC"), "{shown:?}");
+    assert_eq!(shown.pem, server.pem());
+    assert_eq!(fingerprint(&shown.pem), Some(shown.fingerprint.clone()));
+    assert_eq!(handshake(&server, Some(&shown.pem)).await.0, Ok(()));
+
+    let (refused, sent) = handshake(&other, Some(&shown.pem)).await;
+    let refused = refused.expect_err("another certificate");
+    let offered = fingerprint(&other.pem()).expect("a certificate");
+    assert!(refused.message.contains(&shown.fingerprint), "{refused}");
+    assert!(refused.message.contains(&offered), "{refused}");
+    // The one trusted has to be removed first.
+    assert_eq!((refused.refused_certificate, sent), (None, 0));
+}
+
+#[tokio::test]
+async fn an_expired_certificate_is_accepted_once_trusted() {
+    let expired = Identity::expired(&std::env::temp_dir(), &file("expired")).await;
+    assert!(handshake(&expired, None).await.0.is_err());
+    assert_eq!(handshake(&expired, Some(&expired.pem())).await.0, Ok(()));
+}
+
+#[tokio::test]
+async fn the_trusted_certificate_without_its_key_is_refused() {
+    let (server, thief) = (identity("owner"), identity("thief"));
+    let copied = Identity {
+        certificate: server.certificate.clone(),
+        key: thief.key.clone(),
+    };
+    let (refused, sent) = handshake(&copied, Some(&server.pem())).await;
+    let refused = refused.expect_err("no proof of the key");
+    assert_eq!(refused.kind, ErrorKind::Connection);
+    assert_eq!((refused.refused_certificate, sent), (None, 0));
+}
+
+#[test]
+fn a_trusted_certificate_that_cannot_be_read_trusts_nothing() {
+    let err = client_config(&SslMode::Require, Some("no certificate")).expect_err("a refusal");
+    assert!(err.message.contains("cannot read the certificate"), "{err}");
+    assert_eq!(fingerprint("no certificate"), None);
 }

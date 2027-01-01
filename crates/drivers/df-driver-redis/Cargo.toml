@@ -18,5 +18,8 @@ serde_json.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 
+[dev-dependencies]
+df-test-tls.workspace = true
+
 [lints]
 workspace = true

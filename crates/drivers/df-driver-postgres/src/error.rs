@@ -26,6 +26,7 @@ pub(crate) fn from_pg(err: tokio_postgres::Error) -> DriverError {
             Some(ErrorPosition::Original(position)) => Some(*position),
             _ => None,
         },
+        refused_certificate: None,
     }
 }
 

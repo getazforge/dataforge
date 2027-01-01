@@ -27,6 +27,7 @@ async fn tab() -> Option<QueryTab> {
         read_only: false,
         ssl_mode: SslMode::Disable,
         properties: Vec::new(),
+        trusted_certificate: None,
     };
     let password = var("DF_TEST_MYSQL_PASSWORD", "root");
     let session = connect(&config, Some(&password)).await.expect("connects");

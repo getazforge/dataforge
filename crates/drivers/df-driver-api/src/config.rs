@@ -58,6 +58,11 @@ pub struct ConnectionConfig {
     /// when the engine has one.
     pub read_only: bool,
     pub ssl_mode: SslMode,
+    /// The server's certificate the user chose to trust, in PEM. With TLS it is then the
+    /// only one accepted, whatever `ssl_mode` checks: its authority, its name and its dates
+    /// do not count, and the server still has to prove that it holds its key. The drivers of
+    /// PostgreSQL and Redis take it; the core refuses it for the others.
+    pub trusted_certificate: Option<String>,
     /// Names and values of the driver's own settings, in the order given. The driver
     /// refuses to connect with one it does not know, see [`crate::property`].
     pub properties: Vec<(String, String)>,
