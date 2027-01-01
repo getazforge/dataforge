@@ -3,10 +3,12 @@
 
 use df_core::commands::Command;
 use df_core::keymap::Action;
+use gpui_kit::component::input::Cut;
 use gpui_kit::*;
 
 use super::GridPanel;
-use super::editor::{CONTEXT, SubmitChanges};
+use super::copy::CopySelection;
+use super::editor::{CONTEXT, EditCell, SubmitChanges};
 use super::value::ShowValue;
 use crate::shortcuts::bind;
 
@@ -95,6 +97,12 @@ pub struct Takes {
     order: bool,
     related: bool,
     value: bool,
+    /// The focus is among the cells, or in the editor of one.
+    pub cells: bool,
+    /// Something is selected to copy.
+    pub copy: bool,
+    /// The selected cell can be cut.
+    pub cut: bool,
 }
 
 impl Takes {
@@ -109,6 +117,9 @@ impl Takes {
             order: window.is_action_available_in(&ClearOrder, focus, cx),
             related: window.is_action_available_in(&GoToRelated, focus, cx),
             value: window.is_action_available_in(&ShowValue, focus, cx),
+            cells: window.is_action_available_in(&EditCell, focus, cx),
+            copy: window.is_action_available_in(&CopySelection, focus, cx),
+            cut: window.is_action_available_in(&Cut, focus, cx),
         }
     }
 

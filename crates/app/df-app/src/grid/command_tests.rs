@@ -12,7 +12,8 @@ use gpui_kit::{Entity, Focusable, Role, TestAppContext, VisualTestContext};
 use super::GridPanel;
 use crate::backend::{BrowseCommand, Command, Page, Staging};
 use crate::explorer::tests::{Commands, SEP, browse, click};
-use crate::main_menu::tests::open_menu;
+use crate::main_menu::tests::{choose, open_menu};
+use crate::main_menu::tests_edit::{clipboard, offered};
 use crate::palette::tests::{chord, command_enabled, keys, open as open_window, run_command};
 use crate::workspace::Workspace;
 use crate::workspace::tests::write;
@@ -226,6 +227,64 @@ fn the_menu_runs_the_row_commands_on_the_focused_grid(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     assert!(matches!(staging(&mut commands), Staging::AddRow));
+}
+
+#[gpui_kit::test]
+fn the_edit_items_act_on_the_focused_grid(cx: &mut TestAppContext) {
+    let (workspace, mut commands, cx) = open(cx);
+    focus_grid(&workspace, cx);
+    // The first row waits for its deletion: its cell is there to copy, not to empty.
+    assert_eq!(offered(cx), ["Copy"]);
+    choose("Edit", "copy", cx);
+    assert_eq!(clipboard(cx).as_deref(), Some("1"));
+
+    keys("down", cx);
+    assert_eq!(offered(cx), ["Cut", "Copy"]);
+    choose("Edit", "cut", cx);
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx).as_deref(), Some("2"));
+    let Some(BrowseCommand::EditCell(edit, _)) = asked(&mut commands) else {
+        panic!("expected an edit of the cell");
+    };
+    assert_eq!(
+        (edit.row, edit.column.as_str(), edit.value),
+        (1, "id", None)
+    );
+}
+
+#[gpui_kit::test]
+fn ctrl_x_in_the_grid_cuts_the_cell(cx: &mut TestAppContext) {
+    let (workspace, mut commands, cx) = open(cx);
+    focus_grid(&workspace, cx);
+    keys("secondary-x", cx);
+    assert!(asked(&mut commands).is_none(), "its row is deleted");
+
+    keys("down secondary-x", cx);
+
+    assert_eq!(clipboard(cx).as_deref(), Some("2"));
+    assert!(matches!(
+        asked(&mut commands),
+        Some(BrowseCommand::EditCell(edit, _)) if edit.value.is_none()
+    ));
+}
+
+#[gpui_kit::test]
+fn the_grid_offers_to_cut_one_cell_and_nothing_without_a_selection(cx: &mut TestAppContext) {
+    let (workspace, _commands, cx) = open(cx);
+    focus_grid(&workspace, cx);
+    keys("shift-down", cx);
+    assert_eq!(offered(cx), ["Copy"], "a range");
+
+    let table = grid(&workspace, cx).read_with(cx, |grid, _| grid.table.clone());
+    focus_grid(&workspace, cx);
+    keys("down enter", cx);
+    assert!(table.read_with(cx, |state, _| state.delegate().editor.is_some()));
+    // It closes as the menu opens.
+    assert!(offered(cx).is_empty(), "a cell's editor");
+
+    focus_grid(&workspace, cx);
+    table.update(cx, |state, cx| state.clear_selection(cx));
+    assert!(offered(cx).is_empty(), "nothing selected");
 }
 
 #[gpui_kit::test]

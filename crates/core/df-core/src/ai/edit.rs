@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 use df_driver_api::{ConnectionConfig, Engine, Properties, SslMode};
 use serde::Serialize;
 
-use super::add::{Texts, check_address, is_uri};
+use super::add::{Texts, is_uri};
 use super::{AiError, Assistant, is_shared};
 use crate::connection::{AiAccess, ProfileError, driver_properties};
-use crate::connection_form::{DataSourceEditor, EditError, is_weaker, ssl_modes};
+use crate::connection_form::{DataSourceEditor, EditError, check_address, is_weaker, ssl_modes};
 
 /// What to change; `None` leaves a field as it is.
 #[derive(Clone, Debug, Default)]
