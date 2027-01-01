@@ -17,6 +17,8 @@ use crate::ddl_source::DdlSource;
 pub enum EditError {
     #[error("there is already a connection called `{0}`")]
     NameTaken(String),
+    #[error("Name required")]
+    NameRequired,
     #[error("that data source is no longer in the list")]
     UnknownSource,
 }
@@ -133,6 +135,9 @@ impl DataSourceEditor {
     }
 
     pub fn rename(&mut self, id: SourceId, name: &str) -> Result<(), EditError> {
+        if name.trim().is_empty() {
+            return Err(EditError::NameRequired);
+        }
         let mut saved = self.get(id).ok_or(EditError::UnknownSource)?.clone();
         saved.profile.config.name = name.to_owned();
         self.edit(id, saved)
