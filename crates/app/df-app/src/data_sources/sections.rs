@@ -1,7 +1,6 @@
 //! The form of a data source: its name and colour, and one section of its fields at a time.
 
 use df_core::connection::{Exposure, SavedProfile};
-use df_core::connection_form::checks_certificates;
 use df_driver_api::Engine;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::checkbox::Checkbox;
@@ -135,13 +134,9 @@ impl DataSourcesPanel {
         let mode = row("Mode")
             .child(choice("source-ssl-mode", &self.ssl_mode, "Mode").w(CHOICE_WIDTH))
             .children(exposure.map(|exposure| exposure_mark::named_mark(exposure, cx)));
-        let mut rows = vec![mode];
-        // The other engines take no CA file.
-        if checks_certificates(config.engine) {
-            let checked = takes_root_cert(&config.ssl_mode);
-            rows.push(self.labelled(Field::RootCert, config.engine, !checked, cx));
-        }
-        rows
+        let checked = takes_root_cert(&config.ssl_mode);
+        let root_cert = self.labelled(Field::RootCert, config.engine, !checked, cx);
+        vec![mode, root_cert]
     }
 
     fn options(&self, saved: &SavedProfile, cx: &mut Context<Self>) -> Vec<Div> {

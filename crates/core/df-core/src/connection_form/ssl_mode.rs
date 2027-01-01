@@ -5,17 +5,13 @@ use crate::connection::is_remote;
 /// The mode a new data source starts with (SEC-10): verified against the system's roots
 /// for a PostgreSQL, Redis or SQL Server across a network, plain text for the rest.
 pub(crate) fn default_ssl_mode(engine: Engine, host: &str) -> SslMode {
-    if checks_certificates(engine) && is_remote(host) {
+    // A MongoDB certificate is checked against a CA file only, so it is not one of these.
+    let system_roots = matches!(engine, Engine::Postgres | Engine::Redis | Engine::SqlServer);
+    if system_roots && is_remote(host) {
         SslMode::VerifyFull { root_cert: None }
     } else {
         SslMode::Disable
     }
-}
-
-/// Whether the engine's driver checks certificates, against the system's roots or a CA file
-/// of the user's.
-pub fn checks_certificates(engine: Engine) -> bool {
-    matches!(engine, Engine::Postgres | Engine::Redis | Engine::SqlServer)
 }
 
 /// The modes the engine's driver connects with, none for an engine without a server.
