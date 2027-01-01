@@ -5,6 +5,7 @@ use df_core::keymap::Action;
 use df_core::workspace::WorkspaceStore;
 
 use super::*;
+use crate::editor_area::tests::{end_run, ending_sent};
 use crate::main_menu::tests::open_menu as open_main_menu;
 use crate::palette::tests::chord;
 use crate::saved_tabs::DEFAULT_PROJECT;
@@ -82,6 +83,37 @@ fn an_open_transaction_is_asked_about_before_quitting(cx: &mut TestAppContext) {
         })
         .expect("a transaction request");
     assert_eq!(request, TxRequest::Close(CloseAnswer::Commit));
+    assert!(window_open(cx));
+    let report = TxReport {
+        state: TxState::Idle,
+        error: None,
+    };
+    reply.send(Ok(report)).expect("the console still waits");
+
+    assert!(!window_open(cx));
+}
+
+#[gpui_kit::test]
+fn a_statement_running_in_manual_mode_is_asked_about_before_quitting(cx: &mut TestAppContext) {
+    let (workspace, mut commands, cx) = open(cx);
+    write(&workspace, "select 1;", cx);
+    choose_manual(&mut commands, cx);
+    let run = start_run(&mut commands, cx);
+
+    quit(cx);
+    settle(cx);
+    assert!(dialog_open(cx));
+    answer_dialog("close-cancel", cx);
+    assert!(window_open(cx));
+    assert!(sent(&mut commands, cx).is_empty(), "the run goes on");
+
+    quit(cx);
+    settle(cx);
+    press("close-rollback", cx);
+    let (request, reply) = ending_sent(&mut commands, cx).expect("it is rolled back");
+    assert_eq!(request, TxRequest::Close(CloseAnswer::Rollback));
+    // The run ends first, as it was sent first.
+    end_run(run, TxState::Idle, cx);
     assert!(window_open(cx));
     let report = TxReport {
         state: TxState::Idle,

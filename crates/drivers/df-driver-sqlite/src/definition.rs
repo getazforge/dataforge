@@ -13,7 +13,7 @@ use crate::SqliteSession;
 use crate::catalog::{describe_table, query, text};
 
 const COLUMNS: &str = "\
-select name, type, \"notnull\", dflt_value, hidden from pragma_table_xinfo(?1, ?2)
+select name, type, \"notnull\", dflt_value, hidden, pk from pragma_table_xinfo(?1, ?2)
 where hidden <> 1 order by cid";
 
 /// The actions of each foreign key, in the order [`describe_table`] lists them.
@@ -34,6 +34,7 @@ pub(crate) async fn table(
         ordinary: true,
         ..TableDefinition::default()
     };
+    let numbered = autoincrements(session, schema, table).await?;
     for row in query(session, COLUMNS, &[table, schema]).await? {
         let generated = matches!(text(&row, 4).as_str(), "2" | "3");
         let default = match row.get(3).cloned().flatten() {
@@ -42,6 +43,7 @@ pub(crate) async fn table(
                 stored: text(&row, 4) == "3",
             },
             Some(expression) => ColumnDefault::Expression(expression),
+            None if numbered && text(&row, 5) == "1" => ColumnDefault::Identity { always: false },
             None => ColumnDefault::None,
         };
         definition.columns.push(ColumnDefinition {
@@ -58,6 +60,25 @@ pub(crate) async fn table(
     constraints(session, schema, table, &mut definition).await?;
     definition.indexes = indexes(session, schema, table).await?;
     Ok(Some(definition))
+}
+
+/// Whether the table's key is `autoincrement`, which no pragma says. SQLite reserves the
+/// word and takes it only after a primary key of one column.
+async fn autoincrements(
+    session: &mut SqliteSession,
+    schema: &str,
+    table: &str,
+) -> Result<bool, DriverError> {
+    let written = format!(
+        "select sql from {}.sqlite_master where type = 'table' and name = ?1 collate nocase",
+        quoted_ident(schema)
+    );
+    let rows = query(session, &written, &[table]).await?;
+    Ok(rows.first().is_some_and(|row| {
+        let statement = text(row, 0);
+        let (code, _) = Code::read_as(Dialect::Sqlite, &statement);
+        (0..code.len()).any(|at| code.is(at, "autoincrement"))
+    }))
 }
 
 async fn constraints(

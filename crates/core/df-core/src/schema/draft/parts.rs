@@ -1,6 +1,6 @@
 //! What a table's draft is made of.
 
-use df_sql::ddl::ReferentialAction;
+use df_sql::ddl::{Identity, ReferentialAction};
 
 /// Tells a column apart from the others whatever it is called.
 pub type ColumnId = u32;
@@ -27,6 +27,9 @@ pub struct DraftColumn {
     pub default: String,
     /// The default is the server's way of generating the value, which stays as it is.
     pub fixed_default: bool,
+    /// Set for an identity column, whose numbering is blank where the engine has no
+    /// options: `auto_increment` and `autoincrement`. See [`TableDraft::set_identity`](super::TableDraft::set_identity).
+    pub identity: Option<Identity>,
     pub comment: String,
 }
 

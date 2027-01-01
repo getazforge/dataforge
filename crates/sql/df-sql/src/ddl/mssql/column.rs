@@ -3,7 +3,7 @@
 
 use super::default::without_default;
 use super::{alter_table, qualified, quote};
-use crate::ddl::Column;
+use crate::ddl::{Column, Identity};
 use crate::quote::mssql_literal;
 
 /// `sp_rename` takes both names as strings: the column's full name, in brackets, and the
@@ -23,6 +23,20 @@ pub fn add_column(schema: &str, table: &str, column: &Column) -> String {
         alter_table(schema, table),
         quote(&column.name),
         with_nullability(&column.data_type, column.not_null)
+    )
+}
+
+/// What follows the type of an identity column, which must be `not null`. The two numbers
+/// go together or not at all.
+pub fn identity_clause(identity: &Identity) -> String {
+    let number = |value: &str| match value {
+        "" => "1".to_owned(),
+        value => value.to_owned(),
+    };
+    format!(
+        "identity({}, {})",
+        number(&identity.start),
+        number(&identity.step)
     )
 }
 
@@ -169,6 +183,22 @@ mod tests {
             add_check("dbo", "order", "n > 0"),
             "alter table [dbo].[order] add check (n > 0)"
         );
+    }
+
+    #[test]
+    fn numbers_from_the_seed_by_the_step() {
+        for (start, step, written) in [
+            ("", "", "identity(1, 1)"),
+            ("100", "", "identity(100, 1)"),
+            ("", "-5", "identity(1, -5)"),
+        ] {
+            let identity = Identity {
+                start: start.to_owned(),
+                step: step.to_owned(),
+                ..Identity::default()
+            };
+            assert_eq!(identity_clause(&identity), written);
+        }
     }
 
     #[test]

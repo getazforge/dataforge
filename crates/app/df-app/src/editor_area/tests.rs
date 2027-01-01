@@ -1,8 +1,14 @@
+use std::time::UNIX_EPOCH;
+
+use df_core::{CoreError, ScriptRun, TxState};
 use gpui_kit::component::dock::{DockPlacement, PaneNode, PaneRef, PanelId};
 use gpui_kit::component::input::Position;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Axis, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
+use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::oneshot;
 
+use crate::backend::{Command, QueryCommand, RunReport, TxReport, TxRequest};
 use crate::palette::tests::keys;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{click, open, shown};
@@ -70,6 +76,81 @@ pub(super) fn close(number: u64, cx: &mut VisualTestContext) {
         window.click(("close-console", number), cx);
     });
     cx.run_until_parked();
+}
+
+/// The query command that `wanted` takes, of those sent since the last call.
+pub(super) fn query_sent<T>(
+    commands: &mut UnboundedReceiver<Command>,
+    cx: &mut VisualTestContext,
+    wanted: impl FnMut(QueryCommand) -> Option<T>,
+) -> Option<T> {
+    cx.run_until_parked();
+    std::iter::from_fn(|| commands.try_recv().ok())
+        .filter_map(|command| match command {
+            Command::Query(command) => Some(command),
+            _ => None,
+        })
+        .find_map(wanted)
+}
+
+/// Puts the active console in manual mode.
+pub(super) fn choose_manual(commands: &mut UnboundedReceiver<Command>, cx: &mut VisualTestContext) {
+    click("tx-mode", cx);
+    cx.run_until_parked();
+    click("tx-manual", cx);
+    let reply = query_sent(commands, cx, |command| match command {
+        QueryCommand::Transaction { reply, .. } => Some(reply),
+        _ => None,
+    });
+    let report = TxReport {
+        state: TxState::Idle,
+        error: None,
+    };
+    let sent = reply.expect("the mode is asked for").send(Ok(report));
+    sent.expect("the console waits");
+    cx.run_until_parked();
+}
+
+/// What the answer to a run is sent to.
+pub(super) type RunReply = oneshot::Sender<Result<RunReport, CoreError>>;
+
+/// Runs the active console and leaves its statement running.
+pub(super) fn start_run(
+    commands: &mut UnboundedReceiver<Command>,
+    cx: &mut VisualTestContext,
+) -> RunReply {
+    click("run", cx);
+    let reply = query_sent(commands, cx, |command| match command {
+        QueryCommand::Run { reply, .. } => Some(reply),
+        _ => None,
+    });
+    reply.expect("it runs")
+}
+
+/// Ends the run, leaving the transaction in `state`.
+pub(super) fn end_run(reply: RunReply, state: TxState, cx: &mut VisualTestContext) {
+    let report = RunReport {
+        started: UNIX_EPOCH,
+        run: ScriptRun {
+            statements: Vec::new(),
+            not_run: 0,
+            transaction: None,
+        },
+        tx_state: state,
+    };
+    reply.send(Ok(report)).expect("the console waits");
+    cx.run_until_parked();
+}
+
+/// The request to end a transaction sent since the last call, and what answers it.
+pub(super) fn ending_sent(
+    commands: &mut UnboundedReceiver<Command>,
+    cx: &mut VisualTestContext,
+) -> Option<(TxRequest, oneshot::Sender<Result<TxReport, CoreError>>)> {
+    query_sent(commands, cx, |command| match command {
+        QueryCommand::Transaction { request, reply, .. } => Some((request, reply)),
+        _ => None,
+    })
 }
 
 pub(super) fn press(id: &'static str, cx: &mut VisualTestContext) {

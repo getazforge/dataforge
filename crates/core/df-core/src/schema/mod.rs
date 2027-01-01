@@ -15,7 +15,7 @@ mod view;
 pub use actions::{Confirmation, DbObject, ObjectAction};
 pub use alter::TableChange;
 pub use df_sql::ddl::{
-    Column, Constraint, ForeignKey, Index, ReferentialAction, TableDesign, TableKey,
+    Column, Constraint, ForeignKey, Identity, Index, ReferentialAction, TableDesign, TableKey,
 };
 pub(crate) use dialect::postgres_only;
 pub use dialect::{engine_of, of as dialect_of};

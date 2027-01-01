@@ -3,7 +3,7 @@
 //! sets the tables up and calls this.
 
 use df_core::{
-    ConfirmAnswer, DraftCheck, DraftColumn, DraftPair, Part, QueryTab, ReferentialAction,
+    ConfirmAnswer, DraftCheck, DraftColumn, DraftPair, Identity, Part, QueryTab, ReferentialAction,
     TableDraft, referential_actions,
 };
 use df_driver_api::{Engine, Session};
@@ -156,6 +156,77 @@ impl Design<'_> {
         draft = self.apply(draft).await;
         assert_eq!(draft.foreign_keys[0].on_delete, None);
         draft
+    }
+
+    /// Gives the column `id`, the primary key of a table with a row, an identity, takes it
+    /// away again, and adds a column with one. SQL Server can only do the last.
+    pub async fn number_columns(mut self) {
+        let engine = self.engine;
+        let mut draft = self.read().await;
+        let identity = |start: &str, step: &str| {
+            let options = engine == Engine::Postgres || engine == Engine::SqlServer;
+            let number = |value: &str| if options { value } else { "" }.to_owned();
+            Identity {
+                start: number(start),
+                step: number(step),
+                ..Identity::default()
+            }
+        };
+        let at = |draft: &TableDraft, name: &str| {
+            let found = draft.columns.iter().position(|found| found.name == name);
+            found.expect("listed")
+        };
+        if engine != Engine::SqlServer {
+            let id = at(&draft, "id");
+            draft.set_identity(engine, id, Some(identity("10", "5")));
+            draft = self.apply(draft).await;
+            let found = draft.columns[id].identity.clone().expect("an identity");
+            let expected = identity("10", "5");
+            assert_eq!(
+                (&found.start, &found.step),
+                (&expected.start, &expected.step)
+            );
+            assert_eq!(draft.changes(engine), [], "read is not changed");
+
+            if engine == Engine::Postgres {
+                let to = Identity {
+                    always: true,
+                    start: "20".to_owned(),
+                    step: "-2".to_owned(),
+                    minimum: "-50".to_owned(),
+                    maximum: "50".to_owned(),
+                };
+                draft.columns[id].identity = Some(to.clone());
+                draft = self.apply(draft).await;
+                assert_eq!(draft.columns[id].identity, Some(to));
+                draft.columns[id].identity = Some(Identity::default());
+                draft = self.apply(draft).await;
+                let found = draft.columns[id].identity.clone().expect("an identity");
+                assert_eq!((&*found.minimum, &*found.start), ("1", "1"));
+            }
+            draft.set_identity(engine, id, None);
+            draft = self.apply(draft).await;
+            assert_eq!(draft.columns[id].identity, None);
+            assert!(draft.columns[id].not_null);
+        }
+
+        draft.remove(Part::Key, 0);
+        let added = draft.add(Part::Column);
+        draft.columns[added].name = "number".to_owned();
+        draft.columns[added].data_type = "int".to_owned();
+        draft.set_identity(engine, added, Some(identity("7", "3")));
+        draft.set_in_primary_key(draft.columns[added].id, true);
+        let draft = self.apply(draft).await;
+        let found = column(&draft, "number")
+            .identity
+            .clone()
+            .expect("an identity");
+        let expected = identity("7", "3");
+        assert_eq!(
+            (&found.start, &found.step),
+            (&expected.start, &expected.step)
+        );
+        assert!(draft.in_primary_key(column(&draft, "number").id));
     }
 
     /// Removes the column `name` of a table with the index `by_name` on an expression.

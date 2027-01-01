@@ -100,8 +100,12 @@ impl EditorArea {
         let mut lost = Vec::new();
         for console in self.consoles.values() {
             let panel = console.panel.read(cx);
-            if panel.backend().key() == key && panel.tx_state().is_open() {
-                lost.push(format!("{} has an open transaction", panel.name()));
+            if panel.backend().key() == key && panel.may_lose_transaction() {
+                let what = match panel.tx_state().is_open() {
+                    true => "has an open transaction",
+                    false => "is running a statement; its transaction will be rolled back",
+                };
+                lost.push(format!("{} {what}", panel.name()));
             }
         }
         lost.extend(self.pending_on(key, cx));
