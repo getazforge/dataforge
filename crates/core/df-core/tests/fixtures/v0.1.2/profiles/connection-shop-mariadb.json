@@ -1,0 +1,24 @@
+{
+  "config": {
+    "name": "shop-mariadb",
+    "engine": "mariadb",
+    "host": "maria.example.test",
+    "port": 3307,
+    "database": "shop",
+    "user": "demo",
+    "read_only": false,
+    "ssl_mode": {
+      "verify-ca": {
+        "root_cert": "/etc/demo/ca.crt"
+      }
+    }
+  },
+  "password_storage": "keychain",
+  "password_ref": "demo-ref-3307",
+  "application_name": null,
+  "ssh": null,
+  "ai_access": "off",
+  "color": "green",
+  "environment": "staging",
+  "position": 2
+}
