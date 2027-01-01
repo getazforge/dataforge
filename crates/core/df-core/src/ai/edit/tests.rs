@@ -94,7 +94,7 @@ fn other_fields_keep_the_access_and_all_that_was_not_asked_for() {
             port: Some(5432),
             database: text("sales"),
             user: text("reader"),
-            ssl_mode: Some(SslMode::VerifyCa { root_cert: None }),
+            ssl_mode: Some(SslMode::VerifyFull { root_cert: None }),
             properties: BTreeMap::from([
                 ("search_path".to_owned(), None),
                 ("statement_timeout".to_owned(), text("5000")),
@@ -104,7 +104,7 @@ fn other_fields_keep_the_access_and_all_that_was_not_asked_for() {
     );
     let expected = EditedSource {
         name: "shop".to_owned(),
-        changed: vec!["database", "user", "tls_mode", "properties"],
+        changed: vec!["database", "user", "properties"],
         ai_access: AiAccess::ReadOnly,
     };
     assert_eq!(edited.unwrap(), expected);
@@ -113,9 +113,6 @@ fn other_fields_keep_the_access_and_all_that_was_not_asked_for() {
     let config = &mut wanted.profile.config;
     config.database = "sales".to_owned();
     config.user = text("reader");
-    config.ssl_mode = SslMode::VerifyCa {
-        root_cert: Some("ca.crt".into()),
-    };
     config.properties = vec![("statement_timeout".to_owned(), "5000".to_owned())];
     assert_eq!(assistant.store.load("shop").unwrap(), wanted);
     assert_eq!(assistant.store.label("shop").unwrap(), PRODUCTION);
@@ -155,12 +152,88 @@ fn a_new_name_keeps_the_access_the_label_and_the_password() {
     let files = assistant.store.load("files").unwrap().profile.ddl.unwrap();
     assert_eq!(files.mappings[0].data_source, "Store");
 
-    for (name, why) in [
-        (" ", "Name required"),
-        ("hidden", "there is already a connection called `hidden`"),
-    ] {
-        let refused = assistant.edit_source("Store", named(name)).unwrap_err();
-        assert_eq!(refused.to_string(), why);
+    let refused = assistant.edit_source("Store", named(" ")).unwrap_err();
+    assert_eq!(refused.to_string(), "Name required");
+}
+
+#[test]
+fn a_name_in_use_is_told_only_of_a_shared_source() {
+    let fixture = Fixture::new("ai-edit-taken");
+    let assistant = assistant(&fixture);
+    let mut other = source("other", Engine::Postgres);
+    other.profile.password = None;
+    assistant.store.save(&other, None).unwrap();
+    // Found only when the edit is written: the file is not named after its data source.
+    let file = |name| fixture.directory.join(format!("connection-{name}.json"));
+    std::fs::copy(file("hidden"), file("misnamed")).unwrap();
+
+    let rename = |name| {
+        let edit = SourceEdit {
+            name: text(name),
+            ..SourceEdit::default()
+        };
+        assistant.edit_source("shop", edit).unwrap_err().to_string()
+    };
+    assert_eq!(
+        rename("other"),
+        "there is already a connection called `other`"
+    );
+    let unknown = assistant.edit_source("no such", SourceEdit::default());
+    let unknown = unknown.unwrap_err().to_string();
+    for name in ["hidden", "misnamed"] {
+        assert_eq!(rename(name), unknown.replace("no such", name));
+    }
+    let shop = assistant.store.load("shop").unwrap();
+    assert_eq!(shop, source("shop", Engine::Postgres));
+}
+
+#[test]
+fn only_a_weaker_tls_mode_turns_the_access_off() {
+    let fixture = Fixture::new("ai-edit-tls");
+    let assistant = assistant(&fixture);
+    let tls = |mode| SourceEdit {
+        ssl_mode: Some(mode),
+        ..SourceEdit::default()
+    };
+    // The CA file is not the assistant's to choose.
+    let other_ca = tls(SslMode::VerifyFull {
+        root_cert: Some("other.crt".into()),
+    });
+    let refused = assistant.edit_source("shop", other_ca);
+    assert!(matches!(refused, Err(AiError::Refused(_))));
+
+    // From the weakest to the strongest.
+    let modes = |root_cert: Option<&str>| {
+        let root_cert = root_cert.map(Into::into);
+        [
+            SslMode::Disable,
+            SslMode::Require,
+            SslMode::VerifyCa {
+                root_cert: root_cert.clone(),
+            },
+            SslMode::VerifyFull { root_cert },
+        ]
+    };
+    for (from, before) in modes(Some("ca.crt")).into_iter().enumerate() {
+        for (to, asked) in modes(None).into_iter().enumerate() {
+            let mut saved = source("tls", Engine::Postgres);
+            saved.profile.password = None;
+            saved.profile.config.ssl_mode = before.clone();
+            assistant.store.save(&saved, None).unwrap();
+            let edited = assistant.edit_source("tls", tls(asked)).unwrap();
+
+            let access = if to < from {
+                AiAccess::Off
+            } else {
+                AiAccess::ReadOnly
+            };
+            assert_eq!(edited.ai_access, access, "{from} to {to}");
+            // A mode that had a CA file hands it on.
+            let kept = (from >= 2).then_some("ca.crt");
+            saved.profile.config.ssl_mode = modes(kept)[to].clone();
+            saved.ai_access = access;
+            assert_eq!(assistant.store.load("tls").unwrap(), saved);
+        }
     }
 }
 

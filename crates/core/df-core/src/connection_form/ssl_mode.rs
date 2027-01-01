@@ -35,6 +35,20 @@ pub fn ssl_modes(engine: Engine) -> &'static [SslMode] {
     }
 }
 
+/// Whether `mode` encrypts or checks less than `than`.
+pub(crate) fn is_weaker(mode: &SslMode, than: &SslMode) -> bool {
+    strength(mode) < strength(than)
+}
+
+fn strength(mode: &SslMode) -> u8 {
+    match mode {
+        SslMode::Disable => 0,
+        SslMode::Require => 1,
+        SslMode::VerifyCa { .. } => 2,
+        SslMode::VerifyFull { .. } => 3,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
