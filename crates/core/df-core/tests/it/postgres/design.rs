@@ -46,5 +46,21 @@ async fn a_table_takes_every_change_of_its_draft() {
     };
     design.remove_an_indexed_column().await;
 
+    for statement in [
+        "create table {s}.n (id int primary key)",
+        "insert into {s}.n values (3)",
+    ] {
+        run(&mut catalog, &statement.replace("{s}", &schema)).await;
+    }
+    let design = Design {
+        engine: Engine::Postgres,
+        catalog: &mut catalog,
+        tab: &mut tab,
+        schema: &schema,
+        parent: "p",
+        table: "n",
+    };
+    design.number_columns().await;
+
     run(&mut catalog, &drop).await;
 }
