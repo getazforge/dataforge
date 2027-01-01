@@ -201,7 +201,7 @@ async fn a_wrong_ssh_secret_is_asked_for_again_and_never_told() {
         let (mut profile, _) = profile(Some(&ssh_port), &dir);
         let ssh = profile.ssh.as_mut().expect("it has a bastion");
         ssh.server.auth = auth;
-        let kind = ssh.secret_kind();
+        let kind = ssh.secret_kind().expect("it takes a secret");
         ssh.secret = Some(KeptSecret {
             reference: SecretRef::new(format!("{kind:?}")),
             storage: PasswordStorage::Session,
@@ -344,7 +344,10 @@ async fn a_script_that_creates_its_database_is_restored_into_the_one_it_names() 
 
     let (script, untouched) = restored.unwrap();
     let script = script.expect("psql restores it");
-    assert_eq!(script.databases(), [database]);
+    assert_eq!(
+        script.databases("postgres"),
+        ["postgres", database.as_str()]
+    );
     assert!(untouched);
 }
 

@@ -63,16 +63,17 @@ pub struct KeptSecret {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SshTunnel {
     pub server: SshConfig,
-    /// `None` for a key file without a passphrase.
+    /// `None` for a key file without a passphrase, and for the agent.
     pub secret: Option<KeptSecret>,
 }
 
 impl SshTunnel {
-    /// What its secret is, if it has one.
-    pub fn secret_kind(&self) -> SecretKind {
+    /// What its secret is, if it has one. The agent takes none.
+    pub fn secret_kind(&self) -> Option<SecretKind> {
         match self.server.auth {
-            SshAuth::KeyFile(_) => SecretKind::SshPassphrase,
-            SshAuth::Password => SecretKind::SshPassword,
+            SshAuth::KeyFile(_) => Some(SecretKind::SshPassphrase),
+            SshAuth::Password => Some(SecretKind::SshPassword),
+            SshAuth::Agent => None,
         }
     }
 }
@@ -95,7 +96,9 @@ impl SavedProfile {
             return Some(KeptSecret { reference, storage });
         }
         let ssh = self.profile.ssh.as_ref()?;
-        ssh.secret.clone().filter(|_| ssh.secret_kind() == kind)
+        ssh.secret
+            .clone()
+            .filter(|_| ssh.secret_kind() == Some(kind))
     }
 
     /// Has the profile use `kept` as its secret of that kind, or none. Only a bastion that
@@ -103,7 +106,7 @@ impl SavedProfile {
     pub(crate) fn set_secret(&mut self, kind: SecretKind, kept: Option<KeptSecret>) {
         if kind != SecretKind::Password {
             let ssh = self.profile.ssh.as_mut();
-            if let Some(ssh) = ssh.filter(|ssh| ssh.secret_kind() == kind) {
+            if let Some(ssh) = ssh.filter(|ssh| ssh.secret_kind() == Some(kind)) {
                 ssh.secret = kept;
             }
             return;

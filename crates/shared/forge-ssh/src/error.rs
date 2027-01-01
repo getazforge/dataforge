@@ -37,8 +37,26 @@ pub enum SshError {
     PasswordNeeded { user: String },
     #[error("the SSH server rejected the password for user {user}")]
     PasswordRejected { user: String },
+    #[error("SSH agent: {reason}")]
+    Agent { reason: String },
+    #[error("the SSH server took none of the SSH agent's keys for user {user}")]
+    AgentRejected { user: String },
+    /// The server's limit of attempts came before the agent's last key.
+    #[error(
+        "the SSH server allows user {user} no more attempts after {tried} of the SSH agent's {held} keys"
+    )]
+    AgentKeysLimited {
+        user: String,
+        tried: usize,
+        held: usize,
+    },
+    /// It was not reached, or hung up before it showed its host key.
+    #[error("cannot connect to the SSH server {server}: {reason}")]
+    Connect { server: String, reason: String },
     #[error("the SSH server did not answer in time")]
     Timeout,
+    #[error("signing in to the SSH server as user {user} took too long")]
+    SignInTimeout { user: String },
     #[error("SSH: {0}")]
     Protocol(#[from] russh::Error),
     #[error("the SSH server could not reach {target}: {reason}")]

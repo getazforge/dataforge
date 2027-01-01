@@ -31,6 +31,7 @@ pub use profiles::{
 pub(crate) use profiles::{Fixture, Locked};
 pub use secrets::{Asked, GivenSecrets, KeptSecret, SecretKind, SshTunnel};
 pub use test_connection::{SourceTest, test_connection, test_source};
+pub use tunnel::test_tunnel;
 pub(crate) use tunnel::through;
 
 /// The name DataForge's passwords go by in the OS keychain.

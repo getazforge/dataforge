@@ -140,7 +140,7 @@ impl Field {
             Self::SshUser => ssh.map(|ssh| ssh.user.clone()).unwrap_or_default(),
             Self::SshKey => match ssh.map(|ssh| &ssh.auth) {
                 Some(SshAuth::KeyFile(path)) => path_text(path),
-                Some(SshAuth::Password) | None => String::new(),
+                Some(SshAuth::Password | SshAuth::Agent) | None => String::new(),
             },
             Self::RootCert => root_cert(&config.ssl_mode)
                 .map(path_text)
@@ -246,16 +246,17 @@ impl Inputs {
         }
     }
 
-    /// The bastion the SSH fields describe, entered with a secret of that kind, whose key is
-    /// kept in `known_hosts`.
-    pub fn ssh(&self, secret: SecretKind, known_hosts: &Path, cx: &App) -> SshConfig {
+    /// The bastion the SSH fields describe, entered with a secret of that kind or with the
+    /// agent, whose key is kept in `known_hosts`.
+    pub fn ssh(&self, secret: Option<SecretKind>, known_hosts: &Path, cx: &App) -> SshConfig {
         SshConfig {
             host: self.text(Field::SshHost, cx),
             port: port(&self.text(Field::SshPort, cx)),
             user: self.text(Field::SshUser, cx),
             auth: match secret {
-                SecretKind::SshPassword => SshAuth::Password,
-                _ => SshAuth::KeyFile(self.text(Field::SshKey, cx).into()),
+                Some(SecretKind::SshPassword) => SshAuth::Password,
+                None => SshAuth::Agent,
+                Some(_) => SshAuth::KeyFile(self.text(Field::SshKey, cx).into()),
             },
             known_hosts: known_hosts.to_owned(),
         }
