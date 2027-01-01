@@ -115,7 +115,7 @@ pub(super) fn add_element_with(quote: Quote, schema: &str, table: &str, element:
     alter_table(quote, schema, table, &format!("add {element}"))
 }
 
-fn alter_column(schema: &str, table: &str, name: &str, change: &str) -> String {
+pub(super) fn alter_column(schema: &str, table: &str, name: &str, change: &str) -> String {
     let change = format!("alter column {} {change}", ident(name));
     alter_table(ident, schema, table, &change)
 }
