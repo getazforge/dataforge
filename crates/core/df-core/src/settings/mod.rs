@@ -39,7 +39,16 @@ pub struct Settings {
     /// Empty for the platform's monospace font.
     pub editor_font: String,
     pub editor_font_size: u32,
-    /// These five are the [`Settings::code_style`].
+    pub soft_wrap: bool,
+    pub line_numbers: bool,
+    /// Also how Reformat indents.
+    pub indent_with_tabs: bool,
+    /// Off, completion opens only with its shortcut.
+    pub complete_while_typing: bool,
+    /// Typing an opening bracket or quote also writes the closing one.
+    pub close_pairs: bool,
+    pub highlight_statement: bool,
+    /// With `indent_with_tabs`, these are the [`Settings::code_style`].
     #[serde(with = "KeywordCaseShape")]
     pub keyword_case: KeywordCase,
     #[serde(with = "ColumnBreaksShape")]
@@ -78,6 +87,12 @@ impl Default for Settings {
             density: Density::default(),
             editor_font: String::new(),
             editor_font_size: 13,
+            soft_wrap: true,
+            line_numbers: true,
+            indent_with_tabs: false,
+            complete_while_typing: true,
+            close_pairs: true,
+            highlight_statement: false,
             keyword_case: style.keyword_case,
             column_breaks: style.column_breaks,
             break_conditions: style.break_conditions,
@@ -121,6 +136,7 @@ impl Settings {
             break_conditions: self.break_conditions,
             indent_subqueries: self.indent_subqueries,
             indent: self.indent_size as usize,
+            indent_with_tabs: self.indent_with_tabs,
         }
     }
 

@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use df_core::compare::data::DataDiff;
+use df_core::diagram::Described;
 use df_core::dump::{RestoreOptions, Script, ToolRun};
 use df_core::grid::Dml;
 use df_core::grid::full_text::{TextFound, TextQuery};
@@ -46,8 +47,10 @@ pub enum BrowseCommand {
     TableDetails(String, String, Reply<TableDetails>),
     /// Reads the names of the types a PostgreSQL schema declares.
     Types(String, Reply<Vec<String>>),
-    /// Reads every table of a schema, until its end or the answer is dropped.
+    /// Reads every table and view of a schema, until its end or the answer is dropped.
     Diagram(String, Reply<Diagram>),
+    /// Reads one table of a diagram again.
+    DiagramTable(String, String, Reply<Described>),
     OpenTable(String, String, Reply<Page>),
     /// Reads which tables point to this one.
     Referencing(String, String, Reply<Vec<Relation>>),

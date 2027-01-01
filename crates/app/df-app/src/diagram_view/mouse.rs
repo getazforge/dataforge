@@ -1,10 +1,9 @@
-//! Moving the cards and the canvas with the mouse, and its wheel.
+//! Moving the cards, the notes and the canvas with the mouse, and its wheel.
 
 use df_core::{Diagram, Position};
 use gpui_kit::*;
 
-use super::geometry::Layout;
-use super::{DiagramPanel, Reading};
+use super::DiagramPanel;
 
 /// What a line of the wheel moves.
 const LINE: Pixels = px(20.);
@@ -14,7 +13,9 @@ const WHEEL: Pixels = px(300.);
 /// What the pressed mouse moves.
 #[derive(Clone, Copy)]
 pub(super) enum Drag {
+    /// Or a note.
     Card {
+        /// As in the layout.
         index: usize,
         /// The pointer, from the corner of the card.
         grab: Point<Pixels>,
@@ -29,20 +30,21 @@ pub(super) enum Drag {
 
 impl DiagramPanel {
     /// The point of the diagram at a point of the window.
-    fn pointed(&self, at: Point<Pixels>) -> Point<Pixels> {
+    pub(super) fn pointed(&self, at: Point<Pixels>) -> Point<Pixels> {
         self.camera.in_diagram(at - self.canvas.origin)
     }
 
-    fn pan(&mut self, by: Point<Pixels>) {
-        let content = self.diagram().map(Layout::of);
-        if let Some(content) = content.and_then(|layout| layout.bounds()) {
+    pub(super) fn pan(&mut self, by: Point<Pixels>) {
+        if let Some(content) = self.layout().and_then(|layout| layout.bounds()) {
             self.camera.pan(by, content, self.canvas.size);
         }
     }
 
     pub(super) fn grab_card(&mut self, index: usize, pointer: Point<Pixels>) {
-        let layout = self.diagram().map(Layout::of);
-        let Some(card) = layout.and_then(|layout| layout.cards().get(index).copied()) else {
+        let Some(card) = self
+            .layout()
+            .and_then(|layout| layout.cards().get(index).copied())
+        else {
             return;
         };
         self.drag = Some(Drag::Card {
@@ -78,8 +80,11 @@ impl DiagramPanel {
         let Some(drag) = self.drag.take() else {
             return;
         };
-        if let (Drag::Card { index, at, .. }, Reading::Done(diagram)) = (drag, &mut self.reading) {
-            let cell = Layout::of(diagram).cell_at(at);
+        let cell = match drag {
+            Drag::Card { index, at, .. } => self.layout().map(|it| (index, it.cell_at(at))),
+            Drag::Canvas { .. } => None,
+        };
+        if let (Some((index, cell)), Some(diagram)) = (cell, self.diagram_mut()) {
             move_card(diagram, index, cell);
         }
         cx.notify();
@@ -102,16 +107,31 @@ impl DiagramPanel {
     }
 }
 
-/// Moves a card to a cell; the one that was there takes its place.
+/// Where each card is, and then each note.
+pub(super) fn cells(diagram: &Diagram) -> Vec<Position> {
+    let nodes = diagram.nodes().iter().map(|node| node.position);
+    let notes = diagram.notes().iter().map(|note| note.position);
+    nodes.chain(notes).collect()
+}
+
+/// Moves a card or a note to a cell; the one that was there takes its place.
 pub(super) fn move_card(diagram: &mut Diagram, index: usize, to: Position) {
-    let Some(node) = diagram.nodes().get(index) else {
+    let cells = cells(diagram);
+    let Some(from) = cells.get(index) else {
         return;
     };
-    let (table, from) = (node.table.clone(), node.position);
-    let mut others = diagram.nodes().iter().filter(|other| other.table != table);
-    let there = others.find(|other| other.position == to);
-    if let Some(other) = there.map(|other| other.table.clone()) {
-        diagram.move_node(&other, from);
+    if let Some(other) = cells.iter().position(|cell| *cell == to) {
+        put(diagram, other, *from);
     }
-    diagram.move_node(&table, to);
+    put(diagram, index, to);
+}
+
+fn put(diagram: &mut Diagram, index: usize, to: Position) {
+    match diagram.nodes().get(index) {
+        Some(node) => {
+            let table = node.table.clone();
+            diagram.move_node(&table, to);
+        }
+        None => diagram.move_note(index - diagram.nodes().len(), to),
+    }
 }

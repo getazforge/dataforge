@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use df_core::diagram::Described;
 use df_core::documentation::{definition, estimated_rows};
 use df_core::grid::full_text::{TextFound, TextQuery};
 use df_core::grid::related::{Relation, referencing};
@@ -71,10 +72,20 @@ impl Backend {
         self.browse(move |reply| BrowseCommand::SearchText(query, schema, table, reply))
     }
 
-    /// The tables of the schema and the foreign keys between them.
+    /// The tables and views of the schema and the foreign keys between them.
     pub fn diagram(&self, schema: &str) -> impl Future<Output = Result<Diagram, String>> + use<> {
         let schema = schema.to_owned();
         self.browse(move |reply| BrowseCommand::Diagram(schema, reply))
+    }
+
+    /// A table of a diagram, as it is now.
+    pub fn diagram_table(
+        &self,
+        schema: &str,
+        table: &str,
+    ) -> impl Future<Output = Result<Described, String>> + use<> {
+        let (schema, table) = (schema.to_owned(), table.to_owned());
+        self.browse(move |reply| BrowseCommand::DiagramTable(schema, table, reply))
     }
 
     /// Cancels either on the server; its result reports the cancel.
@@ -167,10 +178,23 @@ impl Core {
         }
     }
 
-    /// On a session of its own, which a large schema keeps busy for a while.
-    async fn read_diagram(&self, schema: &str) -> Result<Diagram, CoreError> {
-        let mut explorer = Explorer::new(self.session(Opener::Definitions).await?);
-        Diagram::load(&mut explorer, schema).await
+    pub(super) async fn read_diagram(&self, schema: &str) -> Result<Diagram, CoreError> {
+        Diagram::load(&mut self.diagram_explorer().await?, schema).await
+    }
+
+    pub(super) async fn diagram_table(
+        &self,
+        schema: &str,
+        table: String,
+    ) -> Result<Described, CoreError> {
+        let mut explorer = self.diagram_explorer().await?;
+        Described::read(&mut explorer, schema, table, ObjectKind::Table).await
+    }
+
+    /// On a session of its own, which a large schema keeps busy for a while, and with
+    /// nothing cached.
+    async fn diagram_explorer(&self) -> Result<Explorer, CoreError> {
+        Ok(Explorer::new(self.session(Opener::Definitions).await?))
     }
 
     pub(super) async fn search_text(

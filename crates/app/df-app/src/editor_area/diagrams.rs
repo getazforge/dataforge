@@ -11,10 +11,11 @@ use crate::console::{CloseRequested, Displayed};
 use crate::data_sources::Then;
 use crate::diagram_view::DiagramPanel;
 use crate::explorer::DiagramRequested;
+use crate::table_designer::TableApplied;
 
 pub(super) struct DiagramTab {
     panel: Entity<DiagramPanel>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl DiagramTab {
@@ -53,6 +54,12 @@ impl EditorArea {
                     this.close_tab(id, window, cx);
                 },
             ),
+            cx.subscribe(&panel, move |this, panel, applied: &TableApplied, cx| {
+                let source = panel.read(cx).source();
+                this.explorer.update(cx, |explorer, cx| {
+                    explorer.list_schema(source, applied.0.clone(), cx);
+                });
+            }),
         ];
         self.diagrams.push(DiagramTab {
             panel: panel.clone(),
@@ -73,7 +80,7 @@ impl EditorArea {
         }
     }
 
-    /// Closes a diagram, asking first when its cards were moved. Answers whether the tab is
+    /// Closes a diagram, asking first when its layout was changed. Answers whether the tab is
     /// gone at once.
     pub(super) fn close_diagram(
         &mut self,

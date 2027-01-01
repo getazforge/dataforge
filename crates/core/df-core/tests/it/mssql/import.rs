@@ -362,3 +362,41 @@ async fn stops_when_the_server_rolls_the_import_back() {
         assert_eq!(table.stored("id").await, Vec::<Row>::new());
     }
 }
+
+#[tokio::test]
+async fn a_value_the_column_would_change_is_refused() {
+    let definition = "(id int, price decimal(5,2), code varchar(3), born date, at datetime2(0))";
+    let Some(mut table) = Table::new("exact", Some(definition)).await else {
+        return;
+    };
+    let refused = [
+        ("price", "1.005", "decimal(5,2)"),
+        ("code", "abcd", "varchar(3)"),
+        ("born", "2024-01-01 10:00", "date"),
+        ("at", "2024-01-01 10:00:00.6", "datetime2(0)"),
+    ];
+    for (column, value, type_name) in refused {
+        let csv = format!("id,{column}\n1,\n2,{value}\n3,\n");
+        let told = format!("line 3, column {column}, invalid {type_name} `{value}`");
+
+        let stopped = table.import(&csv, true, false, OnError::Abort).await;
+        let stopped = stopped.expect_err(value).to_string();
+        assert_eq!(stopped, format!("no row was imported: {told}"));
+        assert_eq!(table.stored("id").await, Vec::<Row>::new(), "{value}");
+
+        let report = table
+            .import(&csv, true, false, OnError::SkipAndReport)
+            .await
+            .unwrap();
+        let rejected: Vec<_> = report.rejected.iter().map(ToString::to_string).collect();
+        assert_eq!((report.imported, rejected), (2, vec![told]));
+        run(&mut table.other, &format!("delete from dbo.{}", table.name)).await;
+    }
+
+    // Without a header the columns are those of the table, in its order.
+    let csv = "1,1.5,abc,2024-01-01,2024-01-01 10:00:00\n";
+    let report = table.import(csv, false, false, OnError::Abort).await;
+    assert_eq!(report.unwrap().imported, 1);
+    let stored = ["1", "1.50", "abc", "2024-01-01", "2024-01-01 10:00:00"];
+    assert_eq!(table.stored("*").await, [row(&stored.map(Some))]);
+}

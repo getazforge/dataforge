@@ -13,6 +13,7 @@ mod postgres;
 mod reader;
 mod report;
 mod rows;
+mod sqlite;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};

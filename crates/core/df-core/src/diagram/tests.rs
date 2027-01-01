@@ -1,8 +1,12 @@
 use df_driver_api::Engine;
-use df_driver_api::{ColumnInfo, ForeignKey, TableDetails};
+use df_driver_api::{
+    ColumnDefinition, ColumnInfo, ForeignKey, SchemaObjects, TableDefinition, TableDetails,
+    TableEntry,
+};
 
 use super::*;
 use crate::schema::{Column, TableChange};
+use crate::test_session::Scripted;
 
 /// `(table, referenced schema, referenced table)` for each foreign key, named `fk0`, `fk1`…
 type Keys<'a> = &'a [(&'a str, &'a str, &'a str)];
@@ -41,7 +45,7 @@ fn diagram(tables: &[&str], keys: Keys<'_>) -> Diagram {
                 foreign_keys,
                 ..TableDetails::default()
             };
-            ((*table).to_owned(), details)
+            Described::table(*table, details)
         })
         .collect();
     Diagram::from_tables("s", described)
@@ -139,7 +143,7 @@ fn a_new_column_is_pending_under_a_free_name() {
             columns: existing.iter().map(|name| column(name)).collect(),
             ..TableDetails::default()
         };
-        let edit = Diagram::from_tables("s", vec![("t".to_owned(), details)])
+        let edit = Diagram::from_tables("s", vec![Described::table("t", details)])
             .new_column("t")
             .expect("the diagram has `t`");
         let added = Column {
@@ -236,5 +240,136 @@ fn cancel_keeps_the_layout_and_discard_throws_it_away() {
 fn moving_a_node_the_diagram_does_not_have_changes_nothing() {
     let mut built = changed(&[]);
     assert!(!built.move_node("missing", Position { column: 5, row: 5 }));
+    assert_eq!(built.close(None), DiagramCloseOutcome::Closed);
+}
+
+#[tokio::test]
+async fn loads_the_views_after_the_tables_with_their_comments() {
+    let definition = |comment: Option<&str>, column_comment: Option<&str>| TableDefinition {
+        comment: comment.map(str::to_owned),
+        columns: vec![ColumnDefinition {
+            name: "id".to_owned(),
+            comment: column_comment.map(str::to_owned),
+            ..ColumnDefinition::default()
+        }],
+        ..TableDefinition::default()
+    };
+    let session = Scripted {
+        objects: SchemaObjects {
+            tables: vec![TableEntry {
+                name: "t".to_owned(),
+                ..TableEntry::default()
+            }],
+            views: vec!["v".to_owned()],
+            materialized_views: vec!["m".to_owned()],
+            ..SchemaObjects::default()
+        },
+        details: Some(TableDetails {
+            columns: vec![column("id")],
+            ..TableDetails::default()
+        }),
+        // The driver has no definition of `m`: it goes without comments.
+        tables: vec![
+            ("t".to_owned(), definition(Some("All of them"), None)),
+            ("v".to_owned(), definition(None, Some("The number"))),
+        ],
+        ..Scripted::default()
+    };
+    let built = Diagram::load(&mut Explorer::new(Box::new(session)), "s")
+        .await
+        .expect("the schema is read");
+
+    let nodes = built.nodes().iter();
+    let shown: Vec<_> = nodes
+        .map(|node| {
+            assert_eq!(node.columns, [column("id")]);
+            let comment = node.comments.columns.get("id");
+            (
+                node.table.as_str(),
+                &node.kind,
+                node.comments.own.as_deref(),
+                comment.map(String::as_str),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("t", &ObjectKind::Table, Some("All of them"), None),
+            ("v", &ObjectKind::View, None, Some("The number")),
+            ("m", &ObjectKind::MaterializedView, None, None),
+        ]
+    );
+}
+
+#[test]
+fn a_view_takes_no_new_column() {
+    let view = Described {
+        kind: ObjectKind::View,
+        ..Described::table("v", TableDetails::default())
+    };
+    let built = Diagram::from_tables("s", vec![view]);
+    assert!(built.new_column("v").is_none());
+    let offered = NodeAction::ALL.map(|action| built.nodes()[0].offers(action));
+    assert_eq!(offered, [true, false]);
+}
+
+#[test]
+fn the_new_column_is_the_one_typed() {
+    let mut edit = diagram(&["t"], &[]).new_column("t").expect("it has `t`");
+    edit.set_column("total", "numeric(10, 2)");
+    let confirmation = edit.confirmation(Engine::Postgres);
+    assert_eq!(
+        confirmation.expect("PostgreSQL adds columns").script(),
+        "alter table s.t add column total numeric(10, 2);"
+    );
+    assert_eq!(edit.cancel().lost.len(), 1);
+}
+
+#[test]
+fn an_updated_table_stays_where_it_was_moved() {
+    let mut built = changed(&[Change::Move("a", 3, 2)]);
+    let details = TableDetails {
+        columns: vec![column("id"), column("more")],
+        ..TableDetails::default()
+    };
+    built.update(Described::table("a", details));
+    assert_eq!(built.nodes()[0].columns.len(), 2);
+    assert_eq!(
+        positions(&built),
+        positions(&changed(&[Change::Move("a", 3, 2)]))
+    );
+    assert_eq!(
+        built.close(None),
+        asks(vec![Loss::MovedNode("a".to_owned())])
+    );
+}
+
+#[test]
+fn a_note_is_edited_moved_and_removed() {
+    let mut built = changed(&[Change::Note("first"), Change::Note("second")]);
+    let to = Position { column: 4, row: 2 };
+    built.edit_note(1, "other");
+    built.move_note(1, to);
+    // There is no such note.
+    built.edit_note(2, "x");
+    built.move_note(2, to);
+    built.remove_note(2);
+    let note = |text: &str, position| Note {
+        text: text.to_owned(),
+        position,
+    };
+    let below = Position { column: 0, row: 1 };
+    assert_eq!(built.notes(), [note("first", below), note("other", to)]);
+    assert_eq!(
+        built.close(None),
+        asks(vec![
+            Loss::Note("first".to_owned()),
+            Loss::Note("other".to_owned())
+        ])
+    );
+    built.remove_note(0);
+    assert_eq!(built.notes(), [note("other", to)]);
+    built.remove_note(0);
     assert_eq!(built.close(None), DiagramCloseOutcome::Closed);
 }
