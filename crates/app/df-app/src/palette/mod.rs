@@ -14,7 +14,7 @@ use gpui_kit::*;
 
 use crate::about;
 use crate::editor_area::EditorArea;
-use crate::explorer::{DUMP, ExplorerPanel};
+use crate::explorer::{ExplorerPanel, runs_on_database};
 use crate::files::FilesPanel;
 use crate::grid::Takes;
 use crate::layouts::Layouts;
@@ -201,10 +201,10 @@ impl PaletteHost {
             None => self.explorer.update(cx, |explorer, cx| {
                 if let Some(node) = explorer.selected_node(cx).cloned() {
                     explorer.run_command(command, &node, window, cx);
-                } else if command.id() == DUMP
+                } else if runs_on_database(command)
                     && let Some(source) = explorer.selected_database(cx)
                 {
-                    explorer.dump(source, None, window, cx);
+                    explorer.run_on_database(command, source, window, cx);
                 }
             }),
         }

@@ -34,7 +34,7 @@ const fn destructive(
 
 /// In menu order, with the commands of a group next to each other.
 #[rustfmt::skip]
-static COMMANDS: [Command; 64] = [
+static COMMANDS: [Command; 65] = [
     action(Action::OpenData, "Open data", Group::Open, RELATIONS),
     own("new_query", "New query", Group::Open, EVERY_KIND),
     own("new_table", "New table", Group::Open, Kinds::SCHEMA),
@@ -54,6 +54,7 @@ static COMMANDS: [Command; 64] = [
     own("copy_table", "Copy to…", Group::Transfer, TABLES),
     own("compare_data", "Compare data…", Group::Transfer, TABLES),
     own("dump", "Dump…", Group::Transfer, Kinds::SCHEMA),
+    own("restore", "Restore…", Group::Transfer, Kinds::SCHEMA),
     own("compare_structure", "Compare structure…", Group::Transfer, Kinds::SCHEMA),
     action(Action::Refresh, "Refresh", Group::Change, EVERY_KIND),
     destructive(Destructive::Rename, "rename", "Rename", Group::Change, EVERY_KIND),

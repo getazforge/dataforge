@@ -12,8 +12,11 @@ mod file;
 mod mysql;
 mod program;
 mod run;
+mod script;
 
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use df_driver_api::{ConnectionConfig, DriverError, Engine, ErrorKind, Properties};
 use forge_secrets::SecretStore;
@@ -21,7 +24,7 @@ use forge_secrets::SecretStore;
 use crate::transfer::TableId;
 use crate::{ConnectionProfile, CoreError, driver_properties};
 
-pub use program::{dump_tools, find_tool};
+pub use program::{dump_tools, find_tool, restore_tools};
 pub use run::ToolRun;
 
 /// Takes each line a tool writes, while it runs.
@@ -45,6 +48,20 @@ pub enum DumpFormat {
 }
 
 impl DumpFormat {
+    /// The format of the dump in `file`, told by its first bytes.
+    pub fn of_file(file: &Path) -> std::io::Result<Self> {
+        let mut start = Vec::new();
+        let magic = b"PGDMP";
+        File::open(file)?
+            .take(magic.len() as u64)
+            .read_to_end(&mut start)?;
+        Ok(if start == magic {
+            Self::Custom
+        } else {
+            Self::Plain
+        })
+    }
+
     /// PostgreSQL's restore tool, as looked up on `PATH`.
     pub fn restore_tool(self) -> &'static str {
         match self {
@@ -110,7 +127,7 @@ impl DumpOptions {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RestoreOptions {
     /// Path of the restore tool; a bare name is looked up on `PATH`.
     pub tool: PathBuf,
@@ -119,7 +136,10 @@ pub struct RestoreOptions {
     pub database: String,
     /// The dump to read.
     pub file: PathBuf,
-    /// All of the dump is restored, or none of it.
+    /// Drops each object of the dump, if it exists, before it creates it. Only for
+    /// PostgreSQL's custom format: a script has its own `drop` statements or none.
+    pub drop_first: bool,
+    /// All of the dump is restored, or none of it. PostgreSQL only.
     pub single_transaction: bool,
 }
 
@@ -130,6 +150,7 @@ impl RestoreOptions {
             format,
             database: database.into(),
             file: file.into(),
+            drop_first: false,
             single_transaction: false,
         }
     }
@@ -143,8 +164,14 @@ impl RestoreOptions {
     }
 }
 
-/// The tools are given only what the engine's own driver would accept.
-fn check_properties(config: &ConnectionConfig) -> Result<(), CoreError> {
+/// The tools need a server, and are given only what the engine's own driver would accept.
+fn check_server(profile: &ConnectionProfile) -> Result<(), CoreError> {
+    if profile.ddl.is_some() {
+        let message = "a data source made from SQL files has no server to dump or restore";
+        let error = DriverError::new(ErrorKind::Unsupported, message);
+        return Err(CoreError::Driver(error));
+    }
+    let config = &profile.config;
     Properties::check(driver_properties(config.engine), &config.properties)?;
     Ok(())
 }
@@ -157,12 +184,7 @@ pub fn command_line(
     options: &DumpOptions,
 ) -> Result<String, CoreError> {
     let config = &profile.config;
-    if profile.ddl.is_some() {
-        let message = "a data source made from SQL files has no server to dump";
-        let error = DriverError::new(ErrorKind::Unsupported, message);
-        return Err(CoreError::Driver(error));
-    }
-    check_properties(config)?;
+    check_server(profile)?;
     let command = match config.engine {
         Engine::Postgres => {
             run::check(profile)?;
@@ -201,28 +223,54 @@ pub async fn dump(
     Ok(run)
 }
 
-/// Restores a dump. A read-only connection refuses it before the tool starts.
-pub async fn restore(
+/// The command line [`restore`] runs for `options`, as [`command_line`] shows a dump's, or
+/// why it refuses them. What a script holds is only read by [`restore`].
+pub fn restore_command_line(
     profile: &ConnectionProfile,
-    secrets: &dyn SecretStore,
     options: &RestoreOptions,
-) -> Result<ToolRun, CoreError> {
+) -> Result<String, CoreError> {
     let config = &profile.config;
-    check_properties(config)?;
+    check_server(profile)?;
     let command = match config.engine {
-        Engine::Postgres => command::restore(config, options),
-        Engine::MySql => mysql::restore_command(config, options, None),
+        Engine::Postgres => {
+            run::check(profile)?;
+            command::check_restore(options)?;
+            command::restore(config, options)
+        }
+        Engine::MySql | Engine::MariaDb => {
+            mysql::check_restore(profile, options)?;
+            mysql::restore_command(config, options, None)
+        }
         engine => return Err(CoreError::UnsupportedEngine(engine)),
     };
     if config.read_only {
         return Err(CoreError::ReadOnly(command.shown()));
     }
-    let messages = &mut |_: &str| {};
-    match config.engine {
-        Engine::MySql => mysql::restore(profile, secrets, options, messages).await,
-        _ => {
+    Ok(command.shown())
+}
+
+/// Restores a dump, handing `messages` what the tool says. Dropping the future ends the
+/// tool. A read-only connection refuses it before the tool starts, and so does a script
+/// that would make `psql` run programs or use files.
+pub async fn restore(
+    profile: &ConnectionProfile,
+    secrets: &dyn SecretStore,
+    options: &RestoreOptions,
+    messages: Messages<'_>,
+) -> Result<ToolRun, CoreError> {
+    // Refuses here what it would refuse there.
+    restore_command_line(profile, options)?;
+    match profile.config.engine {
+        Engine::Postgres => {
+            if options.format == DumpFormat::Plain {
+                script::check(&options.file).await?;
+            }
             let command = |config: &ConnectionConfig| command::restore(config, options);
             run::run(command, profile, secrets, messages).await
         }
+        Engine::MySql | Engine::MariaDb => {
+            mysql::restore(profile, secrets, options, messages).await
+        }
+        engine => Err(CoreError::UnsupportedEngine(engine)),
     }
 }

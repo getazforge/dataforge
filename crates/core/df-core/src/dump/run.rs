@@ -381,7 +381,7 @@ mod tests {
         let (profile, secrets) = profile();
         let mut options = RestoreOptions::new(DumpFormat::Custom, "copy", "in.dump");
         options.tool = "no-such-pg-restore".into();
-        let result = restore(&profile, &secrets, &options).await;
+        let result = restore(&profile, &secrets, &options, &mut |_| {}).await;
         assert!(
             matches!(result, Err(CoreError::ToolNotStarted { ref tool, .. }) if tool == "no-such-pg-restore")
         );
@@ -415,7 +415,22 @@ mod tests {
         let (mut profile, secrets) = profile();
         profile.config.read_only = true;
         let options = RestoreOptions::new(DumpFormat::Plain, "copy", "in.sql");
-        let result = restore(&profile, &secrets, &options).await;
+        let result = restore(&profile, &secrets, &options, &mut |_| {}).await;
         assert!(matches!(result, Err(CoreError::ReadOnly(_))));
+    }
+
+    #[tokio::test]
+    async fn an_unsafe_script_starts_no_tool() {
+        let (profile, secrets) = profile();
+        let file = std::env::temp_dir().join(format!("df-unsafe-{}.sql", std::process::id()));
+        std::fs::write(&file, "select 1;\n\\! id\n").expect("a writable folder");
+        let mut options = RestoreOptions::new(DumpFormat::Plain, "copy", &file);
+        options.tool = "no-such-psql".into();
+        let result = restore(&profile, &secrets, &options, &mut |_| {}).await;
+        std::fs::remove_file(&file).expect("it was written");
+        assert!(matches!(
+            result,
+            Err(CoreError::UnsafeScript { line: 2, .. })
+        ));
     }
 }

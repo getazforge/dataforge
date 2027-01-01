@@ -9,6 +9,7 @@ use gpui_kit::*;
 
 use super::actions::Run;
 use super::bookmarks::Target;
+use super::dump::runs_on_database;
 use super::folders::{self, Arranged, folder_path};
 use super::model::{Kind, Node};
 use super::{
@@ -66,15 +67,17 @@ pub fn build(
         });
     }
     if let Some(source) = explorer.database(id) {
-        let dump = commands::commands()
+        let commands = commands::commands()
             .iter()
-            .filter(|command| Run::of(command) == Some(Run::Dump));
-        return dump.fold(menu.min_w(popup::MENU_WIDTH), |menu, command| {
+            .filter(|command| runs_on_database(command));
+        return commands.fold(menu.min_w(popup::MENU_WIDTH), |menu, command| {
             let panel = panel.clone();
             menu.item(
                 popup::command_item(command, cx).on_click(move |_, window, cx| {
                     // The explorer is gone only while the window closes.
-                    let _ = panel.update(cx, |panel, cx| panel.dump(source, None, window, cx));
+                    let _ = panel.update(cx, |panel, cx| {
+                        panel.run_on_database(command, source, window, cx);
+                    });
                 }),
             )
         });
