@@ -1,5 +1,6 @@
 //! What the explorer and the grid look up for the user: an object's documentation, what uses
-//! it, the tables that point to one, and the rows of a table that have a text.
+//! it, the diagram of a schema, the tables that point to one, and the rows of a table that
+//! have a text.
 
 use std::sync::Arc;
 
@@ -7,10 +8,10 @@ use df_core::documentation::{definition, estimated_rows};
 use df_core::grid::full_text::{TextFound, TextQuery};
 use df_core::grid::related::{Relation, referencing};
 use df_core::usages::{Usages, usages};
-use df_core::{CoreError, ObjectKind, ObjectPath};
+use df_core::{CoreError, Diagram, Explorer, ObjectKind, ObjectPath};
 use df_driver_api::{RoutineEntry, SchemaObjects, Session};
 
-use super::{Backend, BrowseCommand, Command, Core, Opener, get_or_open, query};
+use super::{Backend, BrowseCommand, Command, Core, Opener, Reply, answer, get_or_open, query};
 
 /// The object to document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,6 +69,12 @@ impl Backend {
     ) -> impl Future<Output = Result<Option<TextFound>, String>> + use<> {
         let (schema, table) = (schema.to_owned(), table.to_owned());
         self.browse(move |reply| BrowseCommand::SearchText(query, schema, table, reply))
+    }
+
+    /// The tables of the schema and the foreign keys between them.
+    pub fn diagram(&self, schema: &str) -> impl Future<Output = Result<Diagram, String>> + use<> {
+        let schema = schema.to_owned();
+        self.browse(move |reply| BrowseCommand::Diagram(schema, reply))
     }
 
     /// Cancels either on the server; its result reports the cancel.
@@ -149,6 +156,21 @@ impl Core {
             *slot = None;
         }
         found
+    }
+
+    pub(super) async fn diagram(&self, schema: &str, mut reply: Reply<Diagram>) {
+        // Boxed, as a session's opening is.
+        let read = Box::pin(self.read_diagram(schema));
+        tokio::select! {
+            diagram = read => answer(reply, diagram),
+            () = reply.closed() => {}
+        }
+    }
+
+    /// On a session of its own, which a large schema keeps busy for a while.
+    async fn read_diagram(&self, schema: &str) -> Result<Diagram, CoreError> {
+        let mut explorer = Explorer::new(self.session(Opener::Definitions).await?);
+        Diagram::load(&mut explorer, schema).await
     }
 
     pub(super) async fn search_text(

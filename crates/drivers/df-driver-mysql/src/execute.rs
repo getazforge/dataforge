@@ -130,7 +130,8 @@ pub(crate) async fn scan<'a>(
     sql: &str,
 ) -> Result<MySqlRowStream<'a>, DriverError> {
     // Preparing tells whether there are rows before anything is run.
-    let statement = conn.prep(sql).await.map_err(error::from_mysql)?;
+    let statement = conn.prep(sql).await;
+    let statement = statement.map_err(|e| error::from_statement(e, sql))?;
     check_params(&statement, 0)?;
     if statement.columns().is_empty() {
         return Err(DriverError::new(

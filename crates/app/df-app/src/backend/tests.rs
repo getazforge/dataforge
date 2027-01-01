@@ -7,6 +7,7 @@ use df_core::connection::{PasswordStorage, ProfileError, ProfileStore, SavedProf
 use df_core::{ConnectionProfile, CoreError};
 use df_driver_api::{ConnectionConfig, Engine, Session, SslMode};
 use forge_secrets::{MemoryStore, Secret, SecretRef, SecretStore};
+use tokio::sync::oneshot;
 
 use super::{ActiveSource, Backend, Core, DataSource, Opener};
 use crate::workspace::tests::Folder;
@@ -112,6 +113,30 @@ async fn a_live_session_opens_through_a_saved_source() {
     let mut session = core.session(Opener::Explorer).await.expect("it connects");
 
     session.server_info().await.expect("the server answers");
+}
+
+/// Run it with `cargo test -p df-app -- --ignored`.
+#[tokio::test]
+#[ignore = "needs the dfaudit-pg-a container"]
+async fn a_live_diagram_has_the_keys_of_a_schema() {
+    let core = Core::new(container(Engine::Postgres, 55432));
+    let (reply, answer) = oneshot::channel();
+
+    core.diagram("sales", reply).await;
+
+    let read = answer.await.expect("answered");
+    let diagram = read.expect("the schema is read");
+    let keys = |table: &str| {
+        let node = diagram.nodes().iter().find(|node| node.table == table);
+        node.expect("it has a card").primary_key.clone()
+    };
+    assert_eq!(keys("customers"), ["id"]);
+    let mut edges = diagram.edges().iter();
+    let edge = edges.find(|edge| edge.table == "orders");
+    let edge = edge.expect("it points to its customer");
+    assert_eq!(edge.columns, ["customer_id"]);
+    assert_eq!(edge.referenced_table, "customers");
+    assert_eq!(edge.referenced_columns, ["id"]);
 }
 
 #[test]

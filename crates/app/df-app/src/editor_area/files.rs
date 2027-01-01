@@ -251,13 +251,13 @@ impl EditorArea {
 
     /// [`Self::show_console`] in the view of the tab `id`.
     pub(super) fn show_tab(&mut self, id: PanelId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(number) = self.number_of(id) else {
-            return;
-        };
         self.dock_area.update(cx, |area, cx| {
             area.set_zoomed_out(window, cx);
             area.select_panel(id, window, cx);
         });
+        let Some(number) = self.number_of(id) else {
+            return self.focus_diagram(id, window, cx);
+        };
         if let Some(console) = self.consoles.get(&number) {
             console.look_at(id, cx);
         }

@@ -1,6 +1,7 @@
 //! PostgreSQL. Each test works in a schema of its own or only reads the seed data.
 
 mod actions;
+mod compare;
 mod completion;
 pub(crate) mod copy;
 mod ddl_tunnel;
