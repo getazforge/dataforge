@@ -82,12 +82,73 @@ async fn a_script_that_ends_with_its_own_commit_is_committed_by_the_script() {
 async fn a_script_that_ends_with_another_end_of_its_transaction_is_warned_about() {
     for engine in ENGINES {
         // The comment hides `and chain` from what tells whether the transaction stays.
-        for end in ["rollback", "commit and /* */ chain"] {
+        let end = "commit and /* */ chain";
+        let mut tab = tab(engine, &[]);
+        let run = run(&mut tab, &format!("first; {end}")).await;
+        assert_ended_early(&run, 0, &format!("{engine}: {end}"));
+    }
+}
+
+fn assert_rolled_back(run: &ScriptRun, line: &str, what: &str) {
+    assert!(
+        matches!(run.transaction, Some(TxEnd::RolledBack)),
+        "{what}: {run:?}"
+    );
+    assert_eq!(
+        run.summary().last().map(String::as_str),
+        Some(line),
+        "{what}"
+    );
+}
+
+#[tokio::test]
+async fn a_script_that_ends_with_its_own_rollback_is_rolled_back() {
+    for engine in ENGINES {
+        for end in ["rollback", "ROLLBACK work;\n-- done\n;"] {
             let mut tab = tab(engine, &[]);
             let run = run(&mut tab, &format!("first; {end}")).await;
-            assert_ended_early(&run, 0, &format!("{engine}: {end}"));
+
+            let what = format!("{engine}: {end}");
+            assert_rolled_back(&run, "rolled back: 0 statements stored", &what);
+            assert!(run.first_error().is_none(), "{what}");
+            assert!(!tab.tx_state().is_open(), "{what}");
         }
     }
+}
+
+#[tokio::test]
+async fn a_failure_after_commit_and_chain_says_what_was_stored() {
+    let cases = [
+        (
+            "first; commit and chain; bad",
+            "rolled back after the last commit: 1 statement stored",
+        ),
+        (
+            "first; commit and chain; second; commit and chain; bad",
+            "rolled back after the last commit: 2 statements stored",
+        ),
+        ("bad; commit and chain", "rolled back: 0 statements stored"),
+    ];
+    for engine in [Engine::Postgres, Engine::MySql] {
+        for (script, line) in cases {
+            let mut tab = scripted_tab(engine, TxMode::Auto, &["bad"]);
+            let run = run(&mut tab, script).await;
+
+            assert_rolled_back(&run, line, &format!("{engine}: {script}"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_failed_last_commit_says_what_the_chained_one_stored() {
+    let mut tab = scripted_tab(Engine::Postgres, TxMode::Auto, &["commit"]);
+    let run = run(&mut tab, "first; commit and chain; second").await;
+
+    let line = run.summary().pop().unwrap_or_default();
+    assert!(
+        line.starts_with("transaction failed after the last commit, 1 statement stored: "),
+        "{line}"
+    );
 }
 
 #[tokio::test]
@@ -119,6 +180,7 @@ async fn a_rollback_and_chain_that_is_not_the_whole_story_is_warned_about() {
         for (script, not_run) in [
             ("first; rollback and chain; second", 1),
             ("first; commit and chain; rollback and chain", 0),
+            ("first; commit and chain; rollback", 0),
         ] {
             let mut tab = scripted_tab(engine, TxMode::Auto, &[]);
             let run = run(&mut tab, script).await;

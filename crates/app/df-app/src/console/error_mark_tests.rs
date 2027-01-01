@@ -78,6 +78,7 @@ fn answer(
             statements: statements.collect(),
             not_run: split.len() - failing - 1,
             transaction: None,
+            stored_by_chain: 0,
         },
         tx_state: TxState::Idle,
     };
