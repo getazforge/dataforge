@@ -12,9 +12,12 @@ use crate::explorer::tests::dialog_open;
 use crate::workspace::Workspace;
 use crate::workspace::tests::{Folder, click, open_in, write};
 
+mod naming;
 mod quit;
 mod reopen;
 
+/// A tab, by its close button.
+type Button = (&'static str, u64);
 type Commands = UnboundedReceiver<Command>;
 
 // Where each entry sits in the menu; the separator takes a place too.
@@ -35,23 +38,28 @@ fn press(id: &'static str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// A point of the tab's name, just left of its close button.
-fn name_of(tab: u64, cx: &mut VisualTestContext) -> gpui_kit::Point<gpui_kit::Pixels> {
+/// The close button of a console's own tab.
+fn own(tab: u64) -> Button {
+    ("close-console", tab)
+}
+
+/// A point of the name of the tab with this close button, just left of it.
+fn name_of(tab: Button, cx: &mut VisualTestContext) -> gpui_kit::Point<gpui_kit::Pixels> {
     cx.run_until_parked();
     let button = cx.update(|window, cx| {
         window.render_frame(cx);
-        window.find(("close-console", tab)).bounds()
+        window.find(tab).bounds()
     });
     point(button.left() - px(12.), button.center().y)
 }
 
 fn select(tab: u64, cx: &mut VisualTestContext) {
-    let name = name_of(tab, cx);
+    let name = name_of(own(tab), cx);
     cx.simulate_click(name, Modifiers::default());
     cx.run_until_parked();
 }
 
-fn open_menu(tab: u64, cx: &mut VisualTestContext) {
+fn open_menu(tab: Button, cx: &mut VisualTestContext) {
     let name = name_of(tab, cx);
     cx.simulate_mouse_down(name, MouseButton::Right, Modifiers::default());
     cx.simulate_mouse_up(name, MouseButton::Right, Modifiers::default());
@@ -60,7 +68,7 @@ fn open_menu(tab: u64, cx: &mut VisualTestContext) {
 }
 
 fn choose(tab: u64, entry: usize, cx: &mut VisualTestContext) {
-    open_menu(tab, cx);
+    open_menu(own(tab), cx);
     cx.update(|window, cx| {
         window.within("popup-menu").click(entry, cx);
     });
@@ -82,7 +90,7 @@ fn answer_dialog(button: &'static str, cx: &mut VisualTestContext) {
 
 /// Which entries of the tab's menu can be chosen, then the menu is closed.
 fn enabled(tab: u64, cx: &mut VisualTestContext) -> [bool; 5] {
-    open_menu(tab, cx);
+    open_menu(own(tab), cx);
     let enabled = cx.update(|window, _| {
         let menu = window.within("popup-menu");
         [CLOSE, CLOSE_OTHERS, CLOSE_ALL, CLOSE_RIGHT, REOPEN]

@@ -199,10 +199,7 @@ fn renaming_a_file_renames_its_tab_and_refuses_a_taken_name(cx: &mut TestAppCont
     press("layout-submit", cx);
     assert!(dialog_open(cx));
     let error = label("layout-error", cx);
-    assert_eq!(
-        error.as_deref(),
-        Some("there is already a file named `b.sql`")
-    );
+    assert_eq!(error.as_deref(), Some("`b.sql` already exists"));
 
     keys("secondary-a", cx);
     cx.simulate_input("c");

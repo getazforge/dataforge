@@ -153,6 +153,13 @@ pub struct ConsolePanel {
     _unknown_tables: Vec<[Subscription; 2]>,
 }
 
+const NUMBERED: &str = "Console ";
+
+/// What a console without a name of its own goes by.
+pub fn numbered_name(number: u64) -> SharedString {
+    format!("{NUMBERED}{number}").into()
+}
+
 impl ConsolePanel {
     /// Without a `script`, the console starts empty.
     pub fn new(
@@ -223,7 +230,14 @@ impl ConsolePanel {
     pub fn name(&self) -> SharedString {
         self.title
             .clone()
-            .unwrap_or_else(|| format!("Console {}", self.number).into())
+            .unwrap_or_else(|| numbered_name(self.number))
+    }
+
+    /// The name it was given. One like those of the numbered consoles does not count: they
+    /// are numbered again by the next start, and another one could have it then.
+    pub fn given_name(&self) -> Option<&SharedString> {
+        let number = |name: &str| name.strip_prefix(NUMBERED)?.parse::<u64>().ok();
+        self.title.as_ref().filter(|name| number(name).is_none())
     }
 
     /// Names the tab, or gives it back the name after its number.
