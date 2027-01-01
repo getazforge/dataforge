@@ -66,8 +66,11 @@ impl Identity {
         identity
     }
 
+    /// With the line ends the drivers give a certificate; `openssl` writes those of Windows
+    /// there.
     pub fn pem(&self) -> String {
-        std::fs::read_to_string(&self.certificate).expect("a certificate")
+        let pem = std::fs::read_to_string(&self.certificate).expect("a certificate");
+        pem.replace("\r\n", "\n")
     }
 }
 
