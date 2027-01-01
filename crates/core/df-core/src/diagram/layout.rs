@@ -44,6 +44,26 @@ impl Diagram {
         });
     }
 
+    /// `index` is the note's in [`Self::notes`]; without such a note nothing changes, as in
+    /// the two below.
+    pub fn edit_note(&mut self, index: usize, text: impl Into<String>) {
+        if let Some(note) = self.notes.get_mut(index) {
+            note.text = text.into();
+        }
+    }
+
+    pub fn move_note(&mut self, index: usize, to: Position) {
+        if let Some(note) = self.notes.get_mut(index) {
+            note.position = to;
+        }
+    }
+
+    pub fn remove_note(&mut self, index: usize) {
+        if index < self.notes.len() {
+            self.notes.remove(index);
+        }
+    }
+
     /// Closes the diagram. With a changed layout and no `answer` nothing happens and the
     /// prompt to show is returned. The caller drops the diagram once it is `Closed`.
     pub fn close(&mut self, answer: Option<DiscardAnswer>) -> DiagramCloseOutcome {

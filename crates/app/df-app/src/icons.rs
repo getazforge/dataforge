@@ -78,6 +78,7 @@ icon_assets!(
         SlidersHorizontal,
         SquareCheck,
         SquareFunction,
+        StickyNote,
         Table2,
         TableProperties,
         Tag,

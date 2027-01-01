@@ -12,7 +12,7 @@ use gpui_kit::*;
 use lsp_types::TextEdit;
 
 use super::second_view::SecondView;
-use super::{ConsolePanel, context_menu, line_edits, source, statement_marks};
+use super::{ConsolePanel, context_menu, line_edits, options, source, statement_marks};
 use crate::query_history;
 
 /// As the editor gives them: the active one first, each with whether it is reversed.
@@ -35,14 +35,15 @@ pub(super) fn new_editor(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<EditorState> {
-    cx.new(|cx| {
+    let view = cx.new(|cx| {
         EditorState::new(window, cx)
             .language("sql")
             // The console has its own Find bar.
             .searchable(false)
-            .line_number(true)
             .default_value(text)
-    })
+    });
+    options::apply(&view, window, cx);
+    view
 }
 
 impl ConsolePanel {
@@ -78,6 +79,7 @@ impl ConsolePanel {
             cx,
         );
         self.statement_marks.add_view(&second, cx);
+        self.add_current_statement(&second, cx);
         let subscriptions = [
             self.follow_view(&self.first.clone(), window, cx),
             self.follow_view(&second, window, cx),
@@ -118,6 +120,7 @@ impl ConsolePanel {
         }
         self.find.take_if(|bar| bar.is_on(&second));
         self.statement_marks.drop_view();
+        self.current_statements.pop();
         self.mark_active_line(false, window, cx);
         self.watch_tables(cx);
     }

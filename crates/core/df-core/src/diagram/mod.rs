@@ -1,19 +1,21 @@
-//! A schema seen as a diagram: one node per table, one edge per foreign key. The diagram
-//! is a view: changing it never changes the database.
+//! A schema seen as a diagram: one node per table or view, one edge per foreign key. The
+//! diagram is a view: changing it never changes the database.
 
+mod described;
 mod discard;
 mod layout;
 mod table_edit;
 #[cfg(test)]
 mod tests;
 
-use df_driver_api::{ColumnInfo, TableDetails};
+use df_driver_api::ColumnInfo;
 
+pub use described::{Comments, Described};
 pub use discard::{DiscardAnswer, DiscardPrompt, Loss};
 pub use layout::{DiagramCloseOutcome, Note, Position};
 pub use table_edit::TableEdit;
 
-use crate::{CoreError, Explorer};
+use crate::{CoreError, Explorer, ObjectKind};
 
 #[derive(Debug)]
 pub struct Diagram {
@@ -25,10 +27,13 @@ pub struct Diagram {
 
 #[derive(Debug)]
 pub struct Node {
+    /// The name of the table or the view.
     pub table: String,
+    pub kind: ObjectKind,
     pub columns: Vec<ColumnInfo>,
     /// The names of the primary key's columns; empty without one.
     pub primary_key: Vec<String>,
+    pub comments: Comments,
     pub position: Position,
     opened_at: Position,
 }
@@ -41,6 +46,29 @@ pub struct Edge {
     pub columns: Vec<String>,
     pub referenced_table: String,
     pub referenced_columns: Vec<String>,
+}
+
+impl Node {
+    fn new(described: Described, position: Position) -> Self {
+        let primary_key = described.details.primary_key();
+        Self {
+            primary_key: primary_key.map_or_else(Vec::new, |key| key.columns.clone()),
+            table: described.name,
+            kind: described.kind,
+            columns: described.details.columns,
+            comments: described.comments,
+            position,
+            opened_at: position,
+        }
+    }
+
+    /// The columns of a view are those of its query.
+    pub fn offers(&self, action: NodeAction) -> bool {
+        match action {
+            NodeAction::RemoveFromDiagram => true,
+            NodeAction::NewColumn => self.kind == ObjectKind::Table,
+        }
+    }
 }
 
 /// What the user can do with a node.
@@ -62,38 +90,43 @@ impl NodeAction {
 }
 
 impl Diagram {
-    /// Describes every table of the schema, one at a time.
+    /// Describes every table and view of the schema, one at a time.
     pub async fn load(explorer: &mut Explorer, schema: &str) -> Result<Self, CoreError> {
-        let names: Vec<String> = explorer
-            .schema(schema)
-            .await?
-            .tables
-            .iter()
-            .map(|table| table.name.clone())
-            .collect();
+        let objects = explorer.schema(schema).await?;
+        let of_kind = |names: &[String], kind: ObjectKind| -> Vec<_> {
+            let names = names.iter().cloned();
+            names.map(|name| (name, kind.clone())).collect()
+        };
+        let tables: Vec<_> = objects.tables.iter().map(|it| it.name.clone()).collect();
+        let names = [
+            of_kind(&tables, ObjectKind::Table),
+            of_kind(&objects.views, ObjectKind::View),
+            of_kind(&objects.materialized_views, ObjectKind::MaterializedView),
+        ]
+        .concat();
         let mut tables = Vec::with_capacity(names.len());
-        for name in names {
-            let details = explorer.table(schema, &name).await?.clone();
-            tables.push((name, details));
+        for (name, kind) in names {
+            tables.push(Described::read(explorer, schema, name, kind).await?);
         }
         Ok(Self::from_tables(schema, tables))
     }
 
     /// A foreign key to a table that is not among `tables` has no edge.
-    pub fn from_tables(schema: &str, tables: Vec<(String, TableDetails)>) -> Self {
+    pub fn from_tables(schema: &str, tables: Vec<Described>) -> Self {
         let edges = tables
             .iter()
-            .flat_map(|(table, details)| {
-                details
+            .flat_map(|table| {
+                table
+                    .details
                     .foreign_keys
                     .iter()
                     .filter(|key| {
                         key.referenced_schema == schema
-                            && tables.iter().any(|(name, _)| *name == key.referenced_table)
+                            && tables.iter().any(|it| it.name == key.referenced_table)
                     })
                     .map(|key| Edge {
                         name: key.name.clone(),
-                        table: table.clone(),
+                        table: table.name.clone(),
                         columns: key.columns.clone(),
                         referenced_table: key.referenced_table.clone(),
                         referenced_columns: key.referenced_columns.clone(),
@@ -105,19 +138,12 @@ impl Diagram {
         let nodes = tables
             .into_iter()
             .enumerate()
-            .map(|(index, (table, details))| {
+            .map(|(index, table)| {
                 let position = Position {
                     column: index % width,
                     row: index / width,
                 };
-                let primary_key = details.primary_key().map(|key| key.columns.clone());
-                Node {
-                    table,
-                    primary_key: primary_key.unwrap_or_default(),
-                    columns: details.columns,
-                    position,
-                    opened_at: position,
-                }
+                Node::new(table, position)
             })
             .collect();
         Self {
@@ -143,10 +169,22 @@ impl Diagram {
             .retain(|edge| edge.table != table && edge.referenced_table != table);
     }
 
+    /// Shows a table as it is now, where it was. Its edges stay as they were read.
+    pub fn update(&mut self, described: Described) {
+        let mut nodes = self.nodes.iter_mut();
+        if let Some(node) = nodes.find(|node| node.table == described.name) {
+            *node = Node {
+                opened_at: node.opened_at,
+                ..Node::new(described, node.position)
+            };
+        }
+    }
+
     /// The table editor for a node, with one new column pending. `None` when the diagram
-    /// has no such node.
+    /// has no such table.
     pub fn new_column(&self, table: &str) -> Option<TableEdit> {
-        let node = self.nodes.iter().find(|node| node.table == table)?;
+        let mut nodes = self.nodes.iter();
+        let node = nodes.find(|node| node.table == table && node.offers(NodeAction::NewColumn))?;
         Some(TableEdit::with_new_column(&self.schema, node))
     }
 }

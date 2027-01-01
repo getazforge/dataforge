@@ -120,6 +120,7 @@ fn styles() -> Vec<Style> {
                     break_conditions,
                     indent_subqueries,
                     indent: 2,
+                    indent_with_tabs: false,
                 });
             }
         }
@@ -146,6 +147,7 @@ fn writes_what_the_style_asks_for() {
         break_conditions: true,
         indent_subqueries: true,
         indent: 2,
+        indent_with_tabs: false,
     };
     assert_eq!(
         reformat(Dialect::Postgres, STYLED, &all),
@@ -160,6 +162,19 @@ fn writes_what_the_style_asks_for() {
     assert_eq!(
         reformat(Dialect::Postgres, "select a, b from t", &commas_first),
         "select a\n    , b\nfrom t"
+    );
+}
+
+#[test]
+fn a_level_is_one_tab_when_the_style_indents_with_tabs() {
+    let style = Style {
+        indent_subqueries: true,
+        indent_with_tabs: true,
+        ..Style::default()
+    };
+    assert_eq!(
+        reformat(Dialect::Postgres, "select (select 1 from u) from t", &style),
+        "select (select 1\n\tfrom u)\nfrom t"
     );
 }
 

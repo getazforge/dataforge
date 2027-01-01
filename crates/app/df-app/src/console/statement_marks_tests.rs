@@ -12,6 +12,7 @@ use super::error_mark_tests::{Reply, start, write};
 use super::reformat_tests::select;
 use super::unknown_tables_tests::open_console;
 use crate::backend::RunReport;
+use crate::preferences;
 
 /// The time shown at the end of each marked line, by the byte where it ends.
 fn times(console: &Entity<ConsolePanel>, cx: &mut VisualTestContext) -> Vec<(usize, String)> {
@@ -142,4 +143,36 @@ fn the_next_run_clears_the_marks(cx: &mut TestAppContext) {
 
     let _unanswered = start("run", &mut commands, cx);
     assert!(times(&console, cx).is_empty());
+}
+
+#[gpui_kit::test]
+fn without_line_numbers_bars_take_the_place_of_the_icons(cx: &mut TestAppContext) {
+    let (console, mut commands, cx) = open_console(cx);
+    let editor = console.read_with(cx, |console, _| console.editor().clone());
+    let text = "select 1;\nselect x;";
+    write(text, &editor, cx);
+    let (sql, reply) = start("run-script", &mut commands, cx);
+    answer(&sql, reply, Some(1), cx);
+    let bars = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        console.read_with(cx, |console, cx| console.statement_marks.bar_ranges(cx))
+    };
+    let numbered = |on: bool, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let mut settings = preferences::get(cx).clone();
+            settings.line_numbers = on;
+            preferences::set(settings, cx);
+        });
+    };
+    assert!(bars(cx).is_empty());
+
+    numbered(false, cx);
+    assert_eq!(bars(cx), [vec![0..8, 10..18]]);
+
+    // They leave with the mark of an edited statement, and with the numbers.
+    type_at(0, "x", &editor, cx);
+    let left: Vec<_> = std::iter::once(11..19).collect();
+    assert_eq!(bars(cx), [left]);
+    numbered(true, cx);
+    assert!(bars(cx).is_empty());
 }
