@@ -48,12 +48,14 @@ pub(super) fn tabs(file: QueryFile) -> Vec<OpenTab> {
     vec![
         OpenTab {
             tab: tab("shop-postgres", QUERIES[1].2, 3, 9),
+            title: None,
             file: Some(file),
             dialect: None,
         },
         tab("shop-mysql", "select 1;\nselect 'ñandú';", 2, 8).into(),
         OpenTab {
             tab: tab("removed-source", "exec sp_who;", 1, 1),
+            title: None,
             file: None,
             dialect: Some(Dialect::SqlServer),
         },

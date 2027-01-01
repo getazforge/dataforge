@@ -32,7 +32,7 @@ mod usages;
 
 use std::collections::BTreeMap;
 
-use df_core::workspace::{QueryFileStore, QueryHistory};
+use df_core::workspace::{OpenTab, QueryFileStore, QueryHistory};
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::dock::{DockArea, DockPlacement, NodeId, PaneRef, PanelId};
 use gpui_kit::*;
@@ -68,7 +68,7 @@ pub struct EditorArea {
     disconnecting: Option<Subscription>,
     /// The tabs being closed together.
     batch: batch::Batch,
-    closed: Vec<reopen::ClosedConsole>,
+    closed: Vec<OpenTab>,
     /// The last list of usages opened.
     usages: Option<UsagesDialog>,
     /// The project's query files; `None` without a configuration folder.
@@ -85,7 +85,7 @@ struct Console {
     _subscriptions: [Subscription; 10],
 }
 
-/// The text of a console changed, or its data source.
+/// The text of a console changed, or its name or data source.
 pub struct TextEdited;
 
 impl EventEmitter<TextEdited> for EditorArea {}
