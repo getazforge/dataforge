@@ -7,7 +7,7 @@ use std::rc::Rc;
 use df_core::grid::documents::nested_json;
 use df_driver_api::Engine;
 use gpui_kit::component::command::CommandState;
-use gpui_kit::component::input::{EditorState, InputEvent, InputState};
+use gpui_kit::component::input::{Cut, EditorState, InputEvent, InputState};
 use gpui_kit::component::table::TableState;
 use gpui_kit::*;
 
@@ -49,6 +49,7 @@ pub fn bind_keys(cx: &mut App) {
     ]);
     bind_keystroke("secondary-alt-n", SetNull, CONTEXT, cx);
     bind_keystroke("secondary-c", CopySelection, CONTEXT, cx);
+    bind_keystroke("secondary-x", Cut, CONTEXT, cx);
     commands::bind_keys(cx);
     record::bind_keys(cx);
     value::bind_keys(cx);
@@ -194,7 +195,7 @@ impl GridPanel {
     }
 
     /// The selected cell, if it is on `surface` and can be edited now.
-    fn editable(&self, surface: Surface, cx: &App) -> Option<Cell> {
+    pub(super) fn editable(&self, surface: Surface, cx: &App) -> Option<Cell> {
         let table = self.table.read(cx);
         let (row, position) = table.selected_cell()?;
         let shown = surface == Surface::Record || self.view.shows_cells_of(row, cx);

@@ -292,7 +292,6 @@ impl Render for GridPanel {
                 this.open_editor(None, window, cx);
             }))
             .on_action(cx.listener(Self::set_null))
-            .on_action(cx.listener(Self::copy_selection))
             .on_action(cx.listener(|this, _: &SubmitChanges, window, cx| {
                 this.submit(window, cx);
             }))
@@ -302,6 +301,7 @@ impl Render for GridPanel {
             .child(rows)
             .children(record);
         let grid = self.on_ranges(self.on_layout(grid, cx), cx);
+        let grid = self.on_clipboard(grid, cx);
         let grid = if self.has_columns(cx) {
             grid.on_action(cx.listener(|this, _: &ManageColumns, window, cx| {
                 this.manage_columns(window, cx);

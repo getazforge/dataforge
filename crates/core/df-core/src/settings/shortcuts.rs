@@ -96,6 +96,22 @@ mod tests {
     }
 
     #[test]
+    fn keys_saved_before_the_grid_cut_with_them_are_kept_and_reported() {
+        let settings = Settings {
+            shortcuts: [("delete_rows".to_owned(), Some("Ctrl+X".to_owned()))].into(),
+            ..Settings::default()
+        };
+
+        let keymap = settings.keymap(None);
+
+        let chord = Chord::ctrl(Key::Char('X'));
+        assert_eq!(keymap.shortcut(Action::DeleteRows), Some(chord.into()));
+        let action = Action::DeleteRows;
+        let by = "Cut";
+        assert_eq!(keymap.problems(&[]), [Problem::Fixed { action, chord, by }]);
+    }
+
+    #[test]
     fn the_changes_stay_over_another_scheme() {
         let mut settings = Settings::default();
         settings.set_shortcut(Action::Execute, None, KDE);

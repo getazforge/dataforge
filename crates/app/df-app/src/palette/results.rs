@@ -11,7 +11,8 @@ use gpui_kit::*;
 use crate::console::{self, ConsoleCommand};
 use crate::editor_area::{PaneCommand, PanesAvailable};
 use crate::explorer::{ExplorerPanel, Node, object_icon, runs_on_database};
-use crate::grid::{GridCommand, Takes};
+use crate::focus::{EditCommand, Takes};
+use crate::grid::GridCommand;
 use crate::layouts::{self, LayoutCommand};
 use crate::popup;
 use crate::tool_window::ToolWindow;
@@ -40,6 +41,8 @@ pub enum AppCommand {
     Layout(LayoutCommand),
     Pane(PaneCommand),
     Grid(GridCommand),
+    /// On what has the focus.
+    Edit(EditCommand),
 }
 
 impl AppCommand {
@@ -67,6 +70,7 @@ impl AppCommand {
         .or_else(|| LayoutCommand::of(command).map(Self::Layout))
         .or_else(|| PaneCommand::of(command).map(Self::Pane))
         .or_else(|| GridCommand::of(command).map(Self::Grid))
+        .or_else(|| EditCommand::of(command).map(Self::Edit))
     }
 }
 
@@ -89,8 +93,8 @@ pub struct Available {
     pub panes: PanesAvailable,
     /// Whether the project can be saved and listed again, which closing it needs.
     pub project: bool,
-    /// What the grid that had the focus takes.
-    pub grid: Takes,
+    /// What the view that had the focus takes.
+    pub focus: Takes,
     /// Whether there is a place for query files.
     pub files: bool,
     /// Whether the explorer has a data source or a folder selected.
@@ -108,7 +112,8 @@ impl Targets<'_> {
                 AppCommand::Layout(command) => self.available.layouts.accepts(command),
                 AppCommand::Pane(command) => self.available.panes.accepts(command),
                 AppCommand::CloseProject => self.available.project,
-                AppCommand::Grid(command) => self.available.grid.accept(command),
+                AppCommand::Grid(command) => self.available.focus.grid.accept(command),
+                AppCommand::Edit(command) => self.available.focus.accept(command),
                 AppCommand::NewQueryFile | AppCommand::ToolWindow(ToolWindow::Files) => {
                     self.available.files
                 }
