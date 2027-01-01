@@ -1,69 +1,11 @@
-//! The commands, with passwords in memory instead of the keychain, and the real binary on
-//! what needs no password. PostgreSQL runs when `DF_TEST_PG_PORT` is set.
-
-// The helpers outside the test functions need these.
-#![allow(clippy::unwrap_used)]
-
 use std::io;
-use std::path::PathBuf;
-use std::sync::Arc;
 
-use df_core::connection::{AiAccess, PasswordStorage, ProfileStore};
+use df_core::connection::{AiAccess, PasswordStorage};
 use df_driver_api::{Engine, SslMode};
-use forge_secrets::{MemoryStore, Secret, SecretStore};
+use forge_secrets::{Secret, SecretStore};
 use serde_json::{Value, json};
 
-const PASSWORD: &str = "Audit_pass1!";
-
-/// An empty configuration folder, and the keychain that goes with it.
-struct Home {
-    folder: PathBuf,
-    keychain: Arc<MemoryStore>,
-}
-
-impl Home {
-    fn new(test: &str) -> Self {
-        let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("cli-{test}"));
-        // Left by an earlier run, or not there.
-        let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        Self {
-            folder,
-            keychain: Arc::default(),
-        }
-    }
-
-    /// As a new process opens it.
-    fn store(&self) -> ProfileStore {
-        ProfileStore::in_config_dir(&self.folder.join("dataforge"), self.keychain.clone())
-    }
-
-    async fn run_with(
-        &self,
-        arguments: &[&str],
-        prompt: impl FnOnce(&str) -> io::Result<Secret>,
-    ) -> Result<String, String> {
-        let arguments = arguments.iter().map(|text| (*text).to_owned()).collect();
-        let answer = df_cli::run(arguments, &self.store(), prompt).await;
-        answer.map_err(|error| format!("{error:#}"))
-    }
-
-    /// Runs a command that must not ask for a password.
-    async fn run(&self, arguments: &[&str]) -> Result<String, String> {
-        self.run_with(arguments, |_| panic!("asked for a password"))
-            .await
-    }
-
-    async fn json(&self, arguments: &[&str]) -> Value {
-        let answer = self.run(&[arguments, &["--json"]].concat()).await.unwrap();
-        serde_json::from_str(&answer).unwrap()
-    }
-}
-
-fn typed(password: &str) -> impl FnOnce(&str) -> io::Result<Secret> {
-    let password = Secret::new(password.to_owned());
-    move |_| Ok(password)
-}
+use super::{Home, PASSWORD, typed};
 
 #[tokio::test]
 async fn adds_lists_and_tests_a_sqlite_file() {
@@ -179,7 +121,8 @@ async fn what_cannot_be_saved_is_refused_before_asking() {
         ("add a --engine postgres --password=hush", "unknown option"),
         ("add a --engine postgres --password hush", "unknown option"),
         ("add a hush --engine postgres", "Usage"),
-        ("list --user hush", "only `sources add`"),
+        ("list --user hush", "does not take --user"),
+        ("list --write", "does not take --write"),
         ("test a", "no connection called `a`"),
         ("", "Usage"),
     ] {
@@ -196,20 +139,10 @@ async fn what_cannot_be_saved_is_refused_before_asking() {
 
 #[tokio::test]
 async fn tests_a_postgres_with_the_saved_password() {
-    let variable = |what: &str| std::env::var(format!("DF_TEST_PG_{what}"));
-    let Ok(port) = variable("PORT") else {
-        println!("DF_TEST_PG_PORT is not set; skipped");
+    let home = Home::new("postgres");
+    let Some(password) = home.add_server("pg", Engine::Postgres).await else {
         return;
     };
-    let user = variable("USER").unwrap_or_else(|_| "audit".to_owned());
-    let password = variable("PASSWORD").unwrap_or_else(|_| PASSWORD.to_owned());
-    let home = Home::new("postgres");
-    let add = format!(
-        "sources add pg --engine postgres --host 127.0.0.1 --port {port} --database shop \
-         --user {user}"
-    );
-    let add: Vec<&str> = add.split_whitespace().collect();
-    home.run_with(&add, typed(&password)).await.unwrap();
 
     let tested = home.json(&["sources", "test", "pg"]).await;
     assert_eq!(tested["product"], "PostgreSQL");
@@ -235,13 +168,7 @@ async fn tests_a_postgres_with_the_saved_password() {
 #[test]
 fn the_binary_answers_on_stdout_and_fails_on_stderr() {
     let home = Home::new("binary");
-    let run = |arguments: &[&str]| {
-        std::process::Command::new(env!("CARGO_BIN_EXE_dataforge-cli"))
-            .env("XDG_CONFIG_HOME", &home.folder)
-            .args(arguments)
-            .output()
-            .unwrap()
-    };
+    let run = |arguments: &[&str]| home.binary(arguments).output().unwrap();
     let add = "sources add local --engine redis --no-password --json";
     let added = run(&add.split(' ').collect::<Vec<_>>());
     assert!(added.status.success(), "{added:?}");
