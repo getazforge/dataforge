@@ -10,16 +10,31 @@ use super::transaction::{TxEffect, effect_of};
 /// Whether the statement is a commit the server can run. One it cannot parse, such as
 /// `commit garbage`, ends nothing: it fails like any other statement.
 pub(super) fn is_commit(engine: Engine, statement: &df_sql::Statement<'_>) -> bool {
+    ends_by(engine, statement, ["commit", "end"])
+}
+
+/// The same for a rollback of the whole transaction, not one back to a savepoint.
+pub(super) fn is_rollback(engine: Engine, statement: &df_sql::Statement<'_>) -> bool {
+    ends_by(engine, statement, ["rollback", "abort"])
+}
+
+/// Whether the statement is nothing but the end of a transaction by one of `verbs`, the
+/// first of which is also T-SQL's.
+fn ends_by(engine: Engine, statement: &df_sql::Statement<'_>, verbs: [&str; 2]) -> bool {
     let words = words(statement.text);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     if engine == Engine::SqlServer
-        && let ["commit", "tran" | "transaction", ..] = words.as_slice()
+        && let [first, "tran" | "transaction", ..] = words.as_slice()
+        && *first == verbs[0]
     {
         return names_one_transaction_at_most(statement.text);
     }
-    let ["commit" | "end", rest @ ..] = words.as_slice() else {
+    let [first, rest @ ..] = words.as_slice() else {
         return false;
     };
+    if !verbs.contains(first) {
+        return false;
+    }
     let rest = match rest {
         ["work" | "transaction", rest @ ..] => rest,
         _ => rest,
@@ -27,8 +42,8 @@ pub(super) fn is_commit(engine: Engine, statement: &df_sql::Statement<'_>) -> bo
     matches!(rest, [] | ["and", "chain"] | ["and", "no", "chain"])
 }
 
-/// Whether nothing but a name follows `commit transaction`: a word, a delimited
-/// identifier or a variable.
+/// Whether nothing but a name follows `commit transaction` or `rollback transaction`:
+/// a word, a delimited identifier or a variable.
 fn names_one_transaction_at_most(text: &str) -> bool {
     let tokens: Vec<_> = tokenize_as(Dialect::SqlServer, text)
         .into_iter()
