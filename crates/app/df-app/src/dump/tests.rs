@@ -1,10 +1,10 @@
 use std::path::Path;
 
-use df_core::dump::{DumpFormat, DumpOptions, RestoreOptions, ToolRun};
+use df_core::dump::{DumpFormat, DumpOptions, RestoreOptions, ToolRun, read_script};
 use df_driver_api::Engine;
 use gpui_kit::component::Root;
-use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext, Empty, Entity, SharedString, TestAppContext, VisualTestContext};
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::{AppContext, Empty, Entity, Role, SharedString, TestAppContext, VisualTestContext};
 use tokio::sync::oneshot;
 
 use super::DumpOf;
@@ -33,6 +33,11 @@ fn settle_job(commands: &mut Commands, cx: &mut VisualTestContext) -> Option<Too
                 // Dropped when something else was chosen meanwhile.
                 let _ = reply.send(Ok("the command line".into()));
                 last = Some(job);
+            }
+            Command::Browse(BrowseCommand::ReadScript(options, reply)) => {
+                let runtime = tokio::runtime::Runtime::new().expect("a runtime starts");
+                let script = runtime.block_on(read_script(Engine::Postgres, &options));
+                reply.send(script).expect("the dialog waits");
             }
             Command::Browse(BrowseCommand::Schema(_, reply)) => {
                 let _ = reply.send(Ok(objects()));
@@ -343,6 +348,7 @@ fn a_restore_asks_first_and_then_lists_the_source_again(cx: &mut TestAppContext)
     assert!(shown.drop_first && shown.single_transaction);
 
     press("restore-run", cx);
+    settle_job(&mut commands, cx);
     assert!(dialog_open(cx) && commands.try_recv().is_err(), "it asks");
     let asked = label("confirm-statement", cx);
     assert_eq!(asked.as_deref(), Some("the command line"));
@@ -366,6 +372,7 @@ fn a_restore_into_production_wants_the_database_typed(cx: &mut TestAppContext) {
     fill_restore(&folder, "s.sql", "select 1;", cx);
     settle_restore(&mut commands, cx);
     press("restore-run", cx);
+    settle_job(&mut commands, cx);
     press("confirm-run", cx);
     assert!(dialog_open(cx) && commands.try_recv().is_err());
     cx.simulate_input("shop");
@@ -377,4 +384,64 @@ fn a_restore_into_production_wants_the_database_typed(cx: &mut TestAppContext) {
     settle_restore(&mut commands, cx);
     press("transfer-cancel", cx);
     assert!(!dialog_open(cx), "nothing was changed");
+}
+
+/// What the open dialog is called.
+fn dialog_title(cx: &mut VisualTestContext) -> String {
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let dialogs = window.find_all_by_role(Role::Dialog);
+        let title = dialogs.last().and_then(|dialog| dialog.label());
+        title.expect("a dialog is open").to_owned()
+    })
+}
+
+#[gpui_kit::test]
+fn a_script_that_connects_is_confirmed_with_the_databases_it_goes_to(cx: &mut TestAppContext) {
+    let folder = Folder::new("restore-connect");
+    let (_, mut commands, cx) = open_listing(objects(), cx);
+    label_source(PRODUCTION, cx);
+    let mut asked = |script: &str, cx: &mut VisualTestContext| {
+        choose(schema_id(), "restore", cx);
+        fill_restore(&folder, "s.sql", script, cx);
+        settle_restore(&mut commands, cx);
+        press("restore-run", cx);
+        settle_job(&mut commands, cx);
+    };
+    asked("\\connect \"Copy\"\n", cx);
+    assert_eq!(dialog_title(cx), "Restore into Copy on fixture?");
+    press("confirm-cancel", cx);
+
+    asked("\\connect a\n\\connect b\n", cx);
+    assert_eq!(dialog_title(cx), "Restore into a, b on fixture?");
+    for not_the_last in ["shop", "a"] {
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input(not_the_last);
+        press("confirm-run", cx);
+        assert!(dialog_open(cx), "{not_the_last}");
+    }
+    cx.simulate_keystrokes("secondary-a");
+    cx.simulate_input("b");
+    press("confirm-run", cx);
+    let (ToolRequest { job, .. }, _) = sent(&mut commands, cx);
+    let ToolJob::Restore(options) = job else {
+        panic!("expected a restore, got {job:?}");
+    };
+    let script = options.script.expect("only what was read is restored");
+    assert_eq!(script.databases(), ["a", "b"]);
+}
+
+#[gpui_kit::test]
+fn a_script_that_is_refused_keeps_the_dialog(cx: &mut TestAppContext) {
+    let folder = Folder::new("restore-refused");
+    let (_, mut commands, cx) = open_listing(objects(), cx);
+    choose(schema_id(), "restore", cx);
+    fill_restore(&folder, "s.sql", "\\! id", cx);
+    settle_restore(&mut commands, cx);
+    press("restore-run", cx);
+    assert!(!enabled("restore-run", cx), "it is being read");
+    settle_job(&mut commands, cx);
+    let why = label("restore-refused", cx).expect("it says why");
+    assert!(why.starts_with("line 1: `\\!`"), "{why}");
+    assert!(enabled("restore-run", cx), "the file may be mended");
 }

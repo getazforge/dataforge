@@ -26,6 +26,7 @@ use crate::{ConnectionProfile, CoreError, driver_properties};
 
 pub use program::{dump_tools, find_tool, restore_tools};
 pub use run::ToolRun;
+pub use script::Script;
 
 /// Takes each line a tool writes, while it runs.
 pub type Messages<'a> = &'a mut (dyn FnMut(&str) + Send);
@@ -141,6 +142,9 @@ pub struct RestoreOptions {
     pub drop_first: bool,
     /// All of the dump is restored, or none of it. PostgreSQL only.
     pub single_transaction: bool,
+    /// What [`read_script`] found, once the user was told: only that file is restored.
+    /// Without it [`restore`] reads the script itself.
+    pub script: Option<Script>,
 }
 
 impl RestoreOptions {
@@ -152,6 +156,7 @@ impl RestoreOptions {
             file: file.into(),
             drop_first: false,
             single_transaction: false,
+            script: None,
         }
     }
 
@@ -213,7 +218,7 @@ pub async fn dump(
     let unfinished = file::Unfinished::new(&options.file);
     let run = match profile.config.engine {
         Engine::Postgres => {
-            let command = |config: &ConnectionConfig| command::dump(config, options);
+            let command = |config: &ConnectionConfig| Ok(command::dump(config, options));
             run::run(command, profile, secrets, messages).await
         }
         Engine::MySql | Engine::MariaDb => mysql::dump(profile, secrets, options, messages).await,
@@ -249,9 +254,21 @@ pub fn restore_command_line(
     Ok(command.shown())
 }
 
+/// Reads the script `options` restore into an `engine`, to tell where it goes before
+/// [`restore`] runs it, or why it is refused. `None` when `psql` is not what restores it.
+pub async fn read_script(
+    engine: Engine,
+    options: &RestoreOptions,
+) -> Result<Option<Script>, CoreError> {
+    match (engine, options.format) {
+        (Engine::Postgres, DumpFormat::Plain) => script::read(&options.file).await.map(Some),
+        _ => Ok(None),
+    }
+}
+
 /// Restores a dump, handing `messages` what the tool says. Dropping the future ends the
 /// tool. A read-only connection refuses it before the tool starts, and so does a script
-/// that would make `psql` run programs or use files.
+/// that would make `psql` run programs or use files, or that changed since it was read.
 pub async fn restore(
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
@@ -262,10 +279,16 @@ pub async fn restore(
     restore_command_line(profile, options)?;
     match profile.config.engine {
         Engine::Postgres => {
-            if options.format == DumpFormat::Plain {
-                script::check(&options.file).await?;
-            }
-            let command = |config: &ConnectionConfig| command::restore(config, options);
+            let script = match &options.script {
+                Some(script) => Some(script.clone()),
+                None => read_script(Engine::Postgres, options).await?,
+            };
+            let command = |config: &ConnectionConfig| {
+                if let Some(script) = &script {
+                    script.check_unchanged(&options.file)?;
+                }
+                Ok(command::restore(config, options))
+            };
             run::run(command, profile, secrets, messages).await
         }
         Engine::MySql | Engine::MariaDb => {

@@ -3,12 +3,22 @@ use super::*;
 /// What `pg_dump --create` of version 18 writes for a database with commands in its data,
 /// comments and functions.
 const DUMP: &str = include_str!("pg_dump.sql");
+const DUMPED: [&str; 1] = ["df_restore_window"];
 
 /// The line refused and its command.
 fn refused(script: &[u8]) -> Option<(usize, String)> {
     let mut scanner = Scanner::default();
     let mut lines = script.split(|&b| b == b'\n').enumerate();
     lines.find_map(|(at, line)| Some((at + 1, scanner.line(line).err()?)))
+}
+
+/// The databases a script that is taken connects to.
+fn connected(script: &str) -> Vec<String> {
+    let mut scanner = Scanner::default();
+    for line in script.as_bytes().split(|&b| b == b'\n') {
+        scanner.line(line).expect("it is taken");
+    }
+    scanner.databases
 }
 
 fn assert_refused(script: &str, line: usize, command: &str) {
@@ -74,13 +84,15 @@ fn every_other_command_is_refused_with_its_line() {
 
 #[test]
 fn connect_only_names_a_database() {
-    for name in [
-        "shop",
-        "\"Shop\"",
-        "-reuse-previous=on \"dbname='my shop'\"",
-        "-reuse-previous=on \"dbname='año'\"",
+    for (argument, name) in [
+        ("shop", "shop"),
+        ("Shop", "Shop"),
+        ("\"Shop\"", "Shop"),
+        ("-reuse-previous=on \"dbname='my shop'\"", "my shop"),
+        ("-reuse-previous=on \"dbname='año'\"", "año"),
     ] {
-        assert_taken(&format!("\\connect {name}\n"));
+        assert_eq!(connected(&format!("\\connect {argument}\n")), [name]);
+        assert_eq!(connected(&format!("\\connect {argument}\r\n")), [name]);
     }
     for argument in [
         "",
@@ -89,11 +101,21 @@ fn connect_only_names_a_database() {
         "\"host=evil.example\"",
         "-reuse-previous=on \"dbname='a' host='evil.example'\"",
         "-reuse-previous=on \"dbname='\\\\! id'\"",
+        "-reuse-previous=on \"dbname=''\"",
         "`id`",
         "shop \\! id",
     ] {
         assert_refused(&format!("\\connect {argument}\n"), 1, "\\connect");
     }
+}
+
+#[test]
+fn each_database_connected_to_is_told_once_and_the_last_one_last() {
+    assert!(connected("select 1;").is_empty());
+    let script = "\\connect a\nselect 1;\n\\connect \"B\"\n\\connect c\n\\connect a\n";
+    assert_eq!(connected(script), ["B", "c", "a"]);
+    let quoted = "select '\n\\connect a\n';\ncopy t from stdin;\n\\connect b\n\\.\n\\connect c";
+    assert_eq!(connected(quoted), ["c"]);
 }
 
 #[test]
@@ -171,9 +193,10 @@ async fn a_file_is_read_to_its_end() {
     let path = std::env::temp_dir().join(format!("df-script-{}.sql", std::process::id()));
     let checked = async |script: &[u8]| {
         std::fs::write(&path, script).expect("a writable folder");
-        check(&path).await
+        read(&path).await
     };
-    assert!(checked(DUMP.as_bytes()).await.is_ok());
+    let script = checked(DUMP.as_bytes()).await.expect("it is safe");
+    assert_eq!(script.databases(), DUMPED);
     let last = checked(b"select 1;\n\\! id").await;
     assert!(matches!(last, Err(CoreError::UnsafeScript { line: 2, .. })));
     let binary = checked(b"select 1;\n\0").await;
@@ -182,6 +205,6 @@ async fn a_file_is_read_to_its_end() {
         Err(CoreError::MalformedFile { line: 2, .. })
     ));
     std::fs::remove_file(&path).expect("it was written");
-    assert!(check(&path).await.is_ok(), "psql says it is missing");
-    assert!(check(&std::env::temp_dir()).await.is_err());
+    assert!(read(&path).await.is_ok(), "psql says it is missing");
+    assert!(read(&std::env::temp_dir()).await.is_err());
 }

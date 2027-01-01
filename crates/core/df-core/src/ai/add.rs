@@ -71,31 +71,60 @@ impl Assistant {
     }
 }
 
-/// Refuses what could carry a password: a URI, or a `key=value` connection string.
 fn check(new: &NewSource) -> Result<(), AiError> {
     if !reads(new.engine) {
         return Err(AiError::Unsupported(new.engine));
     }
-    let name = new.name.as_deref().unwrap_or_default();
-    let user = new.user.as_deref().unwrap_or_default();
-    let texts = [name, &new.host, &new.database, user];
-    let uri = |text: &&str| text.contains("://") || text.chars().any(char::is_control);
-    let server = new.engine != Engine::Sqlite;
-    let secret = texts.iter().any(uri)
-        || user.contains([':', ';', '='])
-        || (server
-            && (new.host.contains(['@', '/', ';', '=', ' ']) || new.database.contains([';', '='])))
-        || (!server && new.database.starts_with("file:"));
-    if secret {
-        return Err(AiError::Refused(NO_SECRETS));
+    let texts = Texts {
+        name: new.name.as_deref().unwrap_or_default(),
+        host: &new.host,
+        database: &new.database,
+        user: new.user.as_deref().unwrap_or_default(),
+    };
+    texts.refuse_secrets(new.engine)?;
+    check_address(new.engine, &new.host, &new.database)
+}
+
+/// What the assistant wrote of a data source, empty where it wrote nothing.
+pub(super) struct Texts<'a> {
+    pub(super) name: &'a str,
+    pub(super) host: &'a str,
+    pub(super) database: &'a str,
+    pub(super) user: &'a str,
+}
+
+impl Texts<'_> {
+    /// Refuses what could carry a password: a URI, or a `key=value` connection string.
+    pub(super) fn refuse_secrets(&self, engine: Engine) -> Result<(), AiError> {
+        let texts = [self.name, self.host, self.database, self.user];
+        let server = engine != Engine::Sqlite;
+        let secret = texts.into_iter().any(is_uri)
+            || self.user.contains([':', ';', '='])
+            || (server
+                && (self.host.contains(['@', '/', ';', '=', ' '])
+                    || self.database.contains([';', '='])))
+            || (!server && self.database.starts_with("file:"));
+        if secret {
+            return Err(AiError::Refused(NO_SECRETS));
+        }
+        Ok(())
     }
-    if server && new.host.is_empty() {
-        return Err(AiError::Refused("a server needs a host"));
+}
+
+/// Whether `text` is a URI, or has what no name has.
+pub(super) fn is_uri(text: &str) -> bool {
+    text.contains("://") || text.chars().any(char::is_control)
+}
+
+pub(super) fn check_address(engine: Engine, host: &str, database: &str) -> Result<(), AiError> {
+    match engine {
+        Engine::Sqlite if database.is_empty() => {
+            Err(AiError::Refused("SQLite needs the database file"))
+        }
+        Engine::Sqlite => Ok(()),
+        _ if host.is_empty() => Err(AiError::Refused("a server needs a host")),
+        _ => Ok(()),
     }
-    if !server && new.database.is_empty() {
-        return Err(AiError::Refused("SQLite needs the database file"));
-    }
-    Ok(())
 }
 
 fn default_name(new: &NewSource) -> String {
