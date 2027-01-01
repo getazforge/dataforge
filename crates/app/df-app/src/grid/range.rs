@@ -48,7 +48,7 @@ impl Area {
         }
     }
 
-    fn cells(&self) -> usize {
+    pub fn cells(&self) -> usize {
         self.rows.len() * self.columns.len()
     }
 
@@ -127,7 +127,16 @@ impl GridDelegate {
 
     /// All that is selected.
     pub(super) fn area(&self, selection: TableSelection, cx: &App) -> Option<Area> {
-        let (rows, columns) = (self.rows_count(cx), self.columns_count(cx));
+        self.selected_area(selection, self.rows_count(cx), self.columns_count(cx))
+    }
+
+    /// [`Self::area`] in a grid of `rows` by `columns`.
+    pub(super) fn selected_area(
+        &self,
+        selection: TableSelection,
+        rows: usize,
+        columns: usize,
+    ) -> Option<Area> {
         let area = match selection {
             TableSelection::Cell(row, column) => self
                 .range(selection)

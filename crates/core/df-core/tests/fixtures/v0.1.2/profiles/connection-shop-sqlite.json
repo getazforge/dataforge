@@ -1,0 +1,20 @@
+{
+  "config": {
+    "name": "shop-sqlite",
+    "engine": "sqlite",
+    "host": "",
+    "port": 0,
+    "database": "/srv/demo/shop.sqlite",
+    "user": null,
+    "read_only": false,
+    "ssl_mode": "disable"
+  },
+  "password_storage": "keychain",
+  "password_ref": null,
+  "application_name": null,
+  "ssh": null,
+  "ai_access": "off",
+  "color": "cyan",
+  "environment": "development",
+  "position": 3
+}

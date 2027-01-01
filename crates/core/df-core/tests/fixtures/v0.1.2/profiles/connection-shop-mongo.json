@@ -1,0 +1,30 @@
+{
+  "config": {
+    "name": "shop-mongo",
+    "engine": "mongodb",
+    "host": "mongo.example.test",
+    "port": 27017,
+    "database": "shop",
+    "user": "demo",
+    "read_only": false,
+    "ssl_mode": {
+      "verify-full": {
+        "root_cert": null
+      }
+    },
+    "properties": [
+      [
+        "authSource",
+        "admin"
+      ]
+    ]
+  },
+  "password_storage": "keychain",
+  "password_ref": "demo-ref-27017",
+  "application_name": null,
+  "ssh": null,
+  "ai_access": "off",
+  "color": "purple",
+  "environment": "production",
+  "position": 5
+}

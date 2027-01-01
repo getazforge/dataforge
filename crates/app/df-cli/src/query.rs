@@ -9,10 +9,9 @@ use df_core::query::{HELD_ROWS, Streamed, check_read, split};
 use df_core::{CloseAnswer, QueryTab, TxMode};
 use df_driver_api::{Engine, Session};
 use df_sql::Statement;
-use forge_secrets::Secret;
 
 use crate::arguments::{Query, Script};
-use crate::console::Console;
+use crate::console::{Console, Password};
 use crate::failure::Failure;
 use crate::results::Results;
 use crate::sources::saved;
@@ -94,7 +93,7 @@ pub async fn open(
     store: &ProfileStore,
     mut saved: SavedProfile,
     reading: bool,
-    password: &mut dyn FnMut(&str) -> std::io::Result<Secret>,
+    password: Password<'_>,
 ) -> anyhow::Result<QueryTab> {
     let session = connect(store, &mut saved, reading, password).await?;
     let mut tab = QueryTab::new(session, &saved.profile.config, TxMode::Auto);
@@ -109,16 +108,16 @@ pub async fn connect(
     store: &ProfileStore,
     saved: &mut SavedProfile,
     reading: bool,
-    password: &mut dyn FnMut(&str) -> std::io::Result<Secret>,
+    password: Password<'_>,
 ) -> anyhow::Result<Box<dyn Session>> {
     let config = &mut saved.profile.config;
     // SQL Server has no such sessions: there `start_reading` and the checks do it.
     config.read_only = reading && config.engine != Engine::SqlServer;
     let saved = &*saved;
     let session = store
-        .with_password(
+        .with_secrets(
             saved,
-            |profile| password(&profile.config.name).ok(),
+            |asked| password(asked).ok(),
             async |secrets| open_session(&saved.profile, &secrets).await,
         )
         .await?;

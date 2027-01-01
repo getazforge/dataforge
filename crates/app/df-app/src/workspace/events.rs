@@ -162,7 +162,12 @@ fn ask_passwords(
     let requests = sources.read(cx).password_requests();
     cx.spawn_in(window, async move |_, cx| {
         let mut requests = requests.lock().await;
-        while let Some(PasswordRequest { source, reply }) = requests.recv().await {
+        while let Some(request) = requests.recv().await {
+            let PasswordRequest {
+                kind,
+                source,
+                reply,
+            } = request;
             // Its session has been given up while another was asked about.
             if reply.is_closed() {
                 continue;
@@ -173,7 +178,7 @@ fn ask_passwords(
                     // Not waited for only while the window closes.
                     let _ = answer.send(password);
                 };
-                password_prompt::ask(source.into(), "Connect", answer, window, cx);
+                password_prompt::ask(kind, source.into(), "Connect", answer, window, cx);
             });
             if asked.is_err() {
                 return;

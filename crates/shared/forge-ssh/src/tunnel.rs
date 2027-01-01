@@ -5,12 +5,14 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use forge_secrets::Secret;
 use russh::client::{self, Handle};
-use russh::keys::{Algorithm, PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use russh::keys::PublicKeyOrCertificate;
 use russh::{ChannelOpenFailure, Preferred};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::{JoinHandle, JoinSet};
 
+use crate::auth::Credential;
 use crate::{SshConfig, SshError, host_keys};
 
 /// To connect and authenticate to the bastion.
@@ -31,9 +33,16 @@ pub struct Tunnel {
 
 impl Tunnel {
     /// Connects to the bastion and forwards a free port on `127.0.0.1` to
-    /// `host:port` as the bastion sees it.
-    pub async fn open(config: &SshConfig, host: &str, port: u16) -> Result<Self, SshError> {
-        let session = tokio::time::timeout(CONNECT_TIMEOUT, authenticate(config))
+    /// `host:port` as the bastion sees it. `secret` is the password, or the passphrase of
+    /// the key file if it has one.
+    pub async fn open(
+        config: &SshConfig,
+        secret: Option<Secret>,
+        host: &str,
+        port: u16,
+    ) -> Result<Self, SshError> {
+        let credential = Credential::load(config, secret).await?;
+        let session = tokio::time::timeout(CONNECT_TIMEOUT, connect(config, credential))
             .await
             .map_err(|_| SshError::Timeout)??;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
@@ -98,8 +107,10 @@ impl client::Handler for HostKeyCheck {
     }
 }
 
-async fn authenticate(config: &SshConfig) -> Result<Handle<HostKeyCheck>, SshError> {
-    let key = load_key(config)?;
+async fn connect(
+    config: &SshConfig,
+    credential: Credential,
+) -> Result<Handle<HostKeyCheck>, SshError> {
     let preferred = Preferred {
         key: Cow::Owned(host_keys::stored_first(
             &config.known_hosts,
@@ -109,6 +120,7 @@ async fn authenticate(config: &SshConfig) -> Result<Handle<HostKeyCheck>, SshErr
         )?),
         ..Preferred::DEFAULT
     };
+    // Fails on a host key that is not the stored one, before anything is authenticated.
     let mut session = client::connect(
         Arc::new(client::Config {
             preferred,
@@ -118,30 +130,8 @@ async fn authenticate(config: &SshConfig) -> Result<Handle<HostKeyCheck>, SshErr
         HostKeyCheck(config.clone()),
     )
     .await?;
-    let key = PrivateKeyWithHashAlg::new(Arc::new(key), None);
-    if !session
-        .authenticate_publickey(&config.user, key)
-        .await?
-        .success()
-    {
-        return Err(SshError::AuthRejected {
-            user: config.user.clone(),
-        });
-    }
+    credential.authenticate(&mut session, &config.user).await?;
     Ok(session)
-}
-
-fn load_key(config: &SshConfig) -> Result<PrivateKey, SshError> {
-    let refused = |reason: String| SshError::Key {
-        path: config.key_file.clone(),
-        reason,
-    };
-    let key = russh::keys::load_secret_key(&config.key_file, None)
-        .map_err(|err| refused(err.to_string()))?;
-    if key.algorithm() != Algorithm::Ed25519 {
-        return Err(refused("only ed25519 keys are supported".to_owned()));
-    }
-    Ok(key)
 }
 
 /// Gives each connection to the local port its own channel to the target.

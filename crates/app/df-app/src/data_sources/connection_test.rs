@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use df_core::connection::{ProfileStore, SavedProfile, test_connection};
+use df_core::connection::{GivenSecrets, ProfileStore, SavedProfile, SecretKind, test_connection};
 use df_core::{CoreError, UnknownHostKey};
 use df_driver_api::ServerInfo;
-use forge_secrets::{MemoryStore, Secret, SecretStore};
+use forge_secrets::{MemoryStore, SecretStore};
 use gpui_kit::{SharedString, Task};
 use tokio::runtime;
 use tokio::sync::oneshot;
@@ -16,11 +16,11 @@ use tokio::sync::oneshot;
 /// What to connect with.
 pub struct Request {
     pub saved: SavedProfile,
-    /// The password typed and not yet saved.
-    pub typed: Option<Secret>,
-    /// Whose saved password is used when none is typed: the data source itself, or the
+    /// The secrets typed and not yet saved.
+    pub typed: GivenSecrets,
+    /// Whose saved secrets are used when none is typed: the data source itself, or the
     /// one it is an unsaved copy of.
-    pub password_of: SavedProfile,
+    pub secrets_of: SavedProfile,
     pub store: Arc<ProfileStore>,
 }
 
@@ -81,18 +81,23 @@ pub fn start(request: Request) -> oneshot::Receiver<Result<Connected, CoreError>
 async fn connect(request: Request) -> Result<Connected, CoreError> {
     let Request {
         saved,
-        typed,
-        password_of,
+        mut typed,
+        secrets_of,
         store,
     } = request;
-    let password = match typed {
-        Some(password) => Some(password),
-        // One that is not saved has to be typed.
-        None => store.password(&password_of, |_| None)?,
-    };
     let secrets = MemoryStore::default();
-    if let (Some(reference), Some(password)) = (&saved.profile.password, password) {
-        secrets.set(reference, password)?;
+    for kind in SecretKind::ALL {
+        let Some(kept) = saved.secret(kind) else {
+            continue;
+        };
+        let secret = match typed.remove(&kind) {
+            Some(secret) => Some(secret),
+            // One that is not saved has to be typed.
+            None => store.secret(&secrets_of, kind, |_| None)?,
+        };
+        if let Some(secret) = secret {
+            secrets.set(&kept.reference, secret)?;
+        }
     }
     let started = Instant::now();
     let server = test_connection(&saved.profile, &secrets).await?;

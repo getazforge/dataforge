@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use df_core::SshConfig;
+use df_core::{SshAuth, SshConfig};
 use df_driver_api::{Engine, SslMode};
 use gpui_kit::{TestAppContext, VisualTestContext};
 
@@ -76,16 +76,16 @@ fn the_tunnel_is_saved_with_a_known_hosts_file_of_our_own(cx: &mut TestAppContex
         host: "bastion".to_owned(),
         port: 2222,
         user: "ops".to_owned(),
-        key_file: PathBuf::from("/keys/id_ed25519"),
+        auth: SshAuth::KeyFile(PathBuf::from("/keys/id_ed25519")),
         known_hosts: folder.0.join("known_hosts"),
     };
-    assert_eq!(saved(), Some(ssh.clone()));
+    assert_eq!(saved(), Some(ssh.clone().into()));
 
     // Off and on again, before it is applied, is no change.
     click("source-use-ssh", cx);
     click("source-use-ssh", cx);
     click("source-apply", cx);
-    assert_eq!(saved(), Some(ssh));
+    assert_eq!(saved(), Some(ssh.into()));
     click("source-use-ssh", cx);
     click("source-apply", cx);
     assert_eq!(saved(), None);
