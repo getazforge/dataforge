@@ -40,8 +40,8 @@ enum Shown {
     Diff,
     /// The rows the last import skipped.
     Refused,
-    /// What the last tool that ran says.
-    Tool,
+    /// What one of the tools that ran says.
+    Tool(EntityId),
     /// Those open on every source.
     Sessions,
 }
@@ -58,7 +58,8 @@ pub struct OutputPanel {
     key: Entity<KeyViewer>,
     diff: Option<Entity<DiffView>>,
     refused: Option<Entity<RefusedRows>>,
-    tool: Option<Entity<ToolOutput>>,
+    /// One for each run, the oldest first.
+    tools: Vec<Entity<ToolOutput>>,
     sessions: Option<Entity<SessionsPanel>>,
     shown: Shown,
     _source_events: Subscription,
@@ -77,7 +78,7 @@ impl OutputPanel {
             key: cx.new(|cx| KeyViewer::new(backend, window, cx)),
             diff: None,
             refused: None,
-            tool: None,
+            tools: Vec::new(),
             sessions: None,
             shown: Shown::Console,
             _source_events: cx.subscribe(sources, Self::follow_source),
@@ -162,7 +163,7 @@ impl OutputPanel {
     pub fn selection_summary(&self, cx: &App) -> Option<SelectionSummary> {
         match self.shown {
             Shown::Table => self.table.read(cx).selection_summary().cloned(),
-            Shown::Key | Shown::Diff | Shown::Refused | Shown::Sessions | Shown::Tool => None,
+            Shown::Key | Shown::Diff | Shown::Refused | Shown::Sessions | Shown::Tool(_) => None,
             Shown::Console => {
                 let (console, _) = self.console.as_ref()?;
                 console.read(cx).selection_summary(cx)
@@ -180,8 +181,13 @@ impl OutputPanel {
             let subscription = cx.observe(&output, |_, _, cx| cx.notify());
             (output, subscription)
         });
-        // With no console left, the table or the key is all there is to show.
-        self.shown = if self.console.is_some() {
+        self.shown = self.first_open(cx);
+        cx.notify();
+    }
+
+    /// What to show when nothing was chosen: with no console, whatever else is open.
+    fn first_open(&self, cx: &App) -> Shown {
+        if self.console.is_some() {
             Shown::Console
         } else if self.table.read(cx).table_name(cx).is_some() {
             Shown::Table
@@ -191,14 +197,13 @@ impl OutputPanel {
             Shown::Diff
         } else if self.refused.is_some() {
             Shown::Refused
-        } else if self.tool.is_some() {
-            Shown::Tool
+        } else if let Some(tool) = self.tools.last() {
+            Shown::Tool(tool.entity_id())
         } else if self.sessions.is_some() {
             Shown::Sessions
         } else {
             Shown::Console
-        };
-        cx.notify();
+        }
     }
 
     /// Brings the console's output back over the table, as a run does.
@@ -242,10 +247,11 @@ impl OutputPanel {
         self.opened(Shown::Refused, cx);
     }
 
-    /// Shows what a tool says while it runs, in place of the last one.
+    /// Shows what a tool says while it runs, in a tab of its own.
     pub fn show_tool(&mut self, tool: Entity<ToolOutput>, cx: &mut Context<Self>) {
-        self.tool = Some(tool);
-        self.opened(Shown::Tool, cx);
+        let shown = Shown::Tool(tool.entity_id());
+        self.tools.push(tool);
+        self.opened(shown, cx);
     }
 
     /// Closes the compare, the skipped rows, the sessions or a tool's output; the tool goes on.
@@ -253,12 +259,12 @@ impl OutputPanel {
         match shown {
             Shown::Diff => self.diff = None,
             Shown::Refused => self.refused = None,
-            Shown::Tool => self.tool = None,
+            Shown::Tool(id) => self.tools.retain(|tool| tool.entity_id() != id),
             Shown::Sessions => self.sessions = None,
             Shown::Console | Shown::Table | Shown::Key => return,
         }
         if self.shown == shown {
-            self.shown = Shown::Console;
+            self.shown = self.first_open(cx);
         }
         cx.notify();
     }
@@ -317,7 +323,7 @@ impl Panel for OutputPanel {
             || self.diff.is_some()
             || self.refused.is_some()
             || self.sessions.is_some()
-            || self.tool.is_some();
+            || !self.tools.is_empty();
         h_flex()
             .gap_4()
             .text_sm()
@@ -341,7 +347,10 @@ impl Render for OutputPanel {
             Shown::Key => Some(self.key.clone().into_any_element()),
             Shown::Diff => self.diff.clone().map(IntoElement::into_any_element),
             Shown::Refused => self.refused.clone().map(IntoElement::into_any_element),
-            Shown::Tool => self.tool.clone().map(IntoElement::into_any_element),
+            Shown::Tool(id) => {
+                let tool = self.tools.iter().find(|tool| tool.entity_id() == id);
+                tool.cloned().map(IntoElement::into_any_element)
+            }
             Shown::Sessions => self.sessions.clone().map(IntoElement::into_any_element),
             Shown::Console => self
                 .console

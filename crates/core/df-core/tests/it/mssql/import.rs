@@ -400,3 +400,49 @@ async fn a_value_the_column_would_change_is_refused() {
     let stored = ["1", "1.50", "abc", "2024-01-01", "2024-01-01 10:00:00"];
     assert_eq!(table.stored("*").await, [row(&stored.map(Some))]);
 }
+
+#[tokio::test]
+async fn an_alias_type_refuses_what_its_base_would_change() {
+    let Some(mut table) = Table::new("alias", None).await else {
+        return;
+    };
+    let name = table.name.clone();
+    let (price, code) = (format!("{name}_price"), format!("{name}_code"));
+    // One guard for the three, so that the types go after the table that uses them.
+    table._cleanup = DropOnExit::new([
+        format!("table dbo.{name}"),
+        format!("type dbo.{price}"),
+        format!("type dbo.{code}"),
+    ]);
+    for sql in [
+        format!("create type dbo.{price} from decimal(5,2)"),
+        format!("create type dbo.{code} from nvarchar(3)"),
+        format!("create table dbo.{name} (id int, price dbo.{price}, code dbo.{code})"),
+    ] {
+        run(&mut table.other, &sql).await;
+    }
+
+    // The columns named by a header, then those of the table in its order.
+    for header in [true, false] {
+        let named = if header { "id,price,code\n" } else { "" };
+        let csv = format!("{named}1,1.23,abc\n2,1.234,\n3,12345.6,\n4,,abcd\n");
+        let report = table
+            .import(&csv, header, false, OnError::SkipAndReport)
+            .await
+            .unwrap();
+        let first = 1 + u64::from(header);
+        let rejected: Vec<_> = report.rejected.iter().map(ToString::to_string).collect();
+        let told = [
+            (1, "price, invalid decimal(5,2) `1.234`"),
+            (2, "price, invalid decimal(5,2) `12345.6`"),
+            (3, "code, invalid nvarchar(3) `abcd`"),
+        ]
+        .map(|(after, what)| format!("line {}, column {what}", first + after));
+        assert_eq!((report.imported, rejected), (1, told.to_vec()));
+        assert_eq!(
+            table.stored("*").await,
+            [row(&[Some("1"), Some("1.23"), Some("abc")])]
+        );
+        run(&mut table.other, &format!("delete from dbo.{}", table.name)).await;
+    }
+}

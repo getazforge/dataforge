@@ -234,12 +234,12 @@ fn the_edit_items_act_on_the_focused_grid(cx: &mut TestAppContext) {
     let (workspace, mut commands, cx) = open(cx);
     focus_grid(&workspace, cx);
     // The first row waits for its deletion: its cell is there to copy, not to empty.
-    assert_eq!(offered(cx), ["Copy"]);
+    assert_eq!(offered(cx), ["Copy", "Paste"]);
     choose("Edit", "copy", cx);
     assert_eq!(clipboard(cx).as_deref(), Some("1"));
 
     keys("down", cx);
-    assert_eq!(offered(cx), ["Cut", "Copy"]);
+    assert_eq!(offered(cx), ["Cut", "Copy", "Paste"]);
     choose("Edit", "cut", cx);
     cx.run_until_parked();
     assert_eq!(clipboard(cx).as_deref(), Some("2"));
@@ -273,7 +273,7 @@ fn the_grid_offers_to_cut_one_cell_and_nothing_without_a_selection(cx: &mut Test
     let (workspace, _commands, cx) = open(cx);
     focus_grid(&workspace, cx);
     keys("shift-down", cx);
-    assert_eq!(offered(cx), ["Copy"], "a range");
+    assert_eq!(offered(cx), ["Copy", "Paste"], "a range");
 
     let table = grid(&workspace, cx).read_with(cx, |grid, _| grid.table.clone());
     focus_grid(&workspace, cx);

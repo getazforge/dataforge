@@ -7,7 +7,7 @@ use df_core::connection::{
 use df_core::{DdlMapping, DdlSource};
 use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::SecretRef;
-use forge_ssh::SshConfig;
+use forge_ssh::{SshAuth, SshConfig};
 
 /// What every source has in common; each one then says where it differs.
 fn source(name: &str, engine: Engine, host: &str, port: u16) -> SavedProfile {
@@ -57,13 +57,16 @@ pub(super) fn profiles() -> Vec<(SavedProfile, SourceLabel)> {
         ("search_path".into(), "sales".into()),
     ];
     postgres.profile.application_name = Some("demo-app".into());
-    postgres.profile.ssh = Some(SshConfig {
-        host: "bastion.example.test".into(),
-        port: 2222,
-        user: "tunnel".into(),
-        key_file: "/etc/demo/tunnel_ed25519".into(),
-        known_hosts: "/etc/demo/known_hosts".into(),
-    });
+    postgres.profile.ssh = Some(
+        SshConfig {
+            host: "bastion.example.test".into(),
+            port: 2222,
+            user: "tunnel".into(),
+            auth: SshAuth::KeyFile("/etc/demo/tunnel_ed25519".into()),
+            known_hosts: "/etc/demo/known_hosts".into(),
+        }
+        .into(),
+    );
     postgres.ai_access = AiAccess::ReadOnly;
 
     // A remote PostgreSQL with SSL off, which a new source would no longer get.

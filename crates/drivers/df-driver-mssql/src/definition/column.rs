@@ -120,7 +120,7 @@ fn qualified(schema: &str, name: &str) -> String {
 
 /// A system type with the length, precision or scale that `create table` takes for it.
 /// `max_length` is in bytes, -1 for `max`.
-fn system_type(name: &str, max_length: &str, precision: &str, scale: &str) -> String {
+pub fn system_type(name: &str, max_length: &str, precision: &str, scale: &str) -> String {
     let length = |bytes_per_character: u32| match max_length.parse::<u32>() {
         Ok(bytes) => (bytes / bytes_per_character).to_string(),
         Err(_) => "max".to_owned(),

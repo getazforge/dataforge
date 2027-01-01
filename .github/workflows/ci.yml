@@ -47,8 +47,7 @@ jobs:
         run: cargo install cargo-audit --locked
         env:
           RUSTFLAGS: ""
-      # The one ignored here has its reason in deny.toml.
-      - run: cargo audit --ignore RUSTSEC-2026-0724
+      - run: cargo audit
 
   test:
     name: Test (${{ matrix.os }})

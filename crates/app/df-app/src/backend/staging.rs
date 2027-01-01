@@ -132,7 +132,7 @@ pub(super) fn new_rows(grid: &TableGrid) -> impl Iterator<Item = (usize, &NewRow
 }
 
 /// Where the pending changes hold the new row numbered `row`.
-fn new_row_index(grid: &TableGrid, row: usize) -> Option<usize> {
+pub(super) fn new_row_index(grid: &TableGrid, row: usize) -> Option<usize> {
     new_rows(grid).nth(row).map(|(index, _)| index)
 }
 

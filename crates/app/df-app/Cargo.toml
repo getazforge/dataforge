@@ -33,8 +33,13 @@ resources = [
     # The .msi keeps the name of the source, whatever the target.
     { src = "assets/engines/ENGINE-ICONS.md", target = "ENGINE-ICONS.md" },
 ]
-# The app, and the server AI assistants start (`crates/app/df-mcp`).
-binaries = [{ path = "dataforge", main = true }, { path = "dataforge-mcp" }]
+# The app, the server AI assistants start (`crates/app/df-mcp`) and the command line
+# (`crates/app/df-cli`).
+binaries = [
+    { path = "dataforge", main = true },
+    { path = "dataforge-mcp" },
+    { path = "dataforge-cli" },
+]
 
 [package.metadata.packager.deb]
 package-name = "dataforge"

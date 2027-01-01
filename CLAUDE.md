@@ -29,6 +29,9 @@ These rules apply to every change, by people and by agents.
 ## 4. Light and fast
 
 - Justify a new dependency in the pull request. Try the standard library or a crate already in the workspace first, and enable only the features in use.
+- Review a library before adding it, always: it must be safe, have no telemetry and nothing odd
+  (what opens connections, starts programs, runs at build time or carries binaries). The pull
+  request says what was read.
 - Read large data by pages or as a stream, never whole into memory.
 - Nothing blocks the UI thread, and nothing polls while the app is idle.
 - Optimise with a measurement before and after, not by guessing.

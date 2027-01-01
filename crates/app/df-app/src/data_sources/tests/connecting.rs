@@ -2,6 +2,7 @@ use std::fs;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use df_core::connection::SecretKind;
 use forge_secrets::MemoryStore;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
@@ -88,7 +89,10 @@ fn a_test_has_the_typed_password_or_the_one_a_copy_takes(cx: &mut TestAppContext
             request.expect("it can be tested")
         })
     };
-    let typed = |cx: &mut VisualTestContext| request(cx).typed.map(|secret| secret.to_string());
+    let typed = |cx: &mut VisualTestContext| {
+        let typed = request(cx).typed.remove(&SecretKind::Password);
+        typed.map(|secret| secret.to_string())
+    };
     add("postg", cx);
     fill(Field::Password, "hunter2", cx);
     assert_eq!(typed(cx).as_deref(), Some("hunter2"));
@@ -99,6 +103,6 @@ fn a_test_has_the_typed_password_or_the_one_a_copy_takes(cx: &mut TestAppContext
     assert!(original.is_some());
     click("source-duplicate", cx);
     let copy = request(cx);
-    assert_eq!(copy.password_of.profile.password, original);
+    assert_eq!(copy.secrets_of.profile.password, original);
     assert_ne!(copy.saved.profile.password, original);
 }

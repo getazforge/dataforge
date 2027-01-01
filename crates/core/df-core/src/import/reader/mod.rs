@@ -89,6 +89,46 @@ impl Reader {
     }
 }
 
+/// The records of delimited `text` held in memory, one at a time, read as a file's are, but
+/// that a blank line is kept: it is a record of one empty field.
+pub fn records<'a>(
+    text: &'a str,
+    format: &'a CsvFormat,
+) -> impl Iterator<Item = Result<Vec<Option<String>>, CoreError>> + 'a {
+    let mut lines = text.split_inclusive('\n');
+    let (mut start, mut line) = (0, 0);
+    std::iter::from_fn(move || {
+        let first = line + 1;
+        let (mut length, mut quotes) = (0, 0);
+        for part in lines.by_ref() {
+            line += 1;
+            length += part.len();
+            quotes += part.matches(format.quote).count();
+            if quotes % 2 == 0 {
+                let record = &text[start..start + length];
+                start += length;
+                return Some(Ok(fields(without_end(record), format)));
+            }
+        }
+        (length > 0).then(|| {
+            start += length;
+            Err(unclosed(first))
+        })
+    })
+}
+
+fn without_end(record: &str) -> &str {
+    let record = record.strip_suffix('\n').unwrap_or(record);
+    record.strip_suffix('\r').unwrap_or(record)
+}
+
+fn unclosed(line: u64) -> CoreError {
+    CoreError::MalformedFile {
+        line,
+        reason: "a quoted field is never closed".into(),
+    }
+}
+
 /// Reads lines until the quotes balance, as a quoted field may hold line breaks.
 async fn next_delimited(
     lines: &mut BufReader<File>,
@@ -115,10 +155,7 @@ async fn next_delimited(
                 if text.is_empty() {
                     return Ok(None);
                 }
-                return Err(CoreError::MalformedFile {
-                    line: start,
-                    reason: "a quoted field is never closed".into(),
-                });
+                return Err(unclosed(start));
             }
             *lines_read += 1;
             quotes += text[checked..].matches(format.quote).count();
@@ -126,8 +163,7 @@ async fn next_delimited(
                 break;
             }
         }
-        let record = text.strip_suffix('\n').unwrap_or(&text);
-        let record = record.strip_suffix('\r').unwrap_or(record);
+        let record = without_end(&text);
         if !record.is_empty() || blank_is_null {
             return Ok(Some(Record {
                 line: start,
@@ -187,6 +223,21 @@ mod tests {
             fields("a,b\tc", &CsvFormat::tsv(false)),
             owned(&[Some("a,b"), Some("c")])
         );
+    }
+
+    #[test]
+    fn records_in_memory_keep_blank_lines_and_quoted_line_breaks() {
+        let format = CsvFormat::tsv(false);
+        let read: Result<Vec<_>, _> = records("a\t\"b\nc\"\r\n\nd", &format).collect();
+        assert_eq!(
+            read.unwrap(),
+            [
+                owned(&[Some("a"), Some("b\nc")]),
+                owned(&[None]),
+                owned(&[Some("d")])
+            ]
+        );
+        assert!(records("\"open\n", &format).any(|record| record.is_err()));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! A connection URI pasted into Host or URL fills the whole form.
 
+use df_core::connection::SecretKind;
 use df_core::connection_form::PastedUrl;
 use gpui_kit::*;
 
@@ -41,7 +42,7 @@ impl DataSourcesPanel {
         self.show_url(window, cx);
         // Without one in the URI, the one there is stays.
         if let Some(password) = password {
-            self.typed_password(&password);
+            self.typed_secret(SecretKind::Password, &password);
             self.inputs.get(Field::Password).update(cx, |input, cx| {
                 input.set_value(password.to_string(), window, cx);
             });

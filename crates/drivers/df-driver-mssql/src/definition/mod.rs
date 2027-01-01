@@ -15,6 +15,7 @@ use df_driver_api::{DriverError, Param, TableDefinition};
 use crate::MssqlSession;
 use crate::catalog::{flag, query, text};
 
+pub use column::system_type;
 pub(crate) use details::{describe, referencing_keys};
 pub(crate) use view::view;
 

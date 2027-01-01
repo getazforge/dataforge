@@ -300,12 +300,15 @@ impl From<Backend> for Sources {
 
 impl Listed {
     /// Whether the sessions open now would be opened alike on `saved`: its name, its label
-    /// and where its password is change none of them.
+    /// and where its secrets are change none of them.
     fn connects_as(&self, saved: &SavedProfile) -> bool {
         self.saved.as_ref().is_some_and(|known| {
             let mut known = known.profile.clone();
             known.config.name.clone_from(&saved.profile.config.name);
             known.password.clone_from(&saved.profile.password);
+            if let (Some(known), Some(saved)) = (&mut known.ssh, &saved.profile.ssh) {
+                known.secret.clone_from(&saved.secret);
+            }
             known == saved.profile
         })
     }

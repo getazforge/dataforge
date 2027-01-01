@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use df_core::connection::Asked;
 use df_driver_api::Engine;
 use serde_json::{Value, json};
 
@@ -185,7 +186,7 @@ async fn exports_from_a_postgres() {
     let to = format!("--to={}", home.target("s.csv").display());
     let sql = "select nextval('df_cli_export.s')";
     let moved = ["export", "pg", "--query", sql, &to, "--json"];
-    let password = |_: &str| panic!("asked for a password");
+    let password = |_: &Asked<'_>| panic!("asked for a password");
     let mut type_name = |_: &str| panic!("asked for a name");
     let ran = home.run_on(&moved, "", password, &mut type_name).await;
     let error: Value = serde_json::from_str(&ran.error.unwrap()).unwrap();

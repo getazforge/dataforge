@@ -1,9 +1,11 @@
 mod apply;
+mod ssh;
 
 use df_driver_api::{Engine, SslMode};
 use forge_secrets::{Secret, SecretRef, SecretStore};
 
 use super::*;
+use crate::connection::SecretKind::Password;
 use crate::connection::{
     BundledDriver, Environment, Fixture, PasswordStorage, SourceColor, search_engines,
 };
@@ -24,7 +26,7 @@ fn stored(fixture: &Fixture, names: &[&str]) -> ProfileStore {
         let id = editor.create(driver("postgres"));
         editor.rename(id, name).unwrap();
         editor
-            .set_password(id, secret(&format!("pw-{name}")))
+            .set_secret(id, Password, secret(&format!("pw-{name}")))
             .unwrap();
     }
     editor.apply(&store).unwrap();
@@ -280,7 +282,7 @@ fn deleting_an_added_data_source_leaves_no_change() {
     assert_eq!(editor.rename(a, "c"), Err(EditError::UnknownSource));
     assert_eq!(editor.duplicate(added), Err(EditError::UnknownSource));
     assert_eq!(
-        editor.set_password(a, secret("x")),
+        editor.set_secret(a, Password, secret("x")),
         Err(EditError::UnknownSource)
     );
 }
@@ -294,7 +296,7 @@ fn discard_returns_to_what_is_saved_and_applying_then_writes_nothing() {
     let a = id(&editor, "a");
     editor.create(driver("sqlite"));
     editor.duplicate(a).unwrap();
-    editor.set_password(a, secret("other")).unwrap();
+    editor.set_secret(a, Password, secret("other")).unwrap();
     editor.rename(a, "c").unwrap();
     editor.delete(id(&editor, "b")).unwrap();
 
@@ -315,8 +317,8 @@ fn a_password_taken_back_leaves_the_saved_one() {
     let copy = editor.duplicate(a).unwrap();
     let added = editor.create(driver("postgres"));
     for id in [a, copy, added] {
-        editor.set_password(id, secret("typo")).unwrap();
-        editor.unset_password(id).unwrap();
+        editor.set_secret(id, Password, secret("typo")).unwrap();
+        editor.unset_secret(id, Password).unwrap();
     }
     assert_eq!(editor.get(added).unwrap().profile.password, None);
 
@@ -336,7 +338,9 @@ fn debug_output_leaves_passwords_out() {
     let fixture = Fixture::new("editor-debug");
     let mut editor = DataSourceEditor::load(&fixture.open()).unwrap();
     let added = editor.create(driver("postgres"));
-    editor.set_password(added, secret("hunter2")).unwrap();
+    editor
+        .set_secret(added, Password, secret("hunter2"))
+        .unwrap();
     assert_eq!(
         editor.get(added).unwrap().storage,
         PasswordStorage::Keychain
@@ -353,26 +357,36 @@ fn a_password_not_kept_for_good_is_asked_for() {
     let added = editor.create(driver("postgres"));
     let uses = |editor: &DataSourceEditor, id| editor.get(id).unwrap().profile.password.is_some();
 
-    editor.set_storage(added, PasswordStorage::Never).unwrap();
+    editor
+        .set_storage(added, Password, PasswordStorage::Never)
+        .unwrap();
     assert!(uses(&editor, added));
-    editor.set_password(added, secret("typo")).unwrap();
-    editor.unset_password(added).unwrap();
+    editor.set_secret(added, Password, secret("typo")).unwrap();
+    editor.unset_secret(added, Password).unwrap();
     assert!(uses(&editor, added), "it is still asked for");
     editor
-        .set_storage(added, PasswordStorage::Keychain)
+        .set_storage(added, Password, PasswordStorage::Keychain)
         .unwrap();
     assert!(!uses(&editor, added));
-    assert!(!editor.lacks_password(added));
+    assert!(!editor.lacks_secret(added, Password));
 
-    editor.set_storage(a, PasswordStorage::Never).unwrap();
-    editor.set_storage(a, PasswordStorage::Keychain).unwrap();
+    editor
+        .set_storage(a, Password, PasswordStorage::Never)
+        .unwrap();
+    editor
+        .set_storage(a, Password, PasswordStorage::Keychain)
+        .unwrap();
     assert_eq!(changes(&editor), [(ChangeKind::Added, "PostgreSQL".into())]);
-    editor.set_storage(a, PasswordStorage::Never).unwrap();
+    editor
+        .set_storage(a, Password, PasswordStorage::Never)
+        .unwrap();
     editor.apply(&store).unwrap();
-    editor.set_storage(a, PasswordStorage::Keychain).unwrap();
-    assert!(editor.lacks_password(a), "it was forgotten");
-    editor.set_password(a, secret("again")).unwrap();
-    assert!(!editor.lacks_password(a));
+    editor
+        .set_storage(a, Password, PasswordStorage::Keychain)
+        .unwrap();
+    assert!(editor.lacks_secret(a, Password), "it was forgotten");
+    editor.set_secret(a, Password, secret("again")).unwrap();
+    assert!(!editor.lacks_secret(a, Password));
 }
 
 #[test]
@@ -383,8 +397,10 @@ fn one_data_source_goes_back_and_the_others_keep_their_changes() {
     let (a, b) = (id(&editor, "a"), id(&editor, "b"));
     let added = editor.create(driver("postgres"));
     editor.rename(a, "c").unwrap();
-    editor.set_password(a, secret("typo")).unwrap();
-    editor.set_storage(b, PasswordStorage::Never).unwrap();
+    editor.set_secret(a, Password, secret("typo")).unwrap();
+    editor
+        .set_storage(b, Password, PasswordStorage::Never)
+        .unwrap();
 
     editor.revert(a).unwrap();
     editor.revert(added).unwrap();
