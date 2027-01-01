@@ -39,7 +39,7 @@ const APP_MENUS: [Layout; 6] = [
     ]),
     ("Navigate", &[
         &["find_action", "find_object", "go_to_definition", "go_to_related"],
-        &["quick_documentation", "find_usages", "full_text_search"],
+        &["quick_documentation", "find_usages", "diagram", "full_text_search"],
         &["toggle_bookmark"],
     ]),
     ("Run", &[&["execute", "run_script", "explain"]]),

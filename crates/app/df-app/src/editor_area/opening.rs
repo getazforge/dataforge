@@ -32,9 +32,9 @@ impl EditorArea {
     }
 
     /// Adds `panel` as the last tab of the active group.
-    fn dock_tab(
+    pub(super) fn dock_tab<P: Panel>(
         &mut self,
-        panel: Entity<ConsolePanel>,
+        panel: Entity<P>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

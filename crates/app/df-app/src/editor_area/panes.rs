@@ -212,7 +212,7 @@ impl EditorArea {
     }
 
     /// Closes a tab, and its console with it unless the other pane shows it too. Answers
-    /// whether the tab is gone at once: a console may have something to ask first.
+    /// whether the tab is gone at once: it may have something to ask first.
     pub(super) fn close_tab(
         &mut self,
         id: PanelId,
@@ -220,7 +220,7 @@ impl EditorArea {
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(number) = self.number_of(id) else {
-            return true;
+            return self.close_diagram(id, window, cx);
         };
         let shown_twice = self
             .consoles

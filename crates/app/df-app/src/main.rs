@@ -11,6 +11,7 @@ mod check_list;
 mod console;
 mod data_sources;
 mod data_transfer;
+mod diagram_view;
 mod dialog;
 mod dump;
 mod editor_area;

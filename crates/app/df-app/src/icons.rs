@@ -43,6 +43,7 @@ icon_assets!(
         FolderPlus,
         FolderTree,
         FolderX,
+        Fullscreen,
         Funnel,
         Grid2x2Plus,
         HardDriveDownload,
@@ -90,7 +91,10 @@ icon_assets!(
         Upload,
         User,
         Users,
-        Zap
+        Workflow,
+        Zap,
+        ZoomIn,
+        ZoomOut
     ]
 );
 

@@ -21,6 +21,7 @@ fn commands_are_enabled_as_the_selection_allows(cx: &mut TestAppContext) {
             "New query",
             "New table",
             "Copy name",
+            "Diagram",
             "Full-text search",
             "Bookmark",
             "Generate DDL",
