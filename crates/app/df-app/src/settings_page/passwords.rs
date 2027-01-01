@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use df_core::connection::{PasswordStorage, ProfileError, ProfileStore, SavedProfile};
+use df_core::connection::{PasswordStorage, ProfileError, ProfileStore, SavedProfile, SecretKind};
 use forge_secrets::Secret;
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::{ActiveTheme, WindowExt, h_flex};
@@ -122,7 +122,7 @@ impl SettingsPanel {
                 this.try_storage(&source, PasswordStorage::Keychain, Some(password), cx);
             });
         };
-        password_prompt::ask(name, "Save", answer, window, cx);
+        password_prompt::ask(SecretKind::Password, name, "Save", answer, window, cx);
     }
 
     pub(super) fn passwords_page(&self, cx: &mut Context<Self>) -> AnyElement {

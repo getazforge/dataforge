@@ -11,6 +11,7 @@ mod password;
 mod paste;
 mod properties;
 mod sections;
+mod ssh;
 mod url;
 mod window;
 
