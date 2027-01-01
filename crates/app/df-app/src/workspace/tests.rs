@@ -17,7 +17,7 @@ use gpui_kit::{App, AppContext, Entity, TestAppContext, VisualTestContext, px};
 use super::{EXPLORER_WIDTH, OUTPUT_HEIGHT, Setup, Workspace};
 use crate::backend::{Backend, BrowseCommand, Sources};
 use crate::explorer::tests::{browse, label};
-use crate::grid::Takes;
+use crate::focus::Focus;
 use crate::saved_tabs::DEFAULT_PROJECT;
 use crate::theme;
 
@@ -128,11 +128,11 @@ pub(crate) fn enabled_commands(
 ) -> Vec<&'static str> {
     cx.run_until_parked();
     cx.update(|window, cx| {
-        let grid = Takes::of(window.focused(cx).as_ref(), window, cx);
+        let focus = Focus::now(window, cx).takes(window, cx);
         let palette = workspace.read(cx).palette.read(cx);
         commands::commands()
             .iter()
-            .filter(|command| palette.can_run(command, grid, cx))
+            .filter(|command| palette.can_run(command, focus, cx))
             .map(Command::title)
             .collect()
     })

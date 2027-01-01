@@ -5,6 +5,7 @@ use df_core::Format;
 use df_core::export::{ExportOptions, to_insert, to_markdown, to_text};
 use df_driver_api::{Column, Engine, Row};
 use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{Copy, Cut};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::{TableSelection, TableState};
 use gpui_kit::*;
@@ -12,6 +13,7 @@ use gpui_kit::*;
 use super::GridPanel;
 use super::column_copy::lines;
 use super::delegate::{GridDelegate, Source};
+use super::editor::{SetNull, Surface};
 use crate::popup::{menu_icon, menu_item};
 use crate::preferences;
 
@@ -38,12 +40,32 @@ const OTHERS: [(&str, &str, CopyAs); 3] = [
 ];
 
 impl GridPanel {
-    pub(super) fn copy_selection(
-        &mut self,
-        _: &CopySelection,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Handles copy and cut while there is something for them, which is how the main menu
+    /// and the palette know whether to offer them.
+    pub(super) fn on_clipboard(&self, grid: Div, cx: &mut Context<Self>) -> Div {
+        let table = self.table.read(cx);
+        let selection = table.selection();
+        if selection == TableSelection::None {
+            return grid;
+        }
+        // Only a cell alone can be emptied in one change.
+        let cuts = table.delegate().range(selection).is_none()
+            && self.editable(Surface::Cells, cx).is_some();
+        let grid = grid
+            .on_action(cx.listener(|this, _: &CopySelection, _, cx| this.copy_selection(cx)))
+            // The window copies its selected text for this one, so it says nothing of the grid.
+            .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy_selection(cx)));
+        if cuts {
+            grid.on_action(cx.listener(|this, _: &Cut, window, cx| {
+                this.copy_selection(cx);
+                this.set_null(&SetNull, window, cx);
+            }))
+        } else {
+            grid
+        }
+    }
+
+    fn copy_selection(&mut self, cx: &mut Context<Self>) {
         let table = self.table.read(cx);
         if let Some(text) = table
             .delegate()

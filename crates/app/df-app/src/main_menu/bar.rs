@@ -16,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::items;
-use crate::grid::Takes;
+use crate::focus::Focus;
 use crate::icons::icon_button;
 use crate::palette::PaletteHost;
 
@@ -45,7 +45,7 @@ struct OpenMenu {
     /// The focus handles of its submenus, drawn or not.
     submenus: Vec<FocusHandle>,
     /// What had the focus before the bar opened its first menu.
-    return_to: Option<FocusHandle>,
+    return_to: Focus,
     _dismissed: Subscription,
 }
 
@@ -64,13 +64,13 @@ impl Bar {
     ) {
         let return_to = match self.open.take() {
             Some(open) => open.return_to,
-            None => window.focused(cx),
+            None => Focus::now(window, cx),
         };
         let menu: Menu = commands::main_menu().swap_remove(index);
-        let grid = Takes::of(return_to.as_ref(), window, cx);
+        let focus = return_to.takes(window, cx);
         let submenus = Rc::new(RefCell::new(Vec::new()));
         let popup = PopupMenu::build(window, cx, |popup, window, cx| {
-            items::fill(popup, &menu, grid, palette, &submenus, window, cx)
+            items::fill(popup, &menu, focus, palette, &submenus, window, cx)
         });
         // Escape, a press outside and a chosen item all dismiss the menu.
         let dismissed = cx.subscribe_in(&popup, window, |bar, _, _: &DismissEvent, window, cx| {
@@ -94,7 +94,7 @@ impl Bar {
         // Focus that a press outside the menu has moved elsewhere stays there.
         if window.focused(cx).is_none() || open.popup.focus_handle(cx).contains_focused(window, cx)
         {
-            match open.return_to {
+            match open.return_to.handle {
                 Some(handle) => handle.focus(window, cx),
                 None => window.blur(cx),
             }
