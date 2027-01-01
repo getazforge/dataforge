@@ -1,7 +1,7 @@
 //! What the form of the selected node shows: its inputs, its boxes and the columns it
 //! picks, each marked when it keeps the table from being created.
 
-use df_core::{ColumnId, Field, Part};
+use df_core::{ColumnId, DraftColumn, Field, Part};
 use df_driver_api::Engine;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
@@ -44,16 +44,7 @@ impl TableDesigner {
 
     /// A control that takes the width left, with a border when `field` is wrong.
     pub(super) fn mark(&self, field: Option<Field>, control: impl IntoElement, cx: &App) -> Div {
-        let wrong = field.is_some_and(|field| self.wrong(field));
-        div()
-            .flex_1()
-            .min_w_0()
-            .rounded_md()
-            .when(wrong, |control| {
-                control.border_1().border_color(cx.theme().danger)
-            })
-            .text_color(cx.theme().foreground)
-            .child(control)
+        outlined(field.is_some_and(|field| self.wrong(field)), control, cx)
     }
 
     /// The row of a text of the draft, when the form on screen has it.
@@ -62,17 +53,16 @@ impl TableDesigner {
         Some(self.marked(slot.label(), slot.field(), input, cx))
     }
 
-    fn toggle(
+    /// A box for something that is or is not; `fixed` when it cannot be changed.
+    pub(super) fn checkbox(
         &self,
-        id: &'static str,
-        label: &'static str,
+        id: impl Into<ElementId>,
         checked: bool,
         fixed: bool,
         set: impl Fn(&mut Self, bool) + 'static,
         cx: &mut Context<Self>,
-    ) -> Div {
-        let checkbox = Checkbox::new(id)
-            .label(label)
+    ) -> Checkbox {
+        Checkbox::new(id)
             .checked(checked)
             .disabled(self.running || fixed || self.locked().is_some())
             .on_click(cx.listener(move |this, &checked, _, cx| {
@@ -80,8 +70,36 @@ impl TableDesigner {
                 // A key's name depends on its kind.
                 this.lock_inputs(cx);
                 this.changed(cx);
-            }));
-        check_row(checkbox)
+            }))
+    }
+
+    fn toggle(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        checked: bool,
+        set: impl Fn(&mut Self, bool) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        check_row(self.checkbox(id, checked, false, set, cx).label(label))
+    }
+
+    /// Whether the column at `at` takes nulls.
+    pub(super) fn not_null_box(
+        &self,
+        id: impl Into<ElementId>,
+        at: usize,
+        column: &DraftColumn,
+        cx: &mut Context<Self>,
+    ) -> Checkbox {
+        // An identity is never null, but for SQLite's.
+        let fixed = self.engine != Engine::Sqlite && self.draft.has_identity(self.engine, column);
+        let set = move |this: &mut Self, checked| {
+            if let Some(column) = this.draft.columns.get_mut(at) {
+                column.not_null = checked;
+            }
+        };
+        self.checkbox(id, column.not_null, fixed, set, cx)
     }
 
     /// A button with the one chosen of `options`, which lists them. `refusal` is why none
@@ -174,24 +192,12 @@ impl TableDesigner {
                 let id = column.id;
                 push(text(Slot::Name, cx));
                 push(text(Slot::Type, cx));
-                push(Some(self.toggle(
-                    "designer-not-null",
-                    "Not null",
-                    column.not_null,
-                    // An identity is never null, but for SQLite's.
-                    self.engine != Engine::Sqlite && self.draft.has_identity(self.engine, column),
-                    move |this, checked| {
-                        if let Some(column) = this.draft.columns.get_mut(at) {
-                            column.not_null = checked;
-                        }
-                    },
-                    cx,
-                )));
+                let not_null = self.not_null_box("designer-not-null", at, column, cx);
+                push(Some(check_row(not_null.label("Not null"))));
                 push(Some(self.toggle(
                     "designer-primary-key",
                     "Primary key",
                     self.draft.in_primary_key(id),
-                    false,
                     move |this, checked| this.draft.set_in_primary_key(id, checked),
                     cx,
                 )));
@@ -210,7 +216,6 @@ impl TableDesigner {
                     "designer-primary-key",
                     "Primary key",
                     key.primary,
-                    false,
                     move |this, checked| this.draft.set_primary_key(at, checked),
                     cx,
                 )));
@@ -263,7 +268,6 @@ impl TableDesigner {
                     "designer-unique",
                     "Unique",
                     index.unique,
-                    false,
                     move |this, checked| {
                         if let Some(index) = this.draft.indexes.get_mut(at) {
                             index.unique = checked;
@@ -273,6 +277,7 @@ impl TableDesigner {
                 )));
             }
             Node::Item(Part::Check, _) => push(text(Slot::Expression, cx)),
+            Node::Folder(Part::Column) => return v_flex().child(self.columns_grid(cx)),
             Node::Folder(_) | Node::Removed(..) => {}
         }
         let locked = self.locked().map(|definition| {
@@ -280,6 +285,19 @@ impl TableDesigner {
         });
         v_flex().gap_2().children(rows).children(locked)
     }
+}
+
+/// A control that takes the width left, with a border when it is `wrong`.
+pub(super) fn outlined(wrong: bool, control: impl IntoElement, cx: &App) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .rounded_md()
+        .when(wrong, |control| {
+            control.border_1().border_color(cx.theme().danger)
+        })
+        .text_color(cx.theme().foreground)
+        .child(control)
 }
 
 /// Puts `item` last in the list, or takes it out.

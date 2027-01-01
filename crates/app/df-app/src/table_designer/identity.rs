@@ -12,6 +12,10 @@ use super::form::Slot;
 use super::{Node, TableDesigner};
 use crate::form_layout::{check_row, row};
 
+/// The two identities of PostgreSQL.
+pub(super) const ALWAYS: &str = "generated always";
+pub(super) const BY_DEFAULT: &str = "by default";
+
 /// Where an identity keeps the number that `slot` edits.
 pub(super) fn number_of(slot: Slot) -> Option<fn(&mut Identity) -> &mut String> {
     match slot {
@@ -37,13 +41,22 @@ impl TableDesigner {
         }
     }
 
-    pub(super) fn identity_number(&self, slot: Slot) -> Option<String> {
+    pub(super) fn identity_number(&self, node: Node, slot: Slot) -> Option<String> {
         let of = number_of(slot)?;
-        let Node::Item(Part::Column, at) = self.selected else {
+        let Node::Item(Part::Column, at) = node else {
             return None;
         };
         let mut identity = self.draft.columns.get(at)?.identity.clone()?;
         Some(std::mem::take(of(&mut identity)))
+    }
+
+    /// What the engine calls it.
+    pub(super) fn identity_label(&self) -> &'static str {
+        match self.engine {
+            Engine::Postgres | Engine::SqlServer => "Identity",
+            Engine::Sqlite => "Autoincrement",
+            _ => "Auto increment",
+        }
     }
 
     pub(super) fn identity_rows(&self, at: usize, cx: &mut Context<Self>) -> Vec<Div> {
@@ -56,8 +69,8 @@ impl TableDesigner {
             Engine::Postgres => {
                 let options = vec![
                     ("none", None),
-                    ("generated always", Some(true)),
-                    ("by default", Some(false)),
+                    (ALWAYS, Some(true)),
+                    (BY_DEFAULT, Some(false)),
                 ];
                 let chosen = column.identity.as_ref().map(|identity| identity.always);
                 let set = move |this: &mut Self,
@@ -67,16 +80,12 @@ impl TableDesigner {
                     this.choose_identity(at, always, window, cx);
                 };
                 let id = "designer-identity";
-                row("Identity").child(self.choice_menu(id, options, chosen, refusal, set, cx))
+                row(self.identity_label())
+                    .child(self.choice_menu(id, options, chosen, refusal, set, cx))
             }
-            engine => {
-                let label = match engine {
-                    Engine::SqlServer => "Identity",
-                    Engine::Sqlite => "Autoincrement",
-                    _ => "Auto increment",
-                };
+            _ => {
                 let checkbox = Checkbox::new("designer-identity")
-                    .label(label)
+                    .label(self.identity_label())
                     .checked(chosen)
                     .disabled(self.running || refusal.is_some())
                     .when_some(refusal, |checkbox, why| checkbox.tooltip(why))

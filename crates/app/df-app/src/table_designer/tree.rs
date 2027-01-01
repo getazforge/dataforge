@@ -271,24 +271,37 @@ impl TableDesigner {
             .children(restore)
     }
 
+    /// The colour of a node's name and what is said after it: what the script does to it,
+    /// or that something in it is `wrong`.
+    pub(super) fn node_state(
+        &self,
+        node: Node,
+        wrong: bool,
+        cx: &App,
+    ) -> (Option<Hsla>, &'static str) {
+        let theme = cx.theme();
+        if wrong {
+            return (Some(theme.danger), " (wrong)");
+        }
+        match node {
+            Node::Item(part, at) => match self.draft.status(part, at) {
+                Status::New => (Some(theme.success), " (new)"),
+                Status::Changed => (Some(theme.warning), " (changed)"),
+                Status::Unchanged => (None, ""),
+            },
+            Node::Removed(..) => (Some(theme.muted_foreground), " (removed)"),
+            Node::Table | Node::Folder(_) => (None, ""),
+        }
+    }
+
     fn node_row(&self, row: usize, node: Node, wrong: bool, cx: &mut Context<Self>) -> Div {
         let (name, detail) = self.node_text(node);
-        let theme = cx.theme();
-        let (muted, danger) = (theme.muted_foreground, theme.danger);
-        let (success, warning) = (theme.success, theme.warning);
+        let (color, state) = self.node_state(node, wrong, cx);
+        let muted = cx.theme().muted_foreground;
         let (depth, icon) = match node {
             Node::Table => (0., IconName::Table2),
             Node::Folder(_) => (1., IconName::Folder),
             Node::Item(part, _) | Node::Removed(part, _) => (2., part_icon(part)),
-        };
-        let (color, state) = match node {
-            Node::Item(part, at) => match self.draft.status(part, at) {
-                Status::New => (Some(success), " (new)"),
-                Status::Changed => (Some(warning), " (changed)"),
-                Status::Unchanged => (None, ""),
-            },
-            Node::Removed(..) => (Some(muted), " (removed)"),
-            Node::Table | Node::Folder(_) => (None, ""),
         };
         let label = format!("{name} {detail}").trim().to_owned() + state;
         let content = h_flex()
@@ -302,7 +315,6 @@ impl TableDesigner {
             .when(matches!(node, Node::Removed(..)), |content| {
                 content.line_through()
             })
-            .when(wrong, |content| content.text_color(danger))
             .child(Icon::new(icon).small())
             .child(name)
             .child(div().text_color(muted).child(detail));
