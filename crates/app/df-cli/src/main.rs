@@ -1,5 +1,5 @@
 //! `dataforge-cli`: lists, adds and tests the saved data sources from a terminal, and runs
-//! queries on them.
+//! queries and exports on them.
 
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;

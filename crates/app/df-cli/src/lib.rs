@@ -3,6 +3,7 @@
 
 mod arguments;
 mod console;
+mod export;
 mod failure;
 mod query;
 mod results;
@@ -29,6 +30,10 @@ pub async fn run(
         Command::List => sources::list(store, json),
         Command::Add(new) => sources::add(store, new, console.password, json),
         Command::Test { name } => sources::test(store, &name, console.password, json).await,
+        Command::Export(export) => {
+            let ran = export::run(store, export, json, console.password, console.remarks).await;
+            Ok(ran.map_err(|failure| failure.text(json))?)
+        }
         Command::Query(query) => {
             let ran = query::run(store, query, console).await;
             return ran.map_err(|failure| failure.text(json));

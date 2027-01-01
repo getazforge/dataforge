@@ -4,6 +4,7 @@
 // The helpers outside the test functions need these.
 #![allow(clippy::unwrap_used)]
 
+mod export;
 mod query;
 mod sources;
 
