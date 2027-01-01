@@ -82,7 +82,7 @@ impl DataSourcesPanel {
                 .outline()
                 .small()
                 .label("Trust")
-                .on_click(cx.listener(|this, _, _, cx| this.trust_host(cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.trust_host(window, cx)))
         });
         h_flex()
             .flex_none()
@@ -98,7 +98,7 @@ impl DataSourcesPanel {
                     .label("Test connection")
                     .loading(testing)
                     .disabled(testing || self.shown_source().is_none() || self.picker.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| this.start_test(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.start_test(window, cx))),
             )
             .children(trust)
             .child(div().flex_1().min_w_0().children(self.outcome(cx)))

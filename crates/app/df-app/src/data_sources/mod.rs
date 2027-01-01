@@ -15,6 +15,7 @@ mod picker;
 mod properties;
 mod sections;
 mod session;
+mod testing;
 #[cfg(test)]
 pub(crate) mod tests;
 mod view;

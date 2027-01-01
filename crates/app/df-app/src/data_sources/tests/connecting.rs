@@ -12,7 +12,7 @@ use crate::data_sources::form::Field;
 use crate::workspace::tests::Folder;
 
 /// Waits for the test, which runs on a thread the test executor knows nothing of.
-fn outcome(panel: &Entity<DataSourcesPanel>, cx: &mut VisualTestContext) -> String {
+pub(super) fn outcome(panel: &Entity<DataSourcesPanel>, cx: &mut VisualTestContext) -> String {
     let started = Instant::now();
     loop {
         cx.run_until_parked();
@@ -62,8 +62,8 @@ fn an_edit_or_another_source_drops_a_running_test(cx: &mut TestAppContext) {
     click("source-apply", cx);
     add("lite", cx);
     let test = |cx: &mut VisualTestContext| {
-        panel.update(cx, |panel, cx| {
-            panel.start_test(cx);
+        panel.update_in(cx, |panel, window, cx| {
+            panel.start_test(window, cx);
             assert!(matches!(panel.test, Some(Test::Running(_))));
         });
     };

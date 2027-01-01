@@ -32,6 +32,7 @@ pub(crate) fn profile(
                 read_only: false,
                 ssl_mode: SslMode::Disable,
                 properties: Vec::new(),
+                trusted_certificate: None,
             },
             password: Some(SecretRef::new(name)),
             application_name: None,

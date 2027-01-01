@@ -1,11 +1,11 @@
-//! What happens around the panels: notices to show, passwords to ask for, and what the
-//! explorer wants of the other panels.
+//! What happens around the panels: notices to show, questions to ask the user, and what
+//! the explorer wants of the other panels.
 
 use gpui_kit::*;
 use tokio::sync::oneshot;
 
 use super::{Setup, Workspace};
-use crate::backend::{PasswordRequest, Sources};
+use crate::backend::{CertificateRequest, PasswordRequest, Question, Sources};
 use crate::explorer::{
     AddDataSourceRequested, CompareRequested, DataSourcesRequested, DesignerRequested,
     DiagramRequested, DisconnectRequested, ExplorerPanel, NewQueryFileRequested, NewQueryRequested,
@@ -13,7 +13,7 @@ use crate::explorer::{
 };
 use crate::notifications::{self, Notice};
 use crate::output::{Opened, OutputPanel};
-use crate::{password_prompt, source_label};
+use crate::{certificate_prompt, password_prompt, source_label};
 
 /// Stop with the workspace.
 pub(super) struct Events {
@@ -30,7 +30,7 @@ pub(super) struct Events {
     _designer: Subscription,
     _diagram: Subscription,
     _structure: Subscription,
-    _passwords: Task<()>,
+    _questions: Task<()>,
 }
 
 pub(super) fn watch(
@@ -149,37 +149,76 @@ pub(super) fn watch(
         _new_query: new_query,
         _add_data_source: add_data_source,
         _change_source: change_source,
-        _passwords: ask_passwords(&setup.sources, window, cx),
+        _questions: ask_questions(&setup.sources, window, cx),
     }
 }
 
-/// Asks for the passwords the sessions need, one at a time.
-fn ask_passwords(
+/// Asks the user what the sessions need to open, one question at a time.
+fn ask_questions(
     sources: &Entity<Sources>,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Task<()> {
-    let requests = sources.read(cx).password_requests();
-    cx.spawn_in(window, async move |_, cx| {
-        let mut requests = requests.lock().await;
-        while let Some(PasswordRequest { source, reply }) = requests.recv().await {
-            // Its session has been given up while another was asked about.
-            if reply.is_closed() {
-                continue;
-            }
-            let (answer, answered) = oneshot::channel();
-            let asked = cx.update(|window, cx| {
-                let answer = move |password, _: &mut Window, _: &mut App| {
-                    // Not waited for only while the window closes.
-                    let _ = answer.send(password);
-                };
-                password_prompt::ask(source.into(), "Connect", answer, window, cx);
-            });
+    let questions = sources.read(cx).questions();
+    cx.spawn_in(window, async move |this, cx| {
+        let mut questions = questions.lock().await;
+        while let Some(question) = questions.recv().await {
+            // A session may have been given up while another was asked about, or while it is
+            // itself, with its console: nobody waits for the reply then.
+            let asked = match question {
+                Question::Password(request) if !request.reply.is_closed() => {
+                    ask_password(request, cx).await
+                }
+                Question::Certificate(request) if !request.reply.is_closed() => {
+                    ask_certificate(request, &this, cx).await
+                }
+                _ => continue,
+            };
+            // The window is gone.
             if asked.is_err() {
                 return;
             }
-            // The session may have been given up meanwhile, with its console.
-            let _ = reply.send(answered.await.ok().flatten());
         }
     })
+}
+
+async fn ask_password(request: PasswordRequest, cx: &mut AsyncWindowContext) -> Result<()> {
+    let (answer, answered) = oneshot::channel();
+    cx.update(|window, cx| {
+        let answer = move |password, _: &mut Window, _: &mut App| {
+            // Not waited for only while the window closes.
+            let _ = answer.send(password);
+        };
+        password_prompt::ask(request.source.into(), "Connect", answer, window, cx);
+    })?;
+    let _ = request.reply.send(answered.await.ok().flatten());
+    Ok(())
+}
+
+/// Saves a certificate the user trusts before its session connects again.
+async fn ask_certificate(
+    request: CertificateRequest,
+    workspace: &WeakEntity<Workspace>,
+    cx: &mut AsyncWindowContext,
+) -> Result<()> {
+    let CertificateRequest {
+        server,
+        certificate,
+        reply,
+    } = request;
+    let (answer, answered) = oneshot::channel();
+    cx.update(|window, cx| {
+        let answer = move |trust, _: &mut Window, _: &mut App| {
+            let _ = answer.send(trust);
+        };
+        certificate_prompt::ask(&server, &certificate, answer, window, cx);
+    })?;
+    let trusted = answered.await.unwrap_or(false)
+        && workspace.update(cx, |workspace, cx| {
+            workspace.windows.update(cx, |windows, cx| {
+                windows.trust_certificate(&server, &certificate.pem, cx)
+            })
+        })?;
+    let _ = reply.send(trusted);
+    Ok(())
 }

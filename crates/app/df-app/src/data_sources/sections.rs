@@ -1,6 +1,6 @@
 //! The form of a data source: its name and colour, and one section of its fields at a time.
 
-use df_core::connection::{Exposure, SavedProfile};
+use df_core::connection::{Exposure, SavedProfile, certificate_fingerprint};
 use df_driver_api::Engine;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::checkbox::Checkbox;
@@ -136,7 +136,9 @@ impl DataSourcesPanel {
             .children(exposure.map(|exposure| exposure_mark::named_mark(exposure, cx)));
         let checked = takes_root_cert(&config.ssl_mode);
         let root_cert = self.labelled(Field::RootCert, config.engine, !checked, cx);
-        vec![mode, root_cert]
+        let trusted = config.trusted_certificate.as_deref();
+        let trusted = trusted.map(|pem| trusted_row(pem, cx));
+        [mode, root_cert].into_iter().chain(trusted).collect()
     }
 
     fn options(&self, saved: &SavedProfile, cx: &mut Context<Self>) -> Vec<Div> {
@@ -237,6 +239,22 @@ impl DataSourcesPanel {
 
 fn error_row(id: &'static str, error: SharedString, cx: &App) -> Div {
     row("").child(line(id, error).text_color(cx.theme().danger))
+}
+
+/// The one certificate the server is held to, by its fingerprint.
+fn trusted_row(pem: &str, cx: &mut Context<DataSourcesPanel>) -> Div {
+    let shown = certificate_fingerprint(pem).unwrap_or_else(|| "Unreadable".to_owned());
+    row("Trusted certificate")
+        .child(
+            line("source-trusted-certificate", shown.into())
+                .flex_1()
+                .min_w_0(),
+        )
+        .child(
+            icon_button("source-untrust", IconName::Close, "Remove")
+                .xsmall()
+                .on_click(cx.listener(|this, _, _, cx| this.set_trusted_certificate(None, cx))),
+        )
 }
 
 fn choice(id: &'static str, state: &Choice, label: &'static str) -> Div {
