@@ -1,13 +1,14 @@
 //! A session that runs nothing, for tests of what reaches the server.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use df_driver_api::{
-    Canceller, Closer, Column, DriverError, ErrorKind, ExecOutcome, Row, RowStream, SchemaDefaults,
-    SchemaObjects, SequenceDefinition, ServerInfo, Session, TableDefinition, TableDetails,
-    TypeDefinition, ViewDefinition,
+    Canceller, Closer, Column, DriverError, ErrorKind, ExecOutcome, Row, RowSet, RowStream,
+    SchemaDefaults, SchemaObjects, SequenceDefinition, ServerInfo, Session, TableDefinition,
+    TableDetails, TypeDefinition, ViewDefinition,
 };
 
 /// Has the schemas `a`, `b` and `more_schemas`, empty unless a test fills the catalog, and records what
@@ -29,6 +30,8 @@ pub(crate) struct Scripted {
     pub(crate) types: Vec<TypeDefinition>,
     /// The result a scan streams; a scan is refused without one.
     pub(crate) result: Option<(Vec<Column>, Vec<Row>)>,
+    /// The rows of the next statements executed, in order; the rest return none.
+    pub(crate) answers: VecDeque<RowSet>,
     pub(crate) cancelled: Arc<Cancelled>,
     pub(crate) closed: Arc<Closed>,
 }
@@ -85,7 +88,10 @@ impl Session for Scripted {
         _max_rows: usize,
     ) -> Result<ExecOutcome, DriverError> {
         self.sent.push(sql.to_owned());
-        Ok(ExecOutcome::Command { rows_affected: 0 })
+        Ok(match self.answers.pop_front() {
+            Some(set) => ExecOutcome::Rows(set),
+            None => ExecOutcome::Command { rows_affected: 0 },
+        })
     }
 
     async fn scan(&mut self, sql: &str) -> Result<Box<dyn RowStream + '_>, DriverError> {

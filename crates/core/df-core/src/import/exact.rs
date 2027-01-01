@@ -84,7 +84,15 @@ impl Columns {
             None => columns.iter().map(Some).collect(),
         };
         let column = |c: &ColumnInfo| Column::new(engine, &c.name, &c.type_name);
-        Ok(Self(found.into_iter().map(|c| c.map(column)).collect()))
+        let mut columns: Vec<_> = found.into_iter().map(|c| c.map(column)).collect();
+        if engine == Engine::Postgres {
+            let mut types = postgres::Types::default();
+            for column in columns.iter_mut().flatten() {
+                let takes = types.takes(session, &column.type_name).await?;
+                column.takes = Takes::Postgres(takes);
+            }
+        }
+        Ok(Self(columns))
     }
 
     pub fn written(&self) -> Vec<Written> {
