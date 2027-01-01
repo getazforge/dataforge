@@ -12,10 +12,6 @@ use super::form::Slot;
 use super::{Node, TableDesigner};
 use crate::form_layout::{check_row, row};
 
-/// The two identities of PostgreSQL.
-pub(super) const ALWAYS: &str = "generated always";
-pub(super) const BY_DEFAULT: &str = "by default";
-
 /// Where an identity keeps the number that `slot` edits.
 pub(super) fn number_of(slot: Slot) -> Option<fn(&mut Identity) -> &mut String> {
     match slot {
@@ -69,8 +65,8 @@ impl TableDesigner {
             Engine::Postgres => {
                 let options = vec![
                     ("none", None),
-                    (ALWAYS, Some(true)),
-                    (BY_DEFAULT, Some(false)),
+                    ("generated always", Some(true)),
+                    ("by default", Some(false)),
                 ];
                 let chosen = column.identity.as_ref().map(|identity| identity.always);
                 let set = move |this: &mut Self,

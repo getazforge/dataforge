@@ -60,12 +60,16 @@ fn definition() -> TableDefinition {
 
 /// Answers the request for the table's definition.
 fn answer(commands: &mut Commands, cx: &mut VisualTestContext) {
+    answer_with(definition(), commands, cx);
+}
+
+fn answer_with(definition: TableDefinition, commands: &mut Commands, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     let BrowseCommand::TableDefinition(schema, table, reply) = next_browse(commands) else {
         panic!("expected the table to be read");
     };
     assert_eq!((schema.as_str(), table.as_str()), ("s", "t"));
-    reply.send(Ok(definition())).expect("the designer waits");
+    reply.send(Ok(definition)).expect("the designer waits");
     cx.run_until_parked();
 }
 
@@ -262,12 +266,20 @@ fn a_table_has_one_designer_which_comes_to_the_front(cx: &mut TestAppContext) {
 
 /// The designer of `s.t` on an `engine` server, with the grid of its columns on screen.
 fn open_grid(engine: Engine, cx: &mut TestAppContext) -> &'static mut VisualTestContext {
+    open_grid_of(definition(), engine, cx)
+}
+
+fn open_grid_of(
+    definition: TableDefinition,
+    engine: Engine,
+    cx: &mut TestAppContext,
+) -> &'static mut VisualTestContext {
     let target = Target::Table {
         name: "t".to_owned(),
         add: None,
     };
     let (mut commands, cx) = open_on(engine, target, cx);
-    answer(&mut commands, cx);
+    answer_with(definition, &mut commands, cx);
     press_node(1, cx);
     cx
 }
@@ -346,4 +358,36 @@ fn a_name_of_the_grid_selects_its_column_removed_or_not(cx: &mut TestAppContext)
     press("designer-restore", cx);
     press_node(1, cx);
     assert_eq!(grid_name(1, cx).as_deref(), Some("note"));
+}
+
+#[gpui_kit::test]
+fn tab_walks_a_grid_longer_than_the_window(cx: &mut TestAppContext) {
+    let columns = (0..40).map(|at| ColumnDefinition {
+        name: format!("c{at}"),
+        type_name: "text".to_owned(),
+        ..ColumnDefinition::default()
+    });
+    let long = TableDefinition {
+        columns: columns.collect(),
+        ..TableDefinition::default()
+    };
+    let cx = open_grid_of(long, Engine::Postgres, cx);
+    assert!(
+        !shows("designer-type-30", cx),
+        "only what is in sight is drawn"
+    );
+
+    // A row has its type, its box, its default and its comment to stop at.
+    press("designer-type-0", cx);
+    for _ in 0..4 * 30 {
+        keys("tab", cx);
+    }
+    type_text("x", cx);
+    assert_eq!(grid_name(30, cx).as_deref(), Some("c30 (changed)"));
+
+    for _ in 0..4 * 25 {
+        keys("shift-tab", cx);
+    }
+    type_text("x", cx);
+    assert_eq!(grid_name(5, cx).as_deref(), Some("c5 (changed)"));
 }

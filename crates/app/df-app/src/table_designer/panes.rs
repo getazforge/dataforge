@@ -277,7 +277,7 @@ impl TableDesigner {
                 )));
             }
             Node::Item(Part::Check, _) => push(text(Slot::Expression, cx)),
-            Node::Folder(Part::Column) => return v_flex().child(self.columns_grid(cx)),
+            Node::Folder(Part::Column) => return v_flex().size_full().child(self.columns_grid(cx)),
             Node::Folder(_) | Node::Removed(..) => {}
         }
         let locked = self.locked().map(|definition| {

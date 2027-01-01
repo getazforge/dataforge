@@ -1,6 +1,8 @@
 //! The inputs of the form on screen: which texts of the draft each node has, what is
 //! typed in them, which goes into the draft at once, and what they offer.
 
+use std::ops::Range;
+
 use df_core::{DraftColumn, Field, Part};
 use df_driver_api::Engine;
 use gpui_kit::*;
@@ -102,11 +104,14 @@ pub(super) fn column_text(column: &DraftColumn, slot: Slot) -> &String {
 #[derive(Default)]
 pub(super) struct Form {
     pub inputs: Vec<(Node, Slot, Entity<SuggestInput>)>,
+    /// Of the grid of the columns, with the rows it drew last.
+    pub scroll: UniformListScrollHandle,
+    pub drawn: Range<usize>,
     _events: Vec<Subscription>,
 }
 
 impl Form {
-    fn input(&self, node: Node, slot: Slot) -> Option<&Entity<SuggestInput>> {
+    pub fn input(&self, node: Node, slot: Slot) -> Option<&Entity<SuggestInput>> {
         let mut inputs = self.inputs.iter();
         let found = inputs.find(|(of, its, _)| (*of, *its) == (node, slot));
         found.map(|(_, _, input)| input)
@@ -159,11 +164,6 @@ impl TableDesigner {
                 slots.map(move |slot| (Node::Item(Part::Column, at), slot))
             })
             .collect()
-    }
-
-    /// The input of a text of `node`, which the grid of the columns has for each.
-    pub(super) fn input_of(&self, node: Node, slot: Slot) -> Option<&Entity<SuggestInput>> {
-        self.form.input(node, slot)
     }
 
     fn value(&self, node: Node, slot: Slot) -> String {
@@ -252,47 +252,6 @@ impl TableDesigner {
         self.changed(cx);
     }
 
-    fn write_foreign_key(
-        &mut self,
-        at: usize,
-        slot: Slot,
-        value: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let named = |column: &&DraftColumn| !value.is_empty() && column.name == value;
-        let column = self.draft.columns.iter().find(named).map(|of| of.id);
-        let Some(key) = self.draft.foreign_keys.get_mut(at) else {
-            return;
-        };
-        match slot {
-            Slot::RefSchema => key.ref_schema = value,
-            Slot::RefTable => key.ref_table = value,
-            Slot::Column(ix) => {
-                if let Some(pair) = key.pairs.get_mut(ix) {
-                    pair.column = column;
-                }
-            }
-            Slot::TargetColumn(ix) => {
-                if let Some(pair) = key.pairs.get_mut(ix) {
-                    pair.target = value;
-                }
-            }
-            _ => key.name = value,
-        }
-        if matches!(slot, Slot::RefSchema | Slot::RefTable) {
-            // The columns picked belong to the table left.
-            for (ix, pair) in key.pairs.iter_mut().enumerate() {
-                pair.target.clear();
-                let input = self.form.input(self.selected, Slot::TargetColumn(ix));
-                if let Some(input) = input.map(|input| input.read(cx).input.clone()) {
-                    input.update(cx, |input, cx| input.set_value("", window, cx));
-                }
-            }
-        }
-        self.offer(window, cx);
-    }
-
     /// Makes the inputs of the selected node.
     pub(super) fn open_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut form = Form::default();
@@ -313,6 +272,13 @@ impl TableDesigner {
                     SuggestEvent::Enter => this.enter(window, cx),
                 },
             ));
+            if let Node::Item(_, row) = node
+                && node != self.selected
+            {
+                let focus = input.read(cx).focus_handle(cx);
+                let revealed = cx.on_focus(&focus, window, move |this, _, _| this.reveal(row));
+                form._events.push(revealed);
+            }
             form.inputs.push((node, slot, input));
         }
         self.form = form;

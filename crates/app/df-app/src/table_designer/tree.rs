@@ -43,7 +43,7 @@ impl Node {
 
 impl TableDesigner {
     /// The nodes from top to bottom.
-    fn nodes(&self) -> Vec<Node> {
+    pub(super) fn nodes(&self) -> Vec<Node> {
         let folders = FOLDERS.iter().flat_map(|&(part, _)| {
             let items = (0..self.draft.len(part)).map(move |at| Node::Item(part, at));
             let removed = self.draft.removed(part).into_iter();

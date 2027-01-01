@@ -121,7 +121,17 @@ impl Render for TableDesigner {
                         .min_w_0()
                         .overflow_y_scroll()
                         .p_3()
-                        .child(div().when(!grid, |page| page.max_w(PAGE_WIDTH)).child(form)),
+                        .child(
+                            div()
+                                .map(|page| {
+                                    if grid {
+                                        page.size_full()
+                                    } else {
+                                        page.max_w(PAGE_WIDTH)
+                                    }
+                                })
+                                .child(form),
+                        ),
                 ),
             )
             .child(
@@ -140,7 +150,7 @@ impl Render for TableDesigner {
 
 impl WindowView for TableDesigner {
     const NAME: &'static str = "table_designer";
-    const SIZE: Size<Pixels> = size(px(800.), px(800.));
+    const SIZE: Size<Pixels> = size(px(960.), px(800.));
 
     fn title(&self) -> SharedString {
         format!("{} [{}]", self.name(), self.backend.source_name()).into()
