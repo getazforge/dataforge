@@ -5,9 +5,7 @@ use df_driver_api::{ConnectionConfig, Engine};
 
 use super::{AiError, Assistant, reads};
 use crate::connection::{AiAccess, ConnectionProfile, PasswordStorage, SavedProfile};
-use crate::connection_form::{UrlEngine, default_ssl_mode, free_name};
-
-const SQL_SERVER_PORT: u16 = 1433;
+use crate::connection_form::{check_address, default_port, default_ssl_mode, free_name};
 
 const NO_SECRETS: &str = "give the host, database and user each on its own, without a password \
                           or a connection URI; the user types the password in DataForge";
@@ -39,8 +37,8 @@ impl Assistant {
             new.name.clone().unwrap_or_else(|| default_name(&new)),
             &taken,
         );
-        let port = new.port.unwrap_or_else(|| default_port(new.engine));
         let server = new.engine != Engine::Sqlite;
+        let port = new.port.or(default_port(new.engine)).filter(|_| server);
         let profile = ConnectionProfile {
             config: ConnectionConfig {
                 name: name.clone(),
@@ -48,7 +46,7 @@ impl Assistant {
                 ssl_mode: default_ssl_mode(new.engine, &new.host),
                 host: if server { new.host } else { String::new() },
                 host_addr: None,
-                port: if server { port } else { 0 },
+                port: port.unwrap_or(0),
                 database: new.database,
                 user: new.user.filter(|user| server && !user.is_empty()),
                 read_only: false,
@@ -82,7 +80,7 @@ fn check(new: &NewSource) -> Result<(), AiError> {
         user: new.user.as_deref().unwrap_or_default(),
     };
     texts.refuse_secrets(new.engine)?;
-    check_address(new.engine, &new.host, &new.database)
+    Ok(check_address(new.engine, &new.host, &new.database)?)
 }
 
 /// What the assistant wrote of a data source, empty where it wrote nothing.
@@ -116,17 +114,6 @@ pub(super) fn is_uri(text: &str) -> bool {
     text.contains("://") || text.chars().any(char::is_control)
 }
 
-pub(super) fn check_address(engine: Engine, host: &str, database: &str) -> Result<(), AiError> {
-    match engine {
-        Engine::Sqlite if database.is_empty() => {
-            Err(AiError::Refused("SQLite needs the database file"))
-        }
-        Engine::Sqlite => Ok(()),
-        _ if host.is_empty() => Err(AiError::Refused("a server needs a host")),
-        _ => Ok(()),
-    }
-}
-
 fn default_name(new: &NewSource) -> String {
     match (new.engine, new.database.as_str()) {
         (Engine::Sqlite, path) => std::path::Path::new(path).file_stem().map_or_else(
@@ -136,8 +123,4 @@ fn default_name(new: &NewSource) -> String {
         (_, "") => new.host.clone(),
         (_, database) => format!("{database}@{}", new.host),
     }
-}
-
-fn default_port(engine: Engine) -> u16 {
-    UrlEngine::from_engine(engine).map_or(SQL_SERVER_PORT, UrlEngine::default_port)
 }

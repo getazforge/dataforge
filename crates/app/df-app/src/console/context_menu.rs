@@ -3,14 +3,14 @@
 
 use df_core::commands;
 use df_core::keymap::{Chord, Key};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Copy, Cut, Paste, SelectAll};
+use gpui_kit::component::input::SelectAll;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
 use super::ConsolePanel;
 use super::commands::{Available, ConsoleCommand};
-use crate::popup::{self, after_menu, command_icon, menu_item};
+use crate::focus::EditCommand;
+use crate::popup::{self, after_menu, command_icon, command_item, menu_item};
 use crate::preferences;
 use crate::query_history::ShowQueryHistory;
 
@@ -46,38 +46,12 @@ impl Builder {
         let selected = self.selected;
         let menu = self
             .commands(menu, &["execute", "run_script", "explain"], cx)
-            .separator()
-            .item(
-                self.edit(
-                    "cut",
-                    "Cut",
-                    IconName::Scissors,
-                    Chord::ctrl(Key::Char('X')),
-                    Cut,
-                )
-                .disabled(!selected),
-            )
-            .item(
-                self.edit(
-                    "copy",
-                    "Copy",
-                    IconName::Copy,
-                    Chord::ctrl(Key::Char('C')),
-                    Copy,
-                )
-                .disabled(!selected),
-            )
-            .item(self.edit(
-                "paste",
-                "Paste",
-                IconName::Clipboard,
-                Chord::ctrl(Key::Char('V')),
-                Paste,
-            ))
+            .separator();
+        let menu = self
+            .clipboard(menu, cx)
             .item(self.edit(
                 "select-all",
                 "Select all",
-                None,
                 Chord::ctrl(Key::Char('A')),
                 SelectAll,
             ))
@@ -108,7 +82,6 @@ impl Builder {
         menu.separator().item(self.edit(
             "query-history",
             "Query history",
-            None,
             Chord::ctrl_alt(Key::Char('E')),
             ShowQueryHistory,
         ))
@@ -141,24 +114,41 @@ impl Builder {
             })
     }
 
+    /// Cut, copy and paste, as the registry has them.
+    fn clipboard(&self, menu: PopupMenu, cx: &App) -> PopupMenu {
+        commands::commands()
+            .iter()
+            .filter_map(|command| Some((command, EditCommand::of(command)?)))
+            .filter(|(_, edit)| !matches!(edit, EditCommand::Undo | EditCommand::Redo))
+            .fold(menu, |menu, (command, edit)| {
+                let lacks_selection = edit != EditCommand::Paste && !self.selected;
+                let item = self.sends(command_item(command, cx), edit.action());
+                menu.item(item.disabled(lacks_selection))
+            })
+    }
+
     /// An item that sends `action` to the editor.
     fn edit(
         &self,
         id: &'static str,
         title: &'static str,
-        icon: impl Into<Option<IconName>>,
         chord: Chord,
-        action: impl gpui_kit::Action + Clone,
+        action: impl gpui_kit::Action,
     ) -> PopupMenuItem {
+        let item = menu_item(id, title, None, Some(chord.into()));
+        self.sends(item, Box::new(action))
+    }
+
+    fn sends(&self, item: PopupMenuItem, action: Box<dyn gpui_kit::Action>) -> PopupMenuItem {
         let console = self.console.clone();
-        menu_item(id, title, icon.into(), Some(chord.into())).on_click(move |_, window, cx| {
-            let (console, action) = (console.clone(), action.clone());
+        item.on_click(move |_, window, cx| {
+            let (console, action) = (console.clone(), action.boxed_clone());
             after_menu(window, cx, move |window, cx| {
                 // The console is gone only while its tab closes.
                 let _ = console.update(cx, |console, cx| {
                     console.editor.focus_handle(cx).focus(window, cx);
                 });
-                window.dispatch_action(Box::new(action), cx);
+                window.dispatch_action(action, cx);
             });
         })
     }

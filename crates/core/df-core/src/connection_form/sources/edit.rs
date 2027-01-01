@@ -10,7 +10,7 @@ use super::{DataSourceEditor, Source, SourceId};
 use crate::connection::{
     AiAccess, BundledDriver, ConnectionProfile, PasswordStorage, SavedProfile, SourceLabel,
 };
-use crate::connection_form::{UrlEngine, default_ssl_mode, free_name};
+use crate::connection_form::{default_port, default_ssl_mode, free_name};
 use crate::ddl_source::DdlSource;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -19,6 +19,12 @@ pub enum EditError {
     NameTaken(String),
     #[error("Name required")]
     NameRequired,
+    #[error("Not a host name")]
+    NotAHost,
+    #[error("a server needs a host")]
+    HostRequired,
+    #[error("SQLite needs the database file")]
+    FileRequired,
     #[error("that data source is no longer in the list")]
     UnknownSource,
 }
@@ -27,11 +33,7 @@ impl DataSourceEditor {
     /// Adds a data source for the engine's local server, without a password, under a
     /// name after the engine that no other has.
     pub fn create(&mut self, driver: BundledDriver) -> SourceId {
-        let (host, port) = match (driver.engine, UrlEngine::from_engine(driver.engine)) {
-            (_, Some(engine)) => ("localhost", engine.default_port()),
-            (Engine::Redis, None) => ("localhost", 6379),
-            (_, None) => ("", 0),
-        };
+        let (host, port) = default_port(driver.engine).map_or(("", 0), |port| ("localhost", port));
         let saved = SavedProfile {
             profile: ConnectionProfile {
                 config: ConnectionConfig {

@@ -1,5 +1,5 @@
-//! A script in one transaction that ends with its own `commit` or `rollback and chain`,
-//! on a real server. The SQLite test uses a file of its own; a server's runs when its
+//! A script in one transaction that ends with its own `commit` or `rollback`, or fails
+//! after a `commit and chain`, on a real server. The SQLite test uses a file of its own; a server's runs when its
 //! `DF_TEST_*_PORT` is set.
 
 use df_core::{ParamValues, QueryTab, ScriptMode, TxEnd, TxMode, TxState};
@@ -37,6 +37,44 @@ async fn count(session: &mut dyn Session, table: &str) -> String {
         ExecOutcome::Rows(set) => set.rows[0][0].clone().unwrap(),
         other => panic!("`{sql}`: {other:?}"),
     }
+}
+
+/// Runs a script that fails after a `commit and chain`, then one that ends with its own
+/// `rollback`. The row the first one stored is deleted again.
+async fn says_what_was_stored(
+    session: Box<dyn Session>,
+    config: &ConnectionConfig,
+    other: &mut dyn Session,
+    table: &str,
+) {
+    let engine = config.engine;
+    let stored: u32 = count(other, table).await.parse().unwrap();
+    let mut tab = QueryTab::new(session, config, TxMode::Auto);
+    let insert = format!("insert into {table} values (3)");
+    let cases = [
+        (
+            format!("{insert}; commit and chain; {insert}; select no_such_column"),
+            "rolled back after the last commit: 1 statement stored",
+        ),
+        (
+            format!("{insert}; rollback"),
+            "rolled back: 0 statements stored",
+        ),
+    ];
+    for (script, line) in cases {
+        let run = tab.run_script(&script, ScriptMode::SingleTransaction).await;
+
+        assert!(
+            matches!(run.transaction, Some(TxEnd::RolledBack)),
+            "{engine}: {run:?}"
+        );
+        assert_eq!(run.summary().last().map(String::as_str), Some(line));
+        assert_eq!(tab.tx_state(), TxState::Idle, "{engine}");
+        let now = count(other, table).await;
+        assert_eq!(now, (stored + 1).to_string(), "{engine}: {script}");
+    }
+    let delete = format!("delete from {table} where id = 3");
+    other.execute(&delete, 0).await.unwrap();
 }
 
 /// Runs a script that ends with `rollback and chain`, then the same as typed statements
@@ -91,6 +129,17 @@ async fn sqlite_reports_it() {
 
     let session = sqlite(&config).await;
     commits(session, &config, other.as_mut(), "t", "").await;
+
+    // SQLite has no `and chain`: only the script's own `rollback` is left to check.
+    let mut tab = QueryTab::new(sqlite(&config).await, &config, TxMode::Auto);
+    let script = "insert into t values (3); rollback";
+    let run = tab.run_script(script, ScriptMode::SingleTransaction).await;
+
+    assert!(
+        matches!(run.transaction, Some(TxEnd::RolledBack)),
+        "{run:?}"
+    );
+    assert_eq!(count(other.as_mut(), "t").await, "1");
 }
 
 #[tokio::test]
@@ -114,6 +163,8 @@ async fn postgres_reports_it() {
     commits(session, &config, other.as_mut(), &table, "begin;").await;
     let session = pg(&config, &password).await;
     chains(session, &config, other.as_mut(), &table).await;
+    let session = pg(&config, &password).await;
+    says_what_was_stored(session, &config, other.as_mut(), &table).await;
 
     other.execute(&drop, 0).await.unwrap();
 }
@@ -134,4 +185,5 @@ async fn mysql_reports_it() {
     };
     commits(connect().await, &config, &mut other, &table, "begin;").await;
     chains(connect().await, &config, &mut other, &table).await;
+    says_what_was_stored(connect().await, &config, &mut other, &table).await;
 }

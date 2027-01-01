@@ -135,6 +135,7 @@ pub(super) fn end_run(reply: RunReply, state: TxState, cx: &mut VisualTestContex
             statements: Vec::new(),
             not_run: 0,
             transaction: None,
+            stored_by_chain: 0,
         },
         tx_state: state,
     };

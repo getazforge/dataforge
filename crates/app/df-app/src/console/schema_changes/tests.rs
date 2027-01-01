@@ -63,6 +63,7 @@ fn run(
             statements: vec![result],
             not_run: 0,
             transaction: None,
+            stored_by_chain: 0,
         },
         tx_state: state,
     };
