@@ -1,6 +1,9 @@
 mod background;
 #[cfg(test)]
 mod background_tests;
+mod choose;
+#[cfg(test)]
+mod choose_tests;
 mod commands;
 mod completions;
 #[cfg(test)]
@@ -101,7 +104,7 @@ pub struct Script {
 
 /// The console: a highlighted editor with completion for SQL, a plain one for Redis, and
 /// for MongoDB a plain one that completes names.
-/// Run sends the statement under the caret, or the selection, to the console's own
+/// Run sends the selection, or the statement of the caret's line, to the console's own
 /// session, and Run script the whole text; both fill the console's output. Stop cancels
 /// its run on the server. In manual mode, Commit and Roll back end the transaction.
 pub struct ConsolePanel {
@@ -145,6 +148,8 @@ pub struct ConsolePanel {
     runs: u64,
     /// The result and time of each statement of the last run.
     statement_marks: statement_marks::StatementMarks,
+    /// The statements Execute offers, while it asks which to run.
+    choice: Option<choose::Choice>,
     /// The Find and Replace bar, while it is open.
     find: Option<find::FindBar>,
     /// What the names in the text can stand for.
@@ -184,6 +189,8 @@ impl ConsolePanel {
         commands::bind_keys(cx);
         let statement_marks = statement_marks::StatementMarks::new(&editor, cx);
         cx.subscribe(&editor, |this, editor, edits: &InputEditsEvent, cx| {
+            // Its statements are as the text was.
+            this.close_choice(cx);
             let engine = this.engine();
             this.statement_marks.follow(edits, engine, &editor, cx);
             cx.notify();
@@ -212,6 +219,7 @@ impl ConsolePanel {
             history_dialog: None,
             runs: 0,
             statement_marks,
+            choice: None,
             find: None,
             explorer,
             _unknown_tables: Vec::new(),
