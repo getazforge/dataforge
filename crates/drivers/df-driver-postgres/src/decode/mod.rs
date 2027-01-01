@@ -7,8 +7,8 @@ mod numeric;
 use std::error::Error;
 use std::fmt::Write as _;
 
-use jiff::Timestamp;
-use jiff::civil::{Date, DateTime, Time};
+use jiff::civil::{Time, date};
+use jiff::{SignedDuration, ToSpan};
 use tokio_postgres::Row;
 use tokio_postgres::types::{FromSql, Kind, Type};
 
@@ -62,16 +62,13 @@ fn decode(ty: &Type, bytes: &[u8]) -> DecodeResult {
         Type::TID => tid(bytes),
         // The same text PostgreSQL prints (with a space, not ISO's `T`); timestamptz
         // in UTC until the session time zone is applied in the grid.
-        Type::DATE => Ok(Date::from_sql(ty, bytes)?.to_string()),
-        Type::TIME => Ok(Time::from_sql(ty, bytes)?
-            .strftime("%H:%M:%S%.f")
-            .to_string()),
-        Type::TIMESTAMP => Ok(DateTime::from_sql(ty, bytes)?
-            .strftime("%Y-%m-%d %H:%M:%S%.f")
-            .to_string()),
-        Type::TIMESTAMPTZ => Ok(Timestamp::from_sql(ty, bytes)?
-            .strftime("%Y-%m-%d %H:%M:%S%.f+00")
-            .to_string()),
+        Type::DATE => {
+            let (day, era) = calendar_day(i32::from_sql(ty, bytes)?.into())?;
+            Ok(day + era)
+        }
+        Type::TIME => Ok(time_text(Time::from_sql(ty, bytes)?)),
+        Type::TIMESTAMP => timestamp_text(i64::from_sql(ty, bytes)?, ""),
+        Type::TIMESTAMPTZ => timestamp_text(i64::from_sql(ty, bytes)?, "+00"),
         Type::VOID => Ok(String::new()),
         _ => Err("unsupported type".into()),
     }
@@ -81,7 +78,37 @@ fn utf8(bytes: &[u8]) -> DecodeResult {
     Ok(String::from_utf8_lossy(bytes).into_owned())
 }
 
-/// The infinite dates and timestamps: the two ends of the count, which `jiff` refuses.
+/// The date `days` after 2000-01-01, and the ` BC` that closes a value before year 1.
+/// PostgreSQL holds years far beyond `jiff`'s 9999, so `jiff` only places the day
+/// inside one 400-year cycle, after which the Gregorian calendar repeats.
+fn calendar_day(days: i64) -> Result<(String, &'static str), jiff::Error> {
+    const DAYS_PER_CYCLE: i64 = 146_097;
+    let day = date(2000, 1, 1).checked_add(days.rem_euclid(DAYS_PER_CYCLE).days())?;
+    let year = i64::from(day.year()) + 400 * days.div_euclid(DAYS_PER_CYCLE);
+    // There is no year 0: the one before 1 AD is 1 BC.
+    let (year, era) = if year > 0 {
+        (year, "")
+    } else {
+        (1 - year, " BC")
+    };
+    let text = format!("{year:04}-{:02}-{:02}", day.month(), day.day());
+    Ok((text, era))
+}
+
+/// A timestamp from its microseconds since 2000-01-01; `zone` follows the time.
+fn timestamp_text(micros: i64, zone: &str) -> DecodeResult {
+    const MICROS_PER_DAY: i64 = 86_400_000_000;
+    let (day, era) = calendar_day(micros.div_euclid(MICROS_PER_DAY))?;
+    let since_midnight = SignedDuration::from_micros(micros.rem_euclid(MICROS_PER_DAY));
+    let time = time_text(Time::midnight().wrapping_add(since_midnight));
+    Ok(format!("{day} {time}{zone}{era}"))
+}
+
+fn time_text(time: Time) -> String {
+    time.strftime("%H:%M:%S%.f").to_string()
+}
+
+/// The infinite dates and timestamps: the two ends of the count, which are no calendar day.
 fn infinity(ty: &Type, bytes: &[u8]) -> Option<&'static str> {
     let (lowest, highest) = match *ty {
         Type::DATE => {
