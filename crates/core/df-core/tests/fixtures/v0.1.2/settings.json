@@ -1,0 +1,33 @@
+{
+  "theme": "light",
+  "ui_font": "Demo Sans",
+  "ui_font_size": 16,
+  "density": "compact",
+  "editor_font": "Demo Mono",
+  "editor_font_size": 15,
+  "keyword_case": "upper",
+  "column_breaks": "before_comma",
+  "break_conditions": true,
+  "indent_subqueries": true,
+  "indent_size": 2,
+  "page_size": 500,
+  "max_cell_bytes": 2048,
+  "null_text": "(null)",
+  "date_format": "day_first",
+  "number_format": "point",
+  "grid_font": "Demo Grid",
+  "grid_font_size": 12,
+  "zebra_rows": true,
+  "csv_formats": [
+    {
+      "name": "Hash-separated",
+      "separator": "#",
+      "quote": "'",
+      "header": false,
+      "null_text": "\\N"
+    }
+  ],
+  "open_results_in_new_tab": true,
+  "keymap_scheme": "default",
+  "shortcuts": {}
+}

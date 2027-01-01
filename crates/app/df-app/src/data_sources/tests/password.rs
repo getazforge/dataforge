@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use df_core::connection::PasswordStorage;
+use df_core::connection::{PasswordStorage, SecretKind};
 use forge_secrets::{MemoryStore, Secret, SecretError, SecretRef, SecretStore};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{TestAppContext, VisualTestContext};
@@ -89,7 +89,7 @@ fn a_sqlite_data_source_takes_no_password(cx: &mut TestAppContext) {
 
 /// A keychain that cannot be written.
 #[derive(Debug)]
-struct Locked;
+pub(super) struct Locked;
 
 impl SecretStore for Locked {
     fn get(&self, _: &SecretRef) -> Result<Option<Secret>, SecretError> {
@@ -187,7 +187,9 @@ fn how_the_password_is_kept_is_chosen_beside_it(cx: &mut TestAppContext) {
     let panel = panel(&workspace, cx);
     let choose = |name: &str, cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
-            panel.update(cx, |panel, cx| panel.choose_storage(name, window, cx));
+            panel.update(cx, |panel, cx| {
+                panel.choose_storage(SecretKind::Password, name, window, cx)
+            });
         });
     };
     add("postg", cx);

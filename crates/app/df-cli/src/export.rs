@@ -12,15 +12,13 @@ use df_core::export::{ExportOptions, NewFile, to_writer};
 use df_core::query::{HELD_ROWS, Streamed, check_read, split};
 use df_core::{Format, TableGrid};
 use df_driver_api::{Engine, RowStream};
-use forge_secrets::Secret;
 use serde_json::json;
 
 use crate::arguments::{Export, Rows, Script};
+use crate::console::Password;
 use crate::failure::Failure;
 use crate::query::{connect, open, read};
 use crate::sources::saved;
-
-type Password<'a> = &'a mut dyn FnMut(&str) -> io::Result<Secret>;
 
 /// Everything is checked before the data source is connected to.
 pub async fn run(

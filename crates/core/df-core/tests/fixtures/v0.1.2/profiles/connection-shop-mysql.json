@@ -1,0 +1,20 @@
+{
+  "config": {
+    "name": "shop-mysql",
+    "engine": "mysql",
+    "host": "mysql.example.test",
+    "port": 3306,
+    "database": "shop",
+    "user": "demo",
+    "read_only": true,
+    "ssl_mode": "require"
+  },
+  "password_storage": "never",
+  "password_ref": "demo-ref-3306",
+  "application_name": null,
+  "ssh": null,
+  "ai_access": "off",
+  "color": "yellow",
+  "environment": "development",
+  "position": 1
+}

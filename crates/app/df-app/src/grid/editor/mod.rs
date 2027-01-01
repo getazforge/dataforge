@@ -7,7 +7,7 @@ use std::rc::Rc;
 use df_core::grid::documents::nested_json;
 use df_driver_api::Engine;
 use gpui_kit::component::command::CommandState;
-use gpui_kit::component::input::{Cut, EditorState, InputEvent, InputState};
+use gpui_kit::component::input::{Cut, EditorState, InputEvent, InputState, Paste};
 use gpui_kit::component::table::TableState;
 use gpui_kit::*;
 
@@ -50,6 +50,7 @@ pub fn bind_keys(cx: &mut App) {
     bind_keystroke("secondary-alt-n", SetNull, CONTEXT, cx);
     bind_keystroke("secondary-c", CopySelection, CONTEXT, cx);
     bind_keystroke("secondary-x", Cut, CONTEXT, cx);
+    bind_keystroke("secondary-v", Paste, CONTEXT, cx);
     commands::bind_keys(cx);
     record::bind_keys(cx);
     value::bind_keys(cx);

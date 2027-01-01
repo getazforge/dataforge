@@ -23,8 +23,8 @@ use super::completion::CompletionRequest;
 use super::{
     ActiveSource, CellEdit, Changed, CompareRequest, CopyRequest, DdlRequest, DocumentRequest,
     Documentation, Edited, Export, ExportText, Import, KeyAt, KeySearch, Lent, ListedSchemas,
-    Opener, Page, QueryCommand, Staging, StructureRequest, SubmitFrom, Submitted, TableRows,
-    ToolJob, ToolRequest, ValueAt,
+    Opener, Page, PasteRow, Pasted, QueryCommand, Staging, StructureRequest, SubmitFrom, Submitted,
+    TableRows, ToolJob, ToolRequest, ValueAt,
 };
 
 pub(super) type Reply<T> = oneshot::Sender<Result<T, CoreError>>;
@@ -65,6 +65,7 @@ pub enum BrowseCommand {
     Revert(Reply<()>),
     /// Changes what is pending: a new or deleted row, or one change reverted.
     Stage(Staging, Reply<Changed>),
+    Paste(Vec<PasteRow>, Reply<Pasted>),
     Preview(Reply<Vec<Dml>>),
     CountRows(Reply<u64>),
     Export(Export, Reply<u64>),

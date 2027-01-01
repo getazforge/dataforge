@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow};
-use df_core::{ConnectionProfile, CoreError, SshConfig, SshError};
+use df_core::{ConnectionProfile, CoreError, SshAuth, SshConfig, SshError};
 use df_driver_api::{DriverError, Engine, ExecOutcome, Session, SslMode};
 
 use super::{Check, OpError, OpOutcome, OpResult, Params, report_checks};
@@ -88,18 +88,19 @@ async fn through_ssh(
         std::fs::remove_dir_all(&dir)?;
     }
     std::fs::create_dir_all(&dir)?;
+    let key_file = audit_home()?.join("ssh/id_ed25519");
     let config = SshConfig {
         host: ssh.str("host")?.to_owned(),
         port: u16::try_from(ssh.u64("port")?).context("the SSH port is out of range")?,
         user: ssh.str("user")?.to_owned(),
-        key_file: audit_home()?.join("ssh/id_ed25519"),
+        auth: SshAuth::KeyFile(key_file.clone()),
         known_hosts: dir.join("known_hosts"),
     };
     // The database as the bastion sees it: data sources are named after their service.
     profile.config.host = profile.config.name.clone();
     profile.config.port = 5432;
-    profile.ssh = Some(config.clone());
-    let outcome = check_tunnel(env, case, &profile, &config).await;
+    profile.ssh = Some(config.clone().into());
+    let outcome = check_tunnel(env, case, &profile, &config, &key_file).await;
     std::fs::remove_dir_all(&dir)?;
     outcome
 }
@@ -109,6 +110,7 @@ async fn check_tunnel(
     case: &Case,
     profile: &ConnectionProfile,
     config: &SshConfig,
+    key_file: &Path,
 ) -> OpResult {
     let secrets = env.secrets.as_ref();
     let unknown = match df_core::open_session(profile, secrets).await {
@@ -128,7 +130,7 @@ async fn check_tunnel(
     let mut session = df_core::open_session(profile, secrets).await?;
 
     // Another valid key in place of the server's: the client's own.
-    let other = std::fs::read_to_string(config.key_file.with_extension("pub"))?;
+    let other = std::fs::read_to_string(key_file.with_extension("pub"))?;
     let tampered = format!("[{}]:{} {other}", config.host, config.port);
     std::fs::write(&config.known_hosts, &tampered)?;
     let blocked = df_core::open_session(profile, secrets).await;
