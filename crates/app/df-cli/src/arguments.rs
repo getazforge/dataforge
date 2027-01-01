@@ -1,11 +1,13 @@
 //! What the command line asks for. An argument that is refused is never repeated whole:
 //! it may be a password.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, bail, ensure};
 use df_core::connection::{BundledDriver, bundled_drivers};
 use df_driver_api::{Engine, SslMode};
+
+use crate::results::Style;
 
 pub const USAGE: &str = "\
 Usage:
@@ -14,13 +16,19 @@ Usage:
                 [--database <database>] [--user <user>] [--ssl-mode <mode>]
                 [--no-password] [--json]
   dataforge-cli sources test <name> [--json]
+  dataforge-cli query <source> (<sql> | --file <path> | -) [--csv | --json] [--write]
 
 Engines: postgres, mysql, mariadb, sqlite, sqlserver, mongodb, redis
 SSL modes: disable, require, verify-ca, verify-full
-The database of SQLite is its file.";
+The database of SQLite is its file.
+A query with `-` is read from standard input. Without --write it can only read.";
 
 /// The options that take a value.
-const VALUES: [&str; 6] = ["engine", "host", "port", "database", "user", "ssl-mode"];
+const VALUES: [&str; 7] = [
+    "engine", "host", "port", "database", "user", "ssl-mode", "file",
+];
+/// The options that take none.
+const FLAGS: [&str; 4] = ["json", "csv", "write", "no-password"];
 
 pub struct Arguments {
     pub command: Command,
@@ -32,6 +40,21 @@ pub enum Command {
     List,
     Add(NewSource),
     Test { name: String },
+    Query(Query),
+}
+
+pub struct Query {
+    pub source: String,
+    pub script: Script,
+    pub style: Style,
+    pub write: bool,
+}
+
+/// Where the statements of a query are.
+pub enum Script {
+    Text(String),
+    File(String),
+    Input,
 }
 
 /// `None` leaves what a new data source of the engine has.
@@ -62,7 +85,7 @@ pub fn engine_name(engine: Engine) -> &'static str {
 pub fn parse(arguments: Vec<String>) -> anyhow::Result<Arguments> {
     let mut words = Vec::new();
     let mut values = BTreeMap::new();
-    let (mut json, mut no_password) = (false, false);
+    let mut flags = BTreeSet::new();
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
         let Some(option) = argument.strip_prefix("--") else {
@@ -78,9 +101,13 @@ pub fn parse(arguments: Vec<String>) -> anyhow::Result<Arguments> {
         };
         match name {
             "help" if value.is_none() => return Ok(help()),
-            "json" if value.is_none() => json = true,
-            "no-password" if value.is_none() => no_password = true,
             _ => {
+                if value.is_none()
+                    && let Some(flag) = FLAGS.into_iter().find(|flag| *flag == name)
+                {
+                    flags.insert(flag);
+                    continue;
+                }
                 let known = VALUES.into_iter().find(|known| *known == name);
                 let known = known.with_context(|| format!("unknown option --{name}\n{USAGE}"))?;
                 let value = value
@@ -94,24 +121,42 @@ pub fn parse(arguments: Vec<String>) -> anyhow::Result<Arguments> {
         }
     }
 
+    let json = flags.remove("json");
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let command = match words[..] {
         ["sources", "add", name] => {
-            return Ok(Arguments {
-                command: Command::Add(new_source(name, values, no_password)?),
-                json,
-            });
+            let no_password = flags.remove("no-password");
+            Command::Add(new_source(name, &mut values, no_password)?)
         }
         ["sources", "list"] => Command::List,
         ["sources", "test", name] => Command::Test {
             name: name.to_owned(),
         },
+        ["query", source, ref script @ ..] => {
+            let script = match (script, values.remove("file")) {
+                ([], Some(path)) => Script::File(path),
+                (["-"], None) => Script::Input,
+                ([sql], None) => Script::Text((*sql).to_owned()),
+                _ => bail!("give the query once: as text, with --file or with -\n{USAGE}"),
+            };
+            let style = match (json, flags.remove("csv")) {
+                (true, true) => bail!("--csv and --json exclude each other"),
+                (true, false) => Style::Json,
+                (false, true) => Style::Csv,
+                (false, false) => Style::Table,
+            };
+            Command::Query(Query {
+                source: source.to_owned(),
+                script,
+                style,
+                write: flags.remove("write"),
+            })
+        }
         _ => bail!("{USAGE}"),
     };
-    ensure!(
-        values.is_empty() && !no_password,
-        "only `sources add` takes options other than --json"
-    );
+    if let Some(left) = values.keys().chain(&flags).next() {
+        bail!("this command does not take --{left}");
+    }
     Ok(Arguments { command, json })
 }
 
@@ -124,7 +169,7 @@ fn help() -> Arguments {
 
 fn new_source(
     name: &str,
-    mut values: BTreeMap<&str, String>,
+    values: &mut BTreeMap<&str, String>,
     no_password: bool,
 ) -> anyhow::Result<NewSource> {
     let engine = values.remove("engine").context("--engine is missing")?;
