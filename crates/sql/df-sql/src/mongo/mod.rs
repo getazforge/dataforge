@@ -15,7 +15,7 @@ pub use cell::{CellError, MIXED, UNKNOWN, common_type};
 pub use effects::{losses, may_write};
 pub use operation::{Call, Operation};
 pub use site::{Place, Site, site};
-pub use split::{split, statement_at};
+pub use split::split;
 pub use value::{Value, quoted};
 
 /// Why a text is not an expression this module reads.

@@ -27,18 +27,6 @@ pub fn split(script: &str) -> Vec<Statement<'_>> {
     commands
 }
 
-/// The command a console runs for a caret at byte `offset`: the one of its line, or none
-/// on a blank line.
-pub fn line_at(script: &str, offset: usize) -> Option<Statement<'_>> {
-    let start = script.get(..offset)?.rfind('\n').map_or(0, |at| at + 1);
-    let end = script[offset..]
-        .find('\n')
-        .map_or(script.len(), |at| offset + at);
-    split(script)
-        .into_iter()
-        .find(|command| command.span.start >= start && command.span.end <= end)
-}
-
 /// The words of a command. Double quotes take the escapes `\n`, `\r`, `\t`, `\b`, `\a` and
 /// `\xHH`, and a backslash before anything else stands for it; single quotes take only
 /// `\'`. A closing quote ends its word, so a blank or the end has to follow.
@@ -192,18 +180,6 @@ mod tests {
         for command in split(script) {
             assert_eq!(&script[command.span.clone()], command.text);
         }
-    }
-
-    #[test]
-    fn a_caret_runs_its_own_line() {
-        let script = "GET a\n\n  GET b";
-        let at = |offset| line_at(script, offset).map(|command| command.text);
-        assert_eq!(at(0), Some("GET a"));
-        assert_eq!(at(5), Some("GET a"));
-        assert_eq!(at(6), None);
-        assert_eq!(at(7), Some("GET b"));
-        assert_eq!(at(script.len()), Some("GET b"));
-        assert_eq!(at(script.len() + 1), None);
     }
 
     #[test]
