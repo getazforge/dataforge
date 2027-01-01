@@ -1,17 +1,18 @@
-//! Real dumps, which need `pg_dump` on `PATH`. The one through an SSH bastion runs when
-//! `DF_TEST_SSH_PORT` is set (locally the `dfaudit-sshd` container works) and the direct
-//! one when `DF_TEST_PG_PORT` is; each is skipped otherwise.
+//! Real dumps and a restore, which need `pg_dump` and `psql` on `PATH`. The one through an
+//! SSH bastion runs when `DF_TEST_SSH_PORT` is set (locally the `dfaudit-sshd` container
+//! works) and the direct ones when `DF_TEST_PG_PORT` is; each is skipped otherwise.
 //!
 //! Variables: `DF_TEST_SSH_PORT` and `DF_TEST_SSH_KEY` (the bastion on 127.0.0.1, user
 //! `tunnel`, and the private key it accepts); `DF_TEST_PG_PORT` (the server on 127.0.0.1,
-//! for the direct dump); `DF_TEST_PG_HOST` (as the bastion or, for the direct dump, this
+//! for the direct ones); `DF_TEST_PG_HOST` (as the bastion or, for the direct ones, this
 //! machine sees it), `DF_TEST_PG_USER`, `DF_TEST_PG_PASSWORD`, `DF_TEST_PG_DB`.
 
 use std::path::Path;
 
-use df_core::dump::{self, DumpFormat, DumpOptions};
+use df_core::dump::{self, DumpFormat, DumpOptions, RestoreOptions};
 use df_core::{ConnectionProfile, CoreError, SshConfig, SshError};
-use df_driver_api::{ConnectionConfig, Engine, SslMode};
+use df_driver_api::{ConnectionConfig, Engine, Session, SslMode};
+use df_driver_postgres::connect;
 use forge_secrets::{MemoryStore, Secret, SecretRef, SecretStore};
 
 fn var(name: &str, default: &str) -> String {
@@ -141,4 +142,63 @@ async fn pg_dump_takes_the_connections_properties() {
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn a_script_that_creates_its_database_is_restored_into_the_one_it_names() {
+    let Ok(pg_port) = std::env::var("DF_TEST_PG_PORT") else {
+        eprintln!("DF_TEST_PG_PORT is not set; skipping");
+        return;
+    };
+    let dir =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("dump_connect-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut profile, secrets) = profile(None, &dir);
+    profile.config.port = pg_port.parse().expect("DF_TEST_PG_PORT is a port number");
+    let database = format!("df Restore {}", std::process::id());
+    let drop = format!("drop database if exists \"{database}\" with (force)");
+    // Where the dump is restored from, which it is not to touch.
+    profile.config.database = "postgres".to_owned();
+    let mut server = session(&profile).await;
+    let mut run = async |sql: &str| server.execute(sql, 1).await.map(|_| ());
+    run(&drop).await.unwrap();
+    run(&format!("create database \"{database}\""))
+        .await
+        .unwrap();
+
+    let restored = async {
+        let mut source = profile.clone();
+        source.config.database.clone_from(&database);
+        let table = "create table restored as select 1 as id";
+        session(&source).await.execute(table, 1).await?;
+        let mut options = DumpOptions::new(DumpFormat::Plain, "", dir.join("all.sql"));
+        options.schemas.clear();
+        options.create_database = true;
+        dump::dump(&source, &secrets, &options, &mut |_| {}).await?;
+        run(&drop).await?;
+
+        let mut options = RestoreOptions::new(DumpFormat::Plain, "postgres", &options.file);
+        options.script = dump::read_script(Engine::Postgres, &options).await?;
+        dump::restore(&profile, &secrets, &options, &mut |_| {}).await?;
+        // Fails where the table is not.
+        let read = "select id from restored";
+        session(&source).await.execute(read, 1).await?;
+        let elsewhere = session(&profile).await.execute(read, 1).await;
+        Ok::<_, CoreError>((options.script, elsewhere.is_err()))
+    }
+    .await;
+    // Also when the restore failed.
+    run(&drop).await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let (script, untouched) = restored.unwrap();
+    let script = script.expect("psql restores it");
+    assert_eq!(script.databases(), [database]);
+    assert!(untouched);
+}
+
+async fn session(profile: &ConnectionProfile) -> impl Session + use<> {
+    let password = var("DF_TEST_PG_PASSWORD", "postgres");
+    let session = connect(&profile.config, Some(&password)).await;
+    session.expect("connects")
 }

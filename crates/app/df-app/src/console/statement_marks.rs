@@ -56,18 +56,31 @@ impl StatementMark {
 /// The marks of the last run.
 pub(super) struct StatementMarks {
     marks: Vec<StatementMark>,
-    gutter: LineDecorationCollection,
+    /// One for each view of the text.
+    gutters: Vec<LineDecorationCollection>,
 }
 
 impl StatementMarks {
     pub(super) fn new(editor: &Entity<EditorState>, cx: &mut App) -> Self {
-        let gutter = editor.update(cx, |editor, cx| {
-            editor.create_line_decorations_collection(Rc::new(Gutter::default()), cx)
-        });
-        Self {
+        let mut marks = Self {
             marks: Vec::new(),
-            gutter,
-        }
+            gutters: Vec::new(),
+        };
+        marks.add_view(editor, cx);
+        marks
+    }
+
+    pub(super) fn add_view(&mut self, view: &Entity<EditorState>, cx: &mut App) {
+        let gutter = view.update(cx, |view, cx| {
+            let rows = Gutter(self.rows(view.text()));
+            view.create_line_decorations_collection(Rc::new(rows), cx)
+        });
+        self.gutters.push(gutter);
+    }
+
+    /// Forgets the view added last.
+    pub(super) fn drop_view(&mut self) {
+        self.gutters.pop();
     }
 
     fn set(
@@ -109,9 +122,10 @@ impl StatementMarks {
     }
 
     fn draw(&self, editor: &Entity<EditorState>, cx: &mut App) {
-        let text = editor.read(cx).text();
-        self.gutter
-            .set_provider(Rc::new(Gutter(self.rows(text))), cx);
+        let rows = Rc::new(Gutter(self.rows(editor.read(cx).text())));
+        for gutter in &self.gutters {
+            gutter.set_provider(rows.clone(), cx);
+        }
     }
 
     /// Each row where a marked statement starts, and whether one of those failed: the
@@ -148,7 +162,6 @@ impl StatementMarks {
 }
 
 /// The result icons, by the row where each statement starts.
-#[derive(Default)]
 struct Gutter(Vec<(usize, bool)>);
 
 impl LineDecorationProvider for Gutter {
@@ -171,12 +184,15 @@ impl LineDecorationProvider for Gutter {
     }
 }
 
-/// Paints the times over the editor, which has no text of its own after a line.
+/// Paints the times over the editor of `view`, which has no text of its own after a line.
 /// It goes after the editor, to read the layout of this frame.
-pub(super) fn time_labels(console: Entity<ConsolePanel>) -> impl IntoElement {
+pub(super) fn time_labels(
+    console: Entity<ConsolePanel>,
+    view: Entity<EditorState>,
+) -> impl IntoElement {
     let paint = move |_: Bounds<Pixels>, _: (), window: &mut Window, cx: &mut App| {
         let console = console.read(cx);
-        let editor = console.editor.read(cx);
+        let editor = view.read(cx);
         let line_height = window.line_height();
         let mut area = editor.input_bounds();
         // Scrolled sideways, a time must not cover the gutter.
@@ -215,6 +231,13 @@ pub(super) fn time_labels(console: Entity<ConsolePanel>) -> impl IntoElement {
 }
 
 impl ConsolePanel {
+    /// Underlines `mark`, a byte range and its hover text, in every view.
+    fn mark_error(&self, mark: Option<(Range<usize>, String)>, cx: &mut App) {
+        for view in self.views() {
+            view.update(cx, |view, cx| error_mark::show(view, mark.clone(), cx));
+        }
+    }
+
     /// `answer`, once the console has marked what it says of `sql`. `sql` is what is
     /// being run, from byte `offset` of the editor's text.
     pub(super) fn marking(
@@ -226,8 +249,7 @@ impl ConsolePanel {
     ) -> impl Future<Output = Result<RunReport, String>> + 'static {
         self.runs += 1;
         let run = self.runs;
-        self.editor
-            .update(cx, |editor, cx| error_mark::show(editor, None, cx));
+        self.mark_error(None, cx);
         let engine = self.engine();
         self.statement_marks
             .set(Vec::new(), engine, &self.editor, cx);
@@ -252,9 +274,7 @@ impl ConsolePanel {
                     if this.runs == run && this.editor.read(cx).value() == text {
                         if let Some((range, message)) = failed {
                             let range = offset + range.start..offset + range.end;
-                            this.editor.update(cx, |editor, cx| {
-                                error_mark::show(editor, Some((range, message)), cx)
-                            });
+                            this.mark_error(Some((range, message)), cx);
                         }
                         this.statement_marks.set(marks, engine, &this.editor, cx);
                         cx.notify();

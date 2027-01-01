@@ -33,6 +33,7 @@ mod reformat;
 mod reformat_tests;
 mod run;
 mod schema_changes;
+mod second_view;
 mod source;
 mod statement_marks;
 #[cfg(test)]
@@ -44,15 +45,14 @@ mod transaction;
 mod unknown_tables;
 #[cfg(test)]
 mod unknown_tables_tests;
+mod views;
 
 use std::time::SystemTime;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
-use gpui_kit::component::input::{Editor, EditorState, InputEditsEvent};
-use gpui_kit::component::menu::ContextMenuExt;
-use gpui_kit::component::native_menu::NativeMenu;
-use gpui_kit::component::{Icon, Sizable, v_flex};
+use gpui_kit::component::input::{EditorState, InputEditsEvent};
+use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::*;
 
 use df_core::workspace::QueryHistory;
@@ -70,6 +70,7 @@ use crate::source_label;
 pub use commands::{Available, ConsoleCommand, ShowObject};
 pub use find::{Find, Replace};
 pub use line_edits::{DuplicateLine, JoinLines, ToggleCase, ToggleLineComment};
+pub use second_view::{SecondView, VIEW_NAME};
 pub use source::SourceChosen;
 pub(crate) use toolbar::divider;
 pub(crate) use transaction::tx_tag;
@@ -109,7 +110,12 @@ pub struct ConsolePanel {
     number: u64,
     /// `None` for a console named after its number.
     title: Option<SharedString>,
+    /// Its text is the console's, and its undo history.
+    first: Entity<EditorState>,
+    /// The editor of the view the user was in last, which the commands act on.
     editor: Entity<EditorState>,
+    /// While it is shown in two panes.
+    split: Option<views::Split>,
     /// The data source it runs on, which its tab shows.
     backend: Backend,
     /// The dialect chosen for the text while there is no data source to say it.
@@ -143,8 +149,8 @@ pub struct ConsolePanel {
     find: Option<find::FindBar>,
     /// What the names in the text can stand for.
     explorer: Entity<ExplorerPanel>,
-    /// Keeps the unknown tables marked; `None` where none are judged.
-    _unknown_tables: Option<[Subscription; 2]>,
+    /// Keeps the unknown tables marked in each view; empty where none are judged.
+    _unknown_tables: Vec<[Subscription; 2]>,
 }
 
 impl ConsolePanel {
@@ -162,14 +168,7 @@ impl ConsolePanel {
             Some(script) => (script.title, script.text),
             None => (None, String::new()),
         };
-        let editor = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .language("sql")
-                // The console has its own Find bar.
-                .searchable(false)
-                .line_number(true)
-                .default_value(text)
-        });
+        let editor = views::new_editor(text, window, cx);
         source::set_language(&editor, &backend, number, backend.engine(), &explorer, cx);
         let output = cx.new(|cx| ConsoleOutput::new(backend.clone(), window, cx));
         cx.observe(&output, |this, output, cx| {
@@ -190,12 +189,13 @@ impl ConsolePanel {
             cx.notify();
         })
         .detach();
-        let unknown_tables = unknown_tables::watch(&editor, &explorer, &backend, cx);
-        Self {
+        let mut this = Self {
             shown: false,
             number,
             title,
+            first: editor.clone(),
             editor,
+            split: None,
             backend,
             chosen: None,
             session: 0,
@@ -214,8 +214,10 @@ impl ConsolePanel {
             statement_marks,
             find: None,
             explorer,
-            _unknown_tables: unknown_tables,
-        }
+            _unknown_tables: Vec::new(),
+        };
+        this.watch_tables(cx);
+        this
     }
 
     pub fn name(&self) -> SharedString {
@@ -230,8 +232,27 @@ impl ConsolePanel {
         cx.notify();
     }
 
+    /// The editor of the view the user was in last.
     pub fn editor(&self) -> &Entity<EditorState> {
         &self.editor
+    }
+
+    fn tab_title(&self, shown: bool, cx: &App) -> TabTitle {
+        let icon = match self.backend.source() {
+            Ok(source) => engine_icon(source.engine, cx).into_any_element(),
+            Err(_) => Icon::new(IconName::SquareTerminal)
+                .small()
+                .into_any_element(),
+        };
+        let source = self.backend.source_name();
+        TabTitle {
+            icon,
+            name: self.name(),
+            tint: source_label::color_of(&source, cx),
+            source: (!source.is_empty()).then(|| source.into()),
+            shown,
+            mark: self.tx_mark(cx),
+        }
     }
 
     /// Whether it takes SQL. Redis commands and MongoDB expressions have no plan, SQL
@@ -277,10 +298,10 @@ impl EventEmitter<Displayed> for ConsolePanel {}
 
 impl EventEmitter<ShowObject> for ConsolePanel {}
 
-/// Focusing a console, as clicking its tab does, puts the caret in its editor.
+/// Focusing a console, as clicking its tab does, puts the caret in the editor there.
 impl Focusable for ConsolePanel {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.editor.focus_handle(cx)
+        self.first.focus_handle(cx)
     }
 }
 
@@ -306,21 +327,7 @@ impl BasePanel for ConsolePanel {
 
 impl Panel for ConsolePanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let icon = match self.backend.source() {
-            Ok(source) => engine_icon(source.engine, cx).into_any_element(),
-            Err(_) => Icon::new(IconName::SquareTerminal)
-                .small()
-                .into_any_element(),
-        };
-        let source = self.backend.source_name();
-        let title = TabTitle {
-            icon,
-            name: self.name(),
-            tint: source_label::color_of(&source, cx),
-            source: (!source.is_empty()).then(|| source.into()),
-            shown: self.shown,
-            mark: self.tx_mark(cx),
-        };
+        let title = self.tab_title(self.shown, cx);
         let close_id = ("close-console", self.number).into();
         title.render(close_id, |cx| cx.emit(CloseRequested), cx)
     }
@@ -332,36 +339,6 @@ impl Panel for ConsolePanel {
 
 impl Render for ConsolePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let this = cx.weak_entity();
-        let editor = div()
-            .id("editor")
-            .test_support()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .child(
-                Editor::new(&self.editor)
-                    // Its own menu moves the caret and then shows nothing: ours follows.
-                    .context_menu(|_, _, _| NativeMenu::new())
-                    .bordered(false)
-                    .size_full(),
-            )
-            .child(statement_marks::time_labels(cx.entity()))
-            .context_menu(move |menu, _, cx| context_menu::build(menu, &this, cx));
-        self.on_commands(v_flex(), cx)
-            .size_full()
-            .key_context(query_history::CONTEXT)
-            .on_action(cx.listener(Self::show_history))
-            .on_action(cx.listener(Self::reformat))
-            .on_action(cx.listener(Self::toggle_line_comment))
-            .on_action(cx.listener(Self::duplicate))
-            .on_action(cx.listener(Self::join_lines))
-            .on_action(cx.listener(Self::toggle_case))
-            .on_action(cx.listener(Self::find))
-            .on_action(cx.listener(Self::replace))
-            .on_action(cx.listener(Self::close_find))
-            .child(self.toolbar(cx))
-            .children(self.find.as_ref().map(|bar| bar.render(cx)))
-            .child(editor)
+        self.pane(&self.first.clone(), cx)
     }
 }

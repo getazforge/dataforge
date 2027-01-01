@@ -54,7 +54,7 @@ impl Comparison {
         let mut drop_columns = Vec::new();
         let differences = self.differences.iter().enumerate();
         let scripted = differences.filter(|(at, difference)| {
-            !self.left_out.contains(at) && (destructive || !difference.is_destructive())
+            !self.is_left_out(*at) && (destructive || !difference.is_destructive())
         });
         for (_, difference) in scripted {
             match difference {

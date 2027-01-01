@@ -5,11 +5,33 @@ use crate::connection::is_remote;
 /// The mode a new data source starts with (SEC-10): verified against the system's roots
 /// for a PostgreSQL, Redis or SQL Server across a network, plain text for the rest.
 pub(crate) fn default_ssl_mode(engine: Engine, host: &str) -> SslMode {
-    let verifies = matches!(engine, Engine::Postgres | Engine::Redis | Engine::SqlServer);
-    if verifies && is_remote(host) {
+    if checks_certificates(engine) && is_remote(host) {
         SslMode::VerifyFull { root_cert: None }
     } else {
         SslMode::Disable
+    }
+}
+
+/// Whether the engine's driver checks certificates, against the system's roots or a CA file
+/// of the user's.
+pub fn checks_certificates(engine: Engine) -> bool {
+    matches!(engine, Engine::Postgres | Engine::Redis | Engine::SqlServer)
+}
+
+/// The modes the engine's driver connects with, none for an engine without a server.
+pub fn ssl_modes(engine: Engine) -> &'static [SslMode] {
+    const OFF: SslMode = SslMode::Disable;
+    const VERIFY_CA: SslMode = SslMode::VerifyCa { root_cert: None };
+    const VERIFY_FULL: SslMode = SslMode::VerifyFull { root_cert: None };
+    const ALL: &[SslMode] = &[OFF, SslMode::Require, VERIFY_CA, VERIFY_FULL];
+    const NO_CA_ALONE: &[SslMode] = &[OFF, SslMode::Require, VERIFY_FULL];
+    const PLAIN: &[SslMode] = &[OFF];
+    match engine {
+        Engine::Postgres | Engine::Redis => ALL,
+        // Their drivers cannot check the certificate without its name.
+        Engine::SqlServer | Engine::MongoDb => NO_CA_ALONE,
+        Engine::MySql | Engine::MariaDb => PLAIN,
+        Engine::Sqlite => &[],
     }
 }
 

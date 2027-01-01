@@ -78,14 +78,20 @@ impl CompletionProvider for ConsoleCompletions {
             text.offset_to_position(offset),
         );
         let before = text.slice(0..start).to_string();
+        // A column written on its own waits for a word that is no keyword, as keywords do:
+        // the menu would take the Enter that only breaks the line.
+        let bare_columns = self.dialect.is_none_or(|dialect| {
+            before.ends_with('.') || (!word.is_empty() && !is_plain_keyword(dialect, &word))
+        });
         let (keywords, named) = match self.dialect {
             None => (Vec::new(), names_in_documents(&before, &word)),
             // What follows a dot is a name.
             Some(_) if before.ends_with('.') => (Vec::new(), true),
-            // A name is only ever offered after a dot or a space.
+            // Elsewhere a name follows a space, or starts after what a column can follow.
             Some(dialect) => (
                 keyword_items(dialect, &word, range),
-                before.ends_with(char::is_whitespace),
+                before.ends_with(char::is_whitespace)
+                    || (!word.is_empty() && before.ends_with(|c| "(,=<>+-*/%|&!".contains(c))),
             ),
         };
         let core = self
@@ -106,6 +112,9 @@ impl CompletionProvider for ConsoleCompletions {
             let items = suggestions
                 .into_iter()
                 .filter(|suggestion| suggestion.name.to_lowercase().starts_with(&word))
+                .filter(|suggestion| {
+                    bare_columns || !matches!(suggestion.kind, SuggestionKind::Column { .. })
+                })
                 .map(|suggestion| item(suggestion, &word, range))
                 .chain(keywords)
                 .collect();
@@ -125,6 +134,12 @@ impl CompletionProvider for ConsoleCompletions {
 fn item(suggestion: Suggestion, word: &str, range: Range) -> CompletionItem {
     let inserted = suggestion.insert.clone();
     let (label, detail) = match suggestion.kind {
+        // One inserted with its table is listed so: another table has the same name.
+        SuggestionKind::Column { type_name }
+            if inserted.contains('.') && !suggestion.name.contains('.') =>
+        {
+            (inserted, type_name)
+        }
         SuggestionKind::Column { type_name } => (suggestion.name, type_name),
         SuggestionKind::Join => (inserted, "join".to_owned()),
         SuggestionKind::Table => (inserted, "table".to_owned()),

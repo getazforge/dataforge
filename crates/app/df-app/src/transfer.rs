@@ -19,7 +19,7 @@ use gpui_kit::*;
 
 use crate::notifications::{Level, Notice, notify};
 use crate::{preferences, tasks};
-pub use form::{PREVIEW_HEIGHT, format_menu, one_line, preview, preview_lines};
+pub use form::{PREVIEW_HEIGHT, dump_format_menu, format_menu, one_line, preview, preview_lines};
 pub use path_field::{PathChanged, PathField, PathFor, Place};
 pub use refused_rows::RefusedRows;
 pub use tool_output::{Tool, ToolOutput, run_tool};
@@ -33,6 +33,8 @@ pub enum Transfer {
     Clipboard,
     /// With the engine's own tool.
     Dump,
+    /// As [`Self::Dump`].
+    Restore,
 }
 
 impl Transfer {
@@ -43,6 +45,7 @@ impl Transfer {
             Self::Import => ["Import", "Imported", "Import failed"],
             Self::Copy | Self::Clipboard => ["Copy", "Copied", "Copy failed"],
             Self::Dump => ["Dump", "Dumped", "Dump failed"],
+            Self::Restore => ["Restore", "Restored", "Restore failed"],
         }
     }
 

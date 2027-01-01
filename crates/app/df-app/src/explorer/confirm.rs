@@ -1,5 +1,6 @@
-//! The content of the dialog that confirms a destructive command: its options, the
-//! statement it will run, and the server's answer when it fails. It runs nothing.
+//! The content of the dialog that confirms a destructive command or a restore: its options,
+//! the statement or command line it will run, and the server's answer when it fails. It runs
+//! nothing.
 
 use df_core::{Confirmation, DbObject, ObjectAction};
 use df_driver_api::Engine;
@@ -13,7 +14,7 @@ use crate::dialog::message;
 use crate::production::TypedName;
 
 pub enum ConfirmEvent {
-    /// Run [`ConfirmView::statement`].
+    /// Run what the dialog shows.
     Run,
     /// Cancel the running statement.
     Stop,
@@ -71,13 +72,22 @@ fn loses_whole(action: &ObjectAction) -> bool {
     }
 }
 
+/// What is confirmed.
+enum Asked {
+    Action {
+        action: ObjectAction,
+        engine: Engine,
+        fit: EngineFit,
+    },
+    /// Its command line.
+    Restore(String),
+}
+
 pub struct ConfirmView {
-    action: ObjectAction,
-    engine: Engine,
-    fit: EngineFit,
+    asked: Asked,
     /// Only for a rename.
     name: Option<Entity<InputState>>,
-    /// Asked for before production loses a table or a schema.
+    /// Asked for before production loses a table or a schema, or is restored into.
     typed_name: Option<TypedName>,
     running: bool,
     error: Option<SharedString>,
@@ -108,7 +118,9 @@ impl ConfirmView {
             cx.subscribe(input, |this, input, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     let typed = input.read(cx).value().to_string();
-                    if let ObjectAction::Rename { new_name, .. } = &mut this.action {
+                    if let Asked::Action { action, .. } = &mut this.asked
+                        && let ObjectAction::Rename { new_name, .. } = action
+                    {
                         *new_name = typed;
                         this.error = None;
                         cx.notify();
@@ -120,9 +132,11 @@ impl ConfirmView {
             .then(|| TypedName::new(current_name.to_owned().into(), window, cx));
         let fit = fit(engine, &mut action);
         Self {
-            action,
-            engine,
-            fit,
+            asked: Asked::Action {
+                action,
+                engine,
+                fit,
+            },
             name,
             typed_name,
             running: false,
@@ -131,13 +145,28 @@ impl ConfirmView {
         }
     }
 
+    /// For a restore that ends in `database`, whose name has to be typed on a `production`
+    /// source.
+    pub fn restore(
+        command_line: String,
+        database: String,
+        production: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            asked: Asked::Restore(command_line),
+            name: None,
+            typed_name: production.then(|| TypedName::new(database.into(), window, cx)),
+            running: false,
+            error: None,
+            _name_events: None,
+        }
+    }
+
     pub fn first_input(&self) -> Option<&Entity<InputState>> {
         let typed = self.typed_name.as_ref().map(TypedName::input);
         self.name.as_ref().or(typed)
-    }
-
-    pub fn action(&self) -> &ObjectAction {
-        &self.action
     }
 
     pub fn is_running(&self) -> bool {
@@ -150,16 +179,31 @@ impl ConfirmView {
         cx.notify();
     }
 
-    /// The statement to confirm, or why there is none to run.
-    pub fn statement(&self) -> Result<Confirmation, String> {
-        self.action
-            .preview(self.engine)
-            .map_err(|refusal| refusal.to_string())
+    /// The action and its statement, if it has one to run.
+    pub fn confirmed(&self) -> Option<(&ObjectAction, Confirmation)> {
+        let Asked::Action { action, engine, .. } = &self.asked else {
+            return None;
+        };
+        Some((action, action.preview(*engine).ok()?))
+    }
+
+    /// What to confirm, or why there is nothing to run.
+    fn statement(&self) -> Result<String, String> {
+        match &self.asked {
+            Asked::Action { action, engine, .. } => match action.preview(*engine) {
+                Ok(confirmation) => Ok(confirmation.statement().to_owned()),
+                Err(refusal) => Err(refusal.to_string()),
+            },
+            Asked::Restore(command_line) => Ok(command_line.clone()),
+        }
     }
 
     fn can_run(&self, cx: &App) -> bool {
-        let unnamed = matches!(&self.action, ObjectAction::Rename { new_name, .. }
-            if new_name.is_empty());
+        let unnamed = matches!(
+            &self.asked,
+            Asked::Action { action: ObjectAction::Rename { new_name, .. }, .. }
+                if new_name.is_empty()
+        );
         let typed = self
             .typed_name
             .as_ref()
@@ -176,10 +220,13 @@ impl ConfirmView {
 
     /// The box of the drop's or the truncate's option, where the engine offers it.
     fn option(&self, cx: &mut Context<Self>) -> Option<Checkbox> {
-        if !self.fit.offers_option {
+        let Asked::Action { action, fit, .. } = &self.asked else {
+            return None;
+        };
+        if !fit.offers_option {
             return None;
         }
-        let (id, label, checked) = match self.action {
+        let (id, label, checked) = match *action {
             ObjectAction::Drop { cascade, .. } => ("cascade", "Cascade", cascade),
             ObjectAction::Truncate {
                 restart_identity, ..
@@ -191,12 +238,14 @@ impl ConfirmView {
             .checked(checked)
             .disabled(self.running)
             .on_click(cx.listener(|this, &checked, _, cx| {
-                match &mut this.action {
-                    ObjectAction::Drop { cascade, .. } => *cascade = checked,
-                    ObjectAction::Truncate {
-                        restart_identity, ..
-                    } => *restart_identity = checked,
-                    ObjectAction::Rename { .. } => {}
+                if let Asked::Action { action, .. } = &mut this.asked {
+                    match action {
+                        ObjectAction::Drop { cascade, .. } => *cascade = checked,
+                        ObjectAction::Truncate {
+                            restart_identity, ..
+                        } => *restart_identity = checked,
+                        ObjectAction::Rename { .. } => {}
+                    }
                 }
                 this.error = None;
                 cx.notify();
@@ -238,8 +287,12 @@ impl Render for ConfirmView {
         let statement = self.statement();
         let runnable = statement.is_ok() && self.can_run(cx);
         let (statement, refusal) = match statement {
-            Ok(confirmation) => (Some(confirmation.statement().to_owned()), None),
+            Ok(statement) => (Some(statement), None),
             Err(refusal) => (None, Some(SharedString::from(refusal))),
+        };
+        let warning = match &self.asked {
+            Asked::Action { fit, .. } => fit.warning,
+            Asked::Restore(_) => None,
         };
         let theme = cx.theme();
         let (muted, danger) = (theme.muted, theme.danger);
@@ -262,11 +315,7 @@ impl Render for ConfirmView {
             .children(self.name.as_ref().map(Input::new))
             .children(self.option(cx))
             .children(statement)
-            .children(
-                self.fit
-                    .warning
-                    .map(|warning| message("confirm-warning", warning.into())),
-            )
+            .children(warning.map(|warning| message("confirm-warning", warning.into())))
             .children(self.typed_name.as_ref().map(TypedName::render))
             .children(refusal.map(|refusal| message("confirm-refusal", refusal)))
             .children(

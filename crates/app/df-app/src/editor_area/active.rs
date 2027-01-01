@@ -1,6 +1,6 @@
 //! Which console is active: the one the output dock and the status bar follow.
 
-use gpui_kit::component::dock::NodeId;
+use gpui_kit::component::dock::{NodeId, PanelId};
 use gpui_kit::*;
 
 use super::EditorArea;
@@ -16,19 +16,27 @@ impl EditorArea {
         cx.notify();
     }
 
+    /// Activates the console of a tab, in the view the tab has.
+    fn activate_tab(&mut self, id: PanelId, cx: &mut Context<Self>) {
+        let number = self.number_of(id);
+        if let Some(console) = number.and_then(|number| self.consoles.get(&number)) {
+            console.look_at(id, cx);
+        }
+        self.activate(number, cx);
+    }
+
     /// Activates a console that a click on its tab uncovered, which leaves the focus
     /// where it was. The active console of another group stays the active one.
-    pub(super) fn activate_uncovered(&mut self, number: u64, cx: &mut Context<Self>) {
-        let id = self.panel_id(number);
+    pub(super) fn activate_uncovered(&mut self, id: PanelId, cx: &mut Context<Self>) {
         let displayed = self.groups(cx).into_iter().any(|group| {
-            group.displayed == id
+            group.displayed == Some(id)
                 && self.active.is_none_or(|active| {
-                    self.panel_id(active)
+                    self.panel_id(active, cx)
                         .is_some_and(|id| group.tabs.contains(&id))
                 })
         });
-        if displayed && self.active != Some(number) {
-            self.activate(Some(number), cx);
+        if displayed && self.active.and_then(|active| self.panel_id(active, cx)) != Some(id) {
+            self.activate_tab(id, cx);
         }
     }
 
@@ -37,9 +45,9 @@ impl EditorArea {
     pub(super) fn activate_displayed(&mut self, group: Option<NodeId>, cx: &mut Context<Self>) {
         let mut groups = self.groups(cx);
         groups.sort_by_key(|candidate| Some(candidate.node) != group);
-        let displayed = groups
-            .iter()
-            .find_map(|group| self.number_of(group.displayed?));
-        self.activate(displayed, cx);
+        match groups.iter().find_map(|group| group.displayed) {
+            Some(id) => self.activate_tab(id, cx),
+            None => self.activate(None, cx),
+        }
     }
 }

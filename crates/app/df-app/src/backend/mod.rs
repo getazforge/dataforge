@@ -55,7 +55,7 @@ use command::Reply;
 pub use command::{BrowseCommand, Command};
 pub use copy::{CompareRequest, CopyRequest, Lent, StructureRequest};
 pub use ddl::DdlRequest;
-pub use dump::DumpRequest;
+pub use dump::{ToolJob, ToolRequest};
 pub use export::{COPY_LIMIT, Export, ExportText, PREVIEW_ROWS};
 pub use grid::{CellEdit, Edited, Failure, Page, SubmitFrom, Submitted, TableRows};
 pub use import::Import;

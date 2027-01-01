@@ -74,9 +74,10 @@ pub(super) fn check(profile: &ConnectionProfile) -> Result<(), CoreError> {
 }
 
 /// Runs the tool for `profile`. `command` builds its command line from the address it has
-/// to connect to. Dropping the future kills the tool and closes the tunnel.
+/// to connect to, right before it starts. Dropping the future kills the tool and closes
+/// the tunnel.
 pub(super) async fn run(
-    command: impl FnOnce(&ConnectionConfig) -> ToolCommand,
+    command: impl FnOnce(&ConnectionConfig) -> Result<ToolCommand, CoreError>,
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
     messages: Messages<'_>,
@@ -92,7 +93,7 @@ pub(super) async fn run(
     let config = tunneled
         .as_ref()
         .map_or(&profile.config, |(_, local)| &local.config);
-    let command = command(config);
+    let command = command(config)?;
     let run = finish(&command, child(&command, config, password), messages).await?;
     if run.exit_code == Some(0) {
         return Ok(run);

@@ -1,8 +1,9 @@
-//! What the editor offers at the caret (DG-EDT-004): the columns of a table after its
-//! alias or its name and a dot, the tables and views of a schema after its name and a
+//! What the editor offers at the caret (DG-EDT-004): the columns of the query's tables
+//! where one is expected, those of one after its alias or its name and a dot, the tables and views of a schema after its name and a
 //! dot, the tables to join after `join`, and the tables to read after `from`. MongoDB's
 //! expressions have their own.
 
+mod columns;
 mod documents;
 mod from;
 mod join;
@@ -10,8 +11,9 @@ mod resolve;
 mod schema;
 
 use df_driver_api::Engine;
-use df_sql::quote::ident_for;
-use df_sql::references::{TableReference, from_site, join_site, qualifier_at, table_references_as};
+use df_sql::references::{
+    TableReference, column_site, from_site, join_site, qualifier_at, table_references_as,
+};
 use df_sql::{Dialect, statement_at_as};
 
 pub(crate) use self::resolve::named;
@@ -45,7 +47,9 @@ pub enum SuggestionKind {
     Method,
 }
 
-/// The suggestions for a caret at byte `caret` of `text`. After `join`, the tables that a
+/// The suggestions for a caret at byte `caret` of `text`. In a select list, `where`, `group
+/// by`, `having`, `order by` and `on`, the columns of the tables of the caret's query, a
+/// name that more than one has inserted with its table's. After `join`, the tables that a
 /// foreign key connects to the query, then the other tables of its schemas and of
 /// `current_schema`. After `from`, the tables of every schema. In both, those of
 /// `current_schema`, the tab's, come first. After a dot, the columns in table order when
@@ -79,39 +83,25 @@ pub async fn complete(
         return from::suggest(dialect, statement, current_schema, explorer).await;
     }
     let Some(word) = qualifier_at(dialect, text, caret) else {
-        return Ok(Vec::new());
+        return match column_site(dialect, text, caret) {
+            Some(tables) => {
+                columns::in_tables(dialect, &tables, statement, current_schema, explorer).await
+            }
+            None => Ok(Vec::new()),
+        };
     };
     let references = table_references_as(dialect, statement);
     if !is_alias_or_table(dialect, &references, &word.name) {
         return schema::suggest(dialect, &word.name, explorer).await;
     }
-    // Only a statement that leaves a schema out needs the current one's tables.
-    let current = match current_schema {
-        Some(name) if references.iter().any(|r| r.schema.is_none()) => {
-            let tables = &explorer.schema(name).await?.tables;
-            let names = tables.iter().map(|t| t.name.clone());
-            Some(CurrentSchema::new(dialect, name, names, statement))
-        }
-        _ => None,
-    };
+    let current =
+        columns::current_tables(dialect, &references, statement, current_schema, explorer).await?;
     let Some((schema, table)) =
         table_before_dot(dialect, &references, &word.name, current.as_ref())
     else {
         return Ok(Vec::new());
     };
-    let schema = listed_schema(dialect, schema, explorer).await?;
-    let details = explorer.table(&schema, &table).await?;
-    Ok(details
-        .columns
-        .iter()
-        .map(|column| Suggestion {
-            name: column.name.clone(),
-            kind: SuggestionKind::Column {
-                type_name: column.type_name.clone(),
-            },
-            insert: ident_for(dialect, &column.name).into_owned(),
-        })
-        .collect())
+    columns::of_table(dialect, schema, &table, explorer).await
 }
 
 /// A sort key: `false`, which sorts first, for a table of the current schema.

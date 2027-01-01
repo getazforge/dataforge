@@ -68,7 +68,7 @@ impl MySqlSession {
         max_rows: usize,
     ) -> Result<ExecOutcome, DriverError> {
         let (conn, link) = link::live(&mut self.conn, &self.link)?;
-        link.start_statement();
+        link.start_statement().await?;
         self.sent.push(sql.to_owned());
         let outcome = link
             .guard(execute::run(conn, link, sql, params, max_rows))
@@ -102,7 +102,7 @@ impl Session for MySqlSession {
 
     async fn scan(&mut self, sql: &str) -> Result<Box<dyn RowStream + '_>, DriverError> {
         let (conn, link) = link::live(&mut self.conn, &self.link)?;
-        link.start_statement();
+        link.start_statement().await?;
         self.sent.push(sql.to_owned());
         let stream = link.guard(execute::scan(conn, link, sql)).await?;
         Ok(Box::new(stream))

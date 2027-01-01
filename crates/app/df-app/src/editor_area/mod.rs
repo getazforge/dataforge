@@ -11,6 +11,9 @@ mod files;
 pub(crate) mod files_tests;
 mod opening;
 mod output_dock;
+mod panes;
+#[cfg(test)]
+mod panes_tests;
 mod reopen;
 mod restore;
 mod saved;
@@ -30,8 +33,8 @@ mod usages;
 use std::collections::BTreeMap;
 
 use df_core::workspace::{QueryFileStore, QueryHistory};
-use gpui_kit::component::dock::{DockArea, DockPlacement, InsertTarget, NodeId, PaneRef, PanelId};
-use gpui_kit::component::{Placement, WindowExt};
+use gpui_kit::component::WindowExt;
+use gpui_kit::component::dock::{DockArea, DockPlacement, NodeId, PaneRef, PanelId};
 use gpui_kit::*;
 
 use crate::backend::{Backend, Sources};
@@ -42,10 +45,11 @@ use crate::usages::UsagesDialog;
 
 pub(crate) use closing_window::ask_about_pending;
 pub use files::FilesChanged;
+pub use panes::{Available as PanesAvailable, PaneCommand};
 pub(crate) use tab_list::tab_list;
 pub(crate) use tab_title::TabTitle;
 
-/// Opens, closes and splits consoles, and knows which one is active: the one that
+/// Opens and closes consoles, splits their area, and knows which one is active: the one that
 /// had focus last. The output dock shows the active console's output.
 pub struct EditorArea {
     dock_area: Entity<DockArea>,
@@ -74,6 +78,8 @@ pub struct EditorArea {
 
 struct Console {
     panel: Entity<ConsolePanel>,
+    /// While both panes show it.
+    second: Option<panes::Second>,
     /// The query file it edits.
     file: Option<files::OpenFile>,
     _subscriptions: [Subscription; 10],
@@ -140,12 +146,6 @@ impl EditorArea {
         Some(&console.panel)
     }
 
-    /// Whether the active console has a tab beside it to leave behind.
-    pub fn can_split(&self, cx: &App) -> bool {
-        self.active_group(cx)
-            .is_some_and(|group| group.tabs.len() > 1)
-    }
-
     /// Adds a console as the last tab of the active group, on the source selected in the
     /// explorer.
     pub fn open_console(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -207,34 +207,10 @@ impl EditorArea {
         self.reveal_output(window, cx);
     }
 
-    /// Moves the active console into a new group beside its own.
-    pub fn split(&mut self, placement: Placement, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(number), Some(group)) = (self.active, self.active_group(cx)) else {
-            return;
-        };
-        let Some(id) = self.panel_id(number) else {
-            return;
-        };
-        // A lone tab has no group to leave behind.
-        if group.tabs.len() < 2 {
-            return;
-        }
-        let target = InsertTarget::Split {
-            node: group.node,
-            placement,
-            size: None,
-        };
-        self.dock_area.update(cx, |area, cx| {
-            area.set_zoomed_out(window, cx);
-            area.move_panel(id, target, window, cx);
-        });
-        self.focus(number, window, cx);
-    }
-
     /// Removes a console and ends its session; a group left without tabs goes, and
     /// its split with it.
     fn remove(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.panel_id(number) else {
+        let Some(id) = self.panel_id(number, cx) else {
             return;
         };
         let group = self.groups(cx).into_iter().find(|g| g.tabs.contains(&id));
@@ -254,13 +230,14 @@ impl EditorArea {
     fn focus(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.activate(Some(number), cx);
         if let Some(console) = self.consoles.get(&number) {
-            console.panel.focus_handle(cx).focus(window, cx);
+            let editor = console.panel.read(cx).editor().clone();
+            editor.focus_handle(cx).focus(window, cx);
         }
     }
 
     /// Brings a console's tab to the front of its group, and its output on screen.
     fn reveal(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.panel_id(number) else {
+        let Some(id) = self.panel_id(number, cx) else {
             return;
         };
         self.reveal_output(window, cx);
@@ -299,20 +276,19 @@ impl EditorArea {
         self.show_output_dock(window, cx);
     }
 
-    fn panel_id(&self, number: u64) -> Option<PanelId> {
-        let console = self.consoles.get(&number)?;
-        Some(PanelId::from(console.panel.entity_id()))
+    /// The console's tab, or the one of its two the user was in last.
+    fn panel_id(&self, number: u64, cx: &App) -> Option<PanelId> {
+        Some(self.consoles.get(&number)?.tab(cx))
     }
 
     fn number_of(&self, id: PanelId) -> Option<u64> {
-        self.consoles
-            .keys()
-            .copied()
-            .find(|number| self.panel_id(*number) == Some(id))
+        let mut consoles = self.consoles.iter();
+        let (number, _) = consoles.find(|(_, console)| console.has_tab(id))?;
+        Some(*number)
     }
 
     fn active_group(&self, cx: &App) -> Option<Group> {
-        let id = self.panel_id(self.active?)?;
+        let id = self.panel_id(self.active?, cx)?;
         self.groups(cx)
             .into_iter()
             .find(|group| group.tabs.contains(&id))
