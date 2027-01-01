@@ -31,6 +31,8 @@ pub struct Style {
     pub indent_subqueries: bool,
     /// Spaces per level.
     pub indent: usize,
+    /// A level is one tab, whatever `indent` says.
+    pub indent_with_tabs: bool,
 }
 
 impl Default for Style {
@@ -41,6 +43,7 @@ impl Default for Style {
             break_conditions: false,
             indent_subqueries: false,
             indent: 4,
+            indent_with_tabs: false,
         }
     }
 }

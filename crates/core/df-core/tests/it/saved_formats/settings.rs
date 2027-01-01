@@ -15,6 +15,13 @@ pub(super) fn settings() -> Settings {
         density: Density::Compact,
         editor_font: "Demo Mono".into(),
         editor_font_size: 15,
+        // The editor options came later than the fixtures, which do not name them.
+        soft_wrap: true,
+        line_numbers: true,
+        indent_with_tabs: false,
+        complete_while_typing: true,
+        close_pairs: true,
+        highlight_statement: false,
         keyword_case: KeywordCase::Upper,
         column_breaks: ColumnBreaks::BeforeComma,
         break_conditions: true,

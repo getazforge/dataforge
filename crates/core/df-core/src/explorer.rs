@@ -5,7 +5,9 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use df_driver_api::{IndexDefinition, SchemaObjects, Session, TableDetails, ViewDefinition};
+use df_driver_api::{
+    IndexDefinition, SchemaObjects, Session, TableDefinition, TableDetails, ViewDefinition,
+};
 use df_sql::ddl;
 use df_sql::quote::qualified;
 
@@ -90,6 +92,16 @@ impl Explorer {
     pub async fn index(&mut self, schema: &str, index: &str) -> Result<IndexDefinition, CoreError> {
         let found = self.session.describe_index(schema, index).await?;
         found.ok_or_else(|| CoreError::ObjectNotFound(format!("index {schema}.{index}")))
+    }
+
+    /// The definition of a table or a view, which has its comments.
+    pub async fn definition(
+        &mut self,
+        schema: &str,
+        name: &str,
+    ) -> Result<TableDefinition, CoreError> {
+        let found = self.session.table_definition(schema, name).await?;
+        found.ok_or_else(|| CoreError::TableNotFound(format!("{schema}.{name}")))
     }
 
     pub async fn view(&mut self, schema: &str, view: &str) -> Result<ViewDefinition, CoreError> {
