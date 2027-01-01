@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 forge-secrets.workspace = true
+pkcs8.workspace = true
 russh.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

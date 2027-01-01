@@ -1,6 +1,7 @@
 //! `diagram_*`: work on a schema diagram, which is a view over the catalog.
 
 use anyhow::anyhow;
+use df_core::diagram::Described;
 use df_core::{
     ConfirmAnswer, Diagram, DiagramCloseOutcome, DiscardAnswer, Explorer, Loss, NodeAction,
     Position, TableChange, TxMode,
@@ -137,7 +138,8 @@ fn synthetic_diagram() -> Diagram {
         }],
         ..TableDetails::default()
     };
-    Diagram::from_tables("s", vec![("a".to_owned(), parent), ("b".to_owned(), child)])
+    let tables = vec![Described::table("a", parent), Described::table("b", child)];
+    Diagram::from_tables("s", tables)
 }
 
 /// Makes one of the case's `changes` and returns what closing should then say is at stake.

@@ -28,6 +28,9 @@ pub enum SshError {
     PassphraseNeeded { path: PathBuf },
     #[error("wrong passphrase for SSH key {}", path.display())]
     WrongPassphrase { path: PathBuf },
+    /// No passphrase opens it here, so asking for another is no help.
+    #[error("the encryption of SSH key {} is not supported: {reason}", path.display())]
+    UnsupportedKeyEncryption { path: PathBuf, reason: String },
     #[error("the SSH server rejected the key for user {user}")]
     KeyRejected { user: String },
     #[error("no SSH password was given for user {user}")]

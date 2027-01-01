@@ -1,9 +1,14 @@
 //! What SQL Server needs that the others do not: its errors carry no position, and a
 //! value it cannot convert costs the whole transaction. So the columns' types are read,
 //! and the values checked against them with `try_convert` before they are inserted.
+//! What it converts but changes is in `takes`.
+
+mod takes;
 
 use df_driver_api::{ColumnDefault, DriverError, Engine, ExecOutcome, Session, TableDefinition};
 use df_sql::quote::mssql_literal;
+
+pub(super) use takes::Takes;
 
 use super::infer::boolean;
 use super::mapping::column_named;
@@ -46,6 +51,10 @@ struct Column {
 }
 
 impl Column {
+    fn named(&self) -> (&str, &str) {
+        (&self.name, &self.type_name)
+    }
+
     fn is_bit(&self) -> bool {
         self.type_name == "bit"
     }
@@ -122,6 +131,11 @@ impl TypedColumns {
     pub fn names(&self) -> Option<Vec<String>> {
         let names: Vec<String> = self.0.iter().flatten().map(|c| c.name.clone()).collect();
         (!names.is_empty()).then_some(names)
+    }
+
+    /// The name and type of each value's column.
+    pub fn types(&self) -> impl Iterator<Item = Option<(&str, &str)>> {
+        self.0.iter().map(|c| c.as_ref().map(Column::named))
     }
 
     fn column(&self, col: usize) -> Option<&Column> {

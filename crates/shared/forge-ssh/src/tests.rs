@@ -27,6 +27,21 @@ use crate::{SshAuth, SshConfig, SshError, Tunnel};
 const PASSWORD: &str = "right password";
 const PASSPHRASE: &str = "right passphrase";
 
+/// An ECDSA key that the `ssh-keygen -m PKCS8` of Windows encrypted with [`PASSPHRASE`]: PBES2
+/// with AES-128-CBC as on other systems, but PBKDF2 over HMAC-SHA1 instead of HMAC-SHA256.
+const WINDOWS_KEY: &str = "MIHeMEkGCSqGSIb3DQEFDTA8MBsGCSqGSIb3DQEFDDAOBAiPSTlxKxv7vQICCAAw
+HQYJYIZIAWUDBAECBBD8z84wDbkuhxfYStTl75wqBIGQMTuBkzNH4Z5UMOzuQmn7
+orHDsw4BW8ax2i9A2q/AOjbIgHyQlaoRs8i02W2qQWGYDOVMTug0rMqZ+VbJ00BG
+cRveNvELyM5ynvSg6fq1aSQOeghVO3a4QkyuEwlBnXd9phnwSK0N55DCqE1mJ4Bp
++4iu8YeUt57iNFajtiuUWOSCVSg3AMHX9rzys09vRm10";
+
+/// An ECDSA key that `openssl pkcs8 -v2 des-ede3-cbc` encrypted with [`PASSPHRASE`].
+const TRIPLE_DES_KEY: &str = "MIHrMFYGCSqGSIb3DQEFDTBJMDEGCSqGSIb3DQEFDDAkBBDDb0QCP/mEIFUQUzsx
+R00JAgIIADAMBggqhkiG9w0CCQUAMBQGCCqGSIb3DQMHBAiKOpLCQdygZQSBkD1k
++rvAs3rgXQ6rzNnupF833oqg9SLPjiilKUrM43ySPqIU57In1KrDeIj1Y/1mFzxh
+X1hFP7aYq7J5ICL/P4c29m+qdYD3JU2Dtbvo3utk8nbveznDNYbKzcwzmHqMvm+F
+BlY+hTkylYwsIbkTPPHhlg8UhRjYobj6lqS0O6RXwfWmxspZL1cMS5Aa48rz6A==";
+
 /// What the server was sent to authenticate with: a password, the algorithm of a key's
 /// signature, or a certificate.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,6 +252,18 @@ fn make_key(folder: &Path, name: &str, kind: &[&str], passphrase: &str) -> PathB
     path
 }
 
+/// Writes an encrypted PKCS#8 key from its base64 text.
+fn write_pkcs8(folder: &Path, name: &str, body: &str) -> PathBuf {
+    let path = folder.join(name);
+    let label = "ENCRYPTED PRIVATE KEY-----";
+    fs::write(
+        &path,
+        format!("-----BEGIN {label}\n{body}\n-----END {label}\n"),
+    )
+    .unwrap();
+    path
+}
+
 #[tokio::test]
 async fn a_password_opens_the_tunnel_and_a_wrong_one_does_not() {
     let bastion = Bastion::start("password").await;
@@ -332,6 +359,49 @@ async fn every_kind_of_key_signs_in_with_its_passphrase_or_without_one() {
             "{name}: {none:?}"
         );
         assert_eq!(bastion.take_sent(), [], "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_key_encrypted_by_the_ssh_keygen_of_windows_signs_in_everywhere() {
+    let bastion = Bastion::start("windows-key").await;
+    let key = write_pkcs8(&bastion.folder, "key", WINDOWS_KEY);
+    let auth = SshAuth::KeyFile(key);
+
+    let opened = bastion.open(&auth, Some(PASSPHRASE)).await;
+    assert!(opened.is_ok(), "{opened:?}");
+    let wrong = bastion.open(&auth, Some("hunter2")).await;
+    assert!(
+        matches!(wrong, Err(SshError::WrongPassphrase { .. })),
+        "{wrong:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_encryption_that_cannot_be_read_is_named_and_is_no_wrong_passphrase() {
+    let bastion = Bastion::start("encryptions").await;
+    let folder = &bastion.folder;
+    let pem = ["-t", "ecdsa", "-m", "PEM"];
+    let triple_des = ["-t", "ed25519", "-Z", "3des-cbc"];
+    for (key, named) in [
+        (make_key(folder, "pem", &pem, PASSPHRASE), "PEM"),
+        (
+            make_key(folder, "3des", &triple_des, PASSPHRASE),
+            "3des-cbc",
+        ),
+        // The OID of des-ede3-cbc.
+        (
+            write_pkcs8(folder, "pkcs8", TRIPLE_DES_KEY),
+            "1.2.840.113549.3.7",
+        ),
+    ] {
+        let auth = SshAuth::KeyFile(key);
+        let opened = bastion.open_strictly(&auth, Some(PASSPHRASE)).await;
+        let Err(error @ SshError::UnsupportedKeyEncryption { .. }) = opened else {
+            panic!("{named}: expected an unsupported encryption, got {opened:?}");
+        };
+        assert!(error.to_string().contains(named), "{error}");
+        assert!(!format!("{error} {error:?}").contains(PASSPHRASE));
     }
 }
 

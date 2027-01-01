@@ -6,6 +6,7 @@ use df_driver_api::{ColumnInfo, Engine};
 
 use super::bytes;
 use super::clauses::reads_back;
+use crate::affinity::Affinity;
 
 /// PostgreSQL's types whose cells are the exact text of the value. The driver has no
 /// text for most of the others, and floating point, json and xml do not compare.
@@ -87,18 +88,11 @@ pub(super) fn comparable(
 /// SQLite types each value, not each column, so floating point is told by the value, except
 /// where the declared type turns every number into text or into a real.
 fn comparable_in_sqlite(declared: &str, value: Option<&str>) -> bool {
-    let declared = declared.to_ascii_uppercase();
-    let has = |parts: &[&str]| parts.iter().any(|part| declared.contains(part));
-    // SQLite's affinity rules, in their order.
-    if !has(&["INT"]) {
-        if has(&["CHAR", "CLOB", "TEXT"]) {
-            return true;
-        }
-        if has(&["REAL", "FLOA", "DOUB"]) {
-            return false;
-        }
+    match Affinity::of(declared) {
+        Affinity::Text => true,
+        Affinity::Real => false,
+        _ => value.is_none_or(|v| v.parse::<i64>().is_ok() || v.parse::<f64>().is_err()),
     }
-    value.is_none_or(|v| v.parse::<i64>().is_ok() || v.parse::<f64>().is_err())
 }
 
 #[cfg(test)]
