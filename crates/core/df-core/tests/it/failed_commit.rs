@@ -72,7 +72,7 @@ async fn run(tab: &mut QueryTab, sql: &str) -> Result<ExecOutcome, CoreError> {
 }
 
 /// The first value of a one-row query.
-async fn value(session: &mut dyn Session, sql: &str) -> String {
+pub(crate) async fn value(session: &mut dyn Session, sql: &str) -> String {
     match session.execute(sql, 1).await.unwrap() {
         ExecOutcome::Rows(set) => set.rows[0][0].clone().unwrap(),
         other => panic!("{other:?}"),

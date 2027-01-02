@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- On MySQL and MariaDB, a key change in the table designer keeps the table's `auto_increment` counter: the ids of deleted last rows are not used again.
+
 ## 0.1.3
 
 Schema diagrams, a command line, and more ways to reach a server: SSH passwords, passphrases and agents, and trust for a single certificate. Data sources, passwords, open tabs, history and settings from earlier versions stay as they were.

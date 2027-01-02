@@ -8,6 +8,8 @@ use df_core::{
 };
 use df_driver_api::{Engine, Session};
 
+use crate::failed_commit::value;
+
 /// The statements that make the two tables: `parent`, and the one changed, `table`, with
 /// a column of every kind of change and a check on `qty`.
 pub fn setup(schema: &str, parent: &str, table: &str) -> [String; 2] {
@@ -230,7 +232,8 @@ impl Design<'_> {
     }
 
     /// Makes `edit` to a table whose primary key is `id`, an `auto_increment` column, and
-    /// says whether `id` is there after it and still is one.
+    /// says whether `id` is there after it and still is one, which then gives the next row
+    /// the number 4: 3 was the last one's, deleted by [`numbered_setup`].
     pub async fn change_numbered_key(mut self, edit: fn(&mut TableDraft)) -> Option<bool> {
         let mut draft = self.read().await;
         assert!(column(&draft, "id").identity.is_some());
@@ -239,7 +242,15 @@ impl Design<'_> {
         assert_eq!(draft.changes(self.engine), [], "read is not changed");
         let mut columns = draft.columns.iter();
         let id = columns.find(|found| found.name == "id");
-        id.map(|id| id.identity.is_some())
+        let numbered = id.map(|id| id.identity.is_some());
+        if numbered == Some(true) {
+            let table = format!("{}.{}", self.schema, self.table);
+            let insert = format!("insert into {table} (n) values (40)");
+            self.catalog.execute(&insert, 0).await.expect("inserts");
+            let last = value(self.catalog, &format!("select max(id) from {table}")).await;
+            assert_eq!(last, "4", "the number of a deleted row is not used again");
+        }
+        numbered
     }
 
     /// Removes the column `name` of a table with the index `by_name` on an expression.
@@ -270,7 +281,7 @@ fn names(names: &[&str]) -> Vec<String> {
 type NumberedKeyEdit = (&'static str, fn(&mut TableDraft), Option<bool>);
 
 /// Edits that take the key of `id` away, in a table made by [`numbered_setup`].
-pub const NUMBERED_KEY_EDITS: [NumberedKeyEdit; 5] = [
+pub const NUMBERED_KEY_EDITS: [NumberedKeyEdit; 6] = [
     (
         "remove the column",
         |draft| draft.remove(Part::Column, 0),
@@ -279,6 +290,14 @@ pub const NUMBERED_KEY_EDITS: [NumberedKeyEdit; 5] = [
     (
         "lead a longer key",
         |draft| draft.set_in_primary_key(draft.columns[1].id, true),
+        Some(true),
+    ),
+    (
+        "lead a longer key with a wider type",
+        |draft| {
+            draft.columns[0].data_type = "bigint".to_owned();
+            draft.set_in_primary_key(draft.columns[1].id, true);
+        },
         Some(true),
     ),
     (
@@ -302,11 +321,13 @@ pub const NUMBERED_KEY_EDITS: [NumberedKeyEdit; 5] = [
     ),
 ];
 
-/// The statements that make `table` anew, with two rows and `id` numbered by its key.
-pub fn numbered_setup(table: &str) -> [String; 3] {
+/// The statements that make `table` anew, with two rows and a third deleted, and `id`
+/// numbered by its key.
+pub fn numbered_setup(table: &str) -> [String; 4] {
     [
         format!("drop table if exists {table}"),
         format!("create table {table} (id int auto_increment primary key, n int not null)"),
-        format!("insert into {table} (n) values (10), (20)"),
+        format!("insert into {table} (n) values (10), (20), (30)"),
+        format!("delete from {table} where n = 30"),
     ]
 }

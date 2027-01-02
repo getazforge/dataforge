@@ -2,7 +2,7 @@
 
 use df_driver_api::{ColumnDefault, ColumnDefinition, Engine};
 use df_sql::Dialect;
-use df_sql::ddl::{Identity, TableDesign, sqlite};
+use df_sql::ddl::{Identity, Index, TableDesign, sqlite};
 
 use super::{ColumnId, DraftColumn, DraftIndex, DraftKey, Field, TableDraft};
 use crate::schema::TableChange;
@@ -103,19 +103,11 @@ impl TableDraft {
 
     /// Of the columns that are kept without theirs, by the names they have on the server.
     /// MySQL refuses to drop the key that an `auto_increment` column leads, so there it also
-    /// goes from a column that is removed or loses that key: [`Self::new_identities`] gives
-    /// it back to one that leads a key in the end. `old_keys` are the server's, renamed.
-    pub(super) fn dropped_identities(
-        &self,
-        before: &Self,
-        old_keys: &[DraftKey],
-        dialect: Dialect,
-    ) -> Vec<TableChange> {
+    /// goes from a column that is removed or leads no key in the end.
+    pub(super) fn dropped_identities(&self, before: &Self, dialect: Dialect) -> Vec<TableChange> {
         let loses_its_key = |id| {
-            let keys = old_keys.iter().filter(|key| self.keys.contains(key));
-            let indexes = before.indexes.iter();
-            let indexes = indexes.filter(|index| self.indexes.contains(index));
-            leads_one(id, old_keys, &before.indexes) && !leads_one(id, keys, indexes)
+            leads_one(id, &before.keys, &before.indexes)
+                && !leads_one(id, &self.keys, &self.indexes)
         };
         let dropped = before.columns.iter().filter(|old| {
             old.identity.is_some()
@@ -125,7 +117,54 @@ impl TableDraft {
                     None => dialect == Dialect::MySql,
                 }
         });
-        dropped.map(drop_identity).collect()
+        let drop = |column: &DraftColumn| TableChange::DropIdentity {
+            name: column.name.clone(),
+        };
+        dropped.map(drop).collect()
+    }
+
+    /// The index MySQL needs while the keys change, when an `auto_increment` column leads
+    /// one before and after but none all along. Without the index the column would have to
+    /// lose its `auto_increment` meanwhile, and the server would then number on from the
+    /// highest value left, using those of deleted rows again. `old_keys` are the server's,
+    /// renamed.
+    pub(super) fn spare_index(
+        &self,
+        before: &Self,
+        old_keys: &[DraftKey],
+        dialect: Dialect,
+    ) -> Option<Index> {
+        if dialect != Dialect::MySql {
+            return None;
+        }
+        let column = before.columns.iter().find(|old| {
+            let keys = old_keys.iter().filter(|key| self.keys.contains(key));
+            let indexes = before.indexes.iter();
+            let indexes = indexes.filter(|index| self.indexes.contains(index));
+            let now = self.column(old.id);
+            old.identity.is_some()
+                && now.is_some_and(|now| now.identity.is_some())
+                && leads_one(old.id, &before.keys, &before.indexes)
+                && leads_one(old.id, &self.keys, &self.indexes)
+                && !leads_one(old.id, keys, indexes)
+        })?;
+        let mut name = "keeps_auto_increment".to_owned();
+        let taken = |name: &str| {
+            [before, self].into_iter().any(|table| {
+                let keys = table.keys.iter().map(|key| key.name.clone());
+                let indexes = table.indexes.iter().map(|index| table.index_name(index));
+                keys.chain(indexes)
+                    .any(|other| other.trim().eq_ignore_ascii_case(name))
+            })
+        };
+        while taken(&name) {
+            name.push('_');
+        }
+        Some(Index {
+            name,
+            columns: vec![column.name.clone()],
+            unique: false,
+        })
     }
 
     /// SQLite takes the primary key of an `autoincrement` column with the column.
@@ -155,23 +194,13 @@ impl TableDraft {
     }
 
     /// For the columns on the server by then, which have their types, keys and indexes: MySQL
-    /// numbers the rows only in a column that leads one. One that is among the `dropped`
-    /// and leads none any more stays without.
-    pub(super) fn new_identities(
-        &self,
-        before: &Self,
-        dropped: &[TableChange],
-        dialect: Dialect,
-    ) -> Vec<TableChange> {
+    /// numbers the rows only in a column that leads one.
+    pub(super) fn new_identities(&self, before: &Self, dialect: Dialect) -> Vec<TableChange> {
         let made = self.made_with_its_key(before, dialect);
         let change = |column: &DraftColumn| {
             let name = column.name.clone();
             let identity = column.identity.clone()?;
             match before.column(column.id) {
-                Some(old) if dropped.contains(&drop_identity(old)) => {
-                    leads_one(column.id, &self.keys, &self.indexes)
-                        .then_some(TableChange::AddIdentity { name, identity })
-                }
                 Some(DraftColumn {
                     identity: Some(from),
                     ..
@@ -187,12 +216,6 @@ impl TableDraft {
             }
         };
         self.columns.iter().filter_map(change).collect()
-    }
-}
-
-fn drop_identity(column: &DraftColumn) -> TableChange {
-    TableChange::DropIdentity {
-        name: column.name.clone(),
     }
 }
 

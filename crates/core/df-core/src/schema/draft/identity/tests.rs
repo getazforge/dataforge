@@ -205,28 +205,42 @@ fn mysql_drops_the_auto_increment_before_the_key_it_needs() {
          alter table `s`.`t` drop column `n`;"
     );
 
-    // It leads the new key, so it is numbered again, under its new name.
+    // It leads none in the end, so it stays an ordinary column.
     draft = numbered_key(Vec::new());
     let (id, n) = (draft.columns[0].id, draft.columns[1].id);
-    draft.keys[0].columns = vec![n, id];
-    draft.columns[1].name = "m".to_owned();
-    assert_eq!(
-        script(&draft, Engine::MySql),
-        "alter table `s`.`t` modify column `n` int not null;\n\
-         alter table `s`.`t` drop primary key;\n\
-         alter table `s`.`t` rename column `n` to `m`;\n\
-         alter table `s`.`t` add primary key (`m`, `id`);\n\
-         alter table `s`.`t` modify column `m` int not null auto_increment;"
-    );
-
-    // It leads none, so it stays an ordinary column.
-    draft = numbered_key(Vec::new());
     draft.keys[0].columns = vec![id, n];
     assert_eq!(
         script(&draft, Engine::MySql),
         "alter table `s`.`t` modify column `n` int not null;\n\
          alter table `s`.`t` drop primary key;\n\
          alter table `s`.`t` add primary key (`id`, `n`);"
+    );
+}
+
+#[test]
+fn mysql_keeps_the_auto_increment_from_one_key_to_the_next() {
+    let mut draft = numbered_key(Vec::new());
+    let (id, n) = (draft.columns[0].id, draft.columns[1].id);
+    draft.keys[0].columns = vec![n, id];
+    draft.columns[1].name = "m".to_owned();
+    assert_eq!(
+        script(&draft, Engine::MySql),
+        "create index `keeps_auto_increment` on `s`.`t` (`n`);\n\
+         alter table `s`.`t` drop primary key;\n\
+         alter table `s`.`t` rename column `n` to `m`;\n\
+         alter table `s`.`t` add primary key (`m`, `id`);\n\
+         alter table `s`.`t` drop index `keeps_auto_increment`;"
+    );
+
+    // An index that stays has the name.
+    draft = numbered_key(vec![index("Keeps_Auto_Increment", "(`id`)")]);
+    draft.keys[0].columns = vec![n, id];
+    assert_eq!(
+        script(&draft, Engine::MySql),
+        "create index `keeps_auto_increment_` on `s`.`t` (`n`);\n\
+         alter table `s`.`t` drop primary key;\n\
+         alter table `s`.`t` add primary key (`n`, `id`);\n\
+         alter table `s`.`t` drop index `keeps_auto_increment_`;"
     );
 }
 
