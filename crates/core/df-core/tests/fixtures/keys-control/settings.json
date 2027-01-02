@@ -1,0 +1,8 @@
+{
+  "keymap_scheme": "default",
+  "shortcuts": {
+    "complete": "Control+J",
+    "execute": "Ctrl+K Ctrl+E",
+    "refresh": null
+  }
+}

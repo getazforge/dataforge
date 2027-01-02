@@ -98,6 +98,8 @@ pub fn keystrokes(shortcut: Shortcut) -> String {
 
 fn keystroke(chord: Chord) -> String {
     let held = [
+        // The Control key of macOS, which no chord of another system holds.
+        (chord.control, "ctrl-"),
         // Command on macOS, where text fields keep Ctrl to move the caret.
         (chord.ctrl, "secondary-"),
         (chord.alt, "alt-"),
@@ -113,7 +115,10 @@ fn keystroke(chord: Chord) -> String {
 pub fn pressed(keystroke: &Keystroke, cx: &App) -> Option<Chord> {
     let held = keystroke.modifiers;
     let ctrl = held.secondary(cx);
+    // Elsewhere Control is the key `ctrl` already stands for.
+    let control = held.control && cx.platform_info().is_mac();
     let mut kept = Modifiers {
+        control,
         alt: held.alt,
         shift: held.shift,
         ..Modifiers::none()
@@ -124,8 +129,34 @@ pub fn pressed(keystroke: &Keystroke, cx: &App) -> Option<Chord> {
     let key = Key::from_name(&keystroke.key)?;
     (held == kept).then_some(Chord {
         ctrl,
+        control,
         alt: held.alt,
         shift: held.shift,
         key,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{OperatingSystem, TestAppContext};
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn the_control_key_is_one_of_its_own_only_on_macos(cx: &mut TestAppContext) {
+        let control = Chord::control(Key::Space);
+        let ctrl = Chord::ctrl(Key::Space);
+        let typed = Keystroke::parse("ctrl-space").expect("a keystroke");
+        for (os, chord) in [
+            (OperatingSystem::Mac, control),
+            (OperatingSystem::Linux, ctrl),
+        ] {
+            let mut platform = cx.update(|cx| cx.platform_info());
+            platform.os = os;
+            cx.set_platform_info(platform);
+            assert_eq!(cx.update(|cx| pressed(&typed, cx)), Some(chord));
+        }
+        assert_eq!(keystroke(control), "ctrl-space");
+        assert_eq!(keystroke(ctrl), "secondary-space");
+    }
 }

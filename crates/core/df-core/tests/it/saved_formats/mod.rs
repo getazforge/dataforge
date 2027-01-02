@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use df_core::connection::ProfileStore;
 use df_core::connection_form::DataSourceEditor;
-use df_core::keymap::{Action, Shortcut};
+use df_core::keymap::{Action, Chord, Key, Keymap, Shortcut};
 use df_core::settings::SettingsStore;
 use df_core::workspace::{LayoutStore, QueryFile, QueryFileStore, SavedSplit, WorkspaceStore};
 use df_driver_api::SslMode;
@@ -119,6 +119,37 @@ fn settings() {
         let loaded = store.load().expect("settings");
         assert_eq!(loaded, changed);
         assert_eq!(loaded.keymap(None).shortcut(Action::Execute), keys);
+        folder.assert_kept();
+    }
+}
+
+/// `keys-v0.1.3` holds a keymap as that version wrote it, on macOS (`Cmd`) or elsewhere
+/// (`Ctrl`). `keys-control` holds the word for the Control key of macOS, which came later.
+#[test]
+fn keymaps() {
+    let execute = Shortcut::parse("Ctrl+K Ctrl+E");
+    let default = Keymap::base().shortcut(Action::Complete);
+    let control = match cfg!(target_os = "macos") {
+        true => Chord::control(Key::Char('J')).into(),
+        // The one entry this system cannot press: the scheme's keys stand in for it.
+        false => default.expect("completion has keys"),
+    };
+    let command = Chord::ctrl(Key::Char('J')).into();
+    for (fixture, complete) in [("keys-v0.1.3", command), ("keys-control", control)] {
+        let folder = Folder::new(fixture, "keymap");
+        let store = SettingsStore::new(&folder.0);
+        let loaded = store.load().expect("settings");
+
+        let keymap = loaded.keymap(None);
+        assert_eq!(
+            keymap.shortcut(Action::Complete),
+            Some(complete),
+            "{fixture}"
+        );
+        assert_eq!(keymap.shortcut(Action::Execute), execute, "{fixture}");
+        assert_eq!(keymap.shortcut(Action::Refresh), None, "{fixture}");
+
+        store.save(&loaded).expect("saved");
         folder.assert_kept();
     }
 }

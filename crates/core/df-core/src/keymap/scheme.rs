@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::chord::MACOS;
 use super::fixed::use_of;
 use super::{Action, Chord, Desktop, Key, Shortcut};
 
@@ -20,7 +21,7 @@ const DEFAULT: [(Action, Chord); 36] = [
     (Action::DuplicateLine, Chord::ctrl(Key::Char('D'))),
     (Action::JoinLines, Chord::ctrl_shift(Key::Char('J'))),
     (Action::ToggleCase, Chord::ctrl_shift(Key::Char('U'))),
-    (Action::Complete, Chord::ctrl(Key::Space)),
+    (Action::Complete, complete(MACOS)),
     (Action::Settings, Chord::ctrl_alt(Key::Char('S'))),
     (Action::Find, Chord::ctrl(Key::Char('F'))),
     (Action::Replace, Chord::ctrl(Key::Char('R'))),
@@ -45,9 +46,18 @@ const DEFAULT: [(Action, Chord); 36] = [
     (Action::Output, tool_window('3')),
 ];
 
+/// The keys of Complete code. On macOS Command+Space opens Spotlight.
+const fn complete(mac: bool) -> Chord {
+    if mac {
+        Chord::control(Key::Space)
+    } else {
+        Chord::ctrl(Key::Space)
+    }
+}
+
 /// The keys of a tool window. On macOS Alt is Option, which types a character with a digit.
 const fn tool_window(digit: char) -> Chord {
-    if cfg!(target_os = "macos") {
+    if MACOS {
         Chord::ctrl(Key::Char(digit))
     } else {
         Chord::alt(Key::Char(digit))
@@ -210,6 +220,18 @@ mod tests {
     }
 
     #[test]
+    fn completion_is_on_control_on_macos_and_on_ctrl_elsewhere() {
+        for (mac, chord) in [
+            (true, Chord::control(Key::Space)),
+            (false, Chord::ctrl(Key::Space)),
+        ] {
+            assert_eq!(complete(mac), chord);
+            let keymap = Keymap::base().with(Action::Complete, Some(chord.into()));
+            assert_eq!(keymap.problems(&[]), [], "{chord}");
+        }
+    }
+
+    #[test]
     fn a_colliding_binding_is_replaced_and_the_others_are_inherited() {
         let scheme = Keymap::base().avoiding(&[ALT_F7], &ALTERNATIVES);
         assert_eq!(
@@ -321,6 +343,8 @@ mod tests {
         let delete = Chord::plain(Key::Delete);
         for (chord, in_text, in_grid) in [
             (copy, Some("Copy"), Some("Copy")),
+            (Chord::control(Key::Char('A')), typing, None),
+            (Chord::control(Key::Space), None, None),
             (Chord::ctrl(Key::Char('Z')), Some("Undo"), None),
             (Chord::shift(Key::Char('K')), typing, typing),
             (delete, typing, None),

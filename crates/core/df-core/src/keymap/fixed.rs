@@ -44,6 +44,7 @@ pub(super) fn use_of(chord: Chord, in_grid: bool) -> Option<&'static str> {
 fn moves_in_grid(
     Chord {
         ctrl,
+        control,
         alt,
         shift,
         key,
@@ -54,22 +55,28 @@ fn moves_in_grid(
         Key::Enter => shift,
         _ => false,
     };
-    !ctrl && !alt && !free
+    !ctrl && !control && !alt && !free
 }
 
 fn edits_text(
     Chord {
         ctrl,
+        control,
         alt,
         shift,
         key,
     }: Chord,
 ) -> bool {
     match key {
+        // With Control, the text fields of macOS move the caret and delete.
+        Key::Char('A' | 'E') if control => !ctrl && !alt,
+        Key::Char('B' | 'F' | 'H' | 'K') if control => !ctrl && !alt && !shift,
         Key::Function(_) | Key::Insert => false,
         Key::Left | Key::Right | Key::Home | Key::End | Key::Delete | Key::Backspace => true,
         // Both together add a caret, and so does Shift with one of them.
         Key::Up | Key::Down => ctrl == alt || shift,
-        Key::Char(_) | Key::Enter | Key::Space | Key::PageUp | Key::PageDown => !ctrl && !alt,
+        Key::Char(_) | Key::Enter | Key::Space | Key::PageUp | Key::PageDown => {
+            !ctrl && !control && !alt
+        }
     }
 }
