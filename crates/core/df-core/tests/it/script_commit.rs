@@ -6,6 +6,7 @@ use df_core::{ParamValues, QueryTab, ScriptMode, TxEnd, TxMode, TxState};
 use df_driver_api::{ConnectionConfig, ExecOutcome, Session};
 
 use crate::failed_commit::{pg, pg_config, sqlite, sqlite_config};
+use crate::guard::DropGuard;
 use crate::mysql::{support as mysql, table::table, turn::shared_turn};
 
 /// Runs a script that opens with `opening` and ends with its own `commit`, and asks
@@ -142,17 +143,17 @@ async fn sqlite_reports_it() {
     assert_eq!(count(other.as_mut(), "t").await, "1");
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn postgres_reports_it() {
     let Some((config, password)) = pg_config() else {
         return;
     };
     let schema = format!("df_it_script_commit_{}", std::process::id());
     let table = format!("{schema}.t");
-    let drop = format!("drop schema if exists {schema} cascade");
+    let _guard = DropGuard::schema(&schema);
     let mut other = pg(&config, &password).await;
     for sql in [
-        drop.clone(),
+        format!("drop schema if exists {schema} cascade"),
         format!("create schema {schema}"),
         format!("create table {table} (id int)"),
     ] {
@@ -165,8 +166,6 @@ async fn postgres_reports_it() {
     chains(session, &config, other.as_mut(), &table).await;
     let session = pg(&config, &password).await;
     says_what_was_stored(session, &config, other.as_mut(), &table).await;
-
-    other.execute(&drop, 0).await.unwrap();
 }
 
 #[tokio::test]

@@ -5,7 +5,7 @@ use df_core::{CoreError, QueryTab, ScriptMode, TxMode, schema_ddl, view_ddl};
 use df_driver_api::{ConnectionConfig, Engine, Session, SslMode, ViewDefinition};
 use df_driver_postgres::{PgSession, connect};
 
-use super::SchemaGuard;
+use crate::guard::DropGuard;
 
 pub(super) fn config() -> Option<(ConnectionConfig, String)> {
     let Ok(port) = std::env::var("DF_TEST_PG_PORT") else {
@@ -66,7 +66,7 @@ async fn a_view_script_creates_the_same_view_again() {
     let Some(mut s) = session().await else { return };
     let from = format!("df_it_view_{}", std::process::id());
     let to = format!("{from}_copy");
-    let _guards = [&from, &to].map(|name| SchemaGuard::new(name));
+    let _guards = [&from, &to].map(|name| DropGuard::schema(name));
     run(
         &mut s,
         &format!("drop schema if exists {from}, {to} cascade"),
@@ -118,7 +118,8 @@ async fn a_schema_script_creates_its_sequences_comments_and_views_on_an_empty_da
     let mut s = connect(&config, Some(&password)).await.expect("connects");
     let schema = format!("df_it_schema_views_{}", std::process::id());
     let database = format!("{schema}_copy");
-    let _guard = SchemaGuard::new(&schema);
+    let _guard = DropGuard::schema(&schema);
+    let _database_guard = DropGuard::database(&database);
     let drop_database = format!("drop database if exists {database} with (force)");
     run(&mut s, &format!("drop schema if exists {schema} cascade")).await;
     run(&mut s, &drop_database).await;
@@ -176,7 +177,6 @@ async fn a_schema_script_creates_its_sequences_comments_and_views_on_an_empty_da
     let over_parts = copy.describe_view(&schema, "over_parts").await.unwrap();
     let definition = copy.table_definition(&schema, "m").await.unwrap();
     drop(copy);
-    run(&mut s, &drop_database).await;
 
     assert!(
         ran.first_error().is_none() && ran.not_run == 0,
