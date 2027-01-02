@@ -177,12 +177,16 @@ impl Core {
 }
 
 impl ActiveSource {
-    /// The source with its password kept as the file says now, which the settings change
+    /// The source with its secrets kept as the file says now, which the settings change
     /// too, and the certificate trusted since for the same server.
     pub(super) fn current(&self) -> SavedProfile {
         let mut saved = self.saved.clone();
         if let Ok(now) = self.store.load(&saved.profile.config.name) {
-            saved.storage = now.storage;
+            for kind in SecretKind::ALL {
+                if let Some(kept) = now.secret(kind) {
+                    saved.set_storage(kind, kept.storage);
+                }
+            }
             let (config, now) = (&mut saved.profile.config, now.profile.config);
             if is_same_server(config, &now) {
                 config.trusted_certificate = now.trusted_certificate;

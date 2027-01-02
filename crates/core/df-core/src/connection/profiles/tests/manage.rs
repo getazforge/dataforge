@@ -282,7 +282,7 @@ fn a_password_no_longer_stored_is_gone_and_one_given_is_stored_again() {
     let reference = SecretRef::new("ref-1");
 
     store
-        .set_storage("prod", PasswordStorage::Never, None)
+        .set_storage("prod", SecretKind::Password, PasswordStorage::Never, None)
         .unwrap();
     let never = store.load("prod").unwrap();
     assert_eq!(never, saved("prod", PasswordStorage::Never));
@@ -290,13 +290,18 @@ fn a_password_no_longer_stored_is_gone_and_one_given_is_stored_again() {
     assert_eq!(resolve(&store, &never, "typed"), ("typed".into(), true));
 
     store
-        .set_storage("prod", PasswordStorage::Keychain, secret("again"))
+        .set_storage(
+            "prod",
+            SecretKind::Password,
+            PasswordStorage::Keychain,
+            secret("again"),
+        )
         .unwrap();
     let kept = store.load("prod").unwrap();
     assert_eq!(kept, original);
     assert_eq!(store.password(&kept, no_prompt).unwrap(), secret("again"));
 
-    let missing = store.set_storage("gone", PasswordStorage::Never, None);
+    let missing = store.set_storage("gone", SecretKind::Password, PasswordStorage::Never, None);
     assert!(matches!(missing, Err(ProfileError::NotFound(_))));
 }
 

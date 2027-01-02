@@ -157,11 +157,18 @@ impl DataSourcesPanel {
         cx: &mut Context<Self>,
     ) {
         if let Ok(session) = &mut self.session {
-            let storage = changed.storage;
-            session.editor.storage_written(&changed.source, storage);
+            let StorageChanged {
+                source,
+                kind,
+                storage,
+            } = changed;
+            session.editor.storage_written(source, *kind, *storage);
         }
         if let Some(saved) = self.shown_source().cloned() {
             self.show_choices(&saved, window, cx);
+            if saved.profile.ssh.is_some() {
+                self.show_ssh_choices(&saved, window, cx);
+            }
             self.show_kept_secrets(window, cx);
         }
     }

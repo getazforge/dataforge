@@ -299,10 +299,10 @@ fn a_storage_mode_written_elsewhere_is_not_undone_by_applying() {
     let a = id(&editor, "a");
     editor.rename(a, "renamed").unwrap();
     store
-        .set_storage("a", PasswordStorage::Never, None)
+        .set_storage("a", Password, PasswordStorage::Never, None)
         .unwrap();
 
-    editor.storage_written("a", PasswordStorage::Never);
+    editor.storage_written("a", Password, PasswordStorage::Never);
     assert_eq!(
         changes(&editor),
         [(ChangeKind::Changed, "renamed".to_owned())]

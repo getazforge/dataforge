@@ -11,11 +11,20 @@ use crate::layouts::prompt::{PromptView, Submitted};
 use crate::notifications::{Level, Notice, notify};
 
 impl EditorArea {
-    /// The data source the window is on: the active console's, or the one selected in the
-    /// explorer.
+    /// The data source the window is on: the active console's, or else
+    /// [`Self::source_of_new`].
     pub fn source(&self, cx: &App) -> Backend {
         match self.active_console() {
             Some(console) => console.read(cx).backend().clone(),
+            None => self.source_of_new(cx),
+        }
+    }
+
+    /// The data source of a new console or file: the active diagram's, or the one selected
+    /// in the explorer.
+    pub(super) fn source_of_new(&self, cx: &App) -> Backend {
+        match self.active_diagram.and_then(|id| self.diagram(id)) {
+            Some(diagram) => diagram.read(cx).backend().clone(),
             None => self.explorer.read(cx).current(cx),
         }
     }
