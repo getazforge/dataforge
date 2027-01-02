@@ -64,8 +64,8 @@ pub enum SuggestionKind {
 /// After a dot, the columns in table order when the word before it is an alias or a table
 /// of the statement, else the tables, views and materialized views of the schema it names,
 /// with its routines where one can be called, or none. A table written without its schema
-/// is that of `current_schema`, and on MySQL and MariaDB a table offered from it needs no
-/// database. Names are read and written by the rules of `engine`, quoted only when they
+/// is that of `current_schema`, and on MySQL, MariaDB and SQLite a table offered from it needs
+/// no schema. Names are read and written by the rules of `engine`, quoted only when they
 /// have to be, and one that is not SQL has no suggestions here. All come from the
 /// explorer's cache, which loads on first use.
 pub async fn complete(

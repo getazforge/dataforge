@@ -86,13 +86,13 @@ impl DataSourceEditor {
             && !self.saved(source).is_some_and(kept)
     }
 
-    /// Takes a storage mode of the password that was written to the store by other means, as
+    /// Takes a storage mode of that secret that was written to the store by other means, as
     /// if loaded with it. Everything else that is unsaved stays so.
-    pub fn storage_written(&mut self, name: &str, storage: PasswordStorage) {
+    pub fn storage_written(&mut self, name: &str, kind: SecretKind, storage: PasswordStorage) {
         if let Some((stored, draft)) = self.written(name) {
-            stored.storage = storage;
+            stored.set_storage(kind, storage);
             if let Some(draft) = draft {
-                draft.storage = storage;
+                draft.set_storage(kind, storage);
             }
         }
     }

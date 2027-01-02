@@ -7,12 +7,17 @@ use crate::test_session::Scripted;
 /// An explorer of the schemas `a`, `b` and `Mixed Case`, each with the same objects,
 /// where any table has the column `id`.
 fn explorer() -> Explorer {
+    explorer_of("Mixed Case", &["id"])
+}
+
+/// [`explorer`] with `third` for its third schema and `columns` in every table.
+fn explorer_of(third: &str, columns: &[&str]) -> Explorer {
     let table = |name: &str| TableEntry {
         name: name.to_owned(),
         ..TableEntry::default()
     };
     Explorer::new(Box::new(Scripted {
-        more_schemas: vec!["Mixed Case".to_owned()],
+        more_schemas: vec![third.to_owned()],
         objects: SchemaObjects {
             tables: vec![table("orders"), table("Order Lines")],
             views: vec!["totals".to_owned()],
@@ -20,12 +25,15 @@ fn explorer() -> Explorer {
             ..SchemaObjects::default()
         },
         details: Some(TableDetails {
-            columns: vec![ColumnInfo {
-                name: "id".to_owned(),
-                type_name: "integer".to_owned(),
-                nullable: false,
-                enum_labels: Vec::new(),
-            }],
+            columns: columns
+                .iter()
+                .map(|&name| ColumnInfo {
+                    name: name.to_owned(),
+                    type_name: "integer".to_owned(),
+                    nullable: false,
+                    enum_labels: Vec::new(),
+                })
+                .collect(),
             ..TableDetails::default()
         }),
         ..Scripted::default()
@@ -214,6 +222,51 @@ async fn mysql_and_mariadb_leave_the_sessions_database_out() {
         let offered = at_on(engine, "select * from |", Some("b"), &mut explorer()).await;
         assert_eq!(offered[0].insert, expected, "{engine}");
     }
+}
+
+/// `main` is the session's own database, `a` and `b` stand for attached ones.
+#[tokio::test]
+async fn sqlite_offers_columns_and_tables() {
+    let mut explorer = explorer_of("main", &["id", "index"]);
+    let columns = ["id", "\"index\""];
+    for marked in [
+        "select | from orders",
+        "select * from orders where |",
+        "select * from orders order by |",
+        "select o.| from orders o",
+        "select o.| from Orders o",
+        "select l.| from \"Order Lines\" l",
+        "select o.| from a.orders o",
+    ] {
+        let offered = at_on(Engine::Sqlite, marked, Some("main"), &mut explorer).await;
+        assert_eq!(inserts(&offered), columns, "{marked}");
+    }
+    let tables = [
+        "orders",
+        "\"Order Lines\"",
+        "a.orders",
+        "a.\"Order Lines\"",
+        "b.orders",
+        "b.\"Order Lines\"",
+    ];
+    let offered = at_on(
+        Engine::Sqlite,
+        "select * from |",
+        Some("main"),
+        &mut explorer,
+    )
+    .await;
+    assert_eq!(inserts(&offered), tables);
+    for marked in ["insert into |", "update |"] {
+        let offered = at_on(Engine::Sqlite, marked, Some("main"), &mut explorer).await;
+        assert_eq!(
+            inserts(&offered)[..3],
+            ["orders", "\"Order Lines\"", "totals"],
+            "{marked}"
+        );
+    }
+    let offered = at_on(Engine::Sqlite, "call |", Some("main"), &mut explorer).await;
+    assert_eq!(offered, []);
 }
 
 fn quoted(engine: Engine) -> &'static str {

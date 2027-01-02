@@ -14,7 +14,7 @@ mod view;
 use std::sync::Arc;
 
 use df_core::Settings;
-use df_core::connection::{PasswordStorage, ProfileStore};
+use df_core::connection::{PasswordStorage, ProfileStore, SecretKind};
 use df_core::settings::{Setting, settings};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
@@ -27,10 +27,11 @@ use passwords::Passwords;
 use preview::Preview;
 use shortcuts::Shortcuts;
 
-/// How a data source's password is kept was changed, and written.
+/// How a data source's secret is kept was changed, and written.
 #[derive(Clone)]
 pub struct StorageChanged {
     pub source: String,
+    pub kind: SecretKind,
     pub storage: PasswordStorage,
 }
 
@@ -93,6 +94,14 @@ impl SettingsPanel {
     /// The pages listed now.
     fn found(&self, cx: &App) -> Vec<&'static str> {
         pages(&self.search.read(cx).value())
+    }
+
+    /// Shows `page`, whatever the search had left out.
+    pub fn show_page(&mut self, page: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = page;
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        cx.notify();
     }
 
     /// Shows the first page found, unless the one shown is among them.

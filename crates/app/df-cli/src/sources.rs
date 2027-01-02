@@ -1,13 +1,14 @@
 //! `sources`: the saved data sources, through the store and the editor the app uses.
 
 use std::io;
+use std::path::Path;
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use df_core::connection::{
     Asked, ProfileError, ProfileStore, SavedProfile, SecretKind, SourceTest, test_source,
 };
 use df_core::connection_form::{DataSourceEditor, check_address, ssl_modes};
-use df_driver_api::{ConnectionConfig, Engine};
+use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::Secret;
 use serde_json::{Value, json};
 
@@ -95,6 +96,21 @@ pub fn add(
     editor.edit(id, saved)?;
     if new.ssl_mode.is_some() {
         editor.set_ssl_mode(id, new.ssl_mode)?;
+    }
+    if let Some(file) = new.root_cert {
+        // The one picked, or else the default of the host.
+        let source = editor.get(id).context("the new data source is gone")?;
+        let mut mode = source.profile.config.ssl_mode.clone();
+        let (SslMode::VerifyCa { root_cert } | SslMode::VerifyFull { root_cert }) = &mut mode
+        else {
+            bail!("--root-cert needs the SSL mode verify-ca or verify-full");
+        };
+        ensure!(
+            Path::new(&file).is_file(),
+            "there is no file at --root-cert"
+        );
+        *root_cert = Some(absolute(&file)?.into());
+        editor.set_ssl_mode(id, Some(mode))?;
     }
     if server && !new.no_password {
         let asked = Asked {

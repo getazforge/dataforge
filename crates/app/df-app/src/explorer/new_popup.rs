@@ -140,7 +140,7 @@ impl ExplorerPanel {
     fn create(&mut self, entry: Entry, window: &mut Window, cx: &mut Context<Self>) {
         match entry {
             Entry::Console => cx.emit(NewQueryRequested(self.current(cx))),
-            Entry::File => cx.emit(NewQueryFileRequested),
+            Entry::File => cx.emit(NewQueryFileRequested(self.current(cx))),
             Entry::DataSource => self.open_engines(window, cx),
             Entry::Object(kind) => self.create_object(kind, window, cx),
         }

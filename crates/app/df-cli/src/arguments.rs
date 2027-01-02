@@ -15,7 +15,7 @@ Usage:
   dataforge-cli sources list [--json]
   dataforge-cli sources add <name> --engine <engine> [--host <host>] [--port <port>]
                 [--database <database>] [--user <user>] [--ssl-mode <mode>]
-                [--no-password] [--json]
+                [--root-cert <file>] [--no-password] [--json]
   dataforge-cli sources test <name> [--json]
   dataforge-cli query <source> (<sql> | --file <path> | -) [--csv | --json] [--write]
   dataforge-cli export <source> (--table <schema.table> | --query <sql> | --file <path>)
@@ -28,9 +28,19 @@ The database of SQLite is its file.
 A query with `-` is read from standard input. Without --write it can only read.";
 
 /// The options that take a value.
-const VALUES: [&str; 11] = [
-    "engine", "host", "port", "database", "user", "ssl-mode", "file", "table", "query", "to",
+const VALUES: [&str; 12] = [
+    "engine",
+    "host",
+    "port",
+    "database",
+    "user",
+    "ssl-mode",
+    "file",
+    "table",
+    "query",
+    "to",
     "format",
+    "root-cert",
 ];
 /// The options that take none.
 const FLAGS: [&str; 5] = ["json", "csv", "write", "no-password", "overwrite"];
@@ -87,6 +97,8 @@ pub struct NewSource {
     pub database: Option<String>,
     pub user: Option<String>,
     pub ssl_mode: Option<SslMode>,
+    /// The CA file of a mode that checks the certificate.
+    pub root_cert: Option<String>,
     pub no_password: bool,
 }
 
@@ -241,6 +253,7 @@ fn new_source(
         database: values.remove("database"),
         user: values.remove("user"),
         ssl_mode: ssl_mode.transpose()?,
+        root_cert: values.remove("root-cert"),
         no_password,
     })
 }

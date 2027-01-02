@@ -1,10 +1,12 @@
 use df_core::keymap::Action;
 use gpui_kit::component::dock::{PanelInfo, PanelState};
+use gpui_kit::test::TestWindowExt;
 use gpui_kit::{TestAppContext, VisualTestContext, px, size};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, BrowseCommand, Command};
+use crate::grid::tests::page;
 use crate::palette::tests::{chord, keys};
-use crate::workspace::tests::{Folder, click, open, open_in};
+use crate::workspace::tests::{Folder, click, open, open_in, open_with};
 
 /// The open window with that title.
 pub(crate) fn window_called(title: &str, cx: &mut TestAppContext) -> Option<VisualTestContext> {
@@ -74,6 +76,72 @@ fn quitting_from_a_window_quits_the_app(cx: &mut TestAppContext) {
     main.run_until_parked();
 
     assert!(main.windows().is_empty());
+}
+
+/// Whether the settings window shows the setting `key`.
+fn shows_setting(key: &'static str, main: &mut VisualTestContext) -> bool {
+    let mut settings = window_called("Settings", main).expect("the window is open");
+    settings.update(|window, cx| {
+        window.render_frame(cx);
+        window.try_find(key).is_some()
+    })
+}
+
+#[gpui_kit::test]
+fn the_grid_and_the_console_open_their_own_page_of_one_settings_window(cx: &mut TestAppContext) {
+    const OF_GRID: &str = "zebra_rows";
+    const OF_CONSOLE: &str = "open_results_in_new_tab";
+    let (source, mut commands) = Backend::fake();
+    let (workspace, main) = open_with(source.clone(), cx);
+    let output = workspace.read_with(main, |workspace, _| workspace.output().clone());
+    output.update(main, |output, cx| output.open_table(source, "s", "t", cx));
+    let mut sent = std::iter::from_fn(|| commands.try_recv().ok());
+    let opened = sent.find_map(|command| match command {
+        Command::Browse(BrowseCommand::OpenTable(_, _, reply)) => Some(reply),
+        _ => None,
+    });
+    let reply = opened.expect("the table opens");
+    reply.send(Ok(page(&["1"], false))).expect("the grid waits");
+
+    let from_grid = |main: &mut VisualTestContext| {
+        main.run_until_parked();
+        click("view-as", main);
+        main.run_until_parked();
+        click("grid-settings", main);
+    };
+    let from_console = |main: &mut VisualTestContext| {
+        main.run_until_parked();
+        main.update(|window, cx| {
+            window.render_frame(cx);
+            window.right_click("editor", cx);
+        });
+        main.run_until_parked();
+        click("console-settings", main);
+    };
+
+    from_grid(main);
+    assert!(shows_setting(OF_GRID, main));
+    assert!(!shows_setting(OF_CONSOLE, main));
+
+    from_console(main);
+    assert!(shows_setting(OF_CONSOLE, main));
+    assert!(!shows_setting(OF_GRID, main));
+
+    // A search that leaves the page out does not keep it from showing.
+    let settings = &mut window_called("Settings", main).expect("the window is open");
+    click("settings-search", settings);
+    settings.simulate_input("theme");
+    assert!(!shows_setting(OF_CONSOLE, main));
+    main.update(|window, _| window.activate_window());
+    from_grid(main);
+    assert!(shows_setting(OF_GRID, main));
+
+    // Without a page of its own to show, the window keeps the one it has.
+    click("open-settings", main);
+    assert!(shows_setting(OF_GRID, main));
+    assert_eq!(main.windows().len(), 2);
+    let settings = &mut window_called("Settings", main).expect("the window is open");
+    assert!(settings.update(|window, _| window.is_window_active()));
 }
 
 /// Adds the tab to the first group, before the others.

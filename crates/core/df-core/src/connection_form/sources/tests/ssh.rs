@@ -182,3 +182,27 @@ fn what_the_keychain_does_not_take_stays_unsaved() {
     let storage = kept(&editor, a, SshPassword).unwrap().storage;
     assert_eq!(storage, Keychain);
 }
+
+#[test]
+fn a_storage_mode_of_the_secret_written_elsewhere_is_not_undone_by_applying() {
+    let fixture = Fixture::new("editor-ssh-storage");
+    let store = stored(&fixture, &["a"]);
+    let mut editor = DataSourceEditor::load(&store).unwrap();
+    let a = id(&editor, "a");
+    editor.set_ssh(a, Some(server(SshAuth::Password))).unwrap();
+    editor
+        .set_secret(a, SshPassword, secret("bastion"))
+        .unwrap();
+    editor.apply(&store).unwrap();
+
+    store.set_storage("a", SshPassword, Never, None).unwrap();
+    editor.storage_written("a", SshPassword, Never);
+    assert!(!editor.has_unsaved_changes());
+    editor.rename(a, "b").unwrap();
+    editor.apply(&store).unwrap();
+
+    let saved = store.load("b").unwrap();
+    assert_eq!(saved.secret(SshPassword).unwrap().storage, Never);
+    assert_eq!(in_keychain(&fixture, "b", SshPassword), None);
+    assert_eq!(on_disk(&fixture), [entry("b", "pw-a")]);
+}

@@ -86,6 +86,30 @@ async fn a_server_is_saved_as_the_app_saves_it() {
 }
 
 #[tokio::test]
+async fn a_ca_file_is_saved_from_the_root() {
+    let home = Home::new("root-cert");
+    // A file of the folder the tests run in, named as it is from there.
+    let wanted = std::env::current_dir().unwrap().join("Cargo.toml");
+    // Picked, and the default of a server across a network.
+    for (name, options) in [
+        ("picked", "--ssl-mode verify-ca"),
+        ("default", "--host db.example"),
+    ] {
+        let add = format!(
+            "sources add {name} --engine postgres {options} --root-cert Cargo.toml --no-password"
+        );
+        home.run(&add.split(' ').collect::<Vec<_>>()).await.unwrap();
+        let root_cert = Some(wanted.clone());
+        let mode = match name {
+            "picked" => SslMode::VerifyCa { root_cert },
+            _ => SslMode::VerifyFull { root_cert },
+        };
+        let saved = home.store().load(name).unwrap();
+        assert_eq!(saved.profile.config.ssl_mode, mode);
+    }
+}
+
+#[tokio::test]
 async fn no_password_is_kept_when_none_is_given() {
     let home = Home::new("none");
     let local = ["sources", "add", "local", "--engine", "sqlserver"];
@@ -121,6 +145,19 @@ async fn what_cannot_be_saved_is_refused_before_asking() {
         ("add a --engine postgres --port 70000", "not a port number"),
         ("add a --engine mysql --ssl-mode require", "no SSL mode"),
         ("add a --engine postgres --ssl-mode prefer", "not supported"),
+        (
+            "add a --engine postgres --root-cert Cargo.toml",
+            "verify-ca or verify-full",
+        ),
+        (
+            "add a --engine postgres --ssl-mode require --root-cert Cargo.toml",
+            "verify-ca or verify-full",
+        ),
+        (
+            "add a --engine postgres --ssl-mode verify-full --root-cert hush.pem",
+            "no file",
+        ),
+        ("list --root-cert hush", "does not take --root-cert"),
         ("add a --engine postgres --user --host h", "needs a value"),
         ("add a --engine postgres --engine mysql", "given twice"),
         ("add a --engine postgres --password=hush", "unknown option"),
@@ -160,7 +197,7 @@ async fn tests_a_postgres_with_the_saved_password() {
     // One that is not kept is asked for.
     let store = home.store();
     store
-        .set_storage("pg", PasswordStorage::Never, None)
+        .set_storage("pg", SecretKind::Password, PasswordStorage::Never, None)
         .unwrap();
     let test = ["sources", "test", "pg"];
     home.run_with(&test, typed(&password)).await.unwrap();

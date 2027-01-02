@@ -35,7 +35,7 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 | Data sources made from SQL files | their objects in the explorer |
 | Explorer: object tree, schema chooser, filter, find object | contents depend on the engine |
 | Consoles: run statement, selection or script, stop, auto or manual commit, isolation level, history, query files | SQL engines, MongoDB and Redis; some actions are SQL only |
-| Completion of columns, tables and joins; unknown table marks | PostgreSQL, MySQL, MariaDB, SQL Server. MongoDB: collections, methods and fields. SQLite: keywords |
+| Completion of columns, tables and joins; unknown table marks | PostgreSQL, MySQL, MariaDB, SQL Server; SQLite without the marks. MongoDB: collections, methods and fields |
 | Data grid: paged results, server-side filter and sort, staged edits with preview, follow foreign keys, aggregates | SQL tables; MongoDB collections have their own editing |
 | Redis key viewer | hash fields can be edited, the rest is read-only |
 | Create and change tables in a designer with a live SQL preview; drop, truncate, rename; generate DDL | SQL engines |
@@ -44,7 +44,7 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 | Import a CSV, TSV or JSON file into a new or existing table | PostgreSQL, SQLite, SQL Server, MySQL, MariaDB |
 | Export with a preview: CSV, TSV, custom CSV formats, JSON, XLSX, Markdown, SQL `INSERT` | no `INSERT` for MongoDB |
 | `dataforge-mcp`: lets an AI assistant read the data sources you allow, over MCP. Off until you turn it on; it never changes a database or sees a password. It can add a data source and edit the ones you allow | SQL engines |
-| `dataforge-cli`: lists, adds and tests the saved data sources from a terminal, runs queries on them as a table, CSV or JSON, and exports a table or a query to a CSV, JSON, XLSX, SQL `INSERT` or Markdown file. It only reads unless a query is given `--write`. The `.deb` and the `.msi` put it on the `PATH` | all; every Redis command needs `--write`, MongoDB and Redis show up to 10,000 rows, and a MongoDB export takes a query of up to 10,000 rows |
+| `dataforge-cli`: lists, adds and tests the saved data sources from a terminal (`sources add` takes a CA file with `--root-cert` for `verify-ca` and `verify-full`), runs queries on them as a table, CSV or JSON, and exports a table or a query to a CSV, JSON, XLSX, SQL `INSERT` or Markdown file. It only reads unless a query is given `--write`. The `.deb` and the `.msi` put it on the `PATH` | all; every Redis command needs `--write`, MongoDB and Redis show up to 10,000 rows, and a MongoDB export takes a query of up to 10,000 rows |
 | Command palette, settings, light and dark themes, saved layouts | |
 | Confirmation before writes to a production data source, and before `update` or `delete` without `where` | |
 
@@ -135,7 +135,7 @@ These are a baseline for our own goals, not a benchmark of DataGrip. The two col
 |---|---|---|
 | Engines | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB, Redis | ClickHouse, DuckDB, Oracle and others |
 | Connections | Several data sources at once, fields or URL, keychain, TLS, SSH tunnels | TLS for MySQL and MariaDB |
-| Editor | Highlighting, completion, run and stop, transactions, reformat, history | Completion of tables and columns on SQLite |
+| Editor | Highlighting, completion, run and stop, transactions, reformat, history | — |
 | Data and schema | Grid editing, table editor, explain plans, export, native dump and restore, schema comparison, schema diagrams | Saved diagrams |
 | Distribution | Unsigned installers for Linux, Windows and macOS | Signed installers |
 

@@ -41,8 +41,8 @@ impl EditorArea {
         let id = PanelId::from(panel.entity_id());
         let subscriptions = [
             // No console is active meanwhile: the commands would run one that is not in use.
-            cx.on_focus_in(&panel.focus_handle(cx), window, |this, _, cx| {
-                this.activate(None, cx)
+            cx.on_focus_in(&panel.focus_handle(cx), window, move |this, _, cx| {
+                this.activate_tab(id, cx)
             }),
             cx.subscribe(&panel, move |this, _, _: &Displayed, cx| {
                 this.activate_uncovered(id, cx)
@@ -55,7 +55,7 @@ impl EditorArea {
                 },
             ),
             cx.subscribe(&panel, move |this, panel, applied: &TableApplied, cx| {
-                let source = panel.read(cx).source();
+                let source = panel.read(cx).backend().key();
                 this.explorer.update(cx, |explorer, cx| {
                     explorer.list_schema(source, applied.0.clone(), cx);
                 });
@@ -131,7 +131,7 @@ impl EditorArea {
         panel.update(cx, |panel, _| panel.close(Some(DiscardAnswer::Discard)));
         self.dock_area
             .update(cx, |area, cx| area.remove_panel(panel, window, cx));
-        if self.active.is_none() {
+        if self.active_diagram == Some(id) {
             self.activate_displayed(group.map(|group| group.node), cx);
         }
         cx.notify();

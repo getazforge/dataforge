@@ -29,7 +29,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
 use gpui_kit::*;
 
-use crate::backend::{Backend, SourceKey};
+use crate::backend::Backend;
 use crate::console::{CloseRequested, Displayed};
 use crate::editor_area::{TabTitle, tab_list};
 use crate::notifications::{Level, Notice, notify};
@@ -133,8 +133,8 @@ impl DiagramPanel {
         self.backend == *backend && self.schema == schema
     }
 
-    pub fn source(&self) -> SourceKey {
-        self.backend.key()
+    pub fn backend(&self) -> &Backend {
+        &self.backend
     }
 
     pub fn name(&self) -> SharedString {

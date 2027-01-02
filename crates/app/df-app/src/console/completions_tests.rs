@@ -211,11 +211,12 @@ fn open_on(
 }
 
 #[gpui_kit::test]
-fn mysql_mariadb_and_sql_server_offer_names_before_keywords(cx: &mut TestAppContext) {
+fn the_other_engines_offer_names_before_keywords(cx: &mut TestAppContext) {
     for (engine, insert) in [
         (Engine::MySql, "orders"),
         (Engine::MariaDb, "orders"),
         (Engine::SqlServer, "shop.orders"),
+        (Engine::Sqlite, "orders"),
     ] {
         let (editor, mut commands, cx) = open_on(engine, cx);
         type_text("select * from o", cx);
@@ -250,26 +251,12 @@ fn the_core_is_asked_on_behalf_of_the_console_whose_session_runs(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn a_sqlite_source_offers_keywords_only(cx: &mut TestAppContext) {
+fn a_sqlite_source_offers_its_own_keywords(cx: &mut TestAppContext) {
     let (editor, mut commands, cx) = open_on(Engine::Sqlite, cx);
-
-    // Answered at once: nothing is asked of the server.
-    type_text("select * from o", cx);
-    assert_eq!(offered(&editor, cx)[0], "order");
-
-    // A whole keyword is not made another by Enter.
-    type_text("rder", cx);
-    assert!(offered(&editor, cx).is_empty());
-
-    // Only this dialect has it.
-    type_text(" by x glo", cx);
+    type_text("select * from x order by x glo", cx);
+    let (_, reply) = asked(&mut commands, cx);
+    answer(reply, Vec::new(), cx);
     assert_eq!(offered(&editor, cx), ["glob"]);
-
-    type_text(" x.", cx);
-    assert!(offered(&editor, cx).is_empty());
-
-    let mut sent = std::iter::from_fn(|| commands.try_recv().ok());
-    assert!(!sent.any(|command| matches!(command, Command::Browse(BrowseCommand::Complete(_)))));
 }
 
 #[gpui_kit::test]
