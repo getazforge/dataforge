@@ -1,7 +1,9 @@
 //! The form of a foreign key: the table it points at, its columns in pairs with that
 //! table's, and what it does when the row it points at goes or gets another key.
 
-use df_core::{ColumnId, DraftPair, Field, Part, ReferentialAction, referential_actions};
+use df_core::{
+    ColumnId, DraftColumn, DraftPair, Field, Part, ReferentialAction, referential_actions,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::*;
@@ -15,6 +17,47 @@ use crate::icons::icon_button;
 type ActionOf = fn(&mut df_core::DraftForeignKey) -> &mut Option<ReferentialAction>;
 
 impl TableDesigner {
+    pub(super) fn write_foreign_key(
+        &mut self,
+        at: usize,
+        slot: Slot,
+        value: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let named = |column: &&DraftColumn| !value.is_empty() && column.name == value;
+        let column = self.draft.columns.iter().find(named).map(|of| of.id);
+        let Some(key) = self.draft.foreign_keys.get_mut(at) else {
+            return;
+        };
+        match slot {
+            Slot::RefSchema => key.ref_schema = value,
+            Slot::RefTable => key.ref_table = value,
+            Slot::Column(ix) => {
+                if let Some(pair) = key.pairs.get_mut(ix) {
+                    pair.column = column;
+                }
+            }
+            Slot::TargetColumn(ix) => {
+                if let Some(pair) = key.pairs.get_mut(ix) {
+                    pair.target = value;
+                }
+            }
+            _ => key.name = value,
+        }
+        if matches!(slot, Slot::RefSchema | Slot::RefTable) {
+            // The columns picked belong to the table left.
+            for (ix, pair) in key.pairs.iter_mut().enumerate() {
+                pair.target.clear();
+                let input = self.form.input(self.selected, Slot::TargetColumn(ix));
+                if let Some(input) = input.map(|input| input.read(cx).input.clone()) {
+                    input.update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            }
+        }
+        self.offer(window, cx);
+    }
+
     pub(super) fn foreign_key_rows(&self, at: usize, cx: &mut Context<Self>) -> Vec<Div> {
         let Some(key) = self.draft.foreign_keys.get(at) else {
             return Vec::new();
