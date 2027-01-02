@@ -6,6 +6,7 @@ mod completion;
 pub(crate) mod copy;
 mod ddl_tunnel;
 mod design;
+mod diagram;
 mod dump_trusted;
 mod dump_tunnel;
 mod export_formats;
