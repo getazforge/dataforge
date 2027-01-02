@@ -7,7 +7,7 @@ use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Session, SslMode};
 use df_driver_postgres::{PgSession, connect};
 use df_sql::ddl::RoutineKind;
 
-use super::SchemaGuard;
+use crate::guard::DropGuard;
 
 fn config() -> Option<(ConnectionConfig, String)> {
     let Ok(port) = std::env::var("DF_TEST_PG_PORT") else {
@@ -44,10 +44,10 @@ async fn run(session: &mut PgSession, sql: &str) -> ExecOutcome {
 }
 
 /// A schema of the test's own, empty, and the session beside the one under test.
-async fn schema(id: &str) -> Option<(String, SchemaGuard, PgSession)> {
+async fn schema(id: &str) -> Option<(String, DropGuard, PgSession)> {
     let mut other = session().await?;
     let name = format!("df_it_{id}_{}", std::process::id());
-    let guard = SchemaGuard::new(&name);
+    let guard = DropGuard::schema(&name);
     run(&mut other, &format!("drop schema if exists {name} cascade")).await;
     run(&mut other, &format!("create schema {name}")).await;
     Some((name, guard, other))

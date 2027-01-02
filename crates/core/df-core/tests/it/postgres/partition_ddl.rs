@@ -6,7 +6,7 @@ use df_core::{schema_ddl, table_ddl};
 use df_driver_api::{ConnectionConfig, Engine, Session, SslMode};
 use df_driver_postgres::{PgSession, connect};
 
-use super::SchemaGuard;
+use crate::guard::DropGuard;
 
 async fn session() -> Option<PgSession> {
     let Ok(port) = std::env::var("DF_TEST_PG_PORT") else {
@@ -77,7 +77,7 @@ async fn definitions(
 async fn the_sales_script_creates_payments_with_its_partitions_again() {
     let Some(mut s) = session().await else { return };
     let to = format!("df_it_part_sales_{}", std::process::id());
-    let _guard = SchemaGuard::new(&to);
+    let _guard = DropGuard::schema(&to);
     run(&mut s, &format!("drop schema if exists {to} cascade")).await;
 
     let script = copy_schema(&mut s, "sales", &to).await;
@@ -102,7 +102,7 @@ async fn a_script_recreates_what_each_partition_adds() {
     let Some(mut s) = session().await else { return };
     let from = format!("df_it_part_{}", std::process::id());
     let to = format!("{from}_copy");
-    let _guards = [&from, &to].map(|name| SchemaGuard::new(name));
+    let _guards = [&from, &to].map(|name| DropGuard::schema(name));
     run(
         &mut s,
         &format!("drop schema if exists {from}, {to} cascade"),
