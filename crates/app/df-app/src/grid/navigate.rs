@@ -7,6 +7,7 @@ use gpui_kit::component::table::TableState;
 use gpui_kit::*;
 
 use super::delegate::{Count, GridDelegate, Source, Status};
+use super::go_to_row::Asked;
 use super::switch::TableName;
 use crate::backend::{Page, TableRows};
 use crate::preferences;
@@ -20,11 +21,13 @@ pub enum GoTo {
 }
 
 /// Where a move ends, while the rows there are not read yet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(super) enum Going {
     Row(u64),
     /// The last row, wherever a count says it is.
     End,
+    /// The row typed in the prompt, which waits to hear of it.
+    Asked(Asked),
 }
 
 impl GridDelegate {
@@ -202,19 +205,19 @@ pub(super) fn go_on(
     cx: &mut Context<TableState<GridDelegate>>,
 ) {
     let delegate = state.delegate_mut();
-    let Some(going) = delegate.going else {
+    let Some(going) = delegate.going.take() else {
         return;
     };
     let Some((_, more)) = delegate.table_rows() else {
-        delegate.going = None;
         return;
     };
     let last = (delegate.known_rows() as u64).saturating_sub(1);
-    let row = match going {
-        Going::Row(row) if row <= last => Some(row),
+    let row = match &going {
+        Going::Asked(asked) if asked.is_cancelled() => return,
+        Going::Row(row) | Going::Asked(Asked { row, .. }) if *row <= last => Some(*row),
         // There were fewer rows than the last page read said.
         _ if !more => Some(last),
-        Going::Row(row) => {
+        Going::Row(row) | Going::Asked(Asked { row, .. }) => {
             delegate.fetch(row + 1, cx);
             None
         }
@@ -224,6 +227,7 @@ pub(super) fn go_on(
                     // A row and no longer the end, which may have moved since the count.
                     delegate.going = Some(Going::Row(total.saturating_sub(1)));
                     delegate.fetch(total, cx);
+                    return;
                 }
                 Count::Unknown => delegate.count_rows(cx),
                 Count::Running => {}
@@ -231,8 +235,12 @@ pub(super) fn go_on(
             None
         }
     };
-    if let Some(row) = row {
-        delegate.going = None;
-        reveal(state, row as usize, cx);
+    let Some(row) = row else {
+        delegate.going = Some(going);
+        return;
+    };
+    if let Going::Asked(asked) = going {
+        asked.arrive(state, row as usize, cx);
     }
+    reveal(state, row as usize, cx);
 }

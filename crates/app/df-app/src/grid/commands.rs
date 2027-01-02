@@ -25,7 +25,8 @@ actions!(
         AddToOrder,
         ClearOrder,
         RecordView,
-        GoToRelated
+        GoToRelated,
+        GoToRow
     ]
 );
 
@@ -44,6 +45,7 @@ pub enum GridCommand {
     ClearOrder,
     RecordView,
     GoToRelated,
+    GoToRow,
     ShowValue,
 }
 
@@ -62,6 +64,7 @@ impl GridCommand {
             ("clear_order", Self::ClearOrder),
             (Action::RecordView.id(), Self::RecordView),
             (Action::GoToRelated.id(), Self::GoToRelated),
+            (Action::GoToRow.id(), Self::GoToRow),
             (Action::ValuePanel.id(), Self::ShowValue),
         ]
         .into_iter()
@@ -83,6 +86,7 @@ impl GridCommand {
             Self::ClearOrder => Box::new(ClearOrder),
             Self::RecordView => Box::new(RecordView),
             Self::GoToRelated => Box::new(GoToRelated),
+            Self::GoToRow => Box::new(GoToRow),
             Self::ShowValue => Box::new(ShowValue),
         }
     }
@@ -96,6 +100,7 @@ pub struct Takes {
     columns: bool,
     order: bool,
     related: bool,
+    row: bool,
     value: bool,
     /// The focus is among the cells, or in the editor of one.
     pub cells: bool,
@@ -118,6 +123,7 @@ impl Takes {
             columns: window.is_action_available_in(&ManageColumns, focus, cx),
             order: window.is_action_available_in(&ClearOrder, focus, cx),
             related: window.is_action_available_in(&GoToRelated, focus, cx),
+            row: window.is_action_available_in(&GoToRow, focus, cx),
             value: window.is_action_available_in(&ShowValue, focus, cx),
             cells: window.is_action_available_in(&EditCell, focus, cx),
             copy: window.is_action_available_in(&CopySelection, focus, cx),
@@ -133,6 +139,7 @@ impl Takes {
                 self.order
             }
             GridCommand::GoToRelated => self.related,
+            GridCommand::GoToRow => self.row,
             GridCommand::ShowValue => self.value,
             _ => self.rows,
         }
@@ -148,6 +155,7 @@ pub(super) fn bind_keys(cx: &mut App) {
     bind(Action::ManageColumns, ManageColumns, CONTEXT, cx);
     bind(Action::RecordView, RecordView, CONTEXT, cx);
     bind(Action::GoToRelated, GoToRelated, CONTEXT, cx);
+    bind(Action::GoToRow, GoToRow, CONTEXT, cx);
     bind(Action::ValuePanel, ShowValue, CONTEXT, cx);
 }
 

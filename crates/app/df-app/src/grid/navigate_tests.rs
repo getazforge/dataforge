@@ -11,10 +11,10 @@ use super::tests::{Commands, click, count, label, open, page, rows, shown};
 use super::{row_tests, tests};
 use crate::backend::{BrowseCommand, Page};
 
-type PageReply = Sender<Result<Page, CoreError>>;
+pub(super) type PageReply = Sender<Result<Page, CoreError>>;
 
 /// The page read the grid waits for, by the row it asks for.
-fn read(commands: &mut Commands) -> (u64, PageReply) {
+pub(super) fn read(commands: &mut Commands) -> (u64, PageReply) {
     assert!(commands.next().is_none());
     let Some(BrowseCommand::GotoRow(row, reply)) = commands.pages.pop() else {
         panic!("expected a page read");
