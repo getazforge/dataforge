@@ -10,6 +10,7 @@ use gpui_kit::component::dock::PanelId;
 use gpui_kit::*;
 
 use super::EditorArea;
+use crate::backend::Backend;
 use crate::notifications::{Level, Notice, notify};
 
 /// How long the typing pauses before the text is saved.
@@ -58,12 +59,22 @@ impl OpenFile {
 }
 
 impl EditorArea {
-    /// Creates a file for the data source selected in the explorer and opens it.
+    /// Creates a file for [`Self::source_of_new`] and opens it.
     pub fn new_query_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let source = self.source_of_new(cx);
+        self.new_query_file_on(&source, window, cx);
+    }
+
+    pub fn new_query_file_on(
+        &mut self,
+        source: &Backend,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(store) = &self.files else {
             return;
         };
-        match store.create(&self.explorer.read(cx).current(cx).source_name()) {
+        match store.create(&source.source_name()) {
             Ok(file) => {
                 self.open_file(&file, window, cx);
                 cx.emit(FilesChanged);
@@ -90,7 +101,7 @@ impl EditorArea {
         // A file of an attached folder has no source of its own: it takes the one a new
         // console would, to be changed in its toolbar.
         let data_source = match file.directory() {
-            Some(_) => self.explorer.read(cx).current(cx).source_name(),
+            Some(_) => self.source_of_new(cx).source_name(),
             None => file.data_source(),
         };
         let open = OpenTab {
