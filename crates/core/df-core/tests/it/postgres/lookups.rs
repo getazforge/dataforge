@@ -11,8 +11,7 @@ use df_core::value_panel::{CHUNK_SIZE, Content, Part};
 use df_core::{ObjectKind, ObjectPath, TableGrid, TxMode, ValuePanel};
 use df_driver_api::{Engine, Session};
 
-use tokio::task::{LocalSet, spawn_local};
-
+use super::SchemaGuard;
 use super::plan_tree::tab;
 use super::view_ddl::{run, session};
 use crate::{clauses, related};
@@ -32,6 +31,7 @@ fn path(schema: &str, kind: ObjectKind, name: &str) -> ObjectPath {
 async fn what_uses_an_object_and_what_it_is() {
     let Some(mut s) = session().await else { return };
     let schema = format!("df_it_use_{}", std::process::id());
+    let _guard = SchemaGuard::new(&schema);
     for ddl in [
         "drop schema if exists {s} cascade",
         "create schema {s}",
@@ -54,7 +54,6 @@ async fn what_uses_an_object_and_what_it_is() {
     let of_function = usages(&mut s, &function, &listed).await;
     let kind = ObjectKind::Routine;
     let source = definition(ENGINE, &mut s, &schema, &kind, "count_a", Some(&routine)).await;
-    run(&mut s, &format!("drop schema {schema} cascade")).await;
 
     let names = |found: Result<df_core::usages::Usages, _>| -> Vec<_> {
         let found = found.expect("reads the catalog");
@@ -90,6 +89,7 @@ async fn a_table_is_about_as_long_as_the_planner_says() {
 async fn a_text_is_found_in_any_column() {
     let Some(mut s) = session().await else { return };
     let schema = format!("df_it_text_{}", std::process::id());
+    let _guard = SchemaGuard::new(&schema);
     for ddl in [
         "drop schema if exists {s} cascade",
         "create schema {s}",
@@ -113,7 +113,6 @@ async fn a_text_is_found_in_any_column() {
         };
         found.push(query.search(ENGINE, &mut s, &schema, "t").await);
     }
-    run(&mut s, &format!("drop schema {schema} cascade")).await;
 
     let found: Vec<_> = found
         .into_iter()
@@ -144,43 +143,35 @@ async fn a_text_is_found_in_any_column() {
 async fn rows_are_ordered_and_filtered_from_the_grid() {
     let Some(mut s) = session().await else { return };
     let schema = format!("df_it_clauses_{}", std::process::id());
+    let _guard = SchemaGuard::new(&schema);
     run(&mut s, &format!("create schema {schema}")).await;
     for sql in clauses::script(&format!("{schema}.t"), "\"Full Name\"") {
         run(&mut s, &sql).await;
     }
     let other = session().await.expect("connects again");
     let grid = TableGrid::open(Box::new(other), ENGINE, &schema, "t", 10).await;
-    // The schema goes whatever the check finds.
-    let checked = tokio::spawn(clauses::check(ENGINE, grid.expect("opens"))).await;
-    run(&mut s, &format!("drop schema {schema} cascade")).await;
-    checked.expect("the check passes");
+    clauses::check(ENGINE, grid.expect("opens")).await;
 }
 
 #[tokio::test]
 async fn foreign_keys_are_followed_from_both_ends() {
     let Some(mut s) = session().await else { return };
     let schema = format!("df_it_related_{}", std::process::id());
+    let _guard = SchemaGuard::new(&schema);
     run(&mut s, &format!("create schema {schema}")).await;
     let [to, from] = ["\"To\"", "\"From\""].map(|table| format!("{schema}.{table}"));
     for sql in related::script(&to, &from, ("bytea", "'\\x00ff'", "'\\x01'")) {
         run(&mut s, &sql).await;
     }
-    let of = schema.clone();
-    // The schema goes whatever the check finds.
-    let check = async move {
-        let open = async || Box::new(session().await.expect("connects")) as Box<dyn Session>;
-        related::check(ENGINE, &of, ("To", "From"), open).await;
-    };
-    let tasks = LocalSet::new();
-    let checked = tasks.run_until(async { spawn_local(check).await }).await;
-    run(&mut s, &format!("drop schema {schema} cascade")).await;
-    checked.expect("the check passes");
+    let open = async || Box::new(session().await.expect("connects")) as Box<dyn Session>;
+    related::check(ENGINE, &schema, ("To", "From"), open).await;
 }
 
 #[tokio::test]
 async fn long_values_are_read_in_parts_on_one_session() {
     let Some(mut s) = session().await else { return };
     let schema = format!("df_it_value_{}", std::process::id());
+    let _guard = SchemaGuard::new(&schema);
     let unit = "aé€😀";
     for ddl in [
         "drop schema if exists {s} cascade",
@@ -205,7 +196,6 @@ async fn long_values_are_read_in_parts_on_one_session() {
         read.push(panel.next_part().await.expect("reads on"));
         session = panel.into_session();
     }
-    run(&mut s, &format!("drop schema {schema} cascade")).await;
 
     let cut = CHUNK_SIZE as usize;
     let body: Vec<char> = unit.repeat(20_000).chars().collect();
