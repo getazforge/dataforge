@@ -1,6 +1,7 @@
-use df_driver_api::{IdentityOptions, TableDefinition};
+use df_driver_api::{ConstraintDefinition, IdentityOptions, IndexDefinition, TableDefinition};
 
 use super::*;
+use crate::schema::draft::tests::index;
 use crate::{Part, Problem};
 
 /// `t (id)`, new, with its column in the primary key.
@@ -166,6 +167,81 @@ fn mysql_numbers_a_column_while_it_has_a_key() {
         "alter table `s`.`t` modify column `n` int not null;\n\
          alter table `s`.`t` rename column `n` to `m`;"
     );
+}
+
+/// `t (id, n)` of a MySQL server, whose `n` is `auto_increment` and the primary key, and
+/// which has `indexes`.
+fn numbered_key(indexes: Vec<IndexDefinition>) -> TableDraft {
+    let column = |name: &str, default| ColumnDefinition {
+        name: name.to_owned(),
+        type_name: "int".to_owned(),
+        not_null: true,
+        default,
+        ..ColumnDefinition::default()
+    };
+    let definition = TableDefinition {
+        columns: vec![column("id", ColumnDefault::None), column("n", IDENTITY)],
+        constraints: vec![ConstraintDefinition {
+            name: "PRIMARY".to_owned(),
+            references: None,
+            definition: "PRIMARY KEY (`n`)".to_owned(),
+        }],
+        indexes,
+        ..TableDefinition::default()
+    };
+    let draft = TableDraft::of_table(Engine::MySql, "s", "t", definition).expect("SQL");
+    assert_eq!(draft.changes(Engine::MySql), [], "read is not changed");
+    draft
+}
+
+#[test]
+fn mysql_drops_the_auto_increment_before_the_key_it_needs() {
+    let mut draft = numbered_key(Vec::new());
+    draft.remove(Part::Column, 1);
+    assert_eq!(
+        script(&draft, Engine::MySql),
+        "alter table `s`.`t` modify column `n` int not null;\n\
+         alter table `s`.`t` drop primary key;\n\
+         alter table `s`.`t` drop column `n`;"
+    );
+
+    // It leads the new key, so it is numbered again, under its new name.
+    draft = numbered_key(Vec::new());
+    let (id, n) = (draft.columns[0].id, draft.columns[1].id);
+    draft.keys[0].columns = vec![n, id];
+    draft.columns[1].name = "m".to_owned();
+    assert_eq!(
+        script(&draft, Engine::MySql),
+        "alter table `s`.`t` modify column `n` int not null;\n\
+         alter table `s`.`t` drop primary key;\n\
+         alter table `s`.`t` rename column `n` to `m`;\n\
+         alter table `s`.`t` add primary key (`m`, `id`);\n\
+         alter table `s`.`t` modify column `m` int not null auto_increment;"
+    );
+
+    // It leads none, so it stays an ordinary column.
+    draft = numbered_key(Vec::new());
+    draft.keys[0].columns = vec![id, n];
+    assert_eq!(
+        script(&draft, Engine::MySql),
+        "alter table `s`.`t` modify column `n` int not null;\n\
+         alter table `s`.`t` drop primary key;\n\
+         alter table `s`.`t` add primary key (`id`, `n`);"
+    );
+}
+
+#[test]
+fn mysql_keeps_the_auto_increment_that_another_index_serves() {
+    for elements in ["(`n`)", "(`n` DESC)"] {
+        let mut draft = numbered_key(vec![index("i", elements)]);
+        draft.keys[0].columns = vec![draft.columns[0].id];
+        assert_eq!(
+            script(&draft, Engine::MySql),
+            "alter table `s`.`t` drop primary key;\n\
+             alter table `s`.`t` add primary key (`id`);",
+            "{elements}"
+        );
+    }
 }
 
 #[test]

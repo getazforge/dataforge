@@ -4,7 +4,7 @@ use df_driver_api::{ColumnDefault, ColumnDefinition, Engine};
 use df_sql::Dialect;
 use df_sql::ddl::{Identity, TableDesign, sqlite};
 
-use super::{ColumnId, DraftColumn, Field, TableDraft};
+use super::{ColumnId, DraftColumn, DraftIndex, DraftKey, Field, TableDraft};
 use crate::schema::TableChange;
 
 /// The identity of a column of the server.
@@ -101,18 +101,31 @@ impl TableDraft {
         keys.any(|key| key.primary && key.columns == [id])
     }
 
-    /// For the columns that are kept without theirs, by the names they have on the server:
-    /// MySQL holds on to the key of an `auto_increment` column.
-    pub(super) fn dropped_identities(&self, before: &Self) -> Vec<TableChange> {
+    /// Of the columns that are kept without theirs, by the names they have on the server.
+    /// MySQL refuses to drop the key that an `auto_increment` column leads, so there it also
+    /// goes from a column that is removed or loses that key: [`Self::new_identities`] gives
+    /// it back to one that leads a key in the end. `old_keys` are the server's, renamed.
+    pub(super) fn dropped_identities(
+        &self,
+        before: &Self,
+        old_keys: &[DraftKey],
+        dialect: Dialect,
+    ) -> Vec<TableChange> {
+        let loses_its_key = |id| {
+            let keys = old_keys.iter().filter(|key| self.keys.contains(key));
+            let indexes = before.indexes.iter();
+            let indexes = indexes.filter(|index| self.indexes.contains(index));
+            leads_one(id, old_keys, &before.indexes) && !leads_one(id, keys, indexes)
+        };
         let dropped = before.columns.iter().filter(|old| {
-            let now = self.column(old.id);
-            old.identity.is_some() && now.is_some_and(|now| now.identity.is_none())
+            old.identity.is_some()
+                && match self.column(old.id) {
+                    Some(now) if now.identity.is_none() => true,
+                    Some(_) => dialect == Dialect::MySql && loses_its_key(old.id),
+                    None => dialect == Dialect::MySql,
+                }
         });
-        dropped
-            .map(|old| TableChange::DropIdentity {
-                name: old.name.clone(),
-            })
-            .collect()
+        dropped.map(drop_identity).collect()
     }
 
     /// SQLite takes the primary key of an `autoincrement` column with the column.
@@ -142,13 +155,23 @@ impl TableDraft {
     }
 
     /// For the columns on the server by then, which have their types, keys and indexes: MySQL
-    /// numbers the rows only in a column that leads one.
-    pub(super) fn new_identities(&self, before: &Self, dialect: Dialect) -> Vec<TableChange> {
+    /// numbers the rows only in a column that leads one. One that is among the `dropped`
+    /// and leads none any more stays without.
+    pub(super) fn new_identities(
+        &self,
+        before: &Self,
+        dropped: &[TableChange],
+        dialect: Dialect,
+    ) -> Vec<TableChange> {
         let made = self.made_with_its_key(before, dialect);
         let change = |column: &DraftColumn| {
             let name = column.name.clone();
             let identity = column.identity.clone()?;
             match before.column(column.id) {
+                Some(old) if dropped.contains(&drop_identity(old)) => {
+                    leads_one(column.id, &self.keys, &self.indexes)
+                        .then_some(TableChange::AddIdentity { name, identity })
+                }
                 Some(DraftColumn {
                     identity: Some(from),
                     ..
@@ -165,6 +188,25 @@ impl TableDraft {
         };
         self.columns.iter().filter_map(change).collect()
     }
+}
+
+fn drop_identity(column: &DraftColumn) -> TableChange {
+    TableChange::DropIdentity {
+        name: column.name.clone(),
+    }
+}
+
+/// Whether the column is the first of a key or an index. An index that is not read whole
+/// counts when it uses the column: the server knows.
+fn leads_one<'d>(
+    id: ColumnId,
+    keys: impl IntoIterator<Item = &'d DraftKey>,
+    indexes: impl IntoIterator<Item = &'d DraftIndex>,
+) -> bool {
+    let mut keys = keys.into_iter();
+    let mut indexes = indexes.into_iter();
+    keys.any(|key| key.columns.first() == Some(&id))
+        || indexes.any(|index| index.columns.first() == Some(&id) || index.uses.contains(&id))
 }
 
 #[cfg(test)]
