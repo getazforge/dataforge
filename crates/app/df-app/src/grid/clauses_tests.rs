@@ -247,7 +247,7 @@ fn pending_changes_stay_and_nothing_asks(cx: &mut TestAppContext) {
     assert_eq!(order, "id");
     let mut kept = page();
     kept.pending = 1;
-    kept.edits = vec![(0, 1, Some("amy".into()))];
+    kept.edits = vec![(0, 1, Some("amy".to_owned()).into())];
     reply.send(Ok(kept)).expect("the grid waits");
 
     assert_eq!(label("grid-pending", cx).as_deref(), Some("1 pending"));

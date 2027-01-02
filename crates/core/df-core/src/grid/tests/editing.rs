@@ -63,7 +63,10 @@ async fn a_new_row_changes_in_its_place() {
     grid.set_insert_value(0, "mood", Some("ok".into())).unwrap();
     grid.set_insert_value(0, "label", None).unwrap();
 
-    let values = vec![("label".into(), None), ("mood".into(), Some("ok".into()))];
+    let values = vec![
+        ("label".into(), None.into()),
+        ("mood".into(), Some("ok".to_owned()).into()),
+    ];
     assert_eq!(grid.pending()[0], Change::Insert { values });
     assert_eq!(grid.pending()[1..], others);
     assert_eq!(grid.failed_change(), None);

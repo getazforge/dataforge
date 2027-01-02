@@ -4,6 +4,7 @@ use super::{database, rows, table_name};
 use crate::mysql::support::{mariadb_session, run};
 use crate::{full_text, related};
 use df_core::TableGrid;
+use df_core::grid::Staged;
 use df_driver_api::{Engine, Session};
 
 #[tokio::test]
@@ -28,7 +29,7 @@ async fn edits_inserts_and_deletes_rows() {
     grid.edit_cell(0, "raw", Some("0x41".into())).unwrap();
     grid.edit_cell(0, "label", Some("it's".into())).unwrap();
     grid.delete_row(1).unwrap();
-    grid.insert_row(Vec::new()).unwrap();
+    grid.insert_row(Vec::<(String, Staged)>::new()).unwrap();
     grid.submit().await.unwrap();
 
     let stored = rows(

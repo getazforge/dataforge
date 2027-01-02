@@ -1,10 +1,11 @@
 //! Pasting the clipboard's rows over cells of the open table, as pending edits: the whole
 //! block, or nothing and a notice of why.
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use df_core::Format;
-use df_core::grid::Value;
+use df_core::grid::{Staged, Value};
 use df_core::import::records;
 use df_driver_api::Row;
 use gpui_kit::component::table::{TableSelection, TableState};
@@ -16,9 +17,14 @@ use super::delegate::{GridDelegate, Source, Status};
 use crate::backend::{PasteAt, PasteRow, Pasted, Place, RowAt};
 use crate::notifications::{Level, Notice, notify};
 
-/// What one paste may change, and the text read for it, so that the window stays responsive.
+/// What one change may reach, and the text read for it, so that the window stays responsive.
 const MAX_CELLS: usize = 20_000;
 const MAX_BYTES: usize = 8 << 20;
+
+/// What the status says while cells are staged, and the title of why they were not.
+pub(super) type Wording = (&'static str, &'static str);
+
+const PASTE: Wording = ("pasting", "Nothing pasted");
 
 const NOT_FITTING: &str = "The block does not fit in the grid";
 
@@ -40,17 +46,17 @@ impl GridPanel {
             .block(&text, cx)
             .and_then(|block| delegate.pasted_rows(table.selection(), &block));
         match rows {
-            Err(why) => refuse(why, cx),
+            Err(why) => refuse(PASTE, why, cx),
             Ok(rows) if rows.is_empty() => {}
             Ok(rows) => self.table.update(cx, |state, cx| {
-                state.delegate_mut().send_paste(rows, cx);
+                state.delegate_mut().send_cells(rows, PASTE, cx);
             }),
         }
     }
 }
 
-fn refuse(why: impl Into<SharedString>, cx: &mut App) {
-    notify(Notice::new(Level::Error, "Nothing pasted").detail(why), cx);
+pub(super) fn refuse((_, title): Wording, why: impl Into<SharedString>, cx: &mut App) {
+    notify(Notice::new(Level::Error, title).detail(why), cx);
 }
 
 impl GridDelegate {
@@ -118,10 +124,28 @@ impl GridDelegate {
         if rows.end > count || columns.end > shown {
             return Err(NOT_FITTING.into());
         }
+        self.cells_to_set(rows, columns, |offset, across| {
+            let value: Option<&Value> = if fill {
+                block[0].first()
+            } else {
+                block[offset].get(across)
+            };
+            value.cloned().map(Staged::Value)
+        })
+    }
+
+    /// The changes that give the cells of `rows` and `columns` what `value` says for each,
+    /// by its place among them.
+    pub(super) fn cells_to_set(
+        &self,
+        rows: Range<usize>,
+        columns: Range<usize>,
+        value: impl Fn(usize, usize) -> Option<Staged>,
+    ) -> Result<Vec<PasteRow>, SharedString> {
         if rows.len().saturating_mul(columns.len()) > MAX_CELLS {
             return Err(too_many());
         }
-        let mut pasted = Vec::new();
+        let mut changed = Vec::new();
         for (offset, row) in rows.enumerate() {
             let number = row + 1;
             let Some(mut cell) = self.editable(row, columns.start) else {
@@ -129,20 +153,17 @@ impl GridDelegate {
             };
             let mut cells = Vec::new();
             for (across, position) in columns.clone().enumerate() {
-                let value: Option<&Value> = if fill {
-                    block[0].first()
-                } else {
-                    block[offset].get(across)
-                };
-                let (Some(value), Some(source)) = (value, self.layout.source(position)) else {
+                let (Some(value), Some(source)) =
+                    (value(offset, across), self.layout.source(position))
+                else {
                     continue;
                 };
                 cell.column = source;
                 // As the editor: a value the cell shows already is no change.
-                if self.staged(&cell) != Some(value)
+                if !self.holds_already(&cell, &value)
                     && let Some(column) = self.columns.get(source)
                 {
-                    cells.push((column.name.to_string(), value.clone()));
+                    cells.push((column.name.to_string(), value));
                 }
             }
             if cells.is_empty() {
@@ -155,14 +176,20 @@ impl GridDelegate {
                 }),
                 Place::New(new) => PasteAt::New(new),
             };
-            pasted.push(PasteRow { at, number, cells });
+            changed.push(PasteRow { at, number, cells });
         }
-        Ok(pasted)
+        Ok(changed)
     }
 
-    fn send_paste(&mut self, rows: Vec<PasteRow>, cx: &mut Context<TableState<Self>>) {
+    /// Stages `rows`, all of them or none.
+    pub(super) fn send_cells(
+        &mut self,
+        rows: Vec<PasteRow>,
+        wording: Wording,
+        cx: &mut Context<TableState<Self>>,
+    ) {
         // The page that answers has only its own rows' edits.
-        let edits: Vec<(u64, String, Value)> = rows
+        let edits: Vec<(u64, String, Staged)> = rows
             .iter()
             .filter_map(|row| match &row.at {
                 PasteAt::Held(at) => Some((at.row, &row.cells)),
@@ -170,12 +197,12 @@ impl GridDelegate {
             })
             .flat_map(|(row, cells)| {
                 let cell =
-                    move |(column, value): &(String, Value)| (row, column.clone(), value.clone());
+                    move |(column, value): &(String, Staged)| (row, column.clone(), value.clone());
                 cells.iter().map(cell)
             })
             .collect();
         let answer = self.backend.paste(rows);
-        let generation = self.start_write("pasting", cx);
+        let generation = self.start_write(wording.0, cx);
         cx.spawn(async move |state, cx| {
             let pasted = answer.await;
             state.update(cx, |state, cx| {
@@ -210,7 +237,11 @@ impl GridDelegate {
                         row,
                         column,
                         message,
-                    }) => refuse(format!("Row {row}, column {column}: {message}"), cx),
+                    }) => refuse(
+                        wording,
+                        format!("Row {row}, column {column}: {message}"),
+                        cx,
+                    ),
                     Err(err) => delegate.status = Status::Error(err),
                 }
                 cx.notify();
@@ -221,5 +252,5 @@ impl GridDelegate {
 }
 
 fn too_many() -> SharedString {
-    format!("A paste takes up to {MAX_CELLS} cells").into()
+    format!("Up to {MAX_CELLS} cells can change at once").into()
 }

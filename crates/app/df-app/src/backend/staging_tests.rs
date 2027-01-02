@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use df_core::ConnectionProfile;
 use df_core::connection::{PasswordStorage, ProfileStore, SavedProfile};
+use df_core::grid::Staged;
 use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::MemoryStore;
 
@@ -96,16 +97,16 @@ async fn set_new(core: &Core, row: usize, column: &str, value: &str) -> Page {
     let set = Staging::SetNew {
         row,
         column: column.to_owned(),
-        value: Some(value.to_owned()),
+        value: Some(value.to_owned()).into(),
     };
     stage(core, set).await
 }
 
 fn names(page: &Page) -> Vec<String> {
     let inserted = page.inserted.iter();
-    let name = |row: &[(String, Option<String>)]| {
+    let name = |row: &[(String, Staged)]| {
         let name = row.iter().find(|(column, _)| column == "name");
-        name.and_then(|(_, value)| value.clone())
+        name.and_then(|(_, value)| value.value().clone())
             .unwrap_or_default()
     };
     inserted.map(|row| name(row)).collect()
@@ -169,7 +170,7 @@ async fn reverting_a_cell_keeps_the_other_cells_of_its_row() {
         let edit = super::CellEdit {
             row: 0,
             column: column.to_owned(),
-            value: Some(value.to_owned()),
+            value: Some(value.to_owned()).into(),
             shown: page.window.rows[0].clone(),
         };
         core.edit_cell(edit).await.expect("the cell is edited");
@@ -183,7 +184,7 @@ async fn reverting_a_cell_keeps_the_other_cells_of_its_row() {
     assert_eq!(stage(&core, revert("id")).await.edits.len(), 2);
 
     let after = stage(&core, revert("name")).await;
-    assert_eq!(after.edits, [(0, 2, Some("ok".to_owned()))]);
+    assert_eq!(after.edits, [(0, 2, Some("ok".to_owned()).into())]);
     assert_eq!(after.pending, 1);
 
     let after = stage(&core, revert("mood")).await;
@@ -213,8 +214,8 @@ async fn a_deletion_is_marked_and_reverted_alone() {
 
 /// The new rows as `column=value`, in the order they were added.
 fn new_values(page: &Page) -> Vec<String> {
-    let value = |(column, value): &(String, Option<String>)| {
-        format!("{column}={}", value.as_deref().unwrap_or("NULL"))
+    let value = |(column, value): &(String, Staged)| {
+        format!("{column}={}", value.value().as_deref().unwrap_or("NULL"))
     };
     let rows = page.inserted.iter();
     rows.map(|row| row.iter().map(value).collect::<Vec<_>>().join(" "))
@@ -228,7 +229,7 @@ async fn a_clone_holds_what_the_row_shows_but_its_key() {
     let edit = super::CellEdit {
         row: 0,
         column: "name".to_owned(),
-        value: Some("amy".to_owned()),
+        value: Some("amy".to_owned()).into(),
         shown: page.window.rows[0].clone(),
     };
     core.edit_cell(edit).await.expect("the cell is edited");
@@ -285,7 +286,7 @@ async fn a_refused_submit_says_which_row_it_stopped_at() {
         let edit = super::CellEdit {
             row,
             column: "name".to_owned(),
-            value: name.map(str::to_owned),
+            value: name.map(str::to_owned).into(),
             shown: page.window.rows[0].clone(),
         };
         core.edit_cell(edit).await.expect("the cell is edited");
@@ -317,7 +318,7 @@ fn paste_row(at: PasteAt, number: usize, column: &str, value: &str) -> PasteRow 
     PasteRow {
         at,
         number,
-        cells: vec![(column.to_owned(), Some(value.to_owned()))],
+        cells: vec![(column.to_owned(), Some(value.to_owned()).into())],
     }
 }
 

@@ -131,12 +131,12 @@ fn a_pending_value_follows_its_row_and_column() {
     let mut grid = grid();
     assert_eq!(grid.pending_value(1, 1), None);
     grid.edit_cell(1, "label", None).unwrap();
-    assert_eq!(grid.pending_value(1, 1), Some(&None));
+    assert_eq!(grid.pending_value(1, 1), Some(&Staged::Value(None)));
     assert_eq!(grid.pending_value(0, 1), None);
     assert_eq!(grid.pending_value(1, 0), None);
 
     grid.window.rows.swap(0, 1);
-    assert_eq!(grid.pending_value(0, 1), Some(&None));
+    assert_eq!(grid.pending_value(0, 1), Some(&Staged::Value(None)));
 
     grid.revert(0);
     assert_eq!(grid.pending_value(0, 1), None);
@@ -149,4 +149,104 @@ fn a_cell_outside_the_window_or_of_a_deleted_row_has_none() {
     assert_eq!(grid.pending_value(0, 1), None);
     assert_eq!(grid.pending_value(9, 1), None);
     assert_eq!(grid.pending_value(0, 9), None);
+}
+
+#[test]
+fn a_cell_waits_for_its_default_or_an_expression_and_reverts_as_any_other() {
+    let now = Staged::Expression("now()".into());
+    let mut grid = grid();
+    grid.columns[1].enum_labels = vec!["a".into()];
+    grid.edit_cell(0, "label", now.clone()).unwrap();
+    grid.edit_cell(1, "label", Staged::Default).unwrap();
+    assert_eq!(grid.pending_value(0, 1), Some(&now));
+    assert_eq!(grid.pending_value(1, 1), Some(&Staged::Default));
+    let refused = grid.edit_cell(0, "nope", Staged::Default);
+    assert!(matches!(refused, Err(CoreError::UnknownColumn(_))));
+
+    grid.revert_cell(0, "label");
+    assert_eq!(grid.pending_value(0, 1), None);
+    assert_eq!(grid.pending().len(), 1);
+}
+
+#[test]
+fn a_new_row_goes_without_a_column_set_to_its_default() {
+    let now = Staged::Expression("now()".into());
+    for engine in [Engine::Postgres, Engine::Sqlite] {
+        let mut grid = grid();
+        grid.engine = engine;
+        let id = ("id".to_owned(), Staged::Default);
+        grid.insert_row(vec![id, ("label".into(), now.clone())])
+            .unwrap();
+        let sql = |grid: &TableGrid| grid.preview()[0].sql.clone();
+        assert_eq!(sql(&grid), "insert into t (label) values (now())");
+        grid.set_insert_value(0, "label", Staged::Default).unwrap();
+        assert_eq!(sql(&grid), "insert into t default values");
+    }
+}
+
+#[test]
+fn a_default_and_an_expression_are_written_as_sql_among_bound_values() {
+    let sql = [
+        "update t set label = default, id = $1 where id = $2",
+        "update t set label = now() where id = $1",
+        "insert into t (id, label) values ($1, now())",
+    ]
+    .map(str::to_owned);
+    let unnumbered = |open: &str, close: &str| {
+        let named = |name: &str| format!("{open}{name}{close}");
+        let (id, label) = (named("id"), named("label"));
+        [
+            format!("update t set {label} = default, {id} = ? where {id} = ?"),
+            format!("update t set {label} = now() where {id} = ?"),
+            format!("insert into t ({id}, {label}) values (?, now())"),
+        ]
+    };
+    let sqlite = sql.clone().map(|sql| sql.replace('$', "?"));
+    for (engine, expected) in [
+        (Engine::Postgres, &sql[..]),
+        (Engine::MySql, &unnumbered("`", "`")[..]),
+        (Engine::MariaDb, &unnumbered("`", "`")[..]),
+        (Engine::SqlServer, &unnumbered("[", "]")[..]),
+        // It has no `default` in an update.
+        (Engine::Sqlite, &sqlite[1..]),
+    ] {
+        let now = || Staged::Expression("now()".into());
+        let text = |v: &str| Some(Param::Text(v.to_owned()));
+        let mut params = vec![vec![text("2")], vec![text("3")]];
+        let mut grid = grid();
+        grid.engine = engine;
+        if Staged::Default.applies_to(engine) {
+            grid.edit_cell(0, "label", Staged::Default).unwrap();
+            grid.edit_cell(0, "id", Some("9".into())).unwrap();
+            params.insert(0, vec![text("9"), text("1")]);
+        }
+        grid.edit_cell(1, "label", now()).unwrap();
+        let id = Staged::Value(Some("3".into()));
+        grid.insert_row(vec![("id".into(), id), ("label".into(), now())])
+            .unwrap();
+
+        let (sent, bound): (Vec<_>, Vec<_>) = grid
+            .preview()
+            .into_iter()
+            .map(|dml| (dml.sql, dml.params))
+            .unzip();
+        assert_eq!(sent, expected, "{engine}");
+        assert_eq!(bound, params, "{engine}");
+    }
+}
+
+#[test]
+fn an_engine_refuses_what_its_statements_cannot_say() {
+    let sql = Staged::Expression("1".into());
+    for (engine, value) in [
+        (Engine::Sqlite, Staged::Default),
+        (Engine::MongoDb, Staged::Default),
+        (Engine::MongoDb, sql),
+    ] {
+        let mut grid = grid();
+        grid.engine = engine;
+        let refused = grid.edit_cell(0, "label", value);
+        assert!(matches!(refused, Err(CoreError::CannotSet(..))));
+        assert_eq!(grid.pending(), []);
+    }
 }

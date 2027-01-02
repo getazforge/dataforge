@@ -5,7 +5,7 @@ use std::future::Future;
 use std::sync::atomic::Ordering;
 
 use df_core::grid::related::Relation;
-use df_core::grid::{Change, Value, Window};
+use df_core::grid::{Change, Staged, Window};
 use df_core::{CoreError, TableGrid};
 use df_driver_api::Row;
 
@@ -19,7 +19,7 @@ pub struct Page {
     /// Changes waiting to be submitted, in the whole table.
     pub pending: usize,
     /// The pending cells of the window, as (row in the window, column, new value).
-    pub edits: Vec<(usize, usize, Value)>,
+    pub edits: Vec<(usize, usize, Staged)>,
     /// The window's rows waiting to be deleted.
     pub deleted: Vec<usize>,
     /// The new rows waiting to be inserted, wherever the window is.
@@ -47,7 +47,7 @@ pub struct CellEdit {
     /// 0-based position of the row in the table's current order.
     pub row: u64,
     pub column: String,
-    pub value: Value,
+    pub value: Staged,
     /// The row as the grid shows it, to refuse an edit of another one.
     pub shown: Row,
 }

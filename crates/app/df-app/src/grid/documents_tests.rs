@@ -55,7 +55,7 @@ fn an_array_is_edited_on_several_lines_and_staged_on_one(cx: &mut TestAppContext
     cx.simulate_input("[\"a\", \"c\"]");
     click("grid-editor-done", cx);
     let (edit, reply) = staged(&mut commands);
-    assert_eq!(edit.value.as_deref(), Some("[\"a\",\"c\"]"));
+    assert_eq!(edit.value.value().as_deref(), Some("[\"a\",\"c\"]"));
     reply.send(Ok(Edited::Staged(1))).expect("the grid waits");
     assert_eq!(cell(&panel, 0, 1, cx), "[\"a\",\"c\"]");
 }
@@ -149,5 +149,5 @@ fn an_array_left_open_is_staged_and_a_broken_one_holds_the_rows(cx: &mut TestApp
     cx.simulate_input("[]");
     cx.update(|window, cx| window.blur(cx));
     let (edit, _) = staged(&mut commands);
-    assert_eq!(edit.value.as_deref(), Some("[]"));
+    assert_eq!(edit.value.value().as_deref(), Some("[]"));
 }

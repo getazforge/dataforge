@@ -1,12 +1,13 @@
 //! The statements that submit a tab's pending changes. Identifiers are quoted as the
-//! engine writes them and every value is a bound parameter, never part of the text.
+//! engine writes them and every value is a bound parameter, never part of the text;
+//! only an expression the user typed as SQL is.
 
 use df_driver_api::{ColumnInfo, Engine, Param};
 use df_sql::Dialect;
 
 use super::bytes;
 use super::documents;
-use super::edit::{Change, RowId, Seen, Value};
+use super::edit::{Change, RowId, Seen, Staged, Value};
 use super::quoting::{PHYSLOC, Quote, quote_for};
 use crate::CoreError;
 use crate::schema::dialect;
@@ -72,7 +73,7 @@ pub(super) fn statement(
         },
         Change::Insert { values } => {
             let columns: Vec<_> = values.iter().map(|(c, _)| (binder.quote)(c)).collect();
-            let placeholders: Vec<_> = values.iter().map(|(c, v)| binder.bind(c, v)).collect();
+            let placeholders: Vec<_> = values.iter().map(|(c, v)| binder.written(c, v)).collect();
             format!(
                 "insert into {table} ({}) values ({})",
                 columns.join(", "),
@@ -127,6 +128,14 @@ impl<'c> Binder<'c> {
         });
         self.params.push(param);
         df_sql::placeholder(self.dialect, self.params.len())
+    }
+
+    /// What sets `column` to `value`: a placeholder, or the SQL it stands for.
+    fn written(&mut self, column: &str, value: &Staged) -> String {
+        match value.sql() {
+            Some(sql) => sql.to_owned(),
+            None => self.bind(column, value.value()),
+        }
     }
 
     /// The condition that finds the row `row` names.
@@ -194,10 +203,10 @@ impl<'c> Binder<'c> {
     }
 
     /// The assignments of an update.
-    fn assignments(&mut self, set: &[(String, Value)]) -> String {
+    fn assignments(&mut self, set: &[(String, Staged)]) -> String {
         set.iter()
             .map(|(column, value)| {
-                format!("{} = {}", (self.quote)(column), self.bind(column, value))
+                format!("{} = {}", (self.quote)(column), self.written(column, value))
             })
             .collect::<Vec<_>>()
             .join(", ")

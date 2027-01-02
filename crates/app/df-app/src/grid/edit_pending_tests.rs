@@ -82,7 +82,7 @@ fn submit_commits_the_open_editor_first(cx: &mut TestAppContext) {
 
     click("submit-changes", cx);
     let (edit, reply) = staged(&mut commands);
-    assert_eq!(edit.value, value("ben"));
+    assert_eq!(edit.value, value("ben").into());
     assert!(commands.next().is_none());
     reply.send(Ok(Edited::Staged(2))).expect("waits");
     cx.run_until_parked();

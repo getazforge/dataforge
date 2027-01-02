@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use df_core::grid::{Value, aggregate};
+use df_core::grid::{Staged, Value, aggregate};
 use df_driver_api::{Column, Row};
 use gpui_kit::base::actions::{SelectDown, SelectNextColumn, SelectPrevColumn, SelectUp};
 use gpui_kit::component::ActiveTheme;
@@ -41,7 +41,7 @@ pub(super) struct Area {
 }
 
 impl Area {
-    fn between(a: At, b: At) -> Self {
+    pub fn between(a: At, b: At) -> Self {
         Self {
             rows: a.0.min(b.0)..a.0.max(b.0) + 1,
             columns: a.1.min(b.1)..a.1.max(b.1) + 1,
@@ -52,7 +52,7 @@ impl Area {
         self.rows.len() * self.columns.len()
     }
 
-    fn holds(&self, (row, column): At) -> bool {
+    pub fn holds(&self, (row, column): At) -> bool {
         self.rows.contains(&row) && self.columns.contains(&column)
     }
 }
@@ -155,15 +155,18 @@ impl GridDelegate {
         (area.rows.end <= rows && area.columns.end <= columns).then_some(area)
     }
 
-    /// The cell's value as shown, NULL for one of a new row left to its default; `None`
-    /// while its page is not held.
+    /// The cell's value as shown, NULL for one that only the server will know: a default or
+    /// an expression. `None` while its page is not held.
     pub(super) fn value(&self, row: usize, column: usize) -> Option<&Value> {
         if let Place::New(new) = self.place(row) {
-            return Some(self.new_value(new, column).unwrap_or(&None));
+            return Some(self.new_value(new, column).map_or(&None, Staged::value));
         }
         match &self.source {
             Source::Empty => None,
-            Source::Table(pages) => pages.value(row as u64, column),
+            Source::Table(pages) => match pages.edit(row as u64, column) {
+                Some(staged) => Some(staged.value()),
+                None => pages.row(row as u64)?.get(column),
+            },
             Source::Result(rows) => rows.get(row)?.get(column),
         }
     }

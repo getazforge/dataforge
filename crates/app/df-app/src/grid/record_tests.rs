@@ -80,7 +80,7 @@ fn a_field_stages_the_change_its_cell_would(cx: &mut TestAppContext) {
     };
 
     let by_cell = staged_by(false, cx);
-    assert_eq!(by_cell.2, value("amy"));
+    assert_eq!(by_cell.2, value("amy").into());
     assert_eq!(staged_by(true, cx), by_cell);
 }
 
@@ -113,7 +113,7 @@ fn clicking_another_field_keeps_what_was_typed(cx: &mut TestAppContext) {
     click_field(1, cx);
 
     let (edit, reply) = staged(&mut commands);
-    assert_eq!(edit.value, value("amy"));
+    assert_eq!(edit.value, value("amy").into());
     reply.send(Ok(Edited::Staged(1))).expect("waits");
     assert!(shown("grid-editor", cx));
 }
@@ -151,7 +151,7 @@ fn a_shortcut_sets_the_selected_field_to_null(cx: &mut TestAppContext) {
     let (edit, _reply) = staged(&mut commands);
     assert_eq!(
         (edit.row, edit.column.as_str(), edit.value),
-        (1, "name", None)
+        (1, "name", None.into())
     );
 }
 

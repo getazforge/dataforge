@@ -165,7 +165,7 @@ impl GridDelegate {
                 let mut values = pages.row(row as u64)?.clone();
                 for (column, value) in values.iter_mut().enumerate() {
                     if let Some(edit) = pages.edit(row as u64, column) {
-                        value.clone_from(edit);
+                        value.clone_from(edit.value());
                     }
                 }
                 Some(values)

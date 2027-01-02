@@ -32,7 +32,7 @@ pub(super) fn page(edits: &[(usize, usize, &str)], pending: usize) -> Page {
         pending,
         edits: edits
             .iter()
-            .map(|(row, column, value)| (*row, *column, Some((*value).to_owned())))
+            .map(|(row, column, value)| (*row, *column, Some((*value).to_owned()).into()))
             .collect(),
         deleted: Vec::new(),
         inserted: Vec::new(),
@@ -184,7 +184,7 @@ fn enter_edits_the_old_value_and_marks_the_cell(cx: &mut TestAppContext) {
 
     let (edit, reply) = staged(&mut commands);
     assert_eq!((edit.row, edit.column.as_str()), (0, "name"));
-    assert_eq!(edit.value, value("amy"));
+    assert_eq!(edit.value, value("amy").into());
     assert_eq!(edit.shown, [value("ann"), value("sad")]);
     assert_eq!(editing(&panel, cx), None);
     reply.send(Ok(Edited::Staged(1))).expect("waits");
@@ -231,7 +231,7 @@ fn typing_on_a_cell_starts_a_new_value(cx: &mut TestAppContext) {
     assert_eq!(editing(&panel, cx).as_deref(), Some("zed"));
     enter(cx);
 
-    assert_eq!(staged(&mut commands).0.value, value("zed"));
+    assert_eq!(staged(&mut commands).0.value, value("zed").into());
 }
 
 #[gpui_kit::test]
@@ -242,7 +242,7 @@ fn tab_commits_and_selects_the_next_cell(cx: &mut TestAppContext) {
     cx.simulate_input("amy");
     press("tab", cx);
 
-    assert_eq!(staged(&mut commands).0.value, value("amy"));
+    assert_eq!(staged(&mut commands).0.value, value("amy").into());
     let selected = panel.read_with(cx, |panel, cx| panel.table.read(cx).selected_cell());
     assert_eq!(selected, Some((0, 1)));
 }
@@ -256,7 +256,7 @@ fn leaving_the_editor_commits_what_was_typed(cx: &mut TestAppContext) {
     click("grid-where", cx);
 
     assert_eq!(editing(&panel, cx), None);
-    assert_eq!(staged(&mut commands).0.value, value("amy"));
+    assert_eq!(staged(&mut commands).0.value, value("amy").into());
 }
 
 #[gpui_kit::test]
@@ -267,7 +267,7 @@ fn a_shortcut_sets_the_cell_to_null(cx: &mut TestAppContext) {
     press("secondary-alt-n", cx);
 
     let (edit, reply) = staged(&mut commands);
-    assert_eq!((edit.row, edit.value), (1, None));
+    assert_eq!((edit.row, edit.value), (1, None.into()));
     reply.send(Ok(Edited::Staged(1))).expect("waits");
     assert_eq!(cell(&panel, 1, 0, cx), "NULL");
     assert!(shown("pending-1-0", cx));
@@ -285,7 +285,10 @@ fn an_enum_column_lists_only_its_labels(cx: &mut TestAppContext) {
     enter(cx);
 
     let (edit, _reply) = staged(&mut commands);
-    assert_eq!((edit.column.as_str(), edit.value), ("mood", value("ok")));
+    assert_eq!(
+        (edit.column.as_str(), edit.value),
+        ("mood", value("ok").into())
+    );
     assert!(!shown("grid-editor", cx));
 }
 

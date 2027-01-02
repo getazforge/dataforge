@@ -3,7 +3,7 @@
 
 use std::future::Future;
 
-use df_core::grid::Value;
+use df_core::grid::Staged;
 use df_core::{CoreError, TableGrid};
 
 use super::grid::{Page, locate, no_table, page};
@@ -17,7 +17,7 @@ pub struct PasteRow {
     /// The row as the grid numbers it, for a refusal to name it.
     pub number: usize,
     /// By column name.
-    pub cells: Vec<(String, Value)>,
+    pub cells: Vec<(String, Staged)>,
 }
 
 #[derive(Debug)]
