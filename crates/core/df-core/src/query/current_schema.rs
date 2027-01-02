@@ -8,10 +8,15 @@ use super::tab::QueryTab;
 use crate::CoreError;
 
 /// The schema a new session of `connection` is in, where it can be told beforehand: a
-/// MySQL session starts in the database it connects to.
+/// MySQL session starts in the database it connects to, and a SQLite one in `main`.
 pub fn home_schema(connection: &ConnectionConfig) -> Option<String> {
-    Some(connection.database.clone())
-        .filter(|name| connection.engine.speaks_mysql() && !name.is_empty())
+    match connection.engine {
+        Engine::Sqlite => Some("main".to_owned()),
+        engine if engine.speaks_mysql() => {
+            Some(connection.database.clone()).filter(|name| !name.is_empty())
+        }
+        _ => None,
+    }
 }
 
 impl QueryTab {
