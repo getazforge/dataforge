@@ -182,6 +182,15 @@ async fn sql_server_creates_a_draft() {
     )
     .await;
     assert_eq!(found, ["it's a child", "shown to people", "1"]);
+
+    // Read back, the table's draft has the comments and nothing to change.
+    let definition = other.table_definition("dbo", CHILD).await.expect("reads");
+    let definition = definition.expect("the table exists");
+    let read = TableDraft::of_table(config.engine, "dbo", CHILD, definition).expect("reads");
+    assert_eq!(read.comment, "it's a child");
+    let comments: Vec<_> = read.columns.iter().map(|c| c.comment.as_str()).collect();
+    assert_eq!(comments, ["", "", "shown to people"]);
+    assert_eq!(read.changes(config.engine), []);
     drop_both(other.as_mut(), "dbo.").await;
 }
 

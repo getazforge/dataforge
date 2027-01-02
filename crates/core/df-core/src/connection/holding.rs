@@ -92,6 +92,13 @@ impl<T: fmt::Debug + Send> Session for HoldingSession<T> {
         self.inner.table_definition(schema, table).await
     }
 
+    async fn table_definitions(
+        &mut self,
+        schema: &str,
+    ) -> Result<Vec<(String, TableDefinition)>, DriverError> {
+        self.inner.table_definitions(schema).await
+    }
+
     async fn type_definitions(&mut self, schema: &str) -> Result<Vec<TypeDefinition>, DriverError> {
         self.inner.type_definitions(schema).await
     }
