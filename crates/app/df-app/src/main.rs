@@ -67,8 +67,8 @@ use gpui_kit::*;
 
 fn main() -> anyhow::Result<()> {
     #[cfg(unix)]
-    if std::env::args_os().nth(1).as_deref() == Some(appimage::SERVER_ARGUMENT.as_ref()) {
-        return Err(appimage::become_server().into());
+    if let Some((program, arguments)) = appimage::handover(std::env::args_os().skip(1)) {
+        return Err(appimage::become_sibling(program, arguments).into());
     }
     let secrets: Arc<dyn SecretStore> =
         Arc::new(KeychainStore::new(df_core::connection::KEYCHAIN_SERVICE));

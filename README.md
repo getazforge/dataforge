@@ -19,7 +19,7 @@ Download the file for your system from the [releases page](https://github.com/ge
 | Windows (x64) | `.msi` | SmartScreen: *More info*, then *Run anyway* |
 | macOS (Apple silicon or Intel) | `.dmg` | *System Settings → Privacy & Security*, then *Open Anyway* |
 | Debian, Ubuntu (x64, glibc 2.35 or newer) | `.deb` | `sudo apt install ./dataforge_*.deb` |
-| Other Linux (x64, glibc 2.35 or newer) | `.AppImage` | `chmod +x` it, then run it |
+| Other Linux (x64, glibc 2.35 or newer) | `.AppImage` | `chmod +x` it, then run it; `--cli` runs `dataforge-cli` from it |
 
 Windows and macOS ask because the installers are not signed yet. To start, open the data sources and add one.
 
