@@ -6,12 +6,13 @@ use std::sync::Arc;
 use df_core::connection::{
     KeptSecret, PasswordStorage, ProfileError, ProfileStore, SecretKind, SshTunnel,
 };
-use df_core::{CoreError, SshAuth, SshConfig};
-use df_driver_api::Engine;
+use df_core::{CoreError, SshAuth, SshConfig, SshError};
+use df_driver_api::{Engine, SslMode};
+use df_test_tls::{Identity, Protocol, front};
 use forge_secrets::{MemoryStore, Secret, SecretRef};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use super::password::{PasswordRequest, Passwords};
+use super::password::{CertificateRequest, Question, Questions};
 use super::tests::profile;
 use super::{ActiveSource, Core, Opener, profile_store};
 use crate::workspace::tests::Folder;
@@ -26,10 +27,10 @@ fn source(storage: PasswordStorage, port: u16) -> ActiveSource {
     ActiveSource { store, saved }
 }
 
-fn asking(source: ActiveSource) -> (Core, UnboundedReceiver<PasswordRequest>) {
+fn asking(source: ActiveSource) -> (Core, UnboundedReceiver<Question>) {
     let (passwords, requests) = unbounded_channel();
     let mut core = Core::new(source);
-    core.passwords = Passwords::new(passwords);
+    core.questions = Questions::new(passwords);
     (core, requests)
 }
 
@@ -38,8 +39,11 @@ fn secret(text: &str) -> Option<Secret> {
 }
 
 /// Answers the next request, which must be there by the time the core waits.
-async fn answer(requests: &mut UnboundedReceiver<PasswordRequest>, typed: Option<Secret>) {
+async fn answer(requests: &mut UnboundedReceiver<Question>, typed: Option<Secret>) {
     let request = requests.recv().await.expect("the core is alive");
+    let Question::Password(request) = request else {
+        panic!("expected a password to be asked for");
+    };
     assert_eq!(request.source, "asked");
     assert!(request.reply.send(typed).is_ok(), "the core waits");
 }
@@ -110,32 +114,43 @@ async fn sessions_opened_together_ask_one_after_the_other() {
     assert!(is_missing(&first) && is_missing(&second));
 }
 
-#[tokio::test]
-async fn the_bastions_password_is_asked_for_by_its_name() {
-    let folder = Folder::new("password-ssh");
-    let mut source = source(PasswordStorage::Never, NO_SERVER);
-    let server = SshConfig {
-        host: "127.0.0.1".to_owned(),
-        port: NO_SERVER,
-        user: "jump".to_owned(),
-        auth: SshAuth::Password,
-        known_hosts: folder.0.join("known_hosts"),
-    };
-    source.saved.profile.ssh = Some(SshTunnel {
-        server,
+/// A bastion on `port` of this machine whose password is never kept.
+fn bastion(folder: &Folder, port: u16) -> SshTunnel {
+    SshTunnel {
+        server: SshConfig {
+            host: "127.0.0.1".to_owned(),
+            port,
+            user: "tunnel".to_owned(),
+            auth: SshAuth::Password,
+            known_hosts: folder.0.join("known_hosts"),
+        },
         secret: Some(KeptSecret {
             reference: SecretRef::new("bastion"),
             storage: PasswordStorage::Never,
         }),
-    });
+    }
+}
+
+/// Answers the next two requests: the database's password, then the bastion's.
+async fn answer_both(requests: &mut UnboundedReceiver<Question>, typed: &str) {
+    for kind in [SecretKind::Password, SecretKind::SshPassword] {
+        let Some(Question::Password(request)) = requests.recv().await else {
+            panic!("expected a secret to be asked for");
+        };
+        assert_eq!(request.kind, kind);
+        assert!(request.reply.send(secret(typed)).is_ok());
+    }
+}
+
+#[tokio::test]
+async fn the_bastions_password_is_asked_for_by_its_name() {
+    let folder = Folder::new("password-ssh");
+    let mut source = source(PasswordStorage::Never, NO_SERVER);
+    source.saved.profile.ssh = Some(bastion(&folder, NO_SERVER));
     let (core, mut requests) = asking(source);
 
     let answers = async {
-        for kind in [SecretKind::Password, SecretKind::SshPassword] {
-            let request = requests.recv().await.expect("the core is alive");
-            assert_eq!(request.kind, kind);
-            assert!(request.reply.send(secret("typed")).is_ok());
-        }
+        answer_both(&mut requests, "typed").await;
         // Cancelled, the first is the last.
         answer(&mut requests, None).await;
     };
@@ -207,4 +222,140 @@ async fn a_live_server_takes_the_typed_password_and_refuses_a_wrong_one() {
     );
     let mut session = session.expect("it connects");
     session.server_info().await.expect("the server answers");
+}
+
+/// A server that presents a certificate made for the run, and the source of it, saved in
+/// `folder`. Nothing is behind it: a session it is trusted for ends right after.
+async fn untrusted(folder: &Folder) -> (Identity, ActiveSource) {
+    let identity = Identity::new(&std::env::temp_dir(), &folder_name(folder), 2);
+    let upstream = format!("127.0.0.1:{NO_SERVER}");
+    let (port, _) = front(&identity, Protocol::Postgres, upstream).await;
+    let store = Arc::new(profile_store(&folder.0, Arc::new(MemoryStore::default())));
+    let mut saved = profile("asked", Engine::Postgres, port, PasswordStorage::Never);
+    saved.profile.config.ssl_mode = SslMode::VerifyFull { root_cert: None };
+    store.save(&saved, None).expect("the folder is writable");
+    (identity, ActiveSource { store, saved })
+}
+
+fn folder_name(folder: &Folder) -> String {
+    let name = folder.0.file_name().expect("a folder has a name");
+    format!("{}-certificate", name.to_string_lossy())
+}
+
+/// Answers the next question, which is about a certificate, saving it as the UI does.
+async fn answer_certificate(
+    requests: &mut UnboundedReceiver<Question>,
+    store: &ProfileStore,
+    trust: bool,
+) {
+    let Some(Question::Certificate(request)) = requests.recv().await else {
+        panic!("expected a certificate to be asked about");
+    };
+    let CertificateRequest {
+        server,
+        certificate,
+        reply,
+    } = request;
+    if trust {
+        store
+            .trust_certificate("asked", &server, &certificate.pem)
+            .expect("saved");
+    }
+    assert!(reply.send(trust).is_ok(), "the core waits");
+}
+
+fn is_refused_certificate(error: &CoreError) -> bool {
+    let error = error.driver_error();
+    error.is_some_and(|error| error.refused_certificate.is_some())
+}
+
+#[tokio::test]
+async fn a_refused_certificate_is_asked_about_and_then_connected_to() {
+    let folder = Folder::new("certificate-asked");
+    let (_identity, source) = untrusted(&folder).await;
+    let store = source.store.clone();
+    let (core, mut requests) = asking(source);
+
+    let answers = async {
+        answer(&mut requests, secret("typed")).await;
+        answer_certificate(&mut requests, &store, false).await;
+    };
+    let (error, ()) = tokio::join!(error_of(&core), answers);
+    assert!(is_refused_certificate(&error), "{error}");
+
+    // The password typed serves both attempts, and the next session finds it trusted.
+    for trusts in [true, false] {
+        let answers = async {
+            answer(&mut requests, secret("typed")).await;
+            if trusts {
+                answer_certificate(&mut requests, &store, true).await;
+            }
+        };
+        let (error, ()) = tokio::join!(error_of(&core), answers);
+        assert!(!is_refused_certificate(&error), "{error}");
+        assert!(requests.try_recv().is_err());
+    }
+}
+
+#[tokio::test]
+async fn sessions_refused_together_ask_once_about_the_certificate() {
+    let folder = Folder::new("certificate-together");
+    let (_identity, mut source) = untrusted(&folder).await;
+    source.saved.profile.password = None;
+    source.store.save(&source.saved, None).expect("saved");
+    let store = source.store.clone();
+    let (core, mut requests) = asking(source);
+
+    let (first, second, ()) = tokio::join!(
+        error_of(&core),
+        error_of(&core),
+        answer_certificate(&mut requests, &store, true)
+    );
+    for error in [first, second] {
+        assert!(!is_refused_certificate(&error), "{error}");
+    }
+    assert!(requests.try_recv().is_err());
+}
+
+#[tokio::test]
+#[ignore = "needs the dfaudit-pg-b and dfaudit-sshd containers"]
+async fn a_live_server_behind_a_bastion_asks_for_each_secret_and_keeps_its_certificate() {
+    let folder = Folder::new("certificate-bastion");
+    let store = Arc::new(profile_store(&folder.0, Arc::new(MemoryStore::default())));
+    let mut saved = profile("asked", Engine::Postgres, 5432, PasswordStorage::Never);
+    saved.profile.config.host = "pg-b".to_owned();
+    saved.profile.config.ssl_mode = SslMode::VerifyFull { root_cert: None };
+    saved.profile.ssh = Some(bastion(&folder, 52222));
+    store.save(&saved, None).expect("the folder is writable");
+    let (core, mut requests) = asking(ActiveSource {
+        store: store.clone(),
+        saved,
+    });
+
+    let (error, ()) = tokio::join!(error_of(&core), answer_both(&mut requests, "Audit_pass1!"));
+    let CoreError::Ssh(SshError::UnknownHostKey(key)) = error else {
+        panic!("expected an unknown host key, got {error}");
+    };
+    key.accept().expect("the folder is writable");
+
+    // The secrets typed serve both attempts, and the next session finds it trusted.
+    for trusts in [true, false] {
+        let answers = async {
+            answer_both(&mut requests, "Audit_pass1!").await;
+            if trusts {
+                answer_certificate(&mut requests, &store, true).await;
+            }
+        };
+        let (session, ()) = tokio::join!(core.session(Opener::Explorer), answers);
+        let mut session = session.expect("it connects");
+        session.server_info().await.expect("the server answers");
+        assert!(requests.try_recv().is_err());
+    }
+    let kept = store.load("asked").expect("it loads").profile;
+    assert!(kept.config.trusted_certificate.is_some());
+    let secret = kept
+        .ssh
+        .and_then(|ssh| ssh.secret)
+        .expect("still asked for");
+    assert_eq!(secret.storage, PasswordStorage::Never);
 }

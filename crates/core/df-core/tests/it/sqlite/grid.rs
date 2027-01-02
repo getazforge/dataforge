@@ -23,6 +23,7 @@ pub(crate) async fn session(path: &str) -> SqliteSession {
         read_only: false,
         ssl_mode: SslMode::Disable,
         properties: Vec::new(),
+        trusted_certificate: None,
     };
     connect(&config).await.unwrap()
 }

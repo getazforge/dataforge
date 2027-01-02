@@ -46,7 +46,7 @@ pub(super) fn explain_sql(
     // The MySQL driver sends what it cannot prepare as plain text, where a second
     // statement would run.
     if df_sql::split_as(dialect, statement).len() > 1 {
-        return Err(CoreError::Driver(DriverError::new(
+        return Err(CoreError::from(DriverError::new(
             ErrorKind::Unsupported,
             "explain takes one statement: select only one",
         )));

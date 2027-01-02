@@ -112,4 +112,5 @@ df-icon.workspace = true
 embed-resource.workspace = true
 
 [dev-dependencies]
+df-test-tls.workspace = true
 gpui-kit = { version = "=0.13.0", features = ["test-support"] }

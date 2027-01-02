@@ -1,6 +1,6 @@
 //! The commands of the tool windows, from the keys, the palette and the menu.
 
-use df_core::keymap::{Action, Chord, Key};
+use df_core::keymap::{Action, Keymap};
 use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{Entity, Focusable, Role, TestAppContext, VisualTestContext};
@@ -12,10 +12,17 @@ use crate::explorer::tests::dialog_open;
 use crate::main_menu::tests::open_menu;
 use crate::palette::tests::{command_enabled, keys, run_command};
 use crate::preferences;
+use crate::shortcuts::keystrokes;
 
 const EXPLORER: DockPlacement = DockPlacement::Left;
 const FILES: DockPlacement = DockPlacement::Right;
 const OUTPUT: DockPlacement = DockPlacement::Bottom;
+
+/// The keystroke of a tool window's default shortcut, which differs on macOS.
+fn default_keys(action: Action) -> String {
+    let shortcut = Keymap::base().shortcut(action);
+    keystrokes(shortcut.expect("every tool window has default keys"))
+}
 
 /// Whether the dock is open and whether it has the focus.
 fn state(
@@ -42,11 +49,12 @@ fn the_keys_open_and_focus_a_window_and_hide_the_focused_one(cx: &mut TestAppCon
     let folder = Folder::new("tool-windows");
     let (workspace, cx) = open_in(Backend::disconnected(), Some(folder.0.clone()), cx);
 
-    for (chord, dock, open) in [
-        ("alt-1", EXPLORER, true),
-        ("alt-2", FILES, false),
-        ("alt-3", OUTPUT, true),
+    for (action, dock, open) in [
+        (Action::Explorer, EXPLORER, true),
+        (Action::Files, FILES, false),
+        (Action::Output, OUTPUT, true),
     ] {
+        let chord = &default_keys(action);
         assert_eq!(state(&workspace, dock, cx), (open, false), "{chord}");
         keys(chord, cx);
         assert_eq!(state(&workspace, dock, cx), (true, true), "{chord}");
@@ -57,7 +65,7 @@ fn the_keys_open_and_focus_a_window_and_hide_the_focused_one(cx: &mut TestAppCon
         assert_eq!(state(&workspace, dock, cx), (true, true), "{chord}");
     }
     // One that is open behind another is focused, not hidden.
-    keys("alt-1", cx);
+    keys(&default_keys(Action::Explorer), cx);
     assert_eq!(state(&workspace, EXPLORER, cx), (true, true));
     assert_eq!(state(&workspace, OUTPUT, cx), (true, false));
 }
@@ -67,7 +75,7 @@ fn the_palette_and_the_menu_run_the_same_commands(cx: &mut TestAppContext) {
     let (workspace, cx) = open(cx);
     // There are no query files without a configuration folder.
     assert!(!command_enabled("Files", cx));
-    keys("alt-2", cx);
+    keys(&default_keys(Action::Files), cx);
     assert_eq!(shown(cx), [true, true, true]);
 
     run_command("Output", cx);
@@ -93,13 +101,14 @@ fn keys_the_user_gave_another_command_stay_that_commands(cx: &mut TestAppContext
     cx.update(|_, cx| {
         let mut settings = preferences::get(cx).clone();
         // As a version without the tool windows' commands saved it.
-        let taken = Chord::alt(Key::Char('1')).to_string();
-        settings.shortcuts = [(Action::FindAction.id().to_owned(), Some(taken))].into();
+        let taken = Keymap::base().shortcut(Action::Explorer);
+        let taken = taken.map(|keys| keys.to_string());
+        settings.shortcuts = [(Action::FindAction.id().to_owned(), taken)].into();
         preferences::set(settings, cx);
     });
     click("run", cx);
 
-    keys("alt-1", cx);
+    keys(&default_keys(Action::Explorer), cx);
 
     assert!(dialog_open(cx));
 }

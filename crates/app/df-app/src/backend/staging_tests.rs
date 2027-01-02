@@ -42,6 +42,7 @@ async fn open_with(folder: &Folder, columns: &str) -> (Core, Page) {
                 read_only: false,
                 ssl_mode: SslMode::Disable,
                 properties: Vec::new(),
+                trusted_certificate: None,
             },
             password: None,
             application_name: None,

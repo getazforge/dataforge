@@ -3,112 +3,32 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use df_driver_api::{ConnectionConfig, DriverError, ErrorKind, Session as _, SslMode};
 use df_driver_redis::{RedisSession, connect};
+use df_test_tls::{Identity, Protocol, front};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
-use tokio_rustls::TlsAcceptor;
-use tokio_rustls::rustls::ServerConfig;
-use tokio_rustls::rustls::crypto::aws_lc_rs;
-use tokio_rustls::rustls::pki_types::pem::PemObject;
-use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use tokio::net::TcpListener;
 
 use crate::support::test_server;
 
-/// A self-signed certificate for `localhost`, and its key.
-struct Identity {
-    certificate: PathBuf,
-    key: PathBuf,
-}
-
-/// Valid for `days`; one of no days expires as it is made.
+/// Valid for `days`.
 fn identity(name: &str, days: u32) -> Identity {
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let file = |extension: &str| folder.join(format!("redis-{name}.{extension}"));
-    let (certificate, key, request) = (file("crt"), file("key"), file("csr"));
-    run(openssl(&[
-        "req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -batch",
-        "-subj /CN=localhost -addext subjectAltName=DNS:localhost",
-    ])
-    .arg("-keyout")
-    .arg(&key)
-    .arg("-out")
-    .arg(&request));
-    // `req -x509` takes no validity of zero days; `x509` does.
-    run(
-        openssl(&["x509 -req -copy_extensions copy -days", &days.to_string()])
-            .arg("-in")
-            .arg(&request)
-            .arg("-signkey")
-            .arg(&key)
-            .arg("-out")
-            .arg(&certificate),
-    );
-    Identity { certificate, key }
+    Identity::new(folder(), &format!("redis-{name}"), days)
 }
 
-fn openssl(options: &[&str]) -> Command {
-    let mut command = Command::new("openssl");
-    command.args(options.iter().flat_map(|words| words.split(' ')));
-    command
-}
-
-fn run(command: &mut Command) {
-    let output = command.output().expect("runs openssl");
-    assert!(output.status.success(), "{output:?}");
-}
-
-/// A TLS server that hands what it decrypts to `upstream`. `received` counts the bytes
-/// the client sent after the handshake.
-async fn front(identity: &Identity, upstream: String) -> (u16, Arc<AtomicUsize>) {
-    let certificate = CertificateDer::from_pem_file(&identity.certificate).expect("a certificate");
-    let key = PrivateKeyDer::from_pem_file(&identity.key).expect("a key");
-    let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
-        .with_safe_default_protocol_versions()
-        .expect("the protocol versions")
-        .with_no_client_auth()
-        .with_single_cert(vec![certificate], key)
-        .expect("a server");
-    let acceptor = TlsAcceptor::from(Arc::new(config));
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
-    let port = listener.local_addr().expect("its address").port();
-    let received = Arc::new(AtomicUsize::new(0));
-    let count = received.clone();
-    tokio::spawn(async move {
-        while let Ok((socket, _)) = listener.accept().await {
-            let (acceptor, upstream, count) = (acceptor.clone(), upstream.clone(), count.clone());
-            tokio::spawn(async move {
-                let Ok(client) = acceptor.accept(socket).await else {
-                    return;
-                };
-                let server = TcpStream::connect(upstream).await.expect("the server");
-                let (mut from_client, mut to_client) = tokio::io::split(client);
-                let (mut from_server, mut to_server) = server.into_split();
-                tokio::spawn(
-                    async move { tokio::io::copy(&mut from_server, &mut to_client).await },
-                );
-                let mut buffer = [0; 4096];
-                while let Ok(read @ 1..) = from_client.read(&mut buffer).await {
-                    count.fetch_add(read, Ordering::SeqCst);
-                    if to_server.write_all(&buffer[..read]).await.is_err() {
-                        break;
-                    }
-                }
-            });
-        }
-    });
-    (port, received)
+fn folder() -> &'static Path {
+    Path::new(env!("CARGO_TARGET_TMPDIR"))
 }
 
 /// A front of the test server; `None` skips the test.
 async fn tls_server(identity: &Identity) -> Option<(ConnectionConfig, Arc<AtomicUsize>)> {
     let mut config = test_server()?;
-    let (port, received) = front(identity, format!("{}:{}", config.host, config.port)).await;
+    let upstream = format!("{}:{}", config.host, config.port);
+    let (port, received) = front(identity, Protocol::Tls, upstream).await;
     // As through a tunnel: the address dialled is not the name that is checked.
     config.host = "localhost".into();
     config.host_addr = Some(Ipv4Addr::LOCALHOST.into());
@@ -172,7 +92,7 @@ async fn a_certificate_that_is_not_trusted_is_refused_before_anything_is_sent() 
     for mode in [
         verify_full(other.certificate.clone()),
         SslMode::VerifyCa {
-            root_cert: Some(other.certificate),
+            root_cert: Some(other.certificate.clone()),
         },
         SslMode::VerifyFull { root_cert: None },
     ] {
@@ -193,21 +113,44 @@ async fn the_name_is_checked_by_verify_full_alone() {
     assert_refused(result, "not for the host name `db.invalid`");
     assert_eq!(received.load(Ordering::SeqCst), 0);
     let mode = SslMode::VerifyCa {
-        root_cert: Some(identity.certificate),
+        root_cert: Some(identity.certificate.clone()),
     };
     assert_answers(open(&config, mode).await.expect("connects")).await;
 }
 
 #[tokio::test]
 async fn an_expired_certificate_is_refused() {
-    let identity = identity("expired", 0);
+    let identity = Identity::expired(folder(), "redis-expired").await;
     let Some((config, _)) = tls_server(&identity).await else {
         return;
     };
-    // Certificates count time in whole seconds.
-    tokio::time::sleep(Duration::from_millis(1100)).await;
-    let result = open(&config, verify_full(identity.certificate)).await;
+    let result = open(&config, verify_full(identity.certificate.clone())).await;
     assert_refused(result, "certificate expired");
+}
+
+#[tokio::test]
+async fn the_trusted_certificate_is_the_only_one_accepted() {
+    let expired = Identity::expired(folder(), "redis-pinned").await;
+    let other = identity("not-pinned", 2);
+    let Some((mut config, received)) = tls_server(&expired).await else {
+        return;
+    };
+    config.host = "db.invalid".into();
+    let mode = SslMode::VerifyFull { root_cert: None };
+    let refused = open(&config, mode.clone()).await.expect_err("a refusal");
+    let offered = refused.refused_certificate.expect("it can be trusted");
+
+    config.trusted_certificate = Some(other.pem());
+    for mode in [mode.clone(), SslMode::Require] {
+        let err = open(&config, mode).await.expect_err("a refusal");
+        assert!(err.message.contains(&offered.fingerprint), "{err}");
+        assert!(err.message.contains("not the one trusted"), "{err}");
+        assert_eq!(err.refused_certificate, None);
+    }
+    assert_eq!(received.load(Ordering::SeqCst), 0);
+
+    config.trusted_certificate = Some(offered.pem);
+    assert_answers(open(&config, mode).await.expect("connects")).await;
 }
 
 #[tokio::test]
@@ -248,6 +191,7 @@ async fn the_password_is_not_sent_to_a_server_without_tls() {
         read_only: false,
         ssl_mode: SslMode::Require,
         properties: Vec::new(),
+        trusted_certificate: None,
     };
 
     let result = connect(&config, Some("not-to-be-seen")).await;

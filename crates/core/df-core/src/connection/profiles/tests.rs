@@ -29,6 +29,7 @@ fn saved(name: &str, storage: PasswordStorage) -> SavedProfile {
                 read_only: true,
                 ssl_mode: SslMode::Disable,
                 properties: Vec::new(),
+                trusted_certificate: None,
             },
             password: Some(SecretRef::new("ref-1")),
             application_name: Some("reports".into()),

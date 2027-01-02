@@ -1,14 +1,13 @@
-//! What the user does to the data source shown: typing, choosing, testing.
+//! What the user does to the data source shown: typing and choosing.
 
 use df_core::connection::{AiAccess, SavedProfile, SecretKind, SourceLabel};
-use df_core::connection_form::{SourceId, check_host};
+use df_core::connection_form::check_host;
 use df_driver_api::SslMode;
 use forge_secrets::Secret;
 use gpui_kit::*;
 
 use super::DataSourcesPanel;
 use super::choices::ssl_mode;
-use super::connection_test::{self, Request, Test, Tested};
 use super::form::{Field, address, set_field, set_root_cert, take_address};
 use crate::settings_page::StorageChanged;
 
@@ -254,62 +253,6 @@ impl DataSourcesPanel {
                 cx.notify();
             }
         }
-    }
-
-    /// Connects with what the form says, applied or not, and shows how it went.
-    pub(super) fn start_test(&mut self, tested: Tested, cx: &mut Context<Self>) {
-        let Some(request) = self.selected.and_then(|id| self.request(id)) else {
-            return;
-        };
-        self.failure = None;
-        let result = connection_test::start(request, tested);
-        let task = cx.spawn(async move |this, cx| {
-            let test = match result.await {
-                Ok(result) => Test::of(tested, result),
-                Err(_) => Test::Failed("The test stopped".into()),
-            };
-            // An edit drops this task, so what it says is of the data source shown.
-            let _ = this.update(cx, |this, cx| {
-                this.test = Some(test);
-                cx.notify();
-            });
-        });
-        self.test = Some(Test::Running(tested, task));
-        cx.notify();
-    }
-
-    pub(super) fn stop_test(&mut self, cx: &mut Context<Self>) {
-        self.test = None;
-        cx.notify();
-    }
-
-    pub(super) fn request(&self, id: SourceId) -> Option<Request> {
-        let session = self.session.as_ref().ok()?;
-        let saved = session.editor.get(id)?.clone();
-        let typed = session.typed_secrets.iter();
-        let mut copies = session.copies.iter();
-        let original = copies.find_map(|(copy, original)| (*copy == id).then_some(original));
-        Some(Request {
-            typed: typed
-                .filter(|(other, ..)| *other == id)
-                .map(|(_, kind, secret)| (*kind, secret.clone()))
-                .collect(),
-            secrets_of: original.unwrap_or(&saved).clone(),
-            saved,
-            store: session.store.clone(),
-        })
-    }
-
-    /// Keeps the bastion's key, then tries the same again.
-    pub(super) fn trust_host(&mut self, cx: &mut Context<Self>) {
-        let Some(Test::UnknownHost(tested, key)) = self.test.take() else {
-            return;
-        };
-        match key.accept() {
-            Ok(()) => self.start_test(tested, cx),
-            Err(error) => self.test = Some(Test::Failed(error.to_string().into())),
-        }
-        cx.notify();
     }
 
     pub(super) fn shown_source(&self) -> Option<&SavedProfile> {

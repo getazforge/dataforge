@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use super::add::{Texts, is_uri};
 use super::{AiError, Assistant, is_shared};
-use crate::connection::{AiAccess, ProfileError, driver_properties};
+use crate::connection::{AiAccess, ProfileError, driver_properties, is_same_server};
 use crate::connection_form::{DataSourceEditor, EditError, check_address, is_weaker, ssl_modes};
 
 /// What to change; `None` leaves a field as it is.
@@ -60,12 +60,13 @@ impl Assistant {
         check_address(after.engine, &after.host, &after.database)?;
         Properties::check(driver_properties(after.engine), &after.properties)?;
 
-        let changed = changed(&before, after);
         if connects_elsewhere(&before, after) || is_weaker(&after.ssl_mode, &before.ssl_mode) {
             edited.ai_access = AiAccess::Off;
         }
         editor.edit(id, edited)?;
         let edited = editor.get(id).ok_or_else(gone)?;
+        // After the editor has dropped what does not go with the new values.
+        let changed = changed(&before, &edited.profile.config);
         if !changed.is_empty() {
             let written = self.store.rewrite(name, edited);
             written.map_err(|error| match error {
@@ -176,6 +177,10 @@ fn changed(before: &ConnectionConfig, after: &ConnectionConfig) -> Vec<&'static 
         ("database", before.database != after.database),
         ("user", before.user != after.user),
         ("tls_mode", before.ssl_mode != after.ssl_mode),
+        (
+            "trusted_certificate",
+            before.trusted_certificate != after.trusted_certificate,
+        ),
         ("properties", before.properties != after.properties),
     ];
     let changed = fields.into_iter().filter(|(_, changed)| *changed);
@@ -184,8 +189,7 @@ fn changed(before: &ConnectionConfig, after: &ConnectionConfig) -> Vec<&'static 
 
 /// Whether `after` is another server or, as SQLite has none, another file.
 fn connects_elsewhere(before: &ConnectionConfig, after: &ConnectionConfig) -> bool {
-    before.host != after.host
-        || before.port != after.port
+    !is_same_server(before, after)
         || (after.engine == Engine::Sqlite && before.database != after.database)
 }
 

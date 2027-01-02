@@ -215,7 +215,8 @@ impl TableDraft {
         changes.extend(old.map(|key| TableChange::DropForeignKey {
             name: name(&key.server),
         }));
-        changes.extend(self.dropped_identities(before));
+        let unnumbered = self.dropped_identities(before, &old_keys, dialect);
+        changes.extend_from_slice(&unnumbered);
         let old = not_in(&before.indexes, &self.indexes);
         changes.extend(old.map(|index| TableChange::DropIndex {
             name: name(&index.server),
@@ -288,7 +289,7 @@ impl TableDraft {
         }));
         let new = not_in(&self.indexes, &before.indexes);
         changes.extend(new.map(|index| TableChange::AddIndex(self.built_index(index))));
-        changes.extend(self.new_identities(before, dialect));
+        changes.extend(self.new_identities(before, &unnumbered, dialect));
         let new = not_in(&self.checks, &before.checks);
         changes.extend(new.map(|check| TableChange::AddCheck {
             expression: check.expression.clone(),

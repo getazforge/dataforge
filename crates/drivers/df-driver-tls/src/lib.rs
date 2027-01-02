@@ -12,20 +12,33 @@ use std::sync::Arc;
 use df_driver_api::{DriverError, ErrorKind, SslMode};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{self, CryptoProvider};
+use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
 
 pub use error::from_handshake;
 
+use error::{Refused, TlsError};
 use verify::{NameCheck, RootsVerifier};
 
 /// The configuration of every TLS connection to the server. Whether TLS is used at all is
 /// up to the session's SSL mode, which also decides how the server's certificate is
-/// checked.
-pub fn client_config(mode: &SslMode) -> Result<ClientConfig, DriverError> {
+/// checked, unless `trusted` is the only one to accept, in PEM.
+pub fn client_config(mode: &SslMode, trusted: Option<&str>) -> Result<ClientConfig, DriverError> {
     let provider = Arc::new(crypto::aws_lc_rs::default_provider());
+    let trusted = trusted
+        .map(|pem| CertificateDer::from_pem_slice(pem.as_bytes()))
+        .transpose()
+        .map_err(TlsError::UnreadableTrusted)?;
     let verifier: Arc<dyn ServerCertVerifier> = match mode {
-        SslMode::Disable | SslMode::Require => Arc::new(AcceptAnyCertificate(provider.clone())),
+        _ if trusted.is_some() => Arc::new(KeyHolder {
+            provider: provider.clone(),
+            trusted,
+        }),
+        SslMode::Disable | SslMode::Require => Arc::new(KeyHolder {
+            provider: provider.clone(),
+            trusted: None,
+        }),
         SslMode::VerifyCa { root_cert } | SslMode::VerifyFull { root_cert } => {
             let names = match mode {
                 SslMode::VerifyCa { .. } => NameCheck::Skip,
@@ -47,22 +60,36 @@ pub fn client_config(mode: &SslMode) -> Result<ClientConfig, DriverError> {
     Ok(config)
 }
 
-/// libpq's `require`: any certificate is accepted, so the server's identity is not
-/// checked. The handshake signatures still are: the server must hold the key of the
-/// certificate it presents.
-#[derive(Debug)]
-struct AcceptAnyCertificate(Arc<CryptoProvider>);
+/// The SHA-256 fingerprint of a certificate in PEM, as the errors show it. `None` when it
+/// cannot be read.
+pub fn fingerprint(pem: &str) -> Option<String> {
+    error::fingerprint(&CertificateDer::from_pem_slice(pem.as_bytes()).ok()?)
+}
 
-impl ServerCertVerifier for AcceptAnyCertificate {
+/// Asks nothing of the certificate but to be the trusted one or, without one, nothing at
+/// all, which is libpq's `require`. The handshake signatures are checked in both: the
+/// server must hold the key of the certificate it presents.
+#[derive(Debug)]
+struct KeyHolder {
+    provider: Arc<CryptoProvider>,
+    trusted: Option<CertificateDer<'static>>,
+}
+
+impl ServerCertVerifier for KeyHolder {
     fn verify_server_cert(
         &self,
-        _end_entity: &CertificateDer<'_>,
+        end_entity: &CertificateDer<'_>,
         _intermediates: &[CertificateDer<'_>],
         _server_name: &ServerName<'_>,
         _ocsp_response: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
-        Ok(ServerCertVerified::assertion())
+        match &self.trusted {
+            Some(trusted) if trusted != end_entity => {
+                Err(Refused::not_the_trusted(trusted, end_entity).into())
+            }
+            _ => Ok(ServerCertVerified::assertion()),
+        }
     }
 
     fn verify_tls12_signature(
@@ -71,7 +98,7 @@ impl ServerCertVerifier for AcceptAnyCertificate {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        let algorithms = &self.0.signature_verification_algorithms;
+        let algorithms = &self.provider.signature_verification_algorithms;
         crypto::verify_tls12_signature(message, cert, dss, algorithms)
     }
 
@@ -81,11 +108,13 @@ impl ServerCertVerifier for AcceptAnyCertificate {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        let algorithms = &self.0.signature_verification_algorithms;
+        let algorithms = &self.provider.signature_verification_algorithms;
         crypto::verify_tls13_signature(message, cert, dss, algorithms)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
     }
 }

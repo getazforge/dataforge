@@ -23,6 +23,7 @@ pub(crate) fn sqlite_config(name: &str) -> ConnectionConfig {
         read_only: false,
         ssl_mode: SslMode::Disable,
         properties: Vec::new(),
+        trusted_certificate: None,
     }
 }
 
@@ -54,6 +55,7 @@ pub(crate) fn pg_config() -> Option<(ConnectionConfig, String)> {
         read_only: false,
         ssl_mode: SslMode::Disable,
         properties: Vec::new(),
+        trusted_certificate: None,
     };
     Some((config, var("DF_TEST_PG_PASSWORD", "postgres")))
 }

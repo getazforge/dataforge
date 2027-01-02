@@ -81,14 +81,15 @@ mod tests {
 
     #[test]
     fn keys_saved_before_a_command_had_them_by_default_are_kept_and_reported() {
+        let taken = Keymap::base().shortcut(Action::Explorer);
+        let saved = taken.map(|keys| keys.to_string());
         let settings = Settings {
-            shortcuts: [("execute".to_owned(), Some("Alt+1".to_owned()))].into(),
+            shortcuts: [("execute".to_owned(), saved)].into(),
             ..Settings::default()
         };
 
         let keymap = settings.keymap(None);
 
-        let taken = Some(Chord::alt(Key::Char('1')).into());
         assert_eq!(keymap.shortcut(Action::Execute), taken);
         let clash = |problem: &Problem| problem.clash_with(Action::Execute);
         let clashes: Vec<_> = keymap.problems(&[]).iter().filter_map(clash).collect();

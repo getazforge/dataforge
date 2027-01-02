@@ -28,6 +28,7 @@ fn profile() -> (ConnectionProfile, MemoryStore) {
             read_only: false,
             ssl_mode: SslMode::Disable,
             properties: Vec::new(),
+            trusted_certificate: None,
         },
         password: Some(reference),
         application_name: None,
@@ -94,6 +95,36 @@ fn the_tls_mode_goes_in_the_environment_only() {
                 .all(|arg| !arg.to_string_lossy().contains("sslmode"))
         );
     }
+}
+
+#[test]
+fn a_trusted_certificate_is_the_ca_file_of_a_mode_that_checks_it() {
+    let (mut profile, _) = profile();
+    profile.config.trusted_certificate = Some("PEM".to_owned());
+    let root_cert = Some("other-ca.crt".into());
+    for (ssl_mode, expected) in [
+        (SslMode::Require, "verify-ca"),
+        (SslMode::VerifyCa { root_cert: None }, "verify-ca"),
+        (SslMode::VerifyFull { root_cert }, "verify-full"),
+    ] {
+        profile.config.ssl_mode = ssl_mode;
+        assert!(check(&profile).is_ok());
+        let (config, file) = with_trusted_as_ca(&profile.config).expect("a temporary file");
+        let file = file.expect("the certificate");
+        let (SslMode::VerifyCa { root_cert } | SslMode::VerifyFull { root_cert }) =
+            &config.ssl_mode
+        else {
+            panic!("{} checks nothing", config.ssl_mode);
+        };
+        assert_eq!(config.ssl_mode.to_string(), expected);
+        assert_eq!(root_cert.as_ref(), Some(&file.path));
+        let written = std::fs::read_to_string(&file.path).expect("it is written");
+        assert_eq!(written, "PEM");
+    }
+    // There is no certificate to check.
+    profile.config.ssl_mode = SslMode::Disable;
+    let (config, file) = with_trusted_as_ca(&profile.config).expect("nothing to write");
+    assert!(config.ssl_mode == SslMode::Disable && file.is_none());
 }
 
 #[test]

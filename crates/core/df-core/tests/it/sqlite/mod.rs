@@ -37,6 +37,7 @@ impl Database {
             read_only: false,
             ssl_mode: SslMode::Disable,
             properties: Vec::new(),
+            trusted_certificate: None,
         };
         let mut oracle = connect(&config).await.unwrap();
         for statement in setup {
