@@ -32,4 +32,10 @@ for target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc aarch64-apple-darw
         status=1
     fi
 done
+# The author of an action can move its tags and branches: workflows name a commit.
+if offending=$(grep -rnE '^\s*(- )?uses:' .github/workflows | grep -vE '@[0-9a-f]{40}( |$)'); then
+    echo "error: actions not pinned to a commit:" >&2
+    echo "$offending" >&2
+    status=1
+fi
 exit $status
