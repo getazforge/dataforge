@@ -3,6 +3,7 @@
 //! and stays as it is when the server refuses it.
 
 mod catalog;
+mod columns_grid;
 #[cfg(test)]
 mod edit_tests;
 mod foreign_key;
@@ -217,8 +218,8 @@ impl TableDesigner {
             return self.focus_handle.focus(window, cx);
         }
         let mut inputs = self.form.inputs.iter();
-        match inputs.find(|(_, input)| !input.read(cx).disabled) {
-            Some((_, input)) => input.read(cx).focus_handle(cx).focus(window, cx),
+        match inputs.find(|(_, _, input)| !input.read(cx).disabled) {
+            Some((_, _, input)) => input.read(cx).focus_handle(cx).focus(window, cx),
             None => self.tree_focus.focus(window, cx),
         }
     }

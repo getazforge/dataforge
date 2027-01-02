@@ -1,13 +1,14 @@
 //! How the designer looks: the tree beside the form, the script below them and the
 //! two buttons at the bottom.
 
+use df_core::Part;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::{Reading, TableDesigner};
+use super::{Node, Reading, TableDesigner};
 use crate::dialog::message;
 use crate::form_layout::{PAGE_WIDTH, script_block};
 use crate::windows::WindowView;
@@ -96,6 +97,8 @@ impl Render for TableDesigner {
                 .child(unread);
         }
         let (tree, form) = (self.tree(cx), self.form(cx));
+        // The grid of the columns takes the width there is.
+        let grid = self.selected == Node::Folder(Part::Column);
         let (preview, buttons) = (self.preview(cx), self.buttons(cx));
         let danger = cx.theme().danger;
         let border = cx.theme().border;
@@ -118,7 +121,17 @@ impl Render for TableDesigner {
                         .min_w_0()
                         .overflow_y_scroll()
                         .p_3()
-                        .child(div().max_w(PAGE_WIDTH).child(form)),
+                        .child(
+                            div()
+                                .map(|page| {
+                                    if grid {
+                                        page.size_full()
+                                    } else {
+                                        page.max_w(PAGE_WIDTH)
+                                    }
+                                })
+                                .child(form),
+                        ),
                 ),
             )
             .child(
@@ -137,7 +150,7 @@ impl Render for TableDesigner {
 
 impl WindowView for TableDesigner {
     const NAME: &'static str = "table_designer";
-    const SIZE: Size<Pixels> = size(px(800.), px(800.));
+    const SIZE: Size<Pixels> = size(px(960.), px(800.));
 
     fn title(&self) -> SharedString {
         format!("{} [{}]", self.name(), self.backend.source_name()).into()
