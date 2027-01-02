@@ -19,7 +19,10 @@ df-sql.workspace = true
 forge-secrets.workspace = true
 rpassword.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["io-std"] }
+tokio = { workspace = true, features = ["io-std", "signal"] }
+
+[dev-dependencies]
+async-trait.workspace = true
 
 [lints]
 workspace = true
