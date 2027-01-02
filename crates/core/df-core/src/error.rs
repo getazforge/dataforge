@@ -187,6 +187,14 @@ pub enum CoreError {
     /// Refused while editing, before anything is sent.
     #[error("column {0} holds bytes: write them as 0x followed by pairs of hex digits")]
     InvalidHex(String),
+    /// The limit, in megabytes.
+    #[error("the file is over {0} MB, too large for a cell")]
+    FileTooLarge(u64),
+    #[error("the file is not UTF-8 text")]
+    FileNotText,
+    /// Refused rather than written to a file as the text it is.
+    #[error("the cell does not hold bytes in hex")]
+    CellNotHex,
     /// Refused while editing, before anything is sent.
     #[error("{0} cannot set a cell to `{1}`")]
     CannotSet(Engine, String),

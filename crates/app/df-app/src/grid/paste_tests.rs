@@ -128,6 +128,21 @@ fn a_copied_range_pastes_back_with_its_tabs_breaks_quotes_and_null(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn quotes_inside_a_pasted_field_stay(cx: &mut TestAppContext) {
+    let (panel, mut commands, cx) = open(false, cx);
+    select(&panel, TableSelection::Cell(0, 1), cx);
+    paste("say \"hi\"\t5\" pipe", cx);
+
+    assert_eq!(
+        pasted(&mut commands),
+        [
+            cell(1, "a", Some("say \"hi\"")),
+            cell(1, "b", Some("5\" pipe"))
+        ]
+    );
+}
+
+#[gpui_kit::test]
 fn a_cell_copied_alone_pastes_as_it_was(cx: &mut TestAppContext) {
     let (panel, mut commands, cx) = open(false, cx);
     for (from, value) in [((0, 1), Some(HARD)), ((0, 2), None), ((1, 1), Some(""))] {

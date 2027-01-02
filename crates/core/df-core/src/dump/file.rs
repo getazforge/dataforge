@@ -65,6 +65,13 @@ impl Output {
         Ok(output)
     }
 
+    /// Writes all of `content` to the chosen file, on a thread that may wait.
+    pub fn write(chosen: &Path, content: &[u8]) -> io::Result<()> {
+        let output = Self::create(chosen)?;
+        std::fs::write(output.path(), content)?;
+        output.keep_blocking()
+    }
+
     /// The file that is to replace the chosen one, when there is one.
     pub(super) fn new_file(&self) -> Option<&Path> {
         self.new.as_deref()

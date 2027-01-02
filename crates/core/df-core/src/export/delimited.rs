@@ -39,6 +39,8 @@ fn field(out: &mut Vec<u8>, format: &CsvFormat, value: Option<&str>) {
     let quote = format.quote;
     let needs_quotes = text.is_empty()
         || text == format.null_text
+        // Bare at the start of a file, it would be read as a byte order mark.
+        || text.starts_with('\u{feff}')
         || text.contains([format.separator, quote, '\n', '\r']);
     if !needs_quotes {
         out.extend_from_slice(text.as_bytes());
@@ -85,6 +87,10 @@ mod tests {
             "plain,ñandú 😀\n"
         );
         assert_eq!(line(CsvFormat::csv(false), &[Some("a,b")]), "\"a,b\"\n");
+        assert_eq!(
+            line(CsvFormat::csv(false), &[Some("\u{feff}x")]),
+            "\"\u{feff}x\"\n"
+        );
         assert_eq!(
             line(CsvFormat::csv(false), &[Some("say \"hi\"")]),
             "\"say \"\"hi\"\"\"\n"
