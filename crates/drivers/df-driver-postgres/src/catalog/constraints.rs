@@ -4,7 +4,7 @@ use df_driver_api::{DriverError, ForeignKey, KeyInfo, ReferencingKey, TableDetai
 use tokio_postgres::Row;
 use tokio_postgres::types::ToSql;
 
-use super::{TABLE_OID, get, query};
+use super::{TABLE_OIDS, get, query};
 use crate::PgSession;
 
 /// Key columns in key order; used by keys and foreign keys alike. A `where` follows.
@@ -42,7 +42,7 @@ pub(super) async fn describe(
     params: &[&(dyn ToSql + Sync)],
     details: &mut TableDetails,
 ) -> Result<(), DriverError> {
-    let sql = format!("{TABLE_OID}\n{CONSTRAINTS}\n{OF_THE_TABLE}");
+    let sql = format!("{TABLE_OIDS}\n{CONSTRAINTS}\n{OF_THE_TABLE}");
     let rows = query(session, &sql, params).await?;
     rows.iter().try_for_each(|row| add(details, row))
 }
@@ -52,8 +52,8 @@ pub(crate) async fn referencing_keys(
     schema: &str,
     table: &str,
 ) -> Result<Vec<ReferencingKey>, DriverError> {
-    let sql = format!("{TABLE_OID}\n{CONSTRAINTS}\n{TO_THE_TABLE}");
-    let rows = query(session, &sql, &[&schema, &table]).await?;
+    let sql = format!("{TABLE_OIDS}\n{CONSTRAINTS}\n{TO_THE_TABLE}");
+    let rows = query(session, &sql, &[&schema, &[table].as_slice()]).await?;
     rows.iter()
         .map(|row| {
             Ok(ReferencingKey {
