@@ -14,6 +14,7 @@ use super::column::Holds;
 use super::column_menu::Table;
 use super::delegate::GridDelegate;
 use super::editor::{Surface, focus_cells};
+use super::go_to_row::row_entry;
 use super::range::selectable;
 use super::related::related_entry;
 use super::set_to_sql::set_entries;
@@ -119,6 +120,10 @@ fn fill(
         .separator()
         .item(value_entry((row, position), table, cx));
     let menu = set_entries(menu, (row, position), table, cx);
+    let menu = match delegate.table_rows() {
+        Some(_) => row_entry(menu.separator(), table, cx),
+        None => menu,
+    };
     let column = delegate.layout.source(position);
     let Some(column) = column.filter(|_| delegate.can_order()) else {
         return menu;
@@ -132,7 +137,7 @@ fn fill(
         .flatten()
         .collect();
     let icon = menu_icon(Some(IconName::Funnel));
-    let menu = related_entry(menu.separator(), (row, column), table, window, cx);
+    let menu = related_entry(menu, (row, column), table, window, cx);
     let table = table.clone();
     menu.submenu_with_icon(Some(icon), "Filter by", window, cx, move |menu, _, _| {
         offered.iter().fold(menu, |menu, &(comparison, id, title)| {

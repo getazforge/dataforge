@@ -25,6 +25,9 @@ impl Kind {
             "oid" => Self::Number,
             // A year is a date part, and stays text.
             "year" => Self::Text,
+            // SQLite takes any words as a type, as in `unsigned big int`. Its affinity
+            // rules would also read PostgreSQL's `interval` as an integer.
+            name if name.to_ascii_lowercase().ends_with(" int") => Self::Number,
             // No engine is known here: SQL Server's reading is the one that has `money`,
             // and the others' number names mean numbers to it too.
             name => match Class::of(Engine::SqlServer, name) {
@@ -84,14 +87,14 @@ fn value_json(out: &mut Vec<u8>, kind: Kind, value: Option<&str>) {
 }
 
 /// Writes a decimal in its shortest exact form with at least one fractional digit
-/// (`1.50` → `1.5`, `-2` → `-2.0`). NaN and infinities have no JSON number and
-/// stay strings.
+/// (`1.50` → `1.5`, `-2` → `-2.0`); one with an exponent is already short. NaN and
+/// infinities have no JSON number and stay strings.
 fn shortest(out: &mut Vec<u8>, text: &str) {
-    if !text
-        .bytes()
-        .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b'.'))
-    {
+    if serde_json::from_str::<serde_json::Number>(text).is_err() {
         return string(out, text);
+    }
+    if text.contains(['e', 'E']) {
+        return out.extend_from_slice(text.as_bytes());
     }
     let short = match text.split_once('.') {
         None => format!("{text}.0"),
@@ -144,6 +147,15 @@ mod tests {
             "12345678901234567890.123"
         );
         assert_eq!(json(Some("NaN"), Kind::Shortest), "\"NaN\"");
+    }
+
+    #[test]
+    fn floats_keep_their_exponent() {
+        assert_eq!(json(Some("1e+30"), Kind::Shortest), "1e+30");
+        assert_eq!(json(Some("-1.5e-07"), Kind::Shortest), "-1.5e-07");
+        for text in ["Infinity", "-Infinity"] {
+            assert_eq!(json(Some(text), Kind::Shortest), format!("\"{text}\""));
+        }
     }
 
     /// Writes `value` as a column of each type, which all give `expected`.
@@ -206,8 +218,17 @@ mod tests {
 
     #[test]
     fn sqlite_numbers_are_named_as_declared() {
-        let names = ["INTEGER", "REAL", "DECIMAL(10,2)", "Double"];
+        let names = [
+            "INTEGER",
+            "REAL",
+            "DECIMAL(10,2)",
+            "Double",
+            "UNSIGNED BIG INT",
+        ];
         assert_written(&names, "7", "7");
+        // The names the driver gives to columns without a declared type.
+        assert_written(&["integer", "real"], "7", "7");
+        assert_written(&["text", "blob", "interval", "point"], "7", "\"7\"");
         // A column holds what it was given, whatever it is declared as.
         assert_written(&["INTEGER"], "seven", "\"seven\"");
     }

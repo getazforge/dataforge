@@ -34,6 +34,9 @@ mod failed;
 #[cfg(test)]
 mod failed_tests;
 mod filter;
+mod go_to_row;
+#[cfg(test)]
+mod go_to_row_tests;
 mod gutter;
 mod layout;
 #[cfg(test)]
@@ -128,6 +131,8 @@ pub struct GridPanel {
     value: Option<(Entity<ValuePane>, [Subscription; 2])>,
     /// The record's selected field is to be edited once a change is staged.
     field_waits: bool,
+    /// Listens to the dialog that asks for a row number.
+    row_prompt: Option<Subscription>,
     _follow_table: [Subscription; 2],
     _follow_settings: Subscription,
 }
@@ -199,6 +204,7 @@ impl GridPanel {
             record: None,
             value: None,
             field_waits: false,
+            row_prompt: None,
             _follow_table: [shown, moved],
             _follow_settings: cx.observe_global::<Preferences>(Self::follow_settings),
         };
@@ -332,6 +338,7 @@ impl Render for GridPanel {
         } else {
             grid
         };
+        let grid = self.on_go_to_row(grid, cx);
         let grid = self.on_order_commands(self.on_cell_menu(grid, cx), cx);
         let grid = self.beside_value(grid, cx);
         v_flex()

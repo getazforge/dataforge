@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use df_driver_api::{DriverError, Row};
+use df_driver_api::{Column, DriverError, Row};
 use rusqlite::types::ValueRef;
 
 use crate::error;
@@ -11,6 +11,22 @@ pub(crate) fn text_row(row: &rusqlite::Row<'_>, width: usize) -> Result<Row, Dri
     (0..width)
         .map(|i| row.get_ref(i).map(cell_text).map_err(error::from_sqlite))
         .collect()
+}
+
+/// Names each column that has no declared type by the storage class of `row`'s value in
+/// it; a NULL leaves it for a later row.
+pub(crate) fn name_untyped(row: &rusqlite::Row<'_>, columns: &mut [Column]) {
+    let untyped = columns.iter_mut().enumerate();
+    for (i, column) in untyped.filter(|(_, column)| column.type_name.is_empty()) {
+        let class = match row.get_ref(i) {
+            Ok(ValueRef::Integer(_)) => "integer",
+            Ok(ValueRef::Real(_)) => "real",
+            Ok(ValueRef::Text(_)) => "text",
+            Ok(ValueRef::Blob(_)) => "blob",
+            Ok(ValueRef::Null) | Err(_) => continue,
+        };
+        column.type_name = class.to_owned();
+    }
 }
 
 /// `None` is SQL NULL.

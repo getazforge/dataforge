@@ -18,6 +18,8 @@ pub struct PromptView {
     question: Option<SharedString>,
     action: &'static str,
     error: Option<SharedString>,
+    /// Set while an answer is awaited; closing the dialog drops it.
+    waiting: Option<Task<()>>,
     _name_events: Option<Subscription>,
 }
 
@@ -50,6 +52,7 @@ impl PromptView {
             question: None,
             action,
             error: None,
+            waiting: None,
             _name_events: Some(events),
         }
     }
@@ -68,6 +71,7 @@ impl PromptView {
             question: Some(question.into()),
             action,
             error: None,
+            waiting: None,
             _name_events: None,
         }
     }
@@ -100,6 +104,39 @@ pub fn ask<T: 'static, E: ToString>(
     )
 }
 
+/// As [`ask`], for a change whose answer comes later: the dialog waits for it. What is
+/// submitted meanwhile takes its place.
+pub fn ask_and_wait<T: 'static, A>(
+    title: &'static str,
+    view: &Entity<PromptView>,
+    window: &mut Window,
+    cx: &mut Context<T>,
+    change: impl Fn(&mut T, &str, &mut Context<T>) -> A + 'static,
+) -> Subscription
+where
+    A: Future<Output = Result<(), String>> + 'static,
+{
+    let dialog = open_dialog(title.into(), view, window, cx);
+    cx.subscribe_in(
+        view,
+        window,
+        move |this, view, Submitted(typed): &Submitted, window, cx| {
+            let answer = change(this, typed, cx);
+            view.update(cx, |view, cx| {
+                view.waiting = Some(cx.spawn_in(window, async move |view, cx| {
+                    let answer = answer.await;
+                    // The window may be gone.
+                    let _ = match answer {
+                        Ok(()) => cx.update(|window, cx| window.close_dialog_by_id(dialog, cx)),
+                        Err(error) => view.update(cx, |view, cx| view.failed(error, cx)),
+                    };
+                }));
+                cx.notify();
+            });
+        },
+    )
+}
+
 impl DialogBody for PromptView {
     fn first_input(&self) -> Option<&Entity<InputState>> {
         self.name.as_ref()
@@ -110,6 +147,7 @@ impl DialogBody for PromptView {
     }
 
     fn failed(&mut self, error: String, cx: &mut Context<Self>) {
+        self.waiting = None;
         self.error = Some(error.into());
         cx.notify();
     }
@@ -120,6 +158,7 @@ impl Render for PromptView {
         let danger = cx.theme().danger;
         let submit = Button::new("layout-submit")
             .label(self.action)
+            .loading(self.waiting.is_some())
             .on_click(cx.listener(|this, _, _, cx| this.submit(cx)));
         let submit = if self.name.is_some() {
             submit.primary()

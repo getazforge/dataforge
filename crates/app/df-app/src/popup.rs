@@ -198,6 +198,7 @@ pub fn command_icon(command: &Command) -> Option<IconName> {
         "manage_columns" => IconName::Columns3,
         "order_by_column" => IconName::ArrowUpDown,
         "go_to_related" => IconName::Link2,
+        "go_to_row" => IconName::Hash,
         "record_view" => IconName::LayoutList,
         "value_panel" => IconName::PanelRight,
         _ => return None,

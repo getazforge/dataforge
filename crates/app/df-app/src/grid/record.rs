@@ -342,10 +342,15 @@ impl GridPanel {
         self.edit_field(window, cx);
     }
 
+    /// Whether neither the view nor the record shows what is selected.
+    pub(super) fn hides_selection(&self) -> bool {
+        self.record.is_none() && matches!(self.view, View::Text(_))
+    }
+
     /// Lets go of a selection that neither the view nor the record shows, for a command
     /// not to change a row out of sight.
     pub(super) fn drop_hidden_selection(&self, cx: &mut Context<Self>) {
-        if self.record.is_none() && matches!(self.view, View::Text(_)) {
+        if self.hides_selection() {
             self.table.update(cx, |state, cx| state.clear_selection(cx));
         }
     }

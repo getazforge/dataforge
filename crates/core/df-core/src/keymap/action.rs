@@ -32,6 +32,7 @@ pub enum Action {
     MoveToFolder,
     ToggleBookmark,
     GoToRelated,
+    GoToRow,
     ValuePanel,
     Explorer,
     Files,
@@ -39,7 +40,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::Execute,
         Self::Refresh,
         Self::OpenData,
@@ -71,6 +72,7 @@ impl Action {
         Self::MoveToFolder,
         Self::ToggleBookmark,
         Self::GoToRelated,
+        Self::GoToRow,
         Self::ValuePanel,
         Self::Explorer,
         Self::Files,
@@ -111,6 +113,7 @@ impl Action {
             Self::MoveToFolder => "move_to_folder",
             Self::ToggleBookmark => "toggle_bookmark",
             Self::GoToRelated => "go_to_related",
+            Self::GoToRow => "go_to_row",
             Self::ValuePanel => "value_panel",
             Self::Explorer => "explorer",
             Self::Files => "files",
@@ -131,6 +134,7 @@ impl Action {
                 | Self::ManageColumns
                 | Self::RecordView
                 | Self::GoToRelated
+                | Self::GoToRow
                 | Self::ValuePanel
         )
     }
