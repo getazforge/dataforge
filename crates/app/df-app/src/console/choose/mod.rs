@@ -1,6 +1,7 @@
-//! The list Execute opens for a caret between statements: those around it, the highlighted
-//! one framed in the text. The editor keeps the focus, as with its completion: Up and Down
-//! move in the list, Enter or Execute again runs, Escape closes.
+//! The list Execute and Explain open for a caret between statements: those around it, the
+//! highlighted one framed in the text. The editor keeps the focus, as with its completion:
+//! Up and Down move in the list, Enter (or Execute's chord, which the editor reads as it)
+//! runs or explains as the list was opened for, Escape closes.
 
 mod view;
 
@@ -15,6 +16,10 @@ use super::ConsolePanel;
 /// Between the list and the text left of it.
 const GAP: Pixels = px(24.);
 
+/// What to do with a statement, which starts at a byte of the editor's text.
+pub(super) type OnStatement =
+    fn(&mut ConsolePanel, String, usize, &mut Window, &mut Context<ConsolePanel>);
+
 /// The list, while it is open.
 pub(super) struct Choice {
     /// The view it was opened in, whose text it frames.
@@ -22,6 +27,7 @@ pub(super) struct Choice {
     /// The nearest to the caret first, each with the byte of the text where it starts.
     statements: Vec<(usize, String)>,
     highlighted: usize,
+    then: OnStatement,
     /// Where the caret was, which the list is about and hangs from.
     caret: usize,
     at: Point<Pixels>,
@@ -51,10 +57,12 @@ fn beside(view: &EditorState, statements: &[(usize, String)]) -> Point<Pixels> {
 }
 
 impl ConsolePanel {
-    /// Lists `statements`, if there are any, at the caret of the editor in use.
+    /// Lists `statements`, if there are any, at the caret of the editor in use, to do
+    /// `then` with the one picked.
     pub(super) fn offer_statements(
         &mut self,
         statements: Vec<(usize, String)>,
+        then: OnStatement,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -93,6 +101,7 @@ impl ConsolePanel {
             view,
             statements,
             highlighted: 0,
+            then,
             caret,
             at,
             scroll,
@@ -165,11 +174,12 @@ impl ConsolePanel {
         Some((listed.collect(), choice.highlighted))
     }
 
-    /// Runs the statement at `row` of the list, or else the highlighted one; `false`
-    /// without a list to run from.
-    pub(super) fn run_choice(
+    /// Closes the list and does `then`, or else what it was opened for, with the statement
+    /// at `row`, or else the highlighted one; `false` without a list to take from.
+    pub(super) fn take_choice(
         &mut self,
         row: Option<usize>,
+        then: Option<OnStatement>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -178,7 +188,7 @@ impl ConsolePanel {
         };
         let row = row.unwrap_or(choice.highlighted);
         let (offset, sql) = choice.statements.swap_remove(row);
-        self.run(sql, offset, window, cx);
+        then.unwrap_or(choice.then)(self, sql, offset, window, cx);
         true
     }
 }

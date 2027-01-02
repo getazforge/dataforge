@@ -38,7 +38,7 @@ pub(super) async fn script_of(
         .ok_or_else(|| CoreError::SchemaNotFound(database.to_owned()))?;
     let sequences = session.sequence_definitions(database).await?;
     let objects = session.list_schema(database).await?;
-    let (tables, partitioned) = read::read_ordinary(session, database, &objects.tables).await?;
+    let (tables, partitioned) = read::read_tables(session, database).await?;
     let views = read_views(session, database, &objects.views).await?;
 
     let mut statements = vec![create_database(
