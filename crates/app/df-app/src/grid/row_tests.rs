@@ -2,7 +2,7 @@
 //! backend.
 
 use df_core::CoreError;
-use df_core::grid::{Dml, Value, Window as RowWindow};
+use df_core::grid::{Dml, Staged, Value, Window as RowWindow};
 use df_driver_api::{Column, Param};
 use gpui_kit::component::Root;
 use gpui_kit::component::table::{TableDelegate, TableSelection};
@@ -33,7 +33,7 @@ pub(super) fn page(pending: usize, deleted: &[usize], inserted: Vec<NewRow>) -> 
 }
 
 pub(super) fn typed(column: &str, value: &str) -> NewRow {
-    vec![(column.to_owned(), Some(value.to_owned()))]
+    vec![(column.to_owned(), Some(value.to_owned()).into())]
 }
 
 pub(super) fn open(
@@ -147,7 +147,10 @@ fn a_new_row_comes_last_and_takes_what_is_typed(cx: &mut TestAppContext) {
     else {
         panic!("expected a value of the new row, got {staging:?}");
     };
-    assert_eq!((row, column.as_str(), set), (0, "name", value("cat")));
+    assert_eq!(
+        (row, column.as_str(), set),
+        (0, "name", value("cat").into())
+    );
     answer(reply, page(1, &[], vec![typed("name", "cat")]), cx);
 
     assert_eq!(cells(&panel, cx)[2], ["cat", "DEFAULT"]);
@@ -163,7 +166,13 @@ fn null_on_an_untouched_column_of_a_new_row_is_sent(cx: &mut TestAppContext) {
 
     let (staging, _reply) = staged(&mut commands);
     assert!(
-        matches!(staging, Staging::SetNew { value: None, .. }),
+        matches!(
+            staging,
+            Staging::SetNew {
+                value: Staged::Value(None),
+                ..
+            }
+        ),
         "{staging:?}"
     );
 }

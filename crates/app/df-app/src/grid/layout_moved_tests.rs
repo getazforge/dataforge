@@ -47,7 +47,7 @@ fn an_edit_of_a_moved_column_is_of_that_column(cx: &mut TestAppContext) {
 
     let edit = staged(&mut commands);
     assert_eq!((edit.row, edit.column.as_str()), (1, "c"));
-    assert_eq!(edit.value.as_deref(), Some("new"));
+    assert_eq!(edit.value.value().as_deref(), Some("new"));
     let row = ["a2", "b2", "c2", "d2"].map(|value| Some(value.to_owned()));
     assert_eq!(edit.shown, row, "the row is as the server holds it");
     assert_eq!(selection(&panel, cx), TableSelection::Cell(1, 1));
@@ -71,7 +71,7 @@ fn null_goes_to_the_column_shown(cx: &mut TestAppContext) {
     press("secondary-alt-n", cx);
 
     let edit = staged(&mut commands);
-    assert_eq!((edit.column.as_str(), edit.value), ("c", None));
+    assert_eq!((edit.column.as_str(), edit.value), ("c", None.into()));
 }
 
 #[gpui_kit::test]

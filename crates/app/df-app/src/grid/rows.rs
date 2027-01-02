@@ -1,7 +1,7 @@
 //! Whole rows of the open table: new ones after the rows read, deletions, reverting
 //! the selected change and reading the statements a submit would send.
 
-use df_core::grid::Value;
+use df_core::grid::Staged;
 use gpui_kit::component::table::{TableDelegate, TableSelection, TableState};
 use gpui_kit::*;
 
@@ -12,7 +12,8 @@ use super::editor::{Then, focus_cells};
 use super::navigate::reveal;
 use crate::backend::{Changed, Original, Place, RowAt, Staging};
 
-/// Shown for a column of a new row that nothing was typed into.
+/// Shown for a column of a new row that nothing was typed into, and for a cell set to its
+/// default.
 pub(super) const DEFAULT: &str = "DEFAULT";
 
 /// The selected row of the grid, and the position its column is shown at when one of its
@@ -57,7 +58,7 @@ impl GridDelegate {
     }
 
     /// What was typed into a column of a new row, if anything.
-    pub(super) fn new_value(&self, row: usize, column: usize) -> Option<&Value> {
+    pub(super) fn new_value(&self, row: usize, column: usize) -> Option<&Staged> {
         let Source::Table(pages) = &self.source else {
             return None;
         };

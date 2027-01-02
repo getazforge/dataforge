@@ -248,7 +248,7 @@ fn the_edit_items_act_on_the_focused_grid(cx: &mut TestAppContext) {
     };
     assert_eq!(
         (edit.row, edit.column.as_str(), edit.value),
-        (1, "id", None)
+        (1, "id", None.into())
     );
 }
 
@@ -264,7 +264,7 @@ fn ctrl_x_in_the_grid_cuts_the_cell(cx: &mut TestAppContext) {
     assert_eq!(clipboard(cx).as_deref(), Some("2"));
     assert!(matches!(
         asked(&mut commands),
-        Some(BrowseCommand::EditCell(edit, _)) if edit.value.is_none()
+        Some(BrowseCommand::EditCell(edit, _)) if edit.value.value().is_none()
     ));
 }
 

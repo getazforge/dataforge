@@ -187,6 +187,9 @@ pub enum CoreError {
     /// Refused while editing, before anything is sent.
     #[error("column {0} holds bytes: write them as 0x followed by pairs of hex digits")]
     InvalidHex(String),
+    /// Refused while editing, before anything is sent.
+    #[error("{0} cannot set a cell to `{1}`")]
+    CannotSet(Engine, String),
     /// Refused before anything is sent.
     #[error("DataForge cannot show the plan tree of {0} databases yet")]
     UnsupportedPlanTree(Engine),

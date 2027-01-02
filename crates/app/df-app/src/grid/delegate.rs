@@ -77,6 +77,8 @@ pub struct GridDelegate {
     pub(super) ask: Option<Ask>,
     /// The menu the keyboard opened, at the row and the position of its cell.
     pub(super) cell_menu: Option<((usize, usize), Entity<PopupMenu>, Subscription)>,
+    /// Listens to the dialog that asks for an expression.
+    pub(super) expression: Option<Subscription>,
     /// The move to rows that are not read yet.
     pub(super) going: Option<Going>,
     /// Set to stop the export that is running.
@@ -146,6 +148,7 @@ impl GridDelegate {
             order: None,
             ask: None,
             cell_menu: None,
+            expression: None,
             going: None,
             exporting: None,
             source: Source::Empty,

@@ -65,6 +65,9 @@ mod related_tests;
 #[cfg(test)]
 mod row_tests;
 mod rows;
+mod set_to_sql;
+#[cfg(test)]
+mod set_to_sql_tests;
 #[cfg(test)]
 mod settings_tests;
 mod shown;

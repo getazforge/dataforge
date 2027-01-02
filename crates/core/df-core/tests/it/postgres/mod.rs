@@ -10,6 +10,7 @@ mod diagram;
 mod dump_trusted;
 mod dump_tunnel;
 mod export_formats;
+mod grid;
 mod isolation;
 mod lookups;
 mod partition_ddl;

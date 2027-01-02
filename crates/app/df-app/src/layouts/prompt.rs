@@ -1,5 +1,5 @@
-//! The dialog that asks for the name of a layout or a query file, or to confirm a
-//! deletion, and shows why the store refused. It changes nothing itself.
+//! The dialog that asks for the name of a layout or a query file, or for another line of
+//! text, or to confirm a deletion, and shows why the store refused. It changes nothing itself.
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -14,6 +14,7 @@ pub struct Submitted(pub SharedString);
 pub struct PromptView {
     /// Or a question to confirm.
     name: Option<Entity<InputState>>,
+    label: &'static str,
     question: Option<SharedString>,
     action: &'static str,
     error: Option<SharedString>,
@@ -45,6 +46,7 @@ impl PromptView {
         });
         Self {
             name: Some(input),
+            label: "Name",
             question: None,
             action,
             error: None,
@@ -52,10 +54,17 @@ impl PromptView {
         }
     }
 
+    /// Asks for what `label` says instead of a name.
+    pub fn labelled(mut self, label: &'static str) -> Self {
+        self.label = label;
+        self
+    }
+
     /// Asks to confirm a deletion.
     pub fn confirm(question: String, action: &'static str) -> Self {
         Self {
             name: None,
+            label: "",
             question: Some(question.into()),
             action,
             error: None,
@@ -122,7 +131,7 @@ impl Render for PromptView {
             .children(
                 self.name
                     .as_ref()
-                    .map(|input| Input::new(input).aria_label("Name")),
+                    .map(|input| Input::new(input).aria_label(self.label)),
             )
             .children(self.question.clone())
             .children(

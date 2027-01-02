@@ -3,15 +3,15 @@
 
 use std::future::Future;
 
-use df_core::grid::{Change, Dml, Value};
+use df_core::grid::{Change, Dml, Staged};
 use df_core::{CoreError, TableGrid};
 use df_driver_api::Row;
 
 use super::grid::{Page, locate, no_table, page};
 use super::{Backend, BrowseCommand, Core};
 
-/// The values typed into a new row, by column; the others take their defaults.
-pub type NewRow = Vec<(String, Value)>;
+/// What a new row was given, by column; the others take their defaults.
+pub type NewRow = Vec<(String, Staged)>;
 
 /// Which row a row of the grid is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,7 +41,7 @@ pub enum Staging {
     SetNew {
         row: usize,
         column: String,
-        value: Value,
+        value: Staged,
     },
     DropNew(usize),
     Delete(RowAt),
@@ -83,7 +83,7 @@ impl Core {
         let mut grid = self.grid.lock().await;
         let grid = grid.as_mut().ok_or_else(no_table)?;
         match staging {
-            Staging::AddRow => grid.insert_row(Vec::new())?,
+            Staging::AddRow => grid.insert_row(NewRow::new())?,
             Staging::Clone(Original::Held(at)) => match locate(grid, at.row, &at.shown).await? {
                 Some(index) => insert_copy(grid, held_values(grid, index))?,
                 None => return Ok(Changed::Moved(page(grid))),
@@ -142,8 +142,9 @@ fn held_values(grid: &TableGrid, row: usize) -> NewRow {
     let cells = window.columns.iter().zip(&window.rows[row]).enumerate();
     cells
         .map(|(column, (named, held))| {
-            let value = grid.pending_value(row, column).unwrap_or(held);
-            (named.name.clone(), value.clone())
+            let pending = grid.pending_value(row, column).cloned();
+            let value = pending.unwrap_or_else(|| held.clone().into());
+            (named.name.clone(), value)
         })
         .collect()
 }

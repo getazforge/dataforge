@@ -1,6 +1,6 @@
 //! Pasting cells into an open table against the fake backend.
 
-use df_core::grid::Window as RowWindow;
+use df_core::grid::{Staged, Window as RowWindow};
 use df_driver_api::{Column, Engine, Row, RowSet};
 use gpui_kit::component::table::TableSelection;
 use gpui_kit::{ClipboardItem, Entity, TestAppContext, VisualTestContext};
@@ -73,8 +73,8 @@ type Cells = Vec<(usize, String, Option<String>)>;
 fn cells(rows: &[PasteRow]) -> Cells {
     rows.iter()
         .flat_map(|row| {
-            let cell = |(column, value): &(String, Option<String>)| {
-                (row.number, column.clone(), value.clone())
+            let cell = |(column, value): &(String, Staged)| {
+                (row.number, column.clone(), value.value().clone())
             };
             row.cells.iter().map(cell)
         })

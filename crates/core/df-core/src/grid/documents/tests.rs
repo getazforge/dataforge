@@ -41,9 +41,9 @@ fn update(set: &[(&str, Option<&str>)]) -> Change {
     }
 }
 
-fn values(set: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {
+fn values(set: &[(&str, Option<&str>)]) -> Vec<(String, Staged)> {
     set.iter()
-        .map(|(name, value)| ((*name).to_owned(), value.map(str::to_owned)))
+        .map(|(name, value)| ((*name).to_owned(), value.map(str::to_owned).into()))
         .collect()
 }
 
