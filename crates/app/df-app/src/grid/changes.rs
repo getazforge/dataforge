@@ -1,7 +1,7 @@
 //! Pending changes of the open table: the delegate stages, submits and reverts them
 //! through the core, one request at a time.
 
-use df_core::grid::Value;
+use df_core::grid::{Staged, Value};
 use df_driver_api::Row;
 use gpui_kit::component::table::TableState;
 use gpui_kit::*;
@@ -67,21 +67,30 @@ impl GridDelegate {
 
     /// The value the cell shows.
     pub fn value_of(&self, cell: &Cell) -> Value {
-        self.staged(cell).cloned().flatten()
+        let staged = self.staged(cell).map(Staged::value);
+        staged
+            .or_else(|| cell.shown.get(cell.column))
+            .cloned()
+            .flatten()
     }
 
-    /// The value the cell would be submitted or read with; `None` for a column of a
-    /// new row that was left to its default.
-    fn staged<'a>(&'a self, cell: &'a Cell) -> Option<&'a Value> {
-        match cell.row {
-            Place::Held(row) => {
-                let edit = match &self.source {
-                    Source::Table(pages) => pages.edit(row as u64, cell.column),
-                    _ => None,
-                };
-                edit.or_else(|| cell.shown.get(cell.column))
+    /// What waits to be submitted for the cell.
+    pub(super) fn staged(&self, cell: &Cell) -> Option<&Staged> {
+        match (cell.row, &self.source) {
+            (Place::Held(row), Source::Table(pages)) => pages.edit(row as u64, cell.column),
+            (Place::Held(_), _) => None,
+            (Place::New(row), _) => self.new_value(row, cell.column),
+        }
+    }
+
+    /// Whether the cell would be submitted or read with `value` already.
+    pub(super) fn holds_already(&self, cell: &Cell, value: &Staged) -> bool {
+        match (self.staged(cell), cell.row) {
+            (Some(staged), _) => staged == value,
+            (None, Place::New(_)) => *value == Staged::Default,
+            (None, Place::Held(_)) => {
+                matches!(value, Staged::Value(value) if cell.shown.get(cell.column) == Some(value))
             }
-            Place::New(row) => self.new_value(row, cell.column),
         }
     }
 
@@ -92,7 +101,8 @@ impl GridDelegate {
 
     /// Stages `value` for the cell, unless it shows it already.
     pub fn edit(&mut self, cell: Cell, value: Value, cx: &mut Context<TableState<Self>>) {
-        if self.writing || self.staged(&cell) == Some(&value) {
+        let value = Staged::Value(value);
+        if self.writing || self.holds_already(&cell, &value) {
             return;
         }
         let Some(column) = self.columns.get(cell.column) else {

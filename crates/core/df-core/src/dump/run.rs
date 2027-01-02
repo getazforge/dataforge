@@ -10,9 +10,13 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
 
 use super::command::ToolCommand;
+use super::private_file::PrivateFile;
 use super::{Messages, NO_FILE};
 use crate::connection::{password, through};
 use crate::{ConnectionProfile, CoreError};
+
+const REFUSED_TRUSTED: &str = "the PostgreSQL tools cannot be told to trust one certificate: \
+     they take the data source's only when it is self-signed, in date and for this host";
 
 /// One finished run of a tool, as shown to the user.
 #[derive(Clone, Debug)]
@@ -26,10 +30,12 @@ pub struct ToolRun {
     pub left_out: Vec<String>,
     /// The connection's properties the tool replaced with its own settings.
     pub overridden: Vec<String>,
+    /// The tool refused the certificate trusted for the data source.
+    pub refused_trusted: bool,
 }
 
 impl ToolRun {
-    /// What became of the connection's properties the tool did not run with.
+    /// What became of what the tool did not run with.
     pub fn notes(&self) -> impl Iterator<Item = String> {
         [
             ("properties left out", &self.left_out),
@@ -38,6 +44,7 @@ impl ToolRun {
         .into_iter()
         .filter(|(_, names)| !names.is_empty())
         .map(|(label, names)| format!("{label}: {}", names.join(", ")))
+        .chain(self.refused_trusted.then(|| REFUSED_TRUSTED.to_owned()))
     }
 }
 
@@ -64,8 +71,10 @@ pub(super) fn check(profile: &ConnectionProfile) -> Result<(), CoreError> {
     // libpq takes the system's roots with the name check only. Without a file it would look
     // for one of its own, which the driver never does.
     let mode = &profile.config.ssl_mode;
-    if let SslMode::VerifyCa { root_cert: None } = mode {
-        return Err(CoreError::Driver(DriverError::new(
+    if let SslMode::VerifyCa { root_cert: None } = mode
+        && profile.config.trusted_certificate.is_none()
+    {
+        return Err(CoreError::from(DriverError::new(
             ErrorKind::Unsupported,
             format!("the PostgreSQL tools need a CA file for {mode}"),
         )));
@@ -87,20 +96,44 @@ pub(super) async fn run(
     let password = password.as_deref().map(String::as_str);
     // Held until the tool has exited.
     let tunneled = match &profile.ssh {
-        Some(ssh) => Some(through(ssh, profile).await?),
+        Some(ssh) => Some(through(ssh, profile, secrets).await?),
         None => None,
     };
     let config = tunneled
         .as_ref()
         .map_or(&profile.config, |(_, local)| &local.config);
-    let command = command(config)?;
-    let run = finish(&command, child(&command, config, password), messages).await?;
+    // The file stays until the tool has exited.
+    let (config, trusted) = with_trusted_as_ca(config)?;
+    let command = command(&config)?;
+    let mut run = finish(&command, child(&command, &config, password), messages).await?;
     if run.exit_code == Some(0) {
         return Ok(run);
     }
+    run.refused_trusted = trusted.is_some() && run.stderr.contains("certificate");
     // A tool that did not get through the tunnel only saw its connection close.
     let tunnel_failure = tunneled.and_then(|(tunnel, _)| tunnel.take_failure());
     Err(tunnel_failure.map_or_else(|| CoreError::ToolFailed(Box::new(run)), CoreError::from))
+}
+
+/// `config` with the certificate it trusts, if any, as its CA file: libpq cannot be held to
+/// one certificate. It makes the checks of the mode besides, so it may refuse what the
+/// driver accepts.
+fn with_trusted_as_ca(
+    config: &ConnectionConfig,
+) -> std::io::Result<(ConnectionConfig, Option<PrivateFile>)> {
+    let mut config = config.clone();
+    let pem = match &config.trusted_certificate {
+        Some(pem) if config.ssl_mode != SslMode::Disable => pem,
+        _ => return Ok((config, None)),
+    };
+    let file = PrivateFile::create("trusted.crt", pem)?;
+    let root_cert = Some(file.path.clone());
+    config.ssl_mode = match config.ssl_mode {
+        SslMode::VerifyFull { .. } => SslMode::VerifyFull { root_cert },
+        // libpq's `require` checks nothing.
+        _ => SslMode::VerifyCa { root_cert },
+    };
+    Ok((config, Some(file)))
 }
 
 /// Runs `child` to its end and reports it, whatever its exit code.
@@ -126,6 +159,7 @@ pub(super) async fn finish(
         stderr,
         left_out: command.left_out.clone(),
         overridden: command.overridden.clone(),
+        refused_trusted: false,
     })
 }
 

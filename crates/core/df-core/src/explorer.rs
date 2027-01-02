@@ -104,6 +104,14 @@ impl Explorer {
         found.ok_or_else(|| CoreError::TableNotFound(format!("{schema}.{name}")))
     }
 
+    /// The name and definition of every table of the schema, without its views.
+    pub async fn definitions(
+        &mut self,
+        schema: &str,
+    ) -> Result<Vec<(String, TableDefinition)>, CoreError> {
+        Ok(self.session.table_definitions(schema).await?)
+    }
+
     pub async fn view(&mut self, schema: &str, view: &str) -> Result<ViewDefinition, CoreError> {
         let found = self.session.describe_view(schema, view).await?;
         found.ok_or_else(|| CoreError::ObjectNotFound(format!("view {schema}.{view}")))

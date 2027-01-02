@@ -49,6 +49,12 @@ impl Transfer {
         }
     }
 
+    /// `file` was written, read or copied whole.
+    pub fn done(self, file: &str) -> Notice {
+        let [_, done, _] = self.titles();
+        Notice::new(Level::Success, format!("{done} {file}"))
+    }
+
     pub fn failed(self, error: String) -> Notice {
         let [_, _, failed] = self.titles();
         Notice::new(Level::Error, failed).detail(error)
@@ -179,7 +185,7 @@ pub fn follow(
     rows: impl Future<Output = Result<impl Into<Moved> + 'static, String>> + 'static,
     cx: &mut App,
 ) -> Task<()> {
-    let [running, done, _] = transfer.titles();
+    let [running, ..] = transfer.titles();
     let stop = cancel.clone();
     let rows = tasks::track(
         format!("{running} {file}"),
@@ -189,8 +195,7 @@ pub fn follow(
     );
     cx.spawn(async move |cx| {
         let notice = match rows.await {
-            Ok(rows) => Notice::new(Level::Success, format!("{done} {file}"))
-                .detail(rows.into().to_string()),
+            Ok(rows) => transfer.done(&file).detail(rows.into().to_string()),
             // What became of the target is said only when the core knows: a commit that
             // failed while stopping is told as the failure it is.
             Err(error)

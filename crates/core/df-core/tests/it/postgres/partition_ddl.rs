@@ -6,6 +6,8 @@ use df_core::{schema_ddl, table_ddl};
 use df_driver_api::{ConnectionConfig, Engine, Session, SslMode};
 use df_driver_postgres::{PgSession, connect};
 
+use crate::guard::DropGuard;
+
 async fn session() -> Option<PgSession> {
     let Ok(port) = std::env::var("DF_TEST_PG_PORT") else {
         eprintln!("DF_TEST_PG_PORT is not set; skipping");
@@ -24,6 +26,7 @@ async fn session() -> Option<PgSession> {
         read_only: false,
         ssl_mode: SslMode::Disable,
         properties: Vec::new(),
+        trusted_certificate: None,
     };
     let password = var("DF_TEST_PG_PASSWORD", "postgres");
     Some(connect(&config, Some(&password)).await.expect("connects"))
@@ -75,8 +78,8 @@ async fn definitions(
 async fn the_sales_script_creates_payments_with_its_partitions_again() {
     let Some(mut s) = session().await else { return };
     let to = format!("df_it_part_sales_{}", std::process::id());
-    let drop = format!("drop schema if exists {to} cascade");
-    run(&mut s, &drop).await;
+    let _guard = DropGuard::schema(&to);
+    run(&mut s, &format!("drop schema if exists {to} cascade")).await;
 
     let script = copy_schema(&mut s, "sales", &to).await;
     let names = ["payments", "payments_2025", "payments_2026"];
@@ -85,7 +88,6 @@ async fn the_sales_script_creates_payments_with_its_partitions_again() {
         copies.push(definitions(&mut s, ("sales", &to), name).await);
     }
     let root = s.table_definition(&to, "payments").await.unwrap().unwrap();
-    run(&mut s, &drop).await;
 
     for (original, copy) in copies {
         assert_eq!(copy, original, "{script}");
@@ -101,8 +103,12 @@ async fn a_script_recreates_what_each_partition_adds() {
     let Some(mut s) = session().await else { return };
     let from = format!("df_it_part_{}", std::process::id());
     let to = format!("{from}_copy");
-    let drop = format!("drop schema if exists {from}, {to} cascade");
-    run(&mut s, &drop).await;
+    let _guards = [&from, &to].map(|name| DropGuard::schema(name));
+    run(
+        &mut s,
+        &format!("drop schema if exists {from}, {to} cascade"),
+    )
+    .await;
     for ddl in [
         "create schema {s}",
         "create table {s}.kinds (id int primary key)",
@@ -162,7 +168,6 @@ async fn a_script_recreates_what_each_partition_adds() {
         run(&mut s, statement.text).await;
     }
     let copied = s.table_definition(&to, "events").await.unwrap().unwrap();
-    run(&mut s, &drop).await;
 
     for (original, copy) in copies {
         assert_eq!(copy, original, "{script}");

@@ -4,6 +4,7 @@
 //! The command/event boundary and the session actors arrive with the UI (after O-02);
 //! until then these types are driven directly, as the conformance harness does.
 
+mod affinity;
 pub mod ai;
 pub mod commands;
 pub mod compare;
@@ -58,7 +59,7 @@ pub use diagram::{
 };
 pub use error::CoreError;
 pub use explorer::Explorer;
-pub use forge_ssh::{SshConfig, SshError, UnknownHostKey};
+pub use forge_ssh::{SshAuth, SshConfig, SshError, UnknownHostKey};
 pub use format::Format;
 pub use generate::{schema_ddl, table_ddl, view_ddl};
 pub use goto::{ObjectIndex, ObjectKind, ObjectPath};

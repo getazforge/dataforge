@@ -12,6 +12,51 @@ use df_driver_api::Engine;
 /// A cell value as typed; `None` is NULL.
 pub type Value = Option<String>;
 
+/// What a pending cell is to hold.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Staged {
+    Value(Value),
+    /// The column's default. A new row goes without the column instead.
+    Default,
+    /// SQL the server works the value out from, sent as it was typed.
+    Expression(String),
+}
+
+impl From<Value> for Staged {
+    fn from(value: Value) -> Self {
+        Self::Value(value)
+    }
+}
+
+impl Staged {
+    /// The value, or NULL for one that only the server will know.
+    pub fn value(&self) -> &Value {
+        match self {
+            Self::Value(value) => value,
+            Self::Default | Self::Expression(_) => &None,
+        }
+    }
+
+    /// What a statement says in place of a bound value.
+    pub(super) fn sql(&self) -> Option<&str> {
+        match self {
+            Self::Value(_) => None,
+            Self::Default => Some("default"),
+            Self::Expression(sql) => Some(sql),
+        }
+    }
+
+    /// Whether a row that `engine` holds can be given this. SQLite has no `default` in an
+    /// `update`.
+    pub fn applies_to(&self, engine: Engine) -> bool {
+        match self {
+            Self::Value(_) => true,
+            Self::Default => !matches!(engine, Engine::Sqlite | Engine::MongoDb | Engine::Redis),
+            Self::Expression(_) => !matches!(engine, Engine::MongoDb | Engine::Redis),
+        }
+    }
+}
+
 /// How a change finds its row on the server: the primary-key values, or the row
 /// locator of a table without a key, as they were read with the row. MongoDB's are literals:
 /// the text of an `_id` does not say its type.
@@ -27,12 +72,12 @@ pub enum Change {
     /// New values for some cells of an existing row.
     Update {
         row: RowId,
-        set: Vec<(String, Value)>,
+        set: Vec<(String, Staged)>,
         seen: Seen,
     },
     /// A new row; columns it does not name take their defaults.
     Insert {
-        values: Vec<(String, Value)>,
+        values: Vec<(String, Staged)>,
     },
     Delete {
         row: RowId,
@@ -54,7 +99,7 @@ impl TableGrid {
 
     /// The value waiting to be submitted for the cell at the window's row `row` and
     /// column `column` (both 0-based), for the grid to mark it.
-    pub fn pending_value(&self, row: usize, column: usize) -> Option<&Value> {
+    pub fn pending_value(&self, row: usize, column: usize) -> Option<&Staged> {
         if self.pending.is_empty() {
             return None;
         }
@@ -98,8 +143,14 @@ impl TableGrid {
 
     /// Sets a cell of the window's row `row` (0-based). Edits of the same row are
     /// submitted as one statement.
-    pub fn edit_cell(&mut self, row: usize, column: &str, value: Value) -> Result<(), CoreError> {
-        self.check_value(column, value.as_deref())?;
+    pub fn edit_cell(
+        &mut self,
+        row: usize,
+        column: &str,
+        value: impl Into<Staged>,
+    ) -> Result<(), CoreError> {
+        let value = value.into();
+        self.check(column, &value)?;
         let id = self.row_id(row)?;
         let existing = self.pending.iter_mut().find_map(|change| match change {
             Change::Update { row, set, .. } if *row == id => Some(set),
@@ -118,13 +169,14 @@ impl TableGrid {
     }
 
     /// Adds a new row with `values`.
-    pub fn insert_row(&mut self, mut values: Vec<(String, Value)>) -> Result<(), CoreError> {
-        if self.engine == Engine::MongoDb {
-            // An empty cell of a new document is a field it does not have.
-            values.retain(|(_, value)| value.is_some());
-        }
+    pub fn insert_row<V: Into<Staged>>(
+        &mut self,
+        values: Vec<(String, V)>,
+    ) -> Result<(), CoreError> {
+        let values = values.into_iter().map(|(column, v)| (column, v.into()));
+        let values: Vec<_> = values.filter(|(_, v)| !self.is_left_out(v)).collect();
         for (column, value) in &values {
-            self.check_value(column, value.as_deref())?;
+            self.check(column, value)?;
         }
         self.pending.push(Change::Insert { values });
         Ok(())
@@ -136,14 +188,17 @@ impl TableGrid {
         &mut self,
         index: usize,
         column: &str,
-        value: Value,
+        value: impl Into<Staged>,
     ) -> Result<(), CoreError> {
-        self.check_value(column, value.as_deref())?;
+        let value = value.into();
+        let left_out = self.is_left_out(&value);
+        if !left_out {
+            self.check(column, &value)?;
+        }
         let Some(Change::Insert { values }) = self.pending.get_mut(index) else {
             return Ok(());
         };
-        if self.engine == Engine::MongoDb && value.is_none() {
-            // As in `insert_row`: the new document does not have the field.
+        if left_out {
             values.retain(|(c, _)| c != column);
         } else {
             set_cell(values, column, value);
@@ -162,6 +217,13 @@ impl TableGrid {
         let seen = self.seen(row);
         self.pending.push(Change::Delete { row: id, seen });
         Ok(())
+    }
+
+    /// Takes the pending changes back to `before`, as [`Self::pending`] held them, for
+    /// changes made together to be kept all or none.
+    pub fn restore_pending(&mut self, before: Vec<Change>) {
+        self.pending = before;
+        self.failed = None;
     }
 
     /// Drops the pending change at `index` without touching the others.
@@ -189,6 +251,24 @@ impl TableGrid {
             self.pending.remove(index);
         }
         self.failed = None;
+    }
+
+    /// Whether a new row goes without a column set to `value`: it takes its default, and an
+    /// empty cell of a new document is a field it does not have.
+    fn is_left_out(&self, value: &Staged) -> bool {
+        match value {
+            Staged::Default => true,
+            Staged::Value(None) => self.engine == Engine::MongoDb,
+            Staged::Value(Some(_)) | Staged::Expression(_) => false,
+        }
+    }
+
+    /// Refuses what the column cannot be set to. Only the server can tell of an expression.
+    fn check(&self, column: &str, value: &Staged) -> Result<(), CoreError> {
+        if let Some(sql) = value.sql().filter(|_| !value.applies_to(self.engine)) {
+            return Err(CoreError::CannotSet(self.engine, sql.to_owned()));
+        }
+        self.check_value(column, value.value().as_deref())
     }
 
     /// Refuses a value the column cannot take, before anything is sent (GRD-005).
@@ -279,7 +359,7 @@ impl TableGrid {
 }
 
 /// Gives `column` its new value among `cells`, in its place if it already has one.
-fn set_cell(cells: &mut Vec<(String, Value)>, column: &str, value: Value) {
+fn set_cell(cells: &mut Vec<(String, Staged)>, column: &str, value: Staged) {
     match cells.iter_mut().find(|(c, _)| c == column) {
         Some(cell) => cell.1 = value,
         None => cells.push((column.to_owned(), value)),

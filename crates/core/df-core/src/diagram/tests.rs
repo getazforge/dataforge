@@ -9,7 +9,7 @@ use crate::schema::{Column, TableChange};
 use crate::test_session::Scripted;
 
 /// `(table, referenced schema, referenced table)` for each foreign key, named `fk0`, `fk1`…
-type Keys<'a> = &'a [(&'a str, &'a str, &'a str)];
+pub(super) type Keys<'a> = &'a [(&'a str, &'a str, &'a str)];
 type Tables<'a> = &'a [&'a str];
 /// `(key name, table, referenced table)`, as `edges` reads them back.
 type Edges<'a> = &'a [(&'a str, &'a str, &'a str)];
@@ -24,7 +24,7 @@ fn column(name: &str) -> ColumnInfo {
     }
 }
 
-fn diagram(tables: &[&str], keys: Keys<'_>) -> Diagram {
+pub(super) fn diagram(tables: &[&str], keys: Keys<'_>) -> Diagram {
     let described = tables
         .iter()
         .map(|table| {
@@ -300,6 +300,41 @@ async fn loads_the_views_after_the_tables_with_their_comments() {
             ("m", &ObjectKind::MaterializedView, None, None),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_table_whose_definition_is_refused_is_the_only_one_without_comments() {
+    let names = ["a", "refused", "z"];
+    let session = Scripted {
+        objects: SchemaObjects {
+            tables: names
+                .map(|name| TableEntry {
+                    name: name.to_owned(),
+                    ..TableEntry::default()
+                })
+                .into(),
+            ..SchemaObjects::default()
+        },
+        details: Some(TableDetails::default()),
+        tables: names
+            .map(|name| {
+                let definition = TableDefinition {
+                    comment: Some(format!("about {name}")),
+                    ..TableDefinition::default()
+                };
+                (name.to_owned(), definition)
+            })
+            .into(),
+        refused: vec!["refused".to_owned()],
+        ..Scripted::default()
+    };
+    let built = Diagram::load(&mut Explorer::new(Box::new(session)), "s")
+        .await
+        .expect("the schema is read");
+
+    let nodes = built.nodes().iter();
+    let comments: Vec<_> = nodes.map(|node| node.comments.own.as_deref()).collect();
+    assert_eq!(comments, [Some("about a"), None, Some("about z")]);
 }
 
 #[test]

@@ -80,6 +80,10 @@ impl Session for Echo {
         echo(format!("scan {sql}"))
     }
 
+    async fn in_transaction(&mut self) -> Result<Option<bool>, DriverError> {
+        echo("in_transaction")
+    }
+
     async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError> {
         echo("list_schemas")
     }
@@ -114,6 +118,13 @@ impl Session for Echo {
         t: &str,
     ) -> Result<Option<TableDefinition>, DriverError> {
         echo(format!("table_definition {s} {t}"))
+    }
+
+    async fn table_definitions(
+        &mut self,
+        s: &str,
+    ) -> Result<Vec<(String, TableDefinition)>, DriverError> {
+        echo(format!("table_definitions {s}"))
     }
 
     async fn type_definitions(&mut self, s: &str) -> Result<Vec<TypeDefinition>, DriverError> {
@@ -188,6 +199,7 @@ async fn every_call_reaches_the_session_behind() {
         "execute_with_params q [None] 2",
     );
     reached(s.scan("q").await, "scan q");
+    reached(s.in_transaction().await, "in_transaction");
     reached(s.list_schemas().await, "list_schemas");
     reached(s.list_system_schemas().await, "list_system_schemas");
     reached(s.list_schema("a").await, "list_schema a");
@@ -195,6 +207,7 @@ async fn every_call_reaches_the_session_behind() {
     reached(s.referencing_keys("a", "t").await, "referencing_keys a t");
     reached(s.schema_defaults("a").await, "schema_defaults a");
     reached(s.table_definition("a", "t").await, "table_definition a t");
+    reached(s.table_definitions("a").await, "table_definitions a");
     reached(s.type_definitions("a").await, "type_definitions a");
     reached(s.sequence_definitions("a").await, "sequence_definitions a");
     reached(s.describe_index("a", "i").await, "describe_index a i");

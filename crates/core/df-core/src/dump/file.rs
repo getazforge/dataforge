@@ -77,18 +77,32 @@ impl Output {
 
     /// Puts the whole file in the chosen file's place. When that fails, the new file
     /// stays and the error names it.
-    pub async fn keep(mut self) -> io::Result<()> {
-        let Some(new) = self.new.clone() else {
-            return Ok(());
-        };
+    pub async fn keep(self) -> io::Result<()> {
         // On disk before the old file goes.
         let synced = async {
-            let file = tokio::fs::File::options().write(true).open(&new).await?;
-            file.sync_all().await
+            if let Some(new) = &self.new {
+                let file = tokio::fs::File::options().write(true).open(new).await?;
+                file.sync_all().await?;
+            }
+            Ok(())
         }
         .await;
+        self.replace(synced)
+    }
+
+    /// [`Self::keep`] on a thread that may wait, without a runtime.
+    pub fn keep_blocking(self) -> io::Result<()> {
+        let synced = self.new.as_ref().map_or(Ok(()), |new| {
+            File::options().write(true).open(new)?.sync_all()
+        });
+        self.replace(synced)
+    }
+
+    fn replace(mut self, synced: io::Result<()>) -> io::Result<()> {
         // From here on the new file stays, whatever happens.
-        self.new = None;
+        let Some(new) = self.new.take() else {
+            return synced;
+        };
         synced
             .and_then(|()| std::fs::rename(&new, &self.target))
             .map_err(|err| {

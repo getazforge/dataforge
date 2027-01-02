@@ -14,7 +14,7 @@ use tokio::sync::{Mutex, Notify, mpsc};
 
 #[cfg(test)]
 use super::Command;
-use super::password::{PasswordRequest, Passwords};
+use super::password::{Question, Questions};
 use super::worker::{self, Core};
 use super::{ActiveSource, Backend, DataSource, Opener, PageSizes, SourceKey};
 
@@ -46,9 +46,9 @@ pub struct Sources {
     unreadable: Option<String>,
     /// Where the cores run; `None` in tests, which answer the requests themselves.
     cores: Option<Handle>,
-    passwords: mpsc::UnboundedSender<PasswordRequest>,
-    /// The passwords the cores wait for; the project on screen takes them.
-    asked: Rc<Mutex<mpsc::UnboundedReceiver<PasswordRequest>>>,
+    questions: mpsc::UnboundedSender<Question>,
+    /// What the cores ask the user; the project on screen takes them.
+    asked: Rc<Mutex<mpsc::UnboundedReceiver<Question>>>,
     pages: PageSizes,
     /// Told of each session that any source opens or ends.
     sessions_changed: Arc<Notify>,
@@ -69,13 +69,13 @@ impl Sources {
     }
 
     fn empty(store: Option<Arc<ProfileStore>>) -> Self {
-        let (passwords, asked) = mpsc::unbounded_channel();
+        let (questions, asked) = mpsc::unbounded_channel();
         Self {
             store,
             listed: Vec::new(),
             unreadable: None,
             cores: None,
-            passwords,
+            questions,
             asked: Rc::new(Mutex::new(asked)),
             pages: PageSizes::default(),
             sessions_changed: Arc::default(),
@@ -192,7 +192,7 @@ impl Sources {
         if let Some(cores) = &self.cores {
             let mut core = Core::new(source);
             core.page_size = self.pages.size.clone();
-            core.passwords = Passwords::new(self.passwords.clone());
+            core.questions = Questions::new(self.questions.clone());
             core.sessions = backend.sessions.clone();
             cores.spawn(worker::serve(core, received));
         } else {
@@ -245,8 +245,8 @@ impl Sources {
         self.iter().for_each(Backend::end_sessions);
     }
 
-    /// The passwords the sessions need typed, for one project at a time.
-    pub fn password_requests(&self) -> Rc<Mutex<mpsc::UnboundedReceiver<PasswordRequest>>> {
+    /// What the sessions ask the user, for one project at a time.
+    pub fn questions(&self) -> Rc<Mutex<mpsc::UnboundedReceiver<Question>>> {
         self.asked.clone()
     }
 
@@ -256,10 +256,10 @@ impl Sources {
         self.store = Some(Arc::new(super::profile_store(config_dir, secrets)));
     }
 
-    /// Asks for passwords in place of a core.
+    /// Asks in place of a core.
     #[cfg(test)]
-    pub fn asks(&self) -> mpsc::UnboundedSender<PasswordRequest> {
-        self.passwords.clone()
+    pub fn asks(&self) -> mpsc::UnboundedSender<Question> {
+        self.questions.clone()
     }
 
     /// The requests of the source `name`, which was added while the test ran.
@@ -300,12 +300,20 @@ impl From<Backend> for Sources {
 
 impl Listed {
     /// Whether the sessions open now would be opened alike on `saved`: its name, its label
-    /// and where its password is change none of them.
+    /// and where its secrets are change none of them, nor does a certificate trusted since:
+    /// they passed stricter checks.
     fn connects_as(&self, saved: &SavedProfile) -> bool {
         self.saved.as_ref().is_some_and(|known| {
             let mut known = known.profile.clone();
             known.config.name.clone_from(&saved.profile.config.name);
             known.password.clone_from(&saved.profile.password);
+            if let (Some(known), Some(saved)) = (&mut known.ssh, &saved.profile.ssh) {
+                known.secret.clone_from(&saved.secret);
+            }
+            let trusted = &mut known.config.trusted_certificate;
+            if trusted.is_none() {
+                trusted.clone_from(&saved.profile.config.trusted_certificate);
+            }
             known == saved.profile
         })
     }

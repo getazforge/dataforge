@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use df_core::{CoreError, ParamValues, QueryTab, TableGrid, TxMode, TxState};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Session, SslMode};
 
+use crate::guard::DropGuard;
+
 pub(crate) fn sqlite_config(name: &str) -> ConnectionConfig {
     let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("failed-commit-{name}-{}.db", std::process::id()));
@@ -23,6 +25,7 @@ pub(crate) fn sqlite_config(name: &str) -> ConnectionConfig {
         read_only: false,
         ssl_mode: SslMode::Disable,
         properties: Vec::new(),
+        trusted_certificate: None,
     }
 }
 
@@ -54,6 +57,7 @@ pub(crate) fn pg_config() -> Option<(ConnectionConfig, String)> {
         read_only: false,
         ssl_mode: SslMode::Disable,
         properties: Vec::new(),
+        trusted_certificate: None,
     };
     Some((config, var("DF_TEST_PG_PASSWORD", "postgres")))
 }
@@ -137,20 +141,21 @@ async fn a_sqlite_grid_stays_usable_after_a_refused_commit() {
     assert_eq!(grid.tx_state(), TxState::Idle);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn after_postgres_refuses_a_commit_manual_mode_begins_again() {
     let Some((config, password)) = pg_config() else {
         return;
     };
     let schema = format!("df_it_failed_commit_{}", std::process::id());
     let (p, c) = (format!("{schema}.p"), format!("{schema}.c"));
+    let _guard = DropGuard::schema(&schema);
     let mut other = pg(&config, &password).await;
-    let drop = format!("drop schema if exists {schema} cascade");
-    other.execute(&drop, 0).await.unwrap();
-    other
-        .execute(&format!("create schema {schema}"), 0)
-        .await
-        .unwrap();
+    for sql in [
+        format!("drop schema if exists {schema} cascade"),
+        format!("create schema {schema}"),
+    ] {
+        other.execute(&sql, 0).await.unwrap();
+    }
     create(other.as_mut(), &p, &c).await;
     let count = format!("select count(*) from {p}");
     let mut tab = QueryTab::new(pg(&config, &password).await, &config, TxMode::Manual);
@@ -200,6 +205,4 @@ async fn after_postgres_refuses_a_commit_manual_mode_begins_again() {
     assert!(grid.commit().await.is_err());
     assert_eq!(grid.tx_state(), TxState::Idle);
     assert!(grid.window().rows.is_empty());
-
-    other.execute(&drop, 0).await.unwrap();
 }

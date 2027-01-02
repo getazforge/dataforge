@@ -1,11 +1,14 @@
 //! `sources`: the saved data sources, through the store and the editor the app uses.
 
 use std::io;
+use std::path::Path;
 
-use anyhow::{Context, ensure};
-use df_core::connection::{ProfileError, ProfileStore, SavedProfile, SourceTest, test_source};
+use anyhow::{Context, bail, ensure};
+use df_core::connection::{
+    Asked, ProfileError, ProfileStore, SavedProfile, SecretKind, SourceTest, test_source,
+};
 use df_core::connection_form::{DataSourceEditor, check_address, ssl_modes};
-use df_driver_api::{ConnectionConfig, Engine};
+use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::Secret;
 use serde_json::{Value, json};
 
@@ -55,7 +58,7 @@ fn cells(config: &ConnectionConfig) -> [String; COLUMNS.len()] {
 pub fn add(
     store: &ProfileStore,
     new: NewSource,
-    prompt: impl FnOnce(&str) -> io::Result<Secret>,
+    prompt: impl FnOnce(&Asked<'_>) -> io::Result<Secret>,
     json: bool,
 ) -> anyhow::Result<String> {
     let engine = new.driver.engine;
@@ -94,12 +97,31 @@ pub fn add(
     if new.ssl_mode.is_some() {
         editor.set_ssl_mode(id, new.ssl_mode)?;
     }
+    if let Some(file) = new.root_cert {
+        // The one picked, or else the default of the host.
+        let source = editor.get(id).context("the new data source is gone")?;
+        let mut mode = source.profile.config.ssl_mode.clone();
+        let (SslMode::VerifyCa { root_cert } | SslMode::VerifyFull { root_cert }) = &mut mode
+        else {
+            bail!("--root-cert needs the SSL mode verify-ca or verify-full");
+        };
+        ensure!(
+            Path::new(&file).is_file(),
+            "there is no file at --root-cert"
+        );
+        *root_cert = Some(absolute(&file)?.into());
+        editor.set_ssl_mode(id, Some(mode))?;
+    }
     if server && !new.no_password {
-        let password = prompt(&new.name)
+        let asked = Asked {
+            kind: SecretKind::Password,
+            connection: &new.name,
+        };
+        let password = prompt(&asked)
             .context("cannot ask for the password (--no-password saves without one)")?;
         // As in the app, an empty one is none.
         if !password.is_empty() {
-            editor.set_password(id, password)?;
+            editor.set_secret(id, SecretKind::Password, password)?;
         }
     }
     editor.apply(store)?;
@@ -128,18 +150,18 @@ fn absolute(file: &str) -> anyhow::Result<String> {
     path.map_err(|_| anyhow::anyhow!("the path of the file is not valid Unicode"))
 }
 
-/// `prompt` asks only for a password that is not in the keychain because the user chose so.
+/// `prompt` asks only for the secrets that are not in the keychain because the user chose so.
 pub async fn test(
     store: &ProfileStore,
     name: &str,
-    prompt: impl FnOnce(&str) -> io::Result<Secret>,
+    mut prompt: impl FnMut(&Asked<'_>) -> io::Result<Secret>,
     json: bool,
 ) -> anyhow::Result<String> {
     let saved = saved(store, name)?;
     let tested = store
-        .with_password(
+        .with_secrets(
             &saved,
-            |profile| prompt(&profile.config.name).ok(),
+            |asked| prompt(asked).ok(),
             async |secrets| test_source(&saved.profile, &secrets).await,
         )
         .await?;

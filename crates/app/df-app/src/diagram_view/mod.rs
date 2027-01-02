@@ -4,32 +4,41 @@
 
 mod camera;
 mod cards;
+mod export;
 mod geometry;
 mod menu;
 mod mouse;
 mod new_column;
 mod notes;
 #[cfg(test)]
+mod output_tests;
+#[cfg(test)]
 mod parts_tests;
+mod routes;
+mod svg;
 #[cfg(test)]
 mod tests;
 mod toolbar;
 mod view;
 mod zoom;
 
+use std::cell::OnceCell;
+
 use df_core::{Diagram, DiagramCloseOutcome, DiscardAnswer};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
 use gpui_kit::*;
 
-use crate::backend::{Backend, SourceKey};
+use crate::backend::Backend;
 use crate::console::{CloseRequested, Displayed};
 use crate::editor_area::{TabTitle, tab_list};
+use crate::notifications::{Level, Notice, notify};
 use crate::popup::list_icon;
 use crate::source_label;
 use crate::table_designer::TableApplied;
 use camera::Camera;
 use geometry::{Layout, Shown};
+use routes::Line;
 pub use zoom::bind_keys;
 
 /// The name the tab goes by in a captured layout.
@@ -48,9 +57,13 @@ pub struct DiagramPanel {
     reading: Reading,
     /// Waits for the diagram; the read ends when it is dropped.
     waiting: Task<()>,
+    /// The diagram on screen is being read again.
+    refreshing: bool,
     camera: Camera,
     /// What the cards show.
     parts: Shown,
+    /// Where everything goes, until the diagram or what its cards show changes.
+    drawn: OnceCell<(Layout, Vec<Line>)>,
     drag: Option<mouse::Drag>,
     /// Where the canvas was last drawn in the window.
     canvas: Bounds<Pixels>,
@@ -67,10 +80,12 @@ impl DiagramPanel {
         Self {
             reading: Reading::Loading,
             waiting: Self::read(&backend, &schema, cx),
+            refreshing: false,
             backend,
             schema,
             camera: Camera::default(),
             parts: Shown::default(),
+            drawn: OnceCell::new(),
             drag: None,
             canvas: Bounds::default(),
             shown: false,
@@ -85,10 +100,16 @@ impl DiagramPanel {
             let diagram = diagram.await;
             // The tab may have been closed.
             let _ = this.update(cx, |this, cx| {
-                this.reading = match diagram {
-                    Ok(diagram) => Reading::Done(diagram),
-                    Err(error) => Reading::Failed(error.into()),
-                };
+                this.refreshing = false;
+                match (diagram, this.diagram().is_some()) {
+                    (Ok(read), true) => this.change(|diagram| diagram.refresh(read), cx),
+                    (Ok(read), false) => this.reading = Reading::Done(read),
+                    (Err(error), true) => {
+                        let title = format!("{} could not be read again", this.schema);
+                        notify(Notice::new(Level::Error, title).detail(error), cx);
+                    }
+                    (Err(error), false) => this.reading = Reading::Failed(error.into()),
+                }
                 cx.notify();
             });
         })
@@ -100,13 +121,20 @@ impl DiagramPanel {
         cx.notify();
     }
 
+    /// Reads the schema again, with the diagram on screen meanwhile.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.refreshing = true;
+        self.waiting = Self::read(&self.backend, &self.schema, cx);
+        cx.notify();
+    }
+
     /// Whether it is the diagram of this schema.
     pub fn is_of(&self, backend: &Backend, schema: &str) -> bool {
         self.backend == *backend && self.schema == schema
     }
 
-    pub fn source(&self) -> SourceKey {
-        self.backend.key()
+    pub fn backend(&self) -> &Backend {
+        &self.backend
     }
 
     pub fn name(&self) -> SharedString {
@@ -131,6 +159,7 @@ impl DiagramPanel {
     }
 
     fn diagram_mut(&mut self) -> Option<&mut Diagram> {
+        self.drawn.take();
         match &mut self.reading {
             Reading::Done(diagram) => Some(diagram),
             Reading::Loading | Reading::Failed(_) => None,
@@ -147,8 +176,18 @@ impl DiagramPanel {
         }
     }
 
-    fn layout(&self) -> Option<Layout> {
-        Some(Layout::of(self.diagram()?, self.parts))
+    /// The place of the cards, the notes and the lines of `diagram`, the one of the panel.
+    fn drawn(&self, diagram: &Diagram) -> &(Layout, Vec<Line>) {
+        self.drawn.get_or_init(|| {
+            let layout = Layout::of(diagram, self.parts);
+            let lines = layout.lines(diagram);
+            (layout, lines)
+        })
+    }
+
+    fn layout(&self) -> Option<&Layout> {
+        let (layout, _) = self.drawn(self.diagram()?);
+        Some(layout)
     }
 }
 

@@ -1,12 +1,17 @@
 //! A schema seen as a diagram: one node per table or view, one edge per foreign key. The
 //! diagram is a view: changing it never changes the database.
 
+mod arrange;
+#[cfg(test)]
+mod arrange_tests;
 mod described;
 mod discard;
 mod layout;
 mod table_edit;
 #[cfg(test)]
 mod tests;
+
+use std::collections::HashMap;
 
 use df_driver_api::ColumnInfo;
 
@@ -90,7 +95,8 @@ impl NodeAction {
 }
 
 impl Diagram {
-    /// Describes every table and view of the schema, one at a time.
+    /// Describes every table and view of the schema, one at a time but for the comments of
+    /// the tables.
     pub async fn load(explorer: &mut Explorer, schema: &str) -> Result<Self, CoreError> {
         let objects = explorer.schema(schema).await?;
         let of_kind = |names: &[String], kind: ObjectKind| -> Vec<_> {
@@ -104,9 +110,24 @@ impl Diagram {
             of_kind(&objects.materialized_views, ObjectKind::MaterializedView),
         ]
         .concat();
+        // One definition that cannot be read fails them all: each card then reads its own.
+        let definitions = explorer.definitions(schema).await.unwrap_or_default();
+        let mut comments: HashMap<_, _> = definitions
+            .into_iter()
+            .map(|(name, definition)| (name, Comments::from(definition)))
+            .collect();
         let mut tables = Vec::with_capacity(names.len());
         for (name, kind) in names {
-            tables.push(Described::read(explorer, schema, name, kind).await?);
+            let comments = match comments.remove(&name) {
+                Some(comments) => comments,
+                None => Comments::read(explorer, schema, &name).await,
+            };
+            tables.push(Described {
+                details: explorer.table(schema, &name).await?.clone(),
+                name,
+                kind,
+                comments,
+            });
         }
         Ok(Self::from_tables(schema, tables))
     }

@@ -37,13 +37,22 @@ impl TableDesigner {
         }
     }
 
-    pub(super) fn identity_number(&self, slot: Slot) -> Option<String> {
+    pub(super) fn identity_number(&self, node: Node, slot: Slot) -> Option<String> {
         let of = number_of(slot)?;
-        let Node::Item(Part::Column, at) = self.selected else {
+        let Node::Item(Part::Column, at) = node else {
             return None;
         };
         let mut identity = self.draft.columns.get(at)?.identity.clone()?;
         Some(std::mem::take(of(&mut identity)))
+    }
+
+    /// What the engine calls it.
+    pub(super) fn identity_label(&self) -> &'static str {
+        match self.engine {
+            Engine::Postgres | Engine::SqlServer => "Identity",
+            Engine::Sqlite => "Autoincrement",
+            _ => "Auto increment",
+        }
     }
 
     pub(super) fn identity_rows(&self, at: usize, cx: &mut Context<Self>) -> Vec<Div> {
@@ -67,16 +76,12 @@ impl TableDesigner {
                     this.choose_identity(at, always, window, cx);
                 };
                 let id = "designer-identity";
-                row("Identity").child(self.choice_menu(id, options, chosen, refusal, set, cx))
+                row(self.identity_label())
+                    .child(self.choice_menu(id, options, chosen, refusal, set, cx))
             }
-            engine => {
-                let label = match engine {
-                    Engine::SqlServer => "Identity",
-                    Engine::Sqlite => "Autoincrement",
-                    _ => "Auto increment",
-                };
+            _ => {
                 let checkbox = Checkbox::new("designer-identity")
-                    .label(label)
+                    .label(self.identity_label())
                     .checked(chosen)
                     .disabled(self.running || refusal.is_some())
                     .when_some(refusal, |checkbox, why| checkbox.tooltip(why))

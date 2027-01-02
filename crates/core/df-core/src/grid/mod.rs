@@ -28,7 +28,7 @@ use crate::{CoreError, Format, TxMode, TxState};
 pub use aggregate::{Aggregate, Numbers, aggregate};
 use df_driver_api::{Canceller, Column, ColumnInfo, Engine, ForeignKey, Row, Session};
 pub use dml::Dml;
-pub use edit::{Change, RowId, Value};
+pub use edit::{Change, RowId, Staged, Value};
 use quoting::qualified;
 use sql::TableQuery;
 

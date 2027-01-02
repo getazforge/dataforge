@@ -1,5 +1,6 @@
 //! SQLite, on files of their own.
 
+mod completion;
 pub(crate) mod grid;
 mod schema;
 mod table_actions;
@@ -16,6 +17,7 @@ use df_driver_sqlite::{SqliteSession, connect};
 /// session that plays the oracle.
 struct Database {
     dir: PathBuf,
+    config: ConnectionConfig,
     tab: QueryTab,
     oracle: SqliteSession,
 }
@@ -38,6 +40,7 @@ impl Database {
             read_only: false,
             ssl_mode: SslMode::Disable,
             properties: Vec::new(),
+            trusted_certificate: None,
         };
         let mut oracle = connect(&config).await.unwrap();
         for statement in setup {
@@ -45,7 +48,12 @@ impl Database {
         }
         let session = Box::new(connect(&config).await.unwrap());
         let tab = QueryTab::new(session, &config, TxMode::Auto);
-        Self { dir, tab, oracle }
+        Self {
+            dir,
+            config,
+            tab,
+            oracle,
+        }
     }
 
     /// Confirms the script and expects all of it to be committed.

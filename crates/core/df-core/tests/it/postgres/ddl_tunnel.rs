@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use df_core::{
-    ConnectionProfile, CoreError, SshConfig, SshError, open_session, schema_ddl, view_ddl,
+    ConnectionProfile, CoreError, SshAuth, SshConfig, SshError, open_session, schema_ddl, view_ddl,
 };
 use df_driver_api::{ConnectionConfig, Engine, SslMode};
 use forge_secrets::{MemoryStore, Secret, SecretRef, SecretStore};
@@ -18,7 +18,7 @@ fn var(name: &str, default: &str) -> String {
 }
 
 /// The profile that goes through the bastion.
-fn profile(ssh_port: &str, dir: &Path) -> (ConnectionProfile, MemoryStore) {
+pub(super) fn profile(ssh_port: &str, dir: &Path) -> (ConnectionProfile, MemoryStore) {
     let secrets = MemoryStore::default();
     let reference = SecretRef::new("test");
     let password = var("DF_TEST_PG_PASSWORD", "Audit_pass1!");
@@ -35,18 +35,24 @@ fn profile(ssh_port: &str, dir: &Path) -> (ConnectionProfile, MemoryStore) {
             read_only: true,
             ssl_mode: SslMode::Disable,
             properties: Vec::new(),
+            trusted_certificate: None,
         },
         password: Some(reference),
         application_name: None,
-        ssh: Some(SshConfig {
-            host: "127.0.0.1".to_owned(),
-            port: ssh_port.parse().expect("DF_TEST_SSH_PORT is a port number"),
-            user: "tunnel".to_owned(),
-            key_file: std::env::var_os("DF_TEST_SSH_KEY")
-                .expect("DF_TEST_SSH_KEY names the private key")
-                .into(),
-            known_hosts: dir.join("known_hosts"),
-        }),
+        ssh: Some(
+            SshConfig {
+                host: "127.0.0.1".to_owned(),
+                port: ssh_port.parse().expect("DF_TEST_SSH_PORT is a port number"),
+                user: "tunnel".to_owned(),
+                auth: SshAuth::KeyFile(
+                    std::env::var_os("DF_TEST_SSH_KEY")
+                        .expect("DF_TEST_SSH_KEY names the private key")
+                        .into(),
+                ),
+                known_hosts: dir.join("known_hosts"),
+            }
+            .into(),
+        ),
         ddl: None,
     };
     (profile, secrets)

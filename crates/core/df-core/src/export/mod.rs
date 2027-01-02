@@ -44,7 +44,7 @@ pub struct ExportOptions {
 
 /// Where an export writes.
 pub(crate) enum Output<'a> {
-    /// Removed again when the export does not end well.
+    /// Replaced only when the export ends well; see [`NewFile`].
     File(&'a Path),
     Text(&'a mut LimitedText),
 }
@@ -91,8 +91,8 @@ impl Table<'_> {
 
 /// Exports the rows of `sql` to `path` and returns how many were written. `progress`
 /// hears the running total after each batch. Setting `cancel` stops the export on
-/// the server; a cancelled or failed export removes its file. The query's rows come
-/// from no known table, so INSERT statements go into a placeholder and UPDATE
+/// the server; a cancelled or failed export leaves `path` as it was. The query's rows
+/// come from no known table, so INSERT statements go into a placeholder and UPDATE
 /// statements are refused.
 pub async fn to_file(
     session: &mut dyn Session,
@@ -135,10 +135,7 @@ pub(crate) async fn export_table(
     let mut stream = session.scan(sql).await?;
     let rows = stream.as_mut();
     let written = match &mut output {
-        Output::File(path) => match File::create(path).await {
-            Ok(mut file) => write(rows, table, &mut file, options, cancel, progress).await,
-            Err(error) => Err(error.into()),
-        },
+        Output::File(path) => write_file(rows, table, path, options, cancel, progress).await,
         Output::Text(text) => {
             options.format = options.format.in_text();
             match write(rows, table, &mut text.0, options, cancel, progress).await {
@@ -160,14 +157,25 @@ pub(crate) async fn export_table(
         // Stops the server sending the rest, which the stream would otherwise drain.
         canceller.cancel().await?;
     }
-    drop(stream);
-    if written.is_err()
-        && let Output::File(path) = output
-    {
-        // Best effort: the error being returned matters more than a failed removal.
-        let _ = tokio::fs::remove_file(path).await;
-    }
     written
+}
+
+/// [`write`] to a new file that takes the place of `path` only once it is whole.
+async fn write_file(
+    stream: &mut dyn RowStream,
+    table: Option<&Table<'_>>,
+    path: &Path,
+    options: ExportOptions,
+    cancel: &AtomicBool,
+    progress: &mut (dyn FnMut(u64) + Send),
+) -> Result<u64, CoreError> {
+    let new = NewFile::create(path)?;
+    // Without `create`: an open still under way when the export is dropped must not bring
+    // the file back.
+    let mut file = File::options().write(true).open(new.path()).await?;
+    let written = write(stream, table, &mut file, options, cancel, progress).await?;
+    new.keep().await?;
+    Ok(written)
 }
 
 async fn write(

@@ -6,7 +6,7 @@ use df_driver_api::{Column, ColumnInfo};
 use df_sql::mongo::{CellError, MIXED, UNKNOWN, Value};
 
 use super::Window;
-use super::edit::{Change, RowId};
+use super::edit::{Change, RowId, Staged};
 use super::sql::TableQuery;
 use crate::CoreError;
 
@@ -53,7 +53,7 @@ fn filter<'q>(query: &TableQuery<'q>) -> &'q str {
 pub(super) fn statement(collection: &str, columns: &[ColumnInfo], change: &Change) -> String {
     match change {
         Change::Update { row, set, .. } => {
-            let set = set.iter().map(|(name, value)| match value {
+            let set = set.iter().map(|(name, value)| match value.value() {
                 Some(text) => (name.clone(), checked(columns, name, text)),
                 None => (name.clone(), Value::Null),
             });
@@ -63,7 +63,7 @@ pub(super) fn statement(collection: &str, columns: &[ColumnInfo], change: &Chang
         // An empty cell of a new document is a field it does not have.
         Change::Insert { values } => {
             let fields = values.iter().filter_map(|(name, value)| {
-                let text = value.as_deref()?;
+                let text = value.value().as_deref()?;
                 Some((name.clone(), checked(columns, name, text)))
             });
             let document = Value::Object(fields.collect());
@@ -186,7 +186,10 @@ fn pending_values<'p>(
             Change::Delete { .. } => &mut [],
         })
         .filter(move |(column, _)| column == name)
-        .filter_map(|(_, value)| value.as_mut())
+        .filter_map(|(_, value)| match value {
+            Staged::Value(value) => value.as_mut(),
+            Staged::Default | Staged::Expression(_) => None,
+        })
 }
 
 /// Rewrites a cell of a column of `type_name` as one of a mixed column.

@@ -33,8 +33,13 @@ resources = [
     # The .msi keeps the name of the source, whatever the target.
     { src = "assets/engines/ENGINE-ICONS.md", target = "ENGINE-ICONS.md" },
 ]
-# The app, and the server AI assistants start (`crates/app/df-mcp`).
-binaries = [{ path = "dataforge", main = true }, { path = "dataforge-mcp" }]
+# The app, the server AI assistants start (`crates/app/df-mcp`) and the command line
+# (`crates/app/df-cli`).
+binaries = [
+    { path = "dataforge", main = true },
+    { path = "dataforge-mcp" },
+    { path = "dataforge-cli" },
+]
 
 [package.metadata.packager.deb]
 package-name = "dataforge"
@@ -61,6 +66,22 @@ depends = [
 [package.metadata.packager.wix]
 banner-path = "../../../target/package-icons/banner.bmp"
 dialog-image-path = "../../../target/package-icons/dialog.bmp"
+component-refs = ["InstallDirOnPath"]
+# So `dataforge-cli` and `dataforge-mcp` start by name. The GUID is the component's identity:
+# it stays the same in every version. WiX asks for `CreateFolder` in a component without files.
+fragments = ["""
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="InstallDirOnPath" Guid="1DBD7AFE-9A5F-4668-AF6A-F93CF1154FA6" KeyPath="yes">
+        <CreateFolder />
+        <Environment Id="InstallDirOnPath" Name="PATH" Value="[INSTALLDIR]" Action="set" Part="last" Permanent="no" System="yes" />
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>
+"""]
 
 # No certificate: an ad hoc signature, without which macOS calls a downloaded app damaged.
 [package.metadata.packager.macos]
@@ -91,4 +112,5 @@ df-icon.workspace = true
 embed-resource.workspace = true
 
 [dev-dependencies]
+df-test-tls.workspace = true
 gpui-kit = { version = "=0.13.0", features = ["test-support"] }

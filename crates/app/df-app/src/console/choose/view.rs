@@ -42,7 +42,7 @@ impl ConsolePanel {
                     }
                 }))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.run_choice(Some(row), window, cx);
+                    this.take_choice(Some(row), None, window, cx);
                 }))
         });
         let theme = cx.theme();
@@ -73,7 +73,7 @@ impl ConsolePanel {
         }))
         .capture_action(cx.listener(|this, _: &Enter, window, cx| {
             cx.stop_propagation();
-            this.run_choice(None, window, cx);
+            this.take_choice(None, None, window, cx);
         }))
         .capture_action(cx.listener(|this, _: &Escape, _, cx| {
             cx.stop_propagation();

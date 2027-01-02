@@ -1,5 +1,3 @@
-use forge_secrets::SecretError;
-
 use super::*;
 
 const STORAGES: [PasswordStorage; 3] = [
@@ -37,11 +35,11 @@ impl Operation {
     }
 }
 
-/// The password one connect through `with_password` sends, answering any prompt with
+/// The password one connect through `with_secrets` sends, answering any prompt with
 /// `typed`.
 async fn sent(store: &ProfileStore, profile: &SavedProfile) -> Option<String> {
     store
-        .with_password(
+        .with_secrets(
             profile,
             |_| secret("typed"),
             async |secrets| {
@@ -201,24 +199,6 @@ fn a_refused_operation_changes_nothing() {
     }
 }
 
-/// A keychain that is locked when asked to forget.
-#[derive(Debug)]
-struct Locked;
-
-impl SecretStore for Locked {
-    fn get(&self, _: &SecretRef) -> Result<Option<Secret>, SecretError> {
-        Ok(None)
-    }
-
-    fn set(&self, _: &SecretRef, _: Secret) -> Result<(), SecretError> {
-        Ok(())
-    }
-
-    fn delete(&self, _: &SecretRef) -> Result<(), SecretError> {
-        Err(SecretError::Unavailable("locked".into()))
-    }
-}
-
 #[test]
 fn a_password_that_cannot_be_forgotten_keeps_its_profile() {
     let fixture = Fixture::new("manage-locked");
@@ -241,7 +221,10 @@ fn a_label_survives_a_restart_and_what_is_done_to_its_profile() {
         no_history: true,
     };
     store
-        .save_listed(&profile, None, |listing| Listing { label, ..listing })
+        .save_listed(&profile, GivenSecrets::new(), |listing| Listing {
+            label,
+            ..listing
+        })
         .unwrap();
     assert_eq!(fixture.open().label("a").unwrap(), label);
     assert_eq!(fixture.open().load("a").unwrap(), profile);
@@ -299,7 +282,7 @@ fn a_password_no_longer_stored_is_gone_and_one_given_is_stored_again() {
     let reference = SecretRef::new("ref-1");
 
     store
-        .set_storage("prod", PasswordStorage::Never, None)
+        .set_storage("prod", SecretKind::Password, PasswordStorage::Never, None)
         .unwrap();
     let never = store.load("prod").unwrap();
     assert_eq!(never, saved("prod", PasswordStorage::Never));
@@ -307,13 +290,18 @@ fn a_password_no_longer_stored_is_gone_and_one_given_is_stored_again() {
     assert_eq!(resolve(&store, &never, "typed"), ("typed".into(), true));
 
     store
-        .set_storage("prod", PasswordStorage::Keychain, secret("again"))
+        .set_storage(
+            "prod",
+            SecretKind::Password,
+            PasswordStorage::Keychain,
+            secret("again"),
+        )
         .unwrap();
     let kept = store.load("prod").unwrap();
     assert_eq!(kept, original);
     assert_eq!(store.password(&kept, no_prompt).unwrap(), secret("again"));
 
-    let missing = store.set_storage("gone", PasswordStorage::Never, None);
+    let missing = store.set_storage("gone", SecretKind::Password, PasswordStorage::Never, None);
     assert!(matches!(missing, Err(ProfileError::NotFound(_))));
 }
 

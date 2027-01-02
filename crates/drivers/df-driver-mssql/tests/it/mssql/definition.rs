@@ -158,6 +158,43 @@ async fn reads_columns_keys_checks_and_indexes() {
 }
 
 #[tokio::test]
+async fn reads_the_comments_of_a_table_and_its_columns() {
+    let Some(mut s) = session().await else { return };
+    let _turn = catalog_turn().await;
+    let table = name("comments");
+    let _cleanup = DropOnExit::new([format!("table dbo.{table}")]);
+    run(
+        &mut s,
+        &format!("create table dbo.{table} (said int, unsaid int, blank int)"),
+    )
+    .await;
+    // `other` is a property that is no comment.
+    for (property, value, column) in [
+        ("MS_Description", "the user's things", None),
+        ("MS_Description", "shown \u{2192} people", Some("said")),
+        ("MS_Description", "", Some("blank")),
+        ("other", "not shown", Some("unsaid")),
+    ] {
+        let level2 = column.map_or_else(String::new, |column| format!(", N'COLUMN', N'{column}'"));
+        let value = value.replace('\'', "''");
+        run(
+            &mut s,
+            &format!(
+                "exec sys.sp_addextendedproperty N'{property}', N'{value}', \
+                 N'SCHEMA', N'dbo', N'TABLE', N'{table}'{level2}"
+            ),
+        )
+        .await;
+    }
+
+    let found = definition(&mut s, &table).await;
+
+    assert_eq!(found.comment.as_deref(), Some("the user's things"));
+    let comments: Vec<_> = found.columns.iter().map(|c| c.comment.as_deref()).collect();
+    assert_eq!(comments, [Some("shown \u{2192} people"), None, None]);
+}
+
+#[tokio::test]
 async fn a_missing_table_is_none_and_a_masked_column_is_not_left_out() {
     let Some(mut s) = session().await else { return };
     let _turn = catalog_turn().await;

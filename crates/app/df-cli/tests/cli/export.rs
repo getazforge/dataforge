@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use df_core::connection::Asked;
 use df_driver_api::Engine;
 use serde_json::{Value, json};
 
@@ -157,6 +158,47 @@ async fn what_cannot_be_exported_is_refused() {
     assert!(no_target.contains("--to is missing"), "{no_target}");
 }
 
+/// Ctrl-C while a statement that gives no row is running.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_interrupted_export_leaves_the_target_as_it_was() {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let home = Home::with_shop("export-interrupted").await;
+    std::fs::write(home.target("out.csv"), "old").unwrap();
+    let endless = "with recursive n(i) as (select 1 union all select i + 1 from n where \
+                   i < 1000000000) select count(*) from n";
+    let to = home.target("out.csv");
+    let to = to.to_str().unwrap();
+    let arguments = ["export", "Shop", "--query", endless, "--to", to];
+    let mut export = home
+        .binary(&[&arguments[..], &["--overwrite"]].concat())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let within = Instant::now() + Duration::from_secs(30);
+    // The new file is there once the export runs.
+    while home.leftovers() == 0 && Instant::now() < within {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let interrupt = Command::new("kill")
+        .args(["-INT", &export.id().to_string()])
+        .status();
+    assert!(interrupt.unwrap().success());
+    while export.try_wait().unwrap().is_none() && Instant::now() < within {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Does nothing to a process that has ended.
+    export.kill().unwrap();
+    let ended = export.wait_with_output().unwrap();
+    assert_eq!(ended.status.code(), Some(1));
+    let error = String::from_utf8(ended.stderr).unwrap();
+    assert_eq!(error, "error: interrupted: nothing was exported\n");
+    assert_eq!(home.exported("out.csv"), "old");
+    assert_eq!(home.leftovers(), 0);
+}
+
 /// A schema of its own, as the tests may run beside others.
 #[tokio::test]
 async fn exports_from_a_postgres() {
@@ -185,7 +227,7 @@ async fn exports_from_a_postgres() {
     let to = format!("--to={}", home.target("s.csv").display());
     let sql = "select nextval('df_cli_export.s')";
     let moved = ["export", "pg", "--query", sql, &to, "--json"];
-    let password = |_: &str| panic!("asked for a password");
+    let password = |_: &Asked<'_>| panic!("asked for a password");
     let mut type_name = |_: &str| panic!("asked for a name");
     let ran = home.run_on(&moved, "", password, &mut type_name).await;
     let error: Value = serde_json::from_str(&ran.error.unwrap()).unwrap();

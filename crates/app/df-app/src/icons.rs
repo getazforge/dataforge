@@ -52,6 +52,7 @@ icon_assets!(
         Hourglass,
         KeyRound,
         Layers,
+        LayoutDashboard,
         LayoutList,
         LayoutPanelLeft,
         Link2,

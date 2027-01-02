@@ -1,4 +1,5 @@
 mod manage;
+mod ssh;
 
 use std::fs;
 use std::net::Ipv4Addr;
@@ -6,11 +7,13 @@ use std::path::PathBuf;
 
 use df_driver_api::{ConnectionConfig, DriverError, Engine, ErrorKind, SslMode};
 use forge_secrets::{Secret, SecretRef, SecretStore};
-use forge_ssh::SshConfig;
+use forge_ssh::{SshAuth, SshConfig};
 
 use super::fixture::Fixture;
 use super::*;
-use crate::connection::password;
+use crate::CoreError;
+use crate::connection::secrets::Asked;
+use crate::connection::{ConnectionProfile, password};
 
 fn saved(name: &str, storage: PasswordStorage) -> SavedProfile {
     SavedProfile {
@@ -26,6 +29,7 @@ fn saved(name: &str, storage: PasswordStorage) -> SavedProfile {
                 read_only: true,
                 ssl_mode: SslMode::Disable,
                 properties: Vec::new(),
+                trusted_certificate: None,
             },
             password: Some(SecretRef::new("ref-1")),
             application_name: Some("reports".into()),
@@ -41,7 +45,7 @@ fn secret(value: &str) -> Option<Secret> {
     Some(Secret::new(value.into()))
 }
 
-fn no_prompt(_: &ConnectionProfile) -> Option<Secret> {
+fn no_prompt(_: &Asked<'_>) -> Option<Secret> {
     panic!("the user was asked for a password")
 }
 
@@ -103,13 +107,16 @@ fn properties_survive_a_restart_in_their_order() {
 fn tls_and_the_ssh_bastion_survive_a_restart() {
     let fixture = Fixture::new("transport");
     let mut profile = saved("tunnelled", PasswordStorage::Never);
-    profile.profile.ssh = Some(SshConfig {
-        host: "bastion.example".into(),
-        port: 2222,
-        user: "jump".into(),
-        key_file: PathBuf::from("keys/id_ed25519"),
-        known_hosts: PathBuf::from("known_hosts"),
-    });
+    profile.profile.ssh = Some(
+        SshConfig {
+            host: "bastion.example".into(),
+            port: 2222,
+            user: "jump".into(),
+            auth: SshAuth::KeyFile(PathBuf::from("keys/id_ed25519")),
+            known_hosts: PathBuf::from("known_hosts"),
+        }
+        .into(),
+    );
     for ssl_mode in [
         SslMode::Require,
         SslMode::VerifyCa { root_cert: None },
@@ -280,12 +287,12 @@ fn refusal(code: &str) -> CoreError {
     error.into()
 }
 
-/// One connect through `with_password`, answering the prompt with `typed` and failing
+/// One connect through `with_secrets`, answering the prompt with `typed` and failing
 /// with the SQLSTATE `refused`, if any. Returns how often the user was asked.
 async fn connect(store: &ProfileStore, profile: &SavedProfile, refused: Option<&str>) -> usize {
     let mut asked = 0;
     let result = store
-        .with_password(
+        .with_secrets(
             profile,
             |_| {
                 asked += 1;
@@ -346,7 +353,7 @@ async fn with_no_password_to_give_nothing_connects() {
         // Twice: a cancelled prompt leaves nothing behind to connect with.
         for _ in 0..2 {
             let result = store
-                .with_password(
+                .with_secrets(
                     &profile,
                     |_| None,
                     async |_| -> Result<(), CoreError> { panic!("connected without a password") },

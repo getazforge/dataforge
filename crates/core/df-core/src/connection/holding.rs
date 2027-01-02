@@ -45,6 +45,10 @@ impl<T: fmt::Debug + Send> Session for HoldingSession<T> {
         self.inner.scan(sql).await
     }
 
+    async fn in_transaction(&mut self) -> Result<Option<bool>, DriverError> {
+        self.inner.in_transaction().await
+    }
+
     async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError> {
         self.inner.list_schemas().await
     }
@@ -86,6 +90,13 @@ impl<T: fmt::Debug + Send> Session for HoldingSession<T> {
         table: &str,
     ) -> Result<Option<TableDefinition>, DriverError> {
         self.inner.table_definition(schema, table).await
+    }
+
+    async fn table_definitions(
+        &mut self,
+        schema: &str,
+    ) -> Result<Vec<(String, TableDefinition)>, DriverError> {
+        self.inner.table_definitions(schema).await
     }
 
     async fn type_definitions(&mut self, schema: &str) -> Result<Vec<TypeDefinition>, DriverError> {

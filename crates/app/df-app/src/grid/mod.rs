@@ -49,6 +49,9 @@ mod navigate;
 mod navigate_tests;
 mod pages;
 mod paging;
+mod paste;
+#[cfg(test)]
+mod paste_tests;
 mod preview;
 mod range;
 #[cfg(test)]
@@ -62,6 +65,9 @@ mod related_tests;
 #[cfg(test)]
 mod row_tests;
 mod rows;
+mod set_to_sql;
+#[cfg(test)]
+mod set_to_sql_tests;
 #[cfg(test)]
 mod settings_tests;
 mod shown;
@@ -203,6 +209,11 @@ impl GridPanel {
     /// The engine of the source the rows are read from.
     pub fn engine(&self, cx: &App) -> Engine {
         self.table.read(cx).delegate().engine
+    }
+
+    /// The data source's name; empty without one.
+    pub fn source_name(&self, cx: &App) -> String {
+        self.table.read(cx).delegate().backend.source_name()
     }
 
     /// The open table as `schema.table`, once one was opened.

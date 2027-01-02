@@ -35,6 +35,13 @@ pub trait Session: Send + fmt::Debug {
     /// other statement runs until it is dropped.
     async fn scan(&mut self, sql: &str) -> Result<Box<dyn RowStream + '_>, DriverError>;
 
+    /// Whether a transaction is open, as the server or the library has it now: after a
+    /// statement fails, some engines keep it and some of their errors end it. Runs no
+    /// statement. `None` where the driver cannot tell.
+    async fn in_transaction(&mut self) -> Result<Option<bool>, DriverError> {
+        Ok(None)
+    }
+
     /// Names of the schemas a user browses, without the server's own system schemas.
     async fn list_schemas(&mut self) -> Result<Vec<String>, DriverError>;
 
@@ -79,6 +86,22 @@ pub trait Session: Send + fmt::Debug {
         _table: &str,
     ) -> Result<Option<TableDefinition>, DriverError> {
         Err(unsupported("table definitions"))
+    }
+
+    /// The name and definition of each table that [`list_schema`](Self::list_schema)
+    /// lists by itself, in its order; the partitions listed under a table are not read.
+    /// A driver overrides it to read them at once, with the same result.
+    async fn table_definitions(
+        &mut self,
+        schema: &str,
+    ) -> Result<Vec<(String, TableDefinition)>, DriverError> {
+        let mut definitions = Vec::new();
+        for entry in self.list_schema(schema).await?.tables {
+            if let Some(definition) = self.table_definition(schema, &entry.name).await? {
+                definitions.push((entry.name, definition));
+            }
+        }
+        Ok(definitions)
     }
 
     /// The domains, composite types and enums of `schema`, by name.

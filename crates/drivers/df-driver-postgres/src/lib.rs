@@ -107,6 +107,13 @@ impl Session for PgSession {
         definition::table(self, schema, table).await
     }
 
+    async fn table_definitions(
+        &mut self,
+        schema: &str,
+    ) -> Result<Vec<(String, TableDefinition)>, DriverError> {
+        definition::listed_tables(self, schema).await
+    }
+
     async fn type_definitions(&mut self, schema: &str) -> Result<Vec<TypeDefinition>, DriverError> {
         definition::types(self, schema).await
     }

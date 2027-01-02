@@ -12,6 +12,15 @@ fn text(value: &str) -> Value {
     Some(value.to_owned())
 }
 
+/// What the cells of a change are set to.
+fn values(cells: &[(&str, Option<&str>)]) -> Vec<(String, Staged)> {
+    let staged = |value: &Option<&str>| value.map(str::to_owned).into();
+    cells
+        .iter()
+        .map(|(column, value)| ((*column).to_owned(), staged(value)))
+        .collect()
+}
+
 fn param(value: &str) -> Option<Param> {
     Some(Param::Text(value.to_owned()))
 }
@@ -41,7 +50,7 @@ fn row(pairs: &[(&str, &str)]) -> RowId {
 fn an_update_sets_values_and_finds_the_row_by_its_id() {
     let change = Change::Update {
         row: row(&[("id", "1"), ("Part", "x")]),
-        set: vec![("label".into(), text("it's")), ("qty".into(), None)],
+        set: values(&[("label", Some("it's")), ("qty", None)]),
         seen: Vec::new(),
     };
     let dml = statement(Engine::Postgres, "catalog.t", &[], &change);
@@ -55,7 +64,7 @@ fn an_update_sets_values_and_finds_the_row_by_its_id() {
 #[test]
 fn inserts_and_deletes_bind_every_value() {
     let insert = Change::Insert {
-        values: vec![("id".into(), text("4")), ("label".into(), text("four"))],
+        values: values(&[("id", Some("4")), ("label", Some("four"))]),
     };
     let dml = statement(Engine::Postgres, "t", &[], &insert);
     assert_eq!(dml.sql, "insert into t (id, label) values ($1, $2)");
@@ -86,7 +95,7 @@ fn mysql_quotes_in_backticks_and_leaves_placeholders_unnumbered() {
     let id = row(&[("id", "7"), ("Part", "x")]);
     let update = Change::Update {
         row: id.clone(),
-        set: vec![("order".into(), text("a")), ("qty".into(), None)],
+        set: values(&[("order", Some("a")), ("qty", None)]),
         seen: Vec::new(),
     };
     let dml = statement(Engine::MySql, "`shop`.`t`", &[], &update);
@@ -115,7 +124,7 @@ fn mysql_quotes_in_backticks_and_leaves_placeholders_unnumbered() {
 #[test]
 fn mysql_inserts_bind_every_value_or_take_the_defaults() {
     let insert = Change::Insert {
-        values: vec![("id".into(), text("4")), ("label".into(), text("four"))],
+        values: values(&[("id", Some("4")), ("label", Some("four"))]),
     };
     let dml = statement(Engine::MySql, "`t`", &[], &insert);
     assert_eq!(dml.sql, "insert into `t` (`id`, `label`) values (?, ?)");
@@ -129,7 +138,7 @@ fn mysql_inserts_bind_every_value_or_take_the_defaults() {
 fn sql_server_quotes_in_brackets_and_leaves_numbering_to_the_driver() {
     let update = Change::Update {
         row: row(&[("id", "7"), ("a]b", "x")]),
-        set: vec![("order".into(), text("a")), ("qty".into(), None)],
+        set: values(&[("order", Some("a")), ("qty", None)]),
         seen: Vec::new(),
     };
     let dml = statement(Engine::SqlServer, "[dbo].[t]", &[], &update);
@@ -162,7 +171,7 @@ fn sql_server_finds_a_keyless_row_by_its_location_as_bytes() {
 fn sqlite_numbers_its_placeholders_with_a_question_mark() {
     let change = Change::Update {
         row: row(&[("rowid", "1")]),
-        set: vec![("qty".into(), text("99"))],
+        set: values(&[("qty", Some("99"))]),
         seen: Vec::new(),
     };
     let dml = statement(Engine::Sqlite, "main.t", &[], &change);
@@ -173,12 +182,12 @@ fn sqlite_numbers_its_placeholders_with_a_question_mark() {
 fn byte_columns_bind_the_bytes_of_their_hex_and_the_rest_bind_text() {
     let change = Change::Update {
         row: row(&[("id", "0x00FF")]),
-        set: vec![
-            ("data".into(), text("0x41")),
-            ("empty".into(), text("0x")),
-            ("cleared".into(), None),
-            ("label".into(), text("0x41")),
-        ],
+        set: values(&[
+            ("data", Some("0x41")),
+            ("empty", Some("0x")),
+            ("cleared", None),
+            ("label", Some("0x41")),
+        ]),
         seen: Vec::new(),
     };
     let columns = columns(&[

@@ -227,6 +227,7 @@ async fn an_engine_without_a_tree_is_refused_before_anything_is_sent() {
             read_only: false,
             ssl_mode: SslMode::Disable,
             properties: Vec::new(),
+            trusted_certificate: None,
         };
         let mut tab = QueryTab::new(Box::new(Scripted::default()), &config, TxMode::Manual);
 

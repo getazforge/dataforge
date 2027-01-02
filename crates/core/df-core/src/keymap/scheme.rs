@@ -39,10 +39,19 @@ const DEFAULT: [(Action, Chord); 35] = [
     (Action::ToggleBookmark, Chord::plain(Key::Function(11))),
     (Action::GoToRelated, Chord::ctrl_shift(Key::Char('B'))),
     (Action::ValuePanel, Chord::shift(Key::Enter)),
-    (Action::Explorer, Chord::alt(Key::Char('1'))),
-    (Action::Files, Chord::alt(Key::Char('2'))),
-    (Action::Output, Chord::alt(Key::Char('3'))),
+    (Action::Explorer, tool_window('1')),
+    (Action::Files, tool_window('2')),
+    (Action::Output, tool_window('3')),
 ];
+
+/// The keys of a tool window. On macOS Alt is Option, which types a character with a digit.
+const fn tool_window(digit: char) -> Chord {
+    if cfg!(target_os = "macos") {
+        Chord::ctrl(Key::Char(digit))
+    } else {
+        Chord::alt(Key::Char(digit))
+    }
+}
 
 /// What an action moves to where a desktop reserves its default chord.
 const ALTERNATIVES: [(Action, Chord); 2] = [
@@ -182,6 +191,22 @@ mod tests {
 
     const ALT_F7: Chord = Chord::alt(Key::Function(7));
     const ALT_SHIFT_F7: Chord = Chord::alt_shift(Key::Function(7));
+
+    #[test]
+    fn the_tool_windows_are_on_command_on_macos_and_on_alt_elsewhere() {
+        let held = match cfg!(target_os = "macos") {
+            true => Chord::ctrl,
+            false => Chord::alt,
+        };
+        for (action, digit) in [
+            (Action::Explorer, '1'),
+            (Action::Files, '2'),
+            (Action::Output, '3'),
+        ] {
+            let expected = held(Key::Char(digit)).into();
+            assert_eq!(Keymap::base().shortcut(action), Some(expected));
+        }
+    }
 
     #[test]
     fn a_colliding_binding_is_replaced_and_the_others_are_inherited() {

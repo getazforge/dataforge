@@ -1,10 +1,8 @@
 //! The user's notes: writing one, and where a new one goes.
 
-use df_core::{Diagram, Position};
 use gpui_kit::*;
 
 use super::DiagramPanel;
-use super::mouse::cells;
 use crate::layouts::prompt::{self, PromptView};
 
 impl DiagramPanel {
@@ -21,7 +19,7 @@ impl DiagramPanel {
         let near = layout.cell_at(self.pointed(at));
         self.ask_text(("Add note", "Add"), "", window, cx, move |this, text| {
             if let Some(diagram) = this.diagram_mut() {
-                let cell = free_cell(diagram, near);
+                let cell = diagram.free_cell(near);
                 diagram.add_note(text, cell);
                 this.show_last();
             }
@@ -82,17 +80,4 @@ impl DiagramPanel {
             self.pan(canvas.center() - note.center());
         }
     }
-}
-
-/// The nearest cell with nothing in it, along the row or the column of `near`.
-pub(super) fn free_cell(diagram: &Diagram, near: Position) -> Position {
-    let taken = cells(diagram);
-    // One of this many cells is free.
-    let around = |at: usize| at.saturating_sub(taken.len())..=at + taken.len();
-    let along_row = around(near.column).map(|column| Position { column, ..near });
-    let along_column = around(near.row).map(|row| Position { row, ..near });
-    let away = |cell: &Position| cell.column.abs_diff(near.column) + cell.row.abs_diff(near.row);
-    let cells = along_row.chain(along_column);
-    let free = cells.filter(|cell| !taken.contains(cell));
-    free.min_by_key(away).unwrap_or(near)
 }

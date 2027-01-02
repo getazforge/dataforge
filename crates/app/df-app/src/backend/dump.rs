@@ -4,6 +4,7 @@
 use std::future::Future;
 
 use df_core::CoreError;
+use df_core::connection::Asked;
 use df_core::dump::{self, DumpOptions, RestoreOptions, Script, ToolRun};
 use tokio::sync::mpsc;
 
@@ -40,7 +41,7 @@ impl Backend {
         self.browse(move |reply| BrowseCommand::ToolCommand(job, reply))
     }
 
-    /// The script a restore hands to `psql`, if it does, or why it is refused.
+    /// The script a restore hands to its tool, if it does, or why it is refused.
     pub fn read_script(
         &self,
         options: RestoreOptions,
@@ -82,7 +83,7 @@ impl Core {
         let ToolRequest { job, messages } = request;
         let source = self.source();
         let saved = source.current();
-        let typed = self.typed_password(&source, &saved).await?;
+        let mut typed = self.typed_secrets(&source, &saved).await?;
         let ran = async |secrets| {
             let mut tell = |line: &str| {
                 // Nobody reads them once the window closes.
@@ -96,7 +97,8 @@ impl Core {
                 }
             }
         };
-        let run = source.store.with_password(&saved, |_| typed, ran).await;
+        let given = |asked: &Asked<'_>| typed.remove(&asked.kind);
+        let run = source.store.with_secrets(&saved, given, ran).await;
         match run {
             Err(CoreError::ToolFailed(run)) => Ok(*run),
             run => run,

@@ -96,7 +96,7 @@ fn a_transposed_cell_stages_the_same_change(cx: &mut TestAppContext) {
 
     let (edit, reply) = staged(&mut commands);
     assert_eq!((edit.row, edit.column.as_str()), (1, "name"));
-    assert_eq!(edit.value, value("bill"));
+    assert_eq!(edit.value, value("bill").into());
     reply.send(Ok(Edited::Staged(1))).expect("waits");
     assert_eq!(cells(&panel, cx), ["name | ann | bill", "mood | sad | ok"]);
     // The keyboard stays in the view.

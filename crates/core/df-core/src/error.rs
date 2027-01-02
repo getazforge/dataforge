@@ -7,7 +7,7 @@ use crate::connection::ProfileError;
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
     #[error(transparent)]
-    Driver(#[from] DriverError),
+    Driver(Box<DriverError>),
     #[error(transparent)]
     Secret(#[from] SecretError),
     #[error(transparent)]
@@ -99,7 +99,7 @@ pub enum CoreError {
         "line {line}: `{command}` could make psql run a program or use a file, so nothing was restored"
     )]
     UnsafeScript { line: u64, command: String },
-    /// Refused before `psql` starts.
+    /// Refused before the restore tool starts.
     #[error("{} changed after it was read, so nothing was restored", .0.display())]
     ScriptChanged(std::path::PathBuf),
     #[error("line {line}: {reason}")]
@@ -153,6 +153,9 @@ pub enum CoreError {
     /// A statement failed and the server rolled back the whole open transaction with it.
     #[error("{0}. The server rolled the transaction back")]
     RolledBackByServer(Box<DriverError>),
+    /// A statement failed and left no transaction, which may have been committed.
+    #[error("{0}. The transaction ended: check what was stored")]
+    TransactionEnded(Box<DriverError>),
     #[error("a transaction is open: commit or roll it back before comparing schemas")]
     CompareInTransaction,
     #[error("schema {0} does not exist")]
@@ -184,6 +187,9 @@ pub enum CoreError {
     /// Refused while editing, before anything is sent.
     #[error("column {0} holds bytes: write them as 0x followed by pairs of hex digits")]
     InvalidHex(String),
+    /// Refused while editing, before anything is sent.
+    #[error("{0} cannot set a cell to `{1}`")]
+    CannotSet(Engine, String),
     /// Refused before anything is sent.
     #[error("DataForge cannot show the plan tree of {0} databases yet")]
     UnsupportedPlanTree(Engine),
@@ -229,6 +235,12 @@ pub enum CoreError {
     RowChanged { sql: String, rows: u64 },
 }
 
+impl From<DriverError> for CoreError {
+    fn from(error: DriverError) -> Self {
+        Self::Driver(Box::new(error))
+    }
+}
+
 fn because(failure: &Option<Box<CoreError>>) -> String {
     let failure = failure.as_ref();
     failure.map_or_else(String::new, |failure| format!(" ({failure})"))
@@ -239,7 +251,9 @@ impl CoreError {
     pub fn driver_error(&self) -> Option<&DriverError> {
         match self {
             Self::Driver(err) => Some(err),
-            Self::RolledBackByServer(err) | Self::ImportUnconfirmed(err) => Some(err),
+            Self::RolledBackByServer(err)
+            | Self::TransactionEnded(err)
+            | Self::ImportUnconfirmed(err) => Some(err),
             Self::ImportRejected(rejection) => Some(&rejection.error),
             Self::PartlySubmitted { source, .. } | Self::NothingImported(source) => {
                 source.driver_error()

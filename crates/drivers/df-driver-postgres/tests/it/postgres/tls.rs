@@ -19,11 +19,11 @@ use df_driver_postgres::{PgSession, connect};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-fn var(name: &str, default: &str) -> String {
+pub(super) fn var(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.to_owned())
 }
 
-fn config(port: u16, ssl_mode: SslMode) -> ConnectionConfig {
+pub(super) fn config(port: u16, ssl_mode: SslMode) -> ConnectionConfig {
     ConnectionConfig {
         name: "test".into(),
         engine: Engine::Postgres,
@@ -35,6 +35,7 @@ fn config(port: u16, ssl_mode: SslMode) -> ConnectionConfig {
         read_only: false,
         ssl_mode,
         properties: Vec::new(),
+        trusted_certificate: None,
     }
 }
 
@@ -196,7 +197,7 @@ async fn cancel_works_over_tls() {
     assert_cancels(s).await;
 }
 
-async fn assert_cancels(mut s: PgSession) {
+pub(super) async fn assert_cancels(mut s: PgSession) {
     use df_driver_api::Session as _;
     let canceller = s.canceller();
     let cancel = tokio::spawn(async move {

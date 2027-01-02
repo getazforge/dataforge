@@ -6,6 +6,8 @@ use df_core::completion::{Suggestion, SuggestionKind, complete};
 use df_driver_api::{ConnectionConfig, Engine, Session, SslMode};
 use df_driver_postgres::{PgSession, connect};
 
+use crate::guard::DropGuard;
+
 async fn session() -> Option<PgSession> {
     let Ok(port) = std::env::var("DF_TEST_PG_PORT") else {
         eprintln!("DF_TEST_PG_PORT is not set; skipping");
@@ -24,6 +26,7 @@ async fn session() -> Option<PgSession> {
         read_only: false,
         ssl_mode: SslMode::Disable,
         properties: Vec::new(),
+        trusted_certificate: None,
     };
     let password = var("DF_TEST_PG_PASSWORD", "postgres");
     Some(connect(&config, Some(&password)).await.expect("connects"))
@@ -56,6 +59,7 @@ async fn a_schemas_name_and_a_dot_offer_its_tables_and_views() {
     let Some(mut s) = session().await else { return };
     let plain = format!("df_it_completion_{}", std::process::id());
     let mixed = format!("Df It Completion {}", std::process::id());
+    let _guards = [&plain, &mixed].map(|name| DropGuard::schema(name));
     let drop = format!("drop schema if exists {plain}, \"{mixed}\" cascade");
     run(&mut s, &drop).await;
     for ddl in [
@@ -94,16 +98,14 @@ async fn a_schemas_name_and_a_dot_offer_its_tables_and_views() {
     for text in [format!("select \"{upper}\"."), "select pg_catalog.".into()] {
         assert_eq!(at_end(&mut explorer, &text).await, [], "{text}");
     }
-
-    run(&mut s, &drop).await;
 }
 
 #[tokio::test]
 async fn a_queries_columns_are_offered_without_a_dot() {
     let Some(mut s) = session().await else { return };
     let schema = format!("df_it_columns_{}", std::process::id());
-    let drop = format!("drop schema if exists {schema} cascade");
-    run(&mut s, &drop).await;
+    let _guard = DropGuard::schema(&schema);
+    run(&mut s, &format!("drop schema if exists {schema} cascade")).await;
     for ddl in [
         format!("create schema {schema}"),
         format!("create table {schema}.orders (id int, \"Total Due\" int)"),
@@ -153,16 +155,14 @@ async fn a_queries_columns_are_offered_without_a_dot() {
         let inserts: Vec<&str> = columns.map(|s| s.insert.as_str()).collect();
         assert_eq!(inserts.join(" "), expected, "{marked}");
     }
-
-    run(&mut s, &drop).await;
 }
 
 #[tokio::test]
 async fn writes_and_calls_are_offered_their_names() {
     let Some(mut s) = session().await else { return };
     let schema = format!("df_it_writes_{}", std::process::id());
-    let drop = format!("drop schema if exists {schema} cascade");
-    run(&mut s, &drop).await;
+    let _guard = DropGuard::schema(&schema);
+    run(&mut s, &format!("drop schema if exists {schema} cascade")).await;
     for ddl in [
         format!("create schema {schema}"),
         format!("create table {schema}.orders (id int, \"Total Due\" int)"),
@@ -216,6 +216,4 @@ async fn writes_and_calls_are_offered_their_names() {
             .collect();
         assert_eq!(first, expected, "{text}");
     }
-
-    run(&mut s, &drop).await;
 }

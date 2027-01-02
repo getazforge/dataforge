@@ -68,6 +68,8 @@ pub struct EditorArea {
     consoles: BTreeMap<u64, Console>,
     diagrams: Vec<diagrams::DiagramTab>,
     active: Option<u64>,
+    /// The diagram that is active instead of a console.
+    active_diagram: Option<PanelId>,
     next_number: u64,
     /// Listens to the dialog asking about a console's open transaction.
     closing: Option<Subscription>,
@@ -126,6 +128,7 @@ impl EditorArea {
             consoles: BTreeMap::new(),
             diagrams: Vec::new(),
             active: None,
+            active_diagram: None,
             next_number: 1,
             closing: None,
             disconnecting: None,
@@ -157,10 +160,9 @@ impl EditorArea {
         Some(&console.panel)
     }
 
-    /// Adds a console as the last tab of the active group, on the source selected in the
-    /// explorer.
+    /// Adds a console as the last tab of the active group, on [`Self::source_of_new`].
     pub fn open_console(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let source = self.explorer.read(cx).current(cx);
+        let source = self.source_of_new(cx);
         self.open_console_on(source, window, cx);
     }
 

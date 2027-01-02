@@ -65,10 +65,10 @@ jobs:
         if: runner.os != 'Linux'
         run: |
           mkdir dist
-          cargo build --release --locked -p df-app -p df-mcp
-          # The packager signs the app before the server beside it, which codesign refuses
-          # while that one has no signature. On Apple silicon the linker has given it one.
-          if [ "$RUNNER_OS" = macOS ]; then codesign --force --sign - target/release/dataforge-mcp; fi
+          cargo build --release --locked -p df-app -p df-mcp -p df-cli
+          # The packager signs the app before the binaries beside it, which codesign refuses
+          # while those have no signature. On Apple silicon the linker has given them one.
+          if [ "$RUNNER_OS" = macOS ]; then codesign --force --sign - target/release/dataforge-{mcp,cli}; fi
           cargo packager --release --packages df-app --out-dir dist \
             --formats ${{ runner.os == 'Windows' && 'wix' || 'dmg' }}
       # Before the start check, so a package that fails it can still be examined.
@@ -87,9 +87,18 @@ jobs:
         shell: pwsh
         run: |
           $msi = (Get-Item dist/*.msi).FullName
-          $install = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v install.log" -Wait -PassThru
-          if ($install.ExitCode -ne 0) { Get-Content install.log -Tail 60; throw "msiexec: $($install.ExitCode)" }
-          foreach ($file in "dataforge-mcp.exe", "THIRD-PARTY-LICENSES.txt", "ENGINE-ICONS.md") {
+          function Invoke-Msi($action) {
+            $run = Start-Process msiexec -ArgumentList "$action `"$msi`" /qn /norestart /l*v msi.log" -Wait -PassThru
+            if ($run.ExitCode -ne 0) { Get-Content msi.log -Tail 60; throw "msiexec ${action}: $($run.ExitCode)" }
+          }
+          function Get-MachinePath { [Environment]::GetEnvironmentVariable("PATH", "Machine") -split ";" -ne "" }
+          $before = Get-MachinePath
+          Invoke-Msi "/i"
+          $change = Compare-Object $before (Get-MachinePath)
+          if ("$($change.InputObject)".TrimEnd("\") -ne "$env:ProgramFiles\DataForge") {
+            throw "the machine PATH changed by: $($change | Out-String)"
+          }
+          foreach ($file in "dataforge-mcp.exe", "dataforge-cli.exe", "THIRD-PARTY-LICENSES.txt", "ENGINE-ICONS.md") {
             if (-not (Test-Path "$env:ProgramFiles\DataForge\$file")) { throw "$file is not installed" }
           }
           $app = Start-Process "$env:ProgramFiles\DataForge\dataforge.exe" -WorkingDirectory $env:TEMP -PassThru
@@ -103,6 +112,10 @@ jobs:
           if ($app.HasExited) { throw "the app stopped: $($app.ExitCode)" }
           if ($app.MainWindowHandle -eq 0) { throw "the app opened no window" }
           Stop-Process $app
+          $app.WaitForExit()
+          Invoke-Msi "/x"
+          $change = Compare-Object $before (Get-MachinePath)
+          if ($change) { throw "uninstalling left the machine PATH changed by: $($change | Out-String)" }
           "started: installed .msi"
 
       - name: Copy the app out of the .dmg and start it
@@ -113,7 +126,7 @@ jobs:
           hdiutil detach "$RUNNER_TEMP/dmg"
           codesign --verify --deep --strict /Applications/DataForge.app
           contents=/Applications/DataForge.app/Contents
-          ls "$contents/MacOS/dataforge-mcp" "$contents"/Resources/{THIRD-PARTY-LICENSES.txt,ENGINE-ICONS.md}
+          ls "$contents"/MacOS/dataforge-{mcp,cli} "$contents"/Resources/{THIRD-PARTY-LICENSES.txt,ENGINE-ICONS.md}
           cat > "$RUNNER_TEMP/windows.swift" <<'SWIFT'
           import CoreGraphics
           let windows = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
@@ -152,7 +165,7 @@ jobs:
       - run: |
           apt-get update
           apt-get install -y --no-install-recommends ./dist/*.deb
-          ls /usr/bin/dataforge-mcp /usr/lib/dataforge/THIRD-PARTY-LICENSES.txt /usr/lib/dataforge/ENGINE-ICONS.md
+          ls /usr/bin/dataforge-mcp /usr/bin/dataforge-cli /usr/lib/dataforge/THIRD-PARTY-LICENSES.txt /usr/lib/dataforge/ENGINE-ICONS.md
       - name: Install a virtual display
         run: apt-get install -y --no-install-recommends xauth xvfb x11-utils
       - run: scripts/smoke-linux.sh dataforge

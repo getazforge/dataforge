@@ -9,6 +9,7 @@ use df_core::transfer::{CopyMode, CopyPlan, TableId, copy_table};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Session, SslMode};
 
 use crate::copy::same_names;
+use crate::guard::DropGuard;
 
 fn server(port_variable: &str, ssl_mode: SslMode) -> Option<(ConnectionConfig, String)> {
     let Ok(port) = std::env::var(port_variable) else {
@@ -28,11 +29,12 @@ fn server(port_variable: &str, ssl_mode: SslMode) -> Option<(ConnectionConfig, S
         read_only: false,
         ssl_mode,
         properties: Default::default(),
+        trusted_certificate: None,
     };
     Some((config, var("DF_TEST_PG_PASSWORD", "postgres")))
 }
 
-async fn connect(port_variable: &str, ssl_mode: SslMode) -> Option<Box<dyn Session>> {
+pub(crate) async fn connect(port_variable: &str, ssl_mode: SslMode) -> Option<Box<dyn Session>> {
     let (config, password) = server(port_variable, ssl_mode)?;
     let session = df_driver_postgres::connect(&config, Some(&password)).await;
     Some(Box::new(session.expect("connects")))
@@ -59,6 +61,7 @@ async fn count(session: &mut dyn Session, table: &str) -> String {
 pub(crate) struct Source {
     pub(crate) session: Box<dyn Session>,
     pub(crate) table: TableId,
+    _schema: DropGuard,
 }
 
 impl Source {
@@ -70,6 +73,7 @@ impl Source {
     pub(crate) async fn create(id: &str) -> Option<Self> {
         let mut session = connect("DF_TEST_PG_PORT", SslMode::Disable).await?;
         let schema = format!("df_it_copy_{id}_{}", std::process::id());
+        let guard = DropGuard::schema(&schema);
         for sql in [
             format!("drop schema if exists {schema} cascade"),
             format!("create schema {schema}"),
@@ -95,26 +99,11 @@ impl Source {
             schema,
             table: "t".to_owned(),
         };
-        Some(Self { session, table })
-    }
-}
-
-impl Drop for Source {
-    /// On its own thread and runtime: `drop` cannot await the test's.
-    fn drop(&mut self) {
-        let sql = format!("drop schema if exists {} cascade", self.table.schema);
-        let cleanup = std::thread::spawn(move || {
-            let runtime = tokio::runtime::Runtime::new().expect("a runtime");
-            runtime.block_on(async {
-                if let Some(mut session) = connect("DF_TEST_PG_PORT", SslMode::Disable).await {
-                    run(&mut *session, &sql).await;
-                }
-            });
-        });
-        // A second panic while unwinding would abort the test run.
-        if cleanup.join().is_err() && !std::thread::panicking() {
-            panic!("the test's schema was not dropped");
-        }
+        Some(Self {
+            session,
+            table,
+            _schema: guard,
+        })
     }
 }
 
@@ -233,6 +222,8 @@ async fn a_million_rows_reach_another_server_in_bounded_memory() {
         return;
     };
     let schema = format!("df_it_million_{}", std::process::id());
+    let _on_source = DropGuard::schema(&schema);
+    let _on_target = DropGuard::schema_on("DF_TEST_PG_B_PORT", SslMode::Require, &schema);
     for session in [&mut source, &mut target] {
         run(&mut **session, &format!("create schema {schema}")).await;
     }
@@ -264,10 +255,6 @@ async fn a_million_rows_reach_another_server_in_bounded_memory() {
     .await;
     let (elapsed, after) = (started.elapsed(), peak_memory());
     let stored = count(&mut *target, &format!("{schema}.t")).await;
-    for session in [&mut source, &mut target] {
-        run(&mut **session, &format!("drop schema {schema} cascade")).await;
-    }
-
     println!("1,000,000 rows in {elapsed:.1?}; peak memory {before} -> {after} MiB");
     assert_eq!(copied.expect("copies"), 1_000_000);
     assert_eq!(stored, "1000000");

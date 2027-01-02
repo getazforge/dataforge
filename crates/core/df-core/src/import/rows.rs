@@ -29,7 +29,7 @@ pub(super) struct Target {
     columns: Option<Vec<String>>,
     /// SQL Server only: the type of each value, to find the rows it cannot convert.
     typed: TypedColumns,
-    /// Not on SQLite: what each value has to be to be kept as it is.
+    /// What each value has to be to be kept as it is.
     exact: Columns,
     /// Whether a rollback takes the rows back.
     pub has_transactions: bool,
@@ -64,9 +64,7 @@ impl Target {
         if self.engine == Engine::SqlServer {
             self.typed = TypedColumns::proposed(&proposed);
         }
-        if Columns::checks(self.engine) {
-            self.exact = Columns::proposed(self.engine, &proposed);
-        }
+        self.exact = Columns::proposed(self.engine, &proposed);
         self.columns = Some(proposed.into_iter().map(|c| c.name).collect());
     }
 
@@ -78,10 +76,8 @@ impl Target {
         names: Option<Vec<String>>,
     ) -> Result<(), CoreError> {
         if self.engine != Engine::SqlServer {
-            if Columns::checks(self.engine) {
-                let table = (self.schema.as_str(), self.table.as_str());
-                self.exact = Columns::read(session, self.engine, table, names.as_deref()).await?;
-            }
+            let table = (self.schema.as_str(), self.table.as_str());
+            self.exact = Columns::read(session, self.engine, table, names.as_deref()).await?;
             self.columns = names;
             return Ok(());
         }

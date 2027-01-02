@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use df_core::grid::{Value, Window};
+use df_core::grid::{Staged, Window};
 use df_driver_api::Row;
 
 use crate::backend::{NewRow, Page};
@@ -24,7 +24,7 @@ pub struct Pages {
     more: bool,
     /// Values waiting to be submitted, by table row and column. The windows keep
     /// what the server holds.
-    edits: BTreeMap<(u64, usize), Value>,
+    edits: BTreeMap<(u64, usize), Staged>,
     /// Table rows waiting to be deleted.
     deleted: BTreeSet<u64>,
     /// Rows waiting to be inserted; the grid shows them after the rows read.
@@ -66,18 +66,11 @@ impl Pages {
     }
 
     /// The pending value of a cell.
-    pub fn edit(&self, row: u64, column: usize) -> Option<&Value> {
+    pub fn edit(&self, row: u64, column: usize) -> Option<&Staged> {
         self.edits.get(&(row, column))
     }
 
-    /// The cell's value as shown: the pending one, or the server's; `None` while its
-    /// window is not held.
-    pub fn value(&self, row: u64, column: usize) -> Option<&Value> {
-        self.edit(row, column)
-            .or_else(|| self.row(row)?.get(column))
-    }
-
-    pub fn set_edit(&mut self, row: u64, column: usize, value: Value) {
+    pub fn set_edit(&mut self, row: u64, column: usize, value: Staged) {
         self.edits.insert((row, column), value);
     }
 
@@ -117,14 +110,22 @@ impl Pages {
     }
 
     /// Takes the pending values as the server's, once it has kept them. Where the new
-    /// and deleted rows now are is not known until the rows are read again.
+    /// and deleted rows now are is not known until the rows are read again, nor is what a
+    /// default or an expression became: the window of such a cell is dropped.
     pub fn keep_changes(&mut self) {
         for ((row, column), value) in std::mem::take(&mut self.edits) {
-            let held = self.windows.range_mut(..=row).next_back();
-            let cell = held
-                .and_then(|(start, rows)| rows.get_mut((row - start) as usize)?.get_mut(column));
-            if let Some(cell) = cell {
-                *cell = value;
+            let Some((&start, rows)) = self.windows.range_mut(..=row).next_back() else {
+                continue;
+            };
+            let held = rows.get_mut((row - start) as usize);
+            let Some(cell) = held.and_then(|row| row.get_mut(column)) else {
+                continue;
+            };
+            match value {
+                Staged::Value(value) => *cell = value,
+                Staged::Default | Staged::Expression(_) => {
+                    self.windows.remove(&start);
+                }
             }
         }
         self.drop_changes();
@@ -222,6 +223,17 @@ mod tests {
         assert_eq!(cell(&pages, 195).as_deref(), Some("195"));
         assert_eq!(pages.missing(0..5), Some(1));
         assert_eq!(pages.missing(195..199), None);
+    }
+
+    #[test]
+    fn kept_changes_hold_only_the_values_that_are_known() {
+        let mut pages = Pages::new(window(0, 10, true), 10);
+        pages.insert(window(10, 10, false), 0..10);
+        pages.set_edit(1, 0, Some("x".to_owned()).into());
+        pages.set_edit(12, 0, Staged::Expression("now()".into()));
+        pages.keep_changes();
+        assert_eq!(cell(&pages, 1).as_deref(), Some("x"));
+        assert_eq!(pages.missing(0..20), Some(11));
     }
 
     #[test]

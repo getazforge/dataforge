@@ -3,7 +3,7 @@
 
 use df_core::commands::Command;
 use df_core::keymap::Action;
-use gpui_kit::component::input::Cut;
+use gpui_kit::component::input::{Cut, Paste};
 use gpui_kit::*;
 
 use super::GridPanel;
@@ -103,6 +103,8 @@ pub struct Takes {
     pub copy: bool,
     /// The selected cell can be cut.
     pub cut: bool,
+    /// The selected cells can be pasted over.
+    pub paste: bool,
 }
 
 impl Takes {
@@ -120,6 +122,7 @@ impl Takes {
             cells: window.is_action_available_in(&EditCell, focus, cx),
             copy: window.is_action_available_in(&CopySelection, focus, cx),
             cut: window.is_action_available_in(&Cut, focus, cx),
+            paste: window.is_action_available_in(&Paste, focus, cx),
         }
     }
 

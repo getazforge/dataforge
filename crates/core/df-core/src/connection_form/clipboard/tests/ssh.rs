@@ -1,14 +1,14 @@
 use std::path::PathBuf;
 
 use df_driver_api::Engine;
-use forge_ssh::SshConfig;
+use forge_ssh::{SshAuth, SshConfig};
 
 use super::{bastion, config, copy_data_source, draft_from_clipboard, profile};
 use crate::connection::ConnectionProfile;
 
 fn tunnelled() -> ConnectionProfile {
     ConnectionProfile {
-        ssh: Some(bastion()),
+        ssh: Some(bastion().into()),
         ddl: None,
         ..profile(config(Engine::Postgres, None))
     }
@@ -17,10 +17,13 @@ fn tunnelled() -> ConnectionProfile {
 #[test]
 fn writes_the_bastion_after_the_tls_mode() {
     let source = ConnectionProfile {
-        ssh: Some(SshConfig {
-            key_file: PathBuf::from("keys/id_ed25519"),
-            ..bastion()
-        }),
+        ssh: Some(
+            SshConfig {
+                auth: SshAuth::KeyFile(PathBuf::from("keys/id_ed25519")),
+                ..bastion()
+            }
+            .into(),
+        ),
         ddl: None,
         ..profile(config(Engine::Postgres, Some("audit")))
     };
@@ -34,6 +37,23 @@ fn writes_the_bastion_after_the_tls_mode() {
              read-only: false\n"
         )
     );
+}
+
+#[test]
+fn a_bastion_entered_without_a_key_file_says_how() {
+    for (auth, name) in [(SshAuth::Password, "password"), (SshAuth::Agent, "agent")] {
+        let source = ConnectionProfile {
+            ssh: Some(SshConfig { auth, ..bastion() }.into()),
+            ..tunnelled()
+        };
+        let copy = copy_data_source(&source).expect("the engine has a URL");
+        let line = format!("ssh-auth: {name}");
+        let lines = format!("\nssh-user: jump\n{line}\nssh-known-hosts: known_hosts\n");
+        assert!(copy.contains(&lines), "{copy}");
+
+        let other = copy.replace(&line, "ssh-auth: kerberos");
+        assert_eq!(draft_from_clipboard(&other, &[]), None);
+    }
 }
 
 #[test]
@@ -79,7 +99,7 @@ fn a_bastion_that_would_not_paste_back_is_not_copied() {
             ..bastion()
         },
         SshConfig {
-            key_file: PathBuf::new(),
+            auth: SshAuth::KeyFile(PathBuf::new()),
             ..bastion()
         },
         SshConfig {
@@ -89,7 +109,7 @@ fn a_bastion_that_would_not_paste_back_is_not_copied() {
     ];
     for ssh in unwritable {
         let source = ConnectionProfile {
-            ssh: Some(ssh),
+            ssh: Some(ssh.into()),
             ddl: None,
             ..tunnelled()
         };
@@ -106,7 +126,7 @@ fn a_bastion_path_that_is_not_utf8_is_not_copied() {
     let path = PathBuf::from(OsString::from_vec(b"keys/\xff".to_vec()));
     for ssh in [
         SshConfig {
-            key_file: path.clone(),
+            auth: SshAuth::KeyFile(path.clone()),
             ..bastion()
         },
         SshConfig {
@@ -115,7 +135,7 @@ fn a_bastion_path_that_is_not_utf8_is_not_copied() {
         },
     ] {
         let source = ConnectionProfile {
-            ssh: Some(ssh),
+            ssh: Some(ssh.into()),
             ddl: None,
             ..tunnelled()
         };

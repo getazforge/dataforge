@@ -6,23 +6,24 @@ mod file;
 mod fixture;
 mod label;
 mod manage;
+mod secrets;
 #[cfg(test)]
 mod tests;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use forge_secrets::{MemoryStore, Secret, SecretError, SecretRef, SecretStore};
+use forge_secrets::{MemoryStore, Secret, SecretError, SecretStore};
 use serde::{Deserialize, Serialize};
 
 use super::ConnectionProfile;
-use crate::CoreError;
+use super::secrets::{GivenSecrets, KeptSecret, SecretKind};
 #[cfg(test)]
-pub(crate) use fixture::Fixture;
+pub(crate) use fixture::{Fixture, Locked};
 pub(crate) use label::Listing;
 pub use label::{Environment, SourceColor, SourceLabel};
 
-/// How long a profile's password is remembered.
+/// How long a secret of a profile is remembered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PasswordStorage {
@@ -30,7 +31,7 @@ pub enum PasswordStorage {
     Never,
     /// Kept in memory until the process ends.
     Session,
-    /// Kept in the secret store, under the profile's [`SecretRef`].
+    /// Kept in the secret store, under the secret's reference.
     Keychain,
 }
 
@@ -49,6 +50,7 @@ pub enum AiAccess {
 pub struct SavedProfile {
     /// Its `password` reference belongs to this profile alone.
     pub profile: ConnectionProfile,
+    /// Of the database's password; the bastion's secret has its own.
     pub storage: PasswordStorage,
     pub ai_access: AiAccess,
 }
@@ -71,12 +73,29 @@ pub enum ProfileError {
     NameTaken(String),
     #[error("the copy of connection `{0}` needs a secret reference of its own")]
     SharedSecretReference(String),
+    #[error("connection `{0}` has another host or port now")]
+    ServerChanged(String),
     #[error(transparent)]
     Secret(#[from] SecretError),
     #[error("no password for connection `{0}`")]
     MissingPassword(String),
+    #[error("no {kind} for connection `{connection}`")]
+    MissingSshSecret {
+        kind: SecretKind,
+        connection: String,
+    },
     #[error("connection `{0}` was given a password but has no secret reference")]
     NoSecretReference(String),
+}
+
+impl ProfileError {
+    pub(super) fn missing(kind: SecretKind, connection: &str) -> Self {
+        let connection = connection.to_owned();
+        match kind {
+            SecretKind::Password => Self::MissingPassword(connection),
+            kind => Self::MissingSshSecret { kind, connection },
+        }
+    }
 }
 
 /// The profiles under one configuration directory, one file per connection name, and
@@ -104,64 +123,80 @@ impl ProfileStore {
 
     /// Writes the profile, replacing one of the same name, and puts its password where
     /// the storage mode says. With no `password`, the one already remembered follows the
-    /// profile to its new mode. Its label and its place in the list stay.
+    /// profile to its new mode, as the bastion's secret always does. Its label and its
+    /// place in the list stay.
     pub fn save(&self, saved: &SavedProfile, password: Option<Secret>) -> Result<(), ProfileError> {
-        self.save_listed(saved, password, |listing| listing)
+        let given = password.map(|password| (SecretKind::Password, password));
+        self.save_listed(saved, given.into_iter().collect(), |listing| listing)
     }
 
-    /// [`Self::save`], with what `listing` makes of the label and place the profile had.
+    /// [`Self::save`] with any of the secrets, and with what `listing` makes of the label
+    /// and place the profile had.
     pub(crate) fn save_listed(
         &self,
         saved: &SavedProfile,
-        password: Option<Secret>,
+        mut given: GivenSecrets,
         listing: impl FnOnce(Listing) -> Listing,
     ) -> Result<(), ProfileError> {
         let name = &saved.profile.config.name;
         let path = file::path(&self.directory, name);
         // A file that cannot be read is replaced all the same.
         let (previous, listed) = match file::read(&path) {
-            Ok((old, listed)) => (old.profile.password, listed),
+            Ok((old, listed)) => (Some(old), listed),
             Err(_) => Default::default(),
         };
-        let reference = saved.profile.password.as_ref();
-        let password = match (reference, password) {
-            (None, Some(_)) => return Err(ProfileError::NoSecretReference(name.clone())),
-            (None, None) => None,
-            (Some(_), Some(password)) => Some(password),
-            (Some(reference), None) => match self.remembered(reference)? {
-                Some(password) => Some(password),
-                None => match &previous {
-                    Some(previous) => self.remembered(previous)?,
-                    None => None,
-                },
-            },
-        };
+        let previous = |kind| previous.as_ref().and_then(|old| old.secret(kind));
+        let mut secrets = Vec::new();
+        for kind in SecretKind::ALL {
+            match (saved.secret(kind), given.remove(&kind)) {
+                (None, Some(_)) => return Err(ProfileError::NoSecretReference(name.clone())),
+                (None, None) => {}
+                (Some(kept), Some(secret)) => secrets.push((kept, Some(secret))),
+                (Some(kept), None) => {
+                    let mut secret = self.remembered(&kept.reference)?;
+                    if let (None, Some(old)) = (&secret, previous(kind)) {
+                        secret = self.remembered(&old.reference)?;
+                    }
+                    secrets.push((kept, secret));
+                }
+            }
+        }
 
         // The secret store is filled before the file points to it and emptied after the
-        // file stops doing so: a crash in between never loses the old profile's password.
-        if let (PasswordStorage::Keychain, Some(reference), Some(password)) =
-            (saved.storage, reference, &password)
-        {
-            self.keychain.set(reference, password.clone())?;
+        // file stops doing so: a crash in between never loses the old profile's secrets.
+        for (kept, secret) in &secrets {
+            if let (PasswordStorage::Keychain, Some(secret)) = (kept.storage, secret) {
+                self.keychain.set(&kept.reference, secret.clone())?;
+            }
         }
         file::write(&path, saved, listing(listed))?;
-        if let Some(previous) = previous.as_ref().filter(|old| Some(*old) != reference) {
-            self.forget(previous)?;
-        }
-        let Some(reference) = reference else {
-            return Ok(());
-        };
-        match saved.storage {
-            PasswordStorage::Never => self.forget(reference)?,
-            PasswordStorage::Session => {
-                if let Some(password) = password {
-                    self.session.set(reference, password)?;
-                }
-                self.keychain.delete(reference)?;
+        for old in SecretKind::ALL.into_iter().filter_map(previous) {
+            if secrets
+                .iter()
+                .all(|(kept, _)| kept.reference != old.reference)
+            {
+                self.forget(&old.reference)?;
             }
-            PasswordStorage::Keychain => self.session.delete(reference)?,
+        }
+        for (kept, secret) in secrets {
+            self.settle(&kept, secret)?;
         }
         Ok(())
+    }
+
+    /// Leaves the secret only where its storage mode says; the keychain has it already.
+    fn settle(&self, kept: &KeptSecret, secret: Option<Secret>) -> Result<(), SecretError> {
+        let KeptSecret { reference, storage } = kept;
+        match storage {
+            PasswordStorage::Never => self.forget(reference),
+            PasswordStorage::Session => {
+                if let Some(secret) = secret {
+                    self.session.set(reference, secret)?;
+                }
+                self.keychain.delete(reference)
+            }
+            PasswordStorage::Keychain => self.session.delete(reference),
+        }
     }
 
     pub fn load(&self, name: &str) -> Result<SavedProfile, ProfileError> {
@@ -191,77 +226,4 @@ impl ProfileStore {
         let labelled = |(saved, listing): (SavedProfile, Listing)| (saved, listing.label);
         Ok(profiles.into_iter().map(labelled).collect())
     }
-
-    /// The password to connect with, or `None` for a profile that uses none. `prompt`
-    /// asks the user: on every call with [`PasswordStorage::Never`], once per process
-    /// with [`PasswordStorage::Session`], never with [`PasswordStorage::Keychain`]. It
-    /// returns `None` when the user cancels.
-    pub fn password(
-        &self,
-        saved: &SavedProfile,
-        prompt: impl FnOnce(&ConnectionProfile) -> Option<Secret>,
-    ) -> Result<Option<Secret>, ProfileError> {
-        let Some(reference) = &saved.profile.password else {
-            return Ok(None);
-        };
-        let missing = || ProfileError::MissingPassword(saved.profile.config.name.clone());
-        let password = match saved.storage {
-            PasswordStorage::Never => prompt(&saved.profile).ok_or_else(missing)?,
-            PasswordStorage::Session => match self.session.get(reference)? {
-                Some(password) => password,
-                None => {
-                    let password = prompt(&saved.profile).ok_or_else(missing)?;
-                    self.session.set(reference, password.clone())?;
-                    password
-                }
-            },
-            PasswordStorage::Keychain => self.keychain.get(reference)?.ok_or_else(missing)?,
-        };
-        Ok(Some(password))
-    }
-
-    /// Runs `connect` with a store that holds only this profile's password, for
-    /// [`open_session`](super::open_session), [`test_connection`](super::test_connection),
-    /// [`dump`](crate::dump::dump) and [`restore`](crate::dump::restore). The password is
-    /// the one [`Self::password`] gives. One the server rejects is not kept for the
-    /// session, so the next call asks again.
-    pub async fn with_password<T>(
-        &self,
-        saved: &SavedProfile,
-        prompt: impl FnOnce(&ConnectionProfile) -> Option<Secret>,
-        connect: impl AsyncFnOnce(MemoryStore) -> Result<T, CoreError>,
-    ) -> Result<T, CoreError> {
-        let secrets = MemoryStore::default();
-        let reference = saved.profile.password.as_ref();
-        if let (Some(reference), Some(password)) = (reference, self.password(saved, prompt)?) {
-            secrets.set(reference, password)?;
-        }
-        let result = connect(secrets).await;
-        if let (Some(reference), Err(error)) = (reference, &result)
-            && password_rejected(error)
-        {
-            self.session.delete(reference)?;
-        }
-        result
-    }
-
-    fn remembered(&self, reference: &SecretRef) -> Result<Option<Secret>, SecretError> {
-        match self.session.get(reference)? {
-            Some(password) => Ok(Some(password)),
-            None => self.keychain.get(reference),
-        }
-    }
-
-    fn forget(&self, reference: &SecretRef) -> Result<(), SecretError> {
-        self.session.delete(reference)?;
-        self.keychain.delete(reference)
-    }
-}
-
-/// Whether the server refused who is connecting: SQLSTATE class 28.
-fn password_rejected(error: &CoreError) -> bool {
-    error
-        .driver_error()
-        .and_then(|driver| driver.code.as_deref())
-        .is_some_and(|code| code.starts_with("28"))
 }

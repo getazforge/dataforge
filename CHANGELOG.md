@@ -1,5 +1,73 @@
 # Changelog
 
+## 0.1.3
+
+Schema diagrams, a command line, and more ways to reach a server: SSH passwords, passphrases and agents, and trust for a single certificate. Data sources, passwords, open tabs, history and settings from earlier versions stay as they were.
+
+### Changed
+
+- **Tab in a console inserts 4 spaces**, the indent size of Settings. It was 2.
+- **In manual mode, MySQL, MariaDB and SQLite keep the transaction open after a failed statement**, as the server does. Commit then stores the rows written before the error. It was refused.
+- **JSON exports write numbers as numbers on every engine.** Outside PostgreSQL they were written as text.
+- **Explain picks its statement as Execute does**, and asks when the caret is between several.
+
+### New
+
+**Schema diagram**
+
+- *Diagram*, in a schema's menu, draws its tables, views and foreign keys in a tab, on the SQL engines.
+- Move the cards or lay them out automatically, zoom, add notes, choose what the cards show, and add a column to a table.
+- Export it as SVG. A diagram's layout is not kept once its tab is closed.
+
+**Command line**
+
+- `dataforge-cli` comes with the app. It lists, adds and tests the saved data sources, runs queries on them, and exports a table or a query to CSV, JSON, XLSX, SQL `INSERT` or Markdown.
+- It only reads, unless a query is given `--write`. Passwords are asked for on the terminal or read from the keychain.
+- The `.deb` and the `.msi` put it on the `PATH`. With the AppImage, run `./dataforge_0.1.3_x86_64.AppImage --cli`.
+
+**Connections**
+
+- SSH tunnels with a password, a key with a passphrase, or the keys of an SSH agent, and a test of the tunnel alone.
+- When PostgreSQL or Redis refuses a server's certificate, you can trust that one certificate for that data source. Any other is still refused.
+- A CA file for MongoDB in its form.
+- The explorer's menu creates, renames, duplicates, colours and removes data sources.
+
+**Consoles and settings**
+
+- Completion of tables after `insert into`, `update` and `delete from`, of the columns of an `insert`, and of functions and procedures.
+- *Complete code*, on Ctrl+Space. On macOS its default, Command+Space, belongs to Spotlight: give it another in Settings.
+- Editor options: soft wrap, line numbers, indent with tabs, complete while typing, close brackets and quotes, highlight the current statement.
+- Undo, redo, cut, copy and paste in the Edit menu, and shortcuts for the Explorer, Files and Output windows.
+
+**Data and tables**
+
+- Paste cells into the grid, as pending edits.
+- The table designer shows all the columns of a table in one grid to edit.
+
+### Fixed
+
+- Imports into SQL Server and SQLite, and into PostgreSQL domains, refuse a value the column would round or cut, and name its row and column. They changed it without a word.
+- An export over an existing file replaces it only once it ends well: a failed or stopped export leaves the old file as it was.
+- A restore names every database its script writes to, also with the `use` lines of MySQL and MariaDB.
+- Two dumps or restores at once each have their own Output tab.
+- PostgreSQL dates past the year 9999 or before year 1 read as PostgreSQL prints them.
+- A PostgreSQL tab stayed marked as failed after `rollback to savepoint`.
+- A script that fails after `commit and chain` says what it had already stored.
+- Structure compare leaves out what needs a column you leave out. On PostgreSQL it took 40 seconds to compare 2,000 tables, and now takes one or two.
+- The script of a PostgreSQL table keeps the start, step and bounds of its identity columns.
+- On MySQL and MariaDB, the designer can change the key of an auto-increment column.
+- SQL Server table and column comments show in the diagram and the table designer.
+
+### Known limits
+
+- **MySQL and MariaDB still have no TLS.** An open padlock marks them when they are on another machine.
+- An SSH server that only takes keyboard-interactive logins refuses a password.
+- A PostgreSQL dump or restore with a trusted certificate also accepts another one signed by its key.
+- On MySQL and MariaDB, a key change that removes `auto_increment` and gives it back numbers on from the highest id left, so the ids of deleted last rows can be used again.
+- A data source with an SSH password or agent opens in earlier versions, but cannot connect there.
+
+The other limits of 0.1.0 still apply. The installers are not signed: see the [first start on each system](https://github.com/getazforge/dataforge#install) in the README.
+
 ## 0.1.2
 
 Settings, data sources and the table designer in windows of their own, dump and restore, structure compare, and much more in the grid and the consoles. Data sources, passwords, open tabs, history and settings from 0.1.0 and 0.1.1 stay as they were.

@@ -1,3 +1,5 @@
+mod tabs;
+
 use std::path::Path;
 
 use df_core::dump::{DumpFormat, DumpOptions, RestoreOptions, ToolRun, read_script};
@@ -11,6 +13,7 @@ use super::DumpOf;
 use super::dialog::DumpView;
 use crate::backend::{Backend, BrowseCommand, Command, ToolJob, ToolRequest};
 use crate::dialog::open_dialog;
+use crate::explorer::mysql_tests;
 use crate::explorer::tests::{
     Commands, SEP, browse, choose, click, dialog_open, label, objects, open_listing, press,
     schema_id,
@@ -25,6 +28,15 @@ type Reply = oneshot::Sender<Result<ToolRun, df_core::CoreError>>;
 /// Answers what the dialog asks until it asks for no more, and returns the job it asked
 /// about last.
 fn settle_job(commands: &mut Commands, cx: &mut VisualTestContext) -> Option<ToolJob> {
+    settle_job_on(Engine::Postgres, commands, cx)
+}
+
+/// [`settle_job`] for a source of `engine`.
+fn settle_job_on(
+    engine: Engine,
+    commands: &mut Commands,
+    cx: &mut VisualTestContext,
+) -> Option<ToolJob> {
     let mut last = None;
     cx.run_until_parked();
     while let Ok(command) = commands.try_recv() {
@@ -36,7 +48,7 @@ fn settle_job(commands: &mut Commands, cx: &mut VisualTestContext) -> Option<Too
             }
             Command::Browse(BrowseCommand::ReadScript(options, reply)) => {
                 let runtime = tokio::runtime::Runtime::new().expect("a runtime starts");
-                let script = runtime.block_on(read_script(Engine::Postgres, &options));
+                let script = runtime.block_on(read_script(engine, &options));
                 reply.send(script).expect("the dialog waits");
             }
             Command::Browse(BrowseCommand::Schema(_, reply)) => {
@@ -110,6 +122,7 @@ fn ended(exit_code: i32, stderr: &str) -> ToolRun {
         stderr: stderr.into(),
         left_out: Vec::new(),
         overridden: Vec::new(),
+        refused_trusted: false,
     }
 }
 
@@ -412,6 +425,10 @@ fn a_script_that_connects_is_confirmed_with_the_databases_it_goes_to(cx: &mut Te
     assert_eq!(dialog_title(cx), "Restore into Copy on fixture?");
     press("confirm-cancel", cx);
 
+    asked("select 1;\n\\connect b\n", cx);
+    assert_eq!(dialog_title(cx), "Restore into shop, b on fixture?");
+    press("confirm-cancel", cx);
+
     asked("\\connect a\n\\connect b\n", cx);
     assert_eq!(dialog_title(cx), "Restore into a, b on fixture?");
     for not_the_last in ["shop", "a"] {
@@ -428,7 +445,26 @@ fn a_script_that_connects_is_confirmed_with_the_databases_it_goes_to(cx: &mut Te
         panic!("expected a restore, got {job:?}");
     };
     let script = options.script.expect("only what was read is restored");
-    assert_eq!(script.databases(), ["a", "b"]);
+    assert_eq!(script.databases("shop"), ["a", "b"]);
+}
+
+#[gpui_kit::test]
+fn a_mysql_script_with_use_is_confirmed_with_the_databases_it_goes_to(cx: &mut TestAppContext) {
+    let folder = Folder::new("restore-use");
+    let (mut commands, cx) = mysql_tests::open(Engine::MySql, cx);
+    let mut asked = |script: &str, cx: &mut VisualTestContext| {
+        choose(schema_id(), "restore", cx);
+        fill_restore(&folder, "s.sql", script, cx);
+        settle_job_on(Engine::MySql, &mut commands, cx);
+        press("restore-run", cx);
+        settle_job_on(Engine::MySql, &mut commands, cx);
+    };
+    asked("use `a`;\nuse b;\n", cx);
+    assert_eq!(dialog_title(cx), "Restore into a, b on fixture?");
+    press("confirm-cancel", cx);
+
+    asked("create database a;\nuse a;\n", cx);
+    assert_eq!(dialog_title(cx), "Restore into s, a on fixture?");
 }
 
 #[gpui_kit::test]

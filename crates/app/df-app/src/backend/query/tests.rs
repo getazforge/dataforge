@@ -144,20 +144,28 @@ async fn a_mode_chosen_before_the_first_run_connects_nothing() {
 }
 
 #[tokio::test]
-async fn a_failed_transaction_is_not_committed() {
+async fn a_failed_statement_leaves_the_transaction_to_commit() {
     let file = database("failed");
+    let mut other = tab_on(&file).await;
+    other
+        .run_statement("create table t (n int primary key)", &Default::default())
+        .await;
     let console = Console::start(Some(tab_on(&file).await));
     drop(console.transaction(TxRequest::SetMode(TxMode::Manual)));
 
-    let failed = console.run("select * from nope");
+    drop(console.run("insert into t values (1)"));
+    let failed = console.run("insert into t values (1)");
     let commit = console.transaction(TxRequest::Commit);
-    let close = console.transaction(TxRequest::Close(CloseAnswer::Commit));
-    let rollback = console.transaction(TxRequest::Close(CloseAnswer::Rollback));
 
-    assert_eq!(ran(failed).await, TxState::Failed);
-    assert_eq!(done(commit).await, (TxState::Failed, false));
-    assert_eq!(done(close).await, (TxState::Failed, false));
-    assert_eq!(done(rollback).await, (TxState::Idle, true));
+    assert_eq!(ran(failed).await, TxState::InTransaction);
+    assert_eq!(done(commit).await, (TxState::Idle, true));
+    assert_eq!(count(&mut other).await, "1");
+
+    // One that takes the transaction with it leaves nothing to commit.
+    drop(console.run("insert into t values (2)"));
+    let lost = console.run("insert or rollback into t values (1)");
+    assert_eq!(ran(lost).await, TxState::Idle);
+    assert_eq!(count(&mut other).await, "1");
 }
 
 #[tokio::test]
@@ -201,15 +209,15 @@ async fn an_explain_runs_in_the_console_transaction() {
     let console = Console::start(Some(tab_on(&file).await));
     drop(console.transaction(TxRequest::SetMode(TxMode::Manual)));
 
-    // `explain (...)` is PostgreSQL's: SQLite refuses it, which fails the transaction
+    // `explain (...)` is PostgreSQL's: SQLite refuses it, and keeps the transaction
     // the explain opened on the console's session.
     let explained = console.explain("select 1");
     let commit = console.transaction(TxRequest::Commit);
 
     let report = explained.await.expect("answered").expect("there is a tab");
     assert!(report.plan.is_err());
-    assert_eq!(report.tx_state, TxState::Failed);
-    assert_eq!(done(commit).await, (TxState::Failed, false));
+    assert_eq!(report.tx_state, TxState::InTransaction);
+    assert_eq!(done(commit).await, (TxState::Idle, true));
 }
 
 /// A live check against the PostgreSQL container: a join that reaches one side by its

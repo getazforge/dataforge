@@ -3,10 +3,10 @@
 use gpui_kit::*;
 
 use super::tool_window::ToolWindow;
-use super::{CloseRequested, Windows};
+use super::{CloseRequested, ScriptRequested, Windows};
 use crate::backend::SourceKey;
 use crate::explorer::CompareRequested;
-use crate::structure_compare::{ScriptRequested, StructureApplied, StructureCompare};
+use crate::structure_compare::{StructureApplied, StructureCompare};
 
 /// A source and two of its schemas, in the order of their names: they can be swapped.
 type Pair = (SourceKey, [String; 2]);
@@ -66,14 +66,7 @@ impl Windows {
                     }),
                     cx.subscribe(panel, move |this, panel, script: &ScriptRequested, cx| {
                         let source = panel.read(cx).backend().clone();
-                        let (editors, script) = (this.editors.clone(), script.0.clone());
-                        // Fails only while the main window goes.
-                        let _ = this.main.update(cx, |_, window, cx| {
-                            window.activate_window();
-                            editors.update(cx, |editors, cx| {
-                                editors.open_script(script, source, window, cx);
-                            });
-                        });
+                        this.open_script(script.0.clone(), source, cx);
                         this.close_structure(number, cx);
                     }),
                 ]

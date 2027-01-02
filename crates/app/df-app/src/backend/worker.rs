@@ -11,7 +11,7 @@ use tokio::task::JoinSet;
 
 use super::{
     ActiveSource, BrowseCommand, Command, Opener, Reply, default_page_size, import::sample_file,
-    password::Passwords, query,
+    password::Questions, query,
 };
 
 pub(super) async fn serve(core: Core, mut commands: mpsc::UnboundedReceiver<Command>) {
@@ -51,7 +51,7 @@ pub(super) async fn serve(core: Core, mut commands: mpsc::UnboundedReceiver<Comm
 #[derive(Debug)]
 pub(super) struct Core {
     source: RwLock<ActiveSource>,
-    pub(super) passwords: Passwords,
+    pub(super) questions: Questions,
     /// Those open now, as the source's [`Backend`](super::Backend) lists them.
     pub(super) sessions: Arc<OpenSessions<Opener>>,
     pub(super) explorer: Mutex<Option<Explorer>>,
@@ -78,7 +78,7 @@ impl Core {
         Self {
             source: RwLock::new(source),
             // Nobody to ask until the sources put their own.
-            passwords: Passwords::nobody(),
+            questions: Questions::nobody(),
             sessions: Arc::default(),
             explorer: Mutex::default(),
             grid: Mutex::default(),
@@ -97,7 +97,7 @@ impl Core {
     /// The same source, with no session open.
     fn renewed(&self) -> Self {
         let mut core = Self::new(self.source());
-        core.passwords = self.passwords.renewed();
+        core.questions = self.questions.renewed();
         core.sessions = self.sessions.clone();
         core.page_size = self.page_size.clone();
         core
@@ -154,6 +154,7 @@ impl Core {
             BrowseCommand::Submit(from, reply) => answer(reply, self.submit(from).await),
             BrowseCommand::Revert(reply) => answer(reply, self.revert().await),
             BrowseCommand::Stage(staging, reply) => answer(reply, self.stage(staging).await),
+            BrowseCommand::Paste(rows, reply) => answer(reply, self.paste(rows).await),
             BrowseCommand::Preview(reply) => answer(reply, self.preview().await),
             BrowseCommand::CountRows(reply) => answer(reply, self.count_rows().await),
             BrowseCommand::Export(export, reply) => answer(reply, self.export_table(export).await),

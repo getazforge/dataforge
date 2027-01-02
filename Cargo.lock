@@ -365,6 +365,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "argon2"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "134c52ddac6d63c576bef8168db10c83c49c26444ecbc68060fef078925a901c"
+dependencies = [
+ "base64ct",
+ "blake2",
+ "cpufeatures 0.3.2",
+ "password-hash",
+]
+
+[[package]]
 name = "arraydeque"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -756,6 +768,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "bcrypt-pbkdf"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e573728da132683b9488acd528274c790e07fc06ff81ee29f9d8f8b1041e0"
+dependencies = [
+ "blowfish",
+ "pbkdf2 0.13.0",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -826,6 +849,15 @@ dependencies = [
  "radium",
  "tap",
  "wyz",
+]
+
+[[package]]
+name = "blake2"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5b5d4d889834ee8ecfc0f8426ad30faf7cdcb10f741a8e6d7224d95325479f6f"
+dependencies = [
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -900,6 +932,16 @@ dependencies = [
  "futures-io",
  "futures-lite",
  "piper",
+]
+
+[[package]]
+name = "blowfish"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62ce3946557b35e71d1bbe07ec385073ce9eda05043f95de134eb578fcf1a298"
+dependencies = [
+ "byteorder",
+ "cipher 0.5.3",
 ]
 
 [[package]]
@@ -1787,6 +1829,7 @@ dependencies = [
  "const-oid 0.9.6",
  "der_derive",
  "flagset",
+ "pem-rfc7468 0.7.0",
  "zeroize",
 ]
 
@@ -1797,7 +1840,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6a996a108feb8b427a6e12fcf6af4aa83409b79d72c15337d7741368131ee004"
 dependencies = [
  "const-oid 0.10.3",
- "pem-rfc7468",
+ "pem-rfc7468 1.0.0",
  "zeroize",
 ]
 
@@ -1873,13 +1916,14 @@ dependencies = [
 
 [[package]]
 name = "df-app"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "df-core",
  "df-driver-api",
  "df-icon",
  "df-sql",
+ "df-test-tls",
  "embed-resource",
  "forge-files",
  "forge-secrets",
@@ -1893,9 +1937,10 @@ dependencies = [
 
 [[package]]
 name = "df-cli"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
+ "async-trait",
  "df-core",
  "df-driver-api",
  "df-sql",
@@ -1907,7 +1952,7 @@ dependencies = [
 
 [[package]]
 name = "df-conformance"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "df-core",
@@ -1931,7 +1976,7 @@ dependencies = [
 
 [[package]]
 name = "df-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-trait",
  "df-driver-api",
@@ -1941,7 +1986,9 @@ dependencies = [
  "df-driver-postgres",
  "df-driver-redis",
  "df-driver-sqlite",
+ "df-driver-tls",
  "df-sql",
+ "df-test-tls",
  "forge-files",
  "forge-secrets",
  "forge-ssh",
@@ -1961,7 +2008,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-api"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-trait",
  "thiserror 2.0.21",
@@ -1969,7 +2016,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-mongodb"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-trait",
  "df-driver-api",
@@ -1982,7 +2029,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-mssql"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-trait",
  "df-driver-api",
@@ -1996,7 +2043,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-mysql"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-trait",
  "df-driver-api",
@@ -2008,12 +2055,13 @@ dependencies = [
 
 [[package]]
 name = "df-driver-postgres"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-trait",
  "bytes",
  "df-driver-api",
  "df-driver-tls",
+ "df-test-tls",
  "futures-util",
  "jiff 1.1.1",
  "tokio",
@@ -2024,12 +2072,13 @@ dependencies = [
 
 [[package]]
 name = "df-driver-redis"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-trait",
  "df-driver-api",
  "df-driver-tls",
  "df-sql",
+ "df-test-tls",
  "futures-util",
  "redis",
  "serde_json",
@@ -2039,7 +2088,7 @@ dependencies = [
 
 [[package]]
 name = "df-driver-sqlite"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-trait",
  "df-driver-api",
@@ -2050,24 +2099,28 @@ dependencies = [
 
 [[package]]
 name = "df-driver-tls"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "df-driver-api",
+ "df-test-tls",
  "rustls",
  "rustls-platform-verifier",
  "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "x509-cert",
 ]
 
 [[package]]
 name = "df-icon"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "image",
 ]
 
 [[package]]
 name = "df-mcp"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "df-core",
@@ -2081,9 +2134,17 @@ dependencies = [
 
 [[package]]
 name = "df-sql"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "df-test-tls"
+version = "0.1.3"
+dependencies = [
+ "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -2289,7 +2350,7 @@ dependencies = [
  "group",
  "hkdf 0.13.0",
  "hybrid-array",
- "pem-rfc7468",
+ "pem-rfc7468 1.0.0",
  "pkcs8",
  "rand_core 0.10.1",
  "sec1",
@@ -2717,11 +2778,11 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "forge-files"
-version = "0.1.2"
+version = "0.1.3"
 
 [[package]]
 name = "forge-log"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "forge-files",
  "thiserror 2.0.21",
@@ -2732,7 +2793,7 @@ dependencies = [
 
 [[package]]
 name = "forge-secrets"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "keyring",
  "thiserror 2.0.21",
@@ -2741,8 +2802,10 @@ dependencies = [
 
 [[package]]
 name = "forge-ssh"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
+ "forge-secrets",
+ "pkcs8",
  "russh",
  "thiserror 2.0.21",
  "tokio",
@@ -5332,6 +5395,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "md5"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ebb8d8732c6a6df3d8f032a82911cfc747e00efb95cc46e8d0acd5b5b88570c"
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6447,6 +6516,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "password-hash"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aab41826031698d6ffcd9cff78ef56ef998e39dc7e5067cdfebe373842d4723b"
+dependencies = [
+ "phc",
+]
+
+[[package]]
 name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6500,6 +6578,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "112d82ceb8c5bf524d9af484d4e4970c9fd5a0cc15ba14ad93dccd28873b0629"
 dependencies = [
  "digest 0.11.3",
+ "hmac 0.13.0",
+]
+
+[[package]]
+name = "pem-rfc7468"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "88b39c9bfcfc231068454382784bb460aae594343fb030d46e9f50a645418412"
+dependencies = [
+ "base64ct",
 ]
 
 [[package]]
@@ -6550,6 +6638,16 @@ dependencies = [
  "memmap2",
  "perf-event-data",
  "perf-event-open-sys2",
+]
+
+[[package]]
+name = "phc"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "44dc769b75f93afdddd8c7fa12d685292ddeff1e66f7f0f3a234cf1818afe892"
+dependencies = [
+ "base64ct",
+ "ctutils",
 ]
 
 [[package]]
@@ -6730,12 +6828,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkcs5"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63d440a804ec8d6fafbb6b84471e013286658d373248927692ab3366686220ca"
+dependencies = [
+ "aes 0.9.4",
+ "aes-gcm",
+ "cbc 0.2.1",
+ "der 0.8.3",
+ "pbkdf2 0.13.0",
+ "rand_core 0.10.1",
+ "scrypt",
+ "sha1 0.11.0",
+ "sha2 0.11.3",
+ "spki 0.8.1",
+]
+
+[[package]]
 name = "pkcs8"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "451913da69c775a56034ea8d9003d27ee8948e12443eae7c038ba100a4f21cb7"
 dependencies = [
  "der 0.8.3",
+ "pkcs5",
+ "rand_core 0.10.1",
  "spki 0.8.1",
 ]
 
@@ -7691,8 +7809,10 @@ dependencies = [
  "aes 0.9.4",
  "aws-lc-rs",
  "bitflags 2.13.2",
+ "block-padding 0.4.2",
  "byteorder",
  "bytes",
+ "cbc 0.2.1",
  "cipher 0.5.3",
  "crypto-bigint",
  "ctr",
@@ -7707,21 +7827,28 @@ dependencies = [
  "enum_dispatch",
  "futures",
  "getrandom 0.4.4",
+ "ghash",
  "hex-literal",
  "hmac 0.13.0",
  "inout 0.2.6",
  "log",
+ "md5",
  "p256",
  "p384",
  "p521",
  "pageant",
+ "pbkdf2 0.13.0",
  "pkcs1",
+ "pkcs5",
  "pkcs8",
+ "polyval",
  "rand 0.10.5",
  "rand_core 0.10.1",
  "rsa",
  "russh-cryptovec",
  "russh-util",
+ "salsa20",
+ "scrypt",
  "sec1",
  "sha2 0.11.3",
  "signature",
@@ -7732,6 +7859,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "typenum",
+ "universal-hash",
  "zeroize",
 ]
 
@@ -8014,6 +8142,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
+name = "salsa20"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f874456e72520ff1375a06c588eaf074b0f01f9e9e1aada45bd9b7954a6e42c"
+dependencies = [
+ "cfg-if",
+ "cipher 0.5.3",
+]
+
+[[package]]
 name = "same-file"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8093,6 +8231,18 @@ dependencies = [
  "objc-foundation",
  "objc_id",
  "once_cell",
+]
+
+[[package]]
+name = "scrypt"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d87af57419b594aa23fa95f09f0e06d80d84ba01c26148c43844cad6ff4485f0"
+dependencies = [
+ "cfg-if",
+ "pbkdf2 0.13.0",
+ "salsa20",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -8676,6 +8826,7 @@ dependencies = [
  "aes-gcm",
  "chacha20",
  "cipher 0.5.3",
+ "ctutils",
  "des",
  "poly1305",
  "ssh-encoding",
@@ -8704,7 +8855,7 @@ dependencies = [
  "crypto-bigint",
  "ctutils",
  "digest 0.11.3",
- "pem-rfc7468",
+ "pem-rfc7468 1.0.0",
  "ssh-derive",
  "zeroize",
 ]
@@ -8715,9 +8866,13 @@ version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4d3568b7d177c15e3bfe93292648d8178e02069367a4a59721a921e98b993260"
 dependencies = [
+ "argon2",
+ "bcrypt-pbkdf",
  "ctutils",
  "curve25519-dalek",
  "ed25519-dalek",
+ "hex",
+ "hmac 0.13.0",
  "ml-dsa",
  "p256",
  "p384",

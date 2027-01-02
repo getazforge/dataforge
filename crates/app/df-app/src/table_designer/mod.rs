@@ -3,6 +3,9 @@
 //! and stays as it is when the server refuses it.
 
 mod catalog;
+mod columns_grid;
+#[cfg(test)]
+mod console_tests;
 #[cfg(test)]
 mod edit_tests;
 mod foreign_key;
@@ -21,8 +24,9 @@ use df_driver_api::Engine;
 use gpui_kit::*;
 
 use crate::backend::Backend;
+use crate::console::Script;
 use crate::production::{self, Question};
-use crate::windows::CloseRequested;
+use crate::windows::{CloseRequested, ScriptRequested};
 use catalog::Catalog;
 use form::{Form, Slot};
 
@@ -79,6 +83,8 @@ pub struct TableDesigner {
 impl EventEmitter<CloseRequested> for TableDesigner {}
 
 impl EventEmitter<TableApplied> for TableDesigner {}
+
+impl EventEmitter<ScriptRequested> for TableDesigner {}
 
 impl TableDesigner {
     /// The table of `target` in `schema`, on the source of `backend`.
@@ -217,8 +223,8 @@ impl TableDesigner {
             return self.focus_handle.focus(window, cx);
         }
         let mut inputs = self.form.inputs.iter();
-        match inputs.find(|(_, input)| !input.read(cx).disabled) {
-            Some((_, input)) => input.read(cx).focus_handle(cx).focus(window, cx),
+        match inputs.find(|(_, _, input)| !input.read(cx).disabled) {
+            Some((_, _, input)) => input.read(cx).focus_handle(cx).focus(window, cx),
             None => self.tree_focus.focus(window, cx),
         }
     }
@@ -283,6 +289,16 @@ impl TableDesigner {
             .as_ref()
             .is_ok_and(|confirmation| confirmation.script().is_empty());
         (!empty).then_some(script)
+    }
+
+    fn open_in_console(&mut self, cx: &mut Context<Self>) {
+        let Some(Ok(confirmation)) = self.runnable() else {
+            return;
+        };
+        cx.emit(ScriptRequested(Script {
+            title: Some(format!("{}.sql", self.draft.name).into()),
+            text: confirmation.script().to_owned(),
+        }));
     }
 
     /// Runs the script shown, asking first on production, and anywhere about a change

@@ -28,6 +28,7 @@ impl Exposure {
             (Engine::MySql | Engine::MariaDb, _) | (_, SslMode::Disable) => {
                 Some(Self::NotEncrypted)
             }
+            (_, SslMode::Require) if config.trusted_certificate.is_some() => None,
             (_, SslMode::Require) => Some(Self::CertificateNotChecked),
             (_, SslMode::VerifyCa { .. } | SslMode::VerifyFull { .. }) => None,
         }
@@ -48,7 +49,7 @@ pub(crate) fn is_remote(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use df_driver_api::ConnectionConfig;
-    use forge_ssh::SshConfig;
+    use forge_ssh::{SshAuth, SshConfig};
 
     use super::*;
     use crate::ddl_source::DdlSource;
@@ -75,6 +76,7 @@ mod tests {
                 read_only: false,
                 ssl_mode,
                 properties: Vec::new(),
+                trusted_certificate: None,
             },
             password: None,
             application_name: None,
@@ -120,17 +122,32 @@ mod tests {
     }
 
     #[test]
+    fn a_trusted_certificate_is_checked_wherever_there_is_tls() {
+        for (mode, exposure) in [
+            (SslMode::Require, None),
+            (SslMode::Disable, Some(Exposure::NotEncrypted)),
+        ] {
+            let mut trusting = profile(Engine::Postgres, "db", mode);
+            trusting.config.trusted_certificate = Some("PEM".to_owned());
+            assert_eq!(Exposure::of(&trusting), exposure);
+        }
+    }
+
+    #[test]
     fn a_tunnel_protects_every_engine() {
         for engine in NETWORKED {
             for mode in [SslMode::Disable, SslMode::Require] {
                 let mut tunneled = profile(engine, "db", mode);
-                tunneled.ssh = Some(SshConfig {
-                    host: "bastion.test".to_owned(),
-                    port: 22,
-                    user: "ops".to_owned(),
-                    key_file: "id_ed25519".into(),
-                    known_hosts: "known_hosts".into(),
-                });
+                tunneled.ssh = Some(
+                    SshConfig {
+                        host: "bastion.test".to_owned(),
+                        port: 22,
+                        user: "ops".to_owned(),
+                        auth: SshAuth::KeyFile("id_ed25519".into()),
+                        known_hosts: "known_hosts".into(),
+                    }
+                    .into(),
+                );
                 assert_eq!(Exposure::of(&tunneled), None, "{engine}");
             }
         }

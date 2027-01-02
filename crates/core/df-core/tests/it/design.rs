@@ -229,6 +229,19 @@ impl Design<'_> {
         assert!(draft.in_primary_key(column(&draft, "number").id));
     }
 
+    /// Makes `edit` to a table whose primary key is `id`, an `auto_increment` column, and
+    /// says whether `id` is there after it and still is one.
+    pub async fn change_numbered_key(mut self, edit: fn(&mut TableDraft)) -> Option<bool> {
+        let mut draft = self.read().await;
+        assert!(column(&draft, "id").identity.is_some());
+        edit(&mut draft);
+        let draft = self.apply(draft).await;
+        assert_eq!(draft.changes(self.engine), [], "read is not changed");
+        let mut columns = draft.columns.iter();
+        let id = columns.find(|found| found.name == "id");
+        id.map(|id| id.identity.is_some())
+    }
+
     /// Removes the column `name` of a table with the index `by_name` on an expression.
     pub async fn remove_an_indexed_column(mut self) {
         let mut draft = self.read().await;
@@ -251,4 +264,49 @@ fn column<'d>(draft: &'d TableDraft, name: &str) -> &'d DraftColumn {
 
 fn names(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+/// An edit, what it does, and what [`Design::change_numbered_key`] says after it.
+type NumberedKeyEdit = (&'static str, fn(&mut TableDraft), Option<bool>);
+
+/// Edits that take the key of `id` away, in a table made by [`numbered_setup`].
+pub const NUMBERED_KEY_EDITS: [NumberedKeyEdit; 5] = [
+    (
+        "remove the column",
+        |draft| draft.remove(Part::Column, 0),
+        None,
+    ),
+    (
+        "lead a longer key",
+        |draft| draft.set_in_primary_key(draft.columns[1].id, true),
+        Some(true),
+    ),
+    (
+        "move the key and lead a unique one",
+        |draft| {
+            draft.keys[0].columns = vec![draft.columns[1].id];
+            let unique = draft.add(Part::Key);
+            draft.keys[unique].columns = vec![draft.columns[0].id];
+        },
+        Some(true),
+    ),
+    (
+        "move the key",
+        |draft| draft.keys[0].columns = vec![draft.columns[1].id],
+        Some(false),
+    ),
+    (
+        "come second in the key",
+        |draft| draft.keys[0].columns = vec![draft.columns[1].id, draft.columns[0].id],
+        Some(false),
+    ),
+];
+
+/// The statements that make `table` anew, with two rows and `id` numbered by its key.
+pub fn numbered_setup(table: &str) -> [String; 3] {
+    [
+        format!("drop table if exists {table}"),
+        format!("create table {table} (id int auto_increment primary key, n int not null)"),
+        format!("insert into {table} (n) values (10), (20)"),
+    ]
 }

@@ -15,7 +15,7 @@ use crate::output::OutputPanel;
 
 /// A window with only an explorer of `engine`, which lists the schema `s` and its table.
 /// The app has no MySQL data source, so the workspace cannot make one.
-pub(super) fn open(engine: Engine, cx: &mut TestAppContext) -> (Commands, &mut VisualTestContext) {
+pub(crate) fn open(engine: Engine, cx: &mut TestAppContext) -> (Commands, &mut VisualTestContext) {
     open_group(engine, "tables", cx)
 }
 

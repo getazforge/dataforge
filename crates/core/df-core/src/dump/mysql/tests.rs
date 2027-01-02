@@ -1,10 +1,11 @@
 use std::ffi::OsStr;
+use std::path::PathBuf;
 
 use forge_secrets::{MemoryStore, Secret, SecretRef};
-use forge_ssh::SshConfig;
+use forge_ssh::{SshAuth, SshConfig};
 
 use super::*;
-use crate::dump::{command_line, dump, restore, restore_command_line};
+use crate::dump::{command_line, dump, read_script, restore, restore_command_line};
 use crate::transfer::TableId;
 
 const PASSWORD: &str = r#"s3cret "Pass" \ # ;"#;
@@ -30,6 +31,7 @@ fn profile() -> (ConnectionProfile, MemoryStore) {
             read_only: false,
             ssl_mode: SslMode::Disable,
             properties: Vec::new(),
+            trusted_certificate: None,
         },
         password: Some(reference),
         application_name: None,
@@ -165,7 +167,8 @@ fn the_password_is_quoted_in_the_option_file() {
 
 #[test]
 fn the_option_file_is_private_and_removed_when_dropped() {
-    let file = OptionFile::create(Some("x")).expect("a writable temporary directory");
+    let file = PrivateFile::create("mysql.cnf", &contents(Some("x")))
+        .expect("a writable temporary directory");
     let path = file.path.clone();
     #[cfg(unix)]
     {
@@ -221,13 +224,16 @@ async fn a_failed_tool_shows_no_password_and_leaves_no_option_file() {
 async fn what_mysql_cannot_honour_starts_no_tool() {
     let (profile, secrets) = profile();
     let mut tunneled = profile.clone();
-    tunneled.ssh = Some(SshConfig {
-        host: "bastion".to_owned(),
-        port: 22,
-        user: "tunnel".to_owned(),
-        key_file: "id_ed25519".into(),
-        known_hosts: "known_hosts".into(),
-    });
+    tunneled.ssh = Some(
+        SshConfig {
+            host: "bastion".to_owned(),
+            port: 22,
+            user: "tunnel".to_owned(),
+            auth: SshAuth::KeyFile("id_ed25519".into()),
+            known_hosts: "known_hosts".into(),
+        }
+        .into(),
+    );
     let mut encrypted = profile.clone();
     encrypted.config.ssl_mode = SslMode::Require;
     let mut options = dump_options();
@@ -270,4 +276,22 @@ async fn a_read_only_connection_refuses_to_restore() {
     let options = RestoreOptions::mysql("copy", "in.sql");
     let result = restore(&profile, &secrets, &options, &mut |_| {}).await;
     assert!(matches!(result, Err(CoreError::ReadOnly(ref shown)) if shown.starts_with("mysql ")));
+}
+
+#[tokio::test]
+async fn a_script_that_changed_since_it_was_read_starts_no_mysql() {
+    let (profile, secrets) = profile();
+    let file = std::env::temp_dir().join(format!("df-use-{}.sql", std::process::id()));
+    std::fs::write(&file, "use a;\n").expect("a writable folder");
+    let mut options = RestoreOptions::mysql("copy", &file);
+    options.tool = "no-such-mysql".into();
+    let script = read_script(Engine::MySql, &options).await;
+    options.script = script.expect("it is read");
+    let same = restore(&profile, &secrets, &options, &mut |_| {}).await;
+    assert!(matches!(same, Err(CoreError::ToolNotStarted { .. })));
+
+    std::fs::write(&file, "use other;\n").expect("a writable folder");
+    let changed = restore(&profile, &secrets, &options, &mut |_| {}).await;
+    std::fs::remove_file(&file).expect("it was written");
+    assert!(matches!(changed, Err(CoreError::ScriptChanged(_))));
 }

@@ -2,18 +2,19 @@
 
 use df_core::CoreError;
 use df_driver_api::{
-    ColumnDefault, ColumnDefinition, ConstraintDefinition, IndexDefinition, TableDefinition,
+    ColumnDefault, ColumnDefinition, ConstraintDefinition, Engine, IndexDefinition, TableDefinition,
 };
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use tokio::sync::oneshot;
 
+use super::Target;
 use super::tests::{
-    click_box, create_request, designer_window, designers, keys, next_browse, press_node, script,
-    sent_nothing_to_run,
+    click_box, create_request, designer_window, designers, keys, next_browse, open_on, press_node,
+    script, sent_nothing_to_run,
 };
 use crate::backend::BrowseCommand;
-use crate::data_sources::tests::{label as node_label, type_text};
+use crate::data_sources::tests::{label as node_label, shows, type_text};
 use crate::explorer::tests::{
     Commands, choose, click, label, objects, open_listing, press, table_id,
 };
@@ -59,17 +60,23 @@ fn definition() -> TableDefinition {
 
 /// Answers the request for the table's definition.
 fn answer(commands: &mut Commands, cx: &mut VisualTestContext) {
+    answer_with(definition(), commands, cx);
+}
+
+fn answer_with(definition: TableDefinition, commands: &mut Commands, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     let BrowseCommand::TableDefinition(schema, table, reply) = next_browse(commands) else {
         panic!("expected the table to be read");
     };
     assert_eq!((schema.as_str(), table.as_str()), ("s", "t"));
-    reply.send(Ok(definition())).expect("the designer waits");
+    reply.send(Ok(definition)).expect("the designer waits");
     cx.run_until_parked();
 }
 
 /// "Edit table" on `s.t`, with its definition read.
-fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &'static mut VisualTestContext) {
+pub(super) fn open(
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, Commands, &'static mut VisualTestContext) {
     let (workspace, mut commands, cx) = open_listing(objects(), cx);
     choose(table_id(), "edit_table", cx);
     answer(&mut commands, cx);
@@ -257,4 +264,132 @@ fn a_table_has_one_designer_which_comes_to_the_front(cx: &mut TestAppContext) {
     assert!(cx.update(|window, _| window.is_window_active()));
     assert_eq!(script(cx), changed);
     assert_eq!(designers(&workspace, main).len(), 1);
+}
+
+/// The designer of `s.t` on an `engine` server, with the grid of its columns on screen.
+fn open_grid(engine: Engine, cx: &mut TestAppContext) -> &'static mut VisualTestContext {
+    open_grid_of(definition(), engine, cx)
+}
+
+fn open_grid_of(
+    definition: TableDefinition,
+    engine: Engine,
+    cx: &mut TestAppContext,
+) -> &'static mut VisualTestContext {
+    let target = Target::Table {
+        name: "t".to_owned(),
+        add: None,
+    };
+    let (mut commands, cx) = open_on(engine, target, cx);
+    answer_with(definition, &mut commands, cx);
+    press_node(1, cx);
+    cx
+}
+
+/// Replaces what the input has.
+fn retype(input: &'static str, text: &str, cx: &mut VisualTestContext) {
+    press(input, cx);
+    keys("secondary-a backspace", cx);
+    if !text.is_empty() {
+        type_text(text, cx);
+        // Closes what is offered.
+        keys("escape", cx);
+    }
+}
+
+/// What the grid of the columns says in the name at `row`.
+fn grid_name(row: usize, cx: &mut VisualTestContext) -> Option<String> {
+    node_label(("designer-grid-name", row), cx)
+}
+
+#[gpui_kit::test]
+fn an_edit_in_the_grid_is_the_edit_of_the_form(cx: &mut TestAppContext) {
+    for engine in [Engine::Postgres, Engine::Sqlite] {
+        let in_grid = open_grid(engine, cx);
+        retype("designer-type-1", "varchar(9)", in_grid);
+        retype("designer-default-1", "'y'", in_grid);
+        click_box(("designer-grid-not-null", 1), in_grid);
+        assert_eq!(grid_name(1, in_grid).as_deref(), Some("note (changed)"));
+
+        let in_form = open_grid(engine, cx);
+        press_node(3, in_form);
+        retype("designer-type", "varchar(9)", in_form);
+        retype("designer-default", "'y'", in_form);
+        press("designer-not-null", in_form);
+
+        let made = script(in_grid);
+        assert!(made.contains("varchar(9)"), "{engine:?}: {made}");
+        assert_eq!(made, script(in_form), "{engine:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_grid_marks_the_row_of_a_wrong_type(cx: &mut TestAppContext) {
+    let cx = open_grid(Engine::Postgres, cx);
+    retype("designer-type-1", "", cx);
+    assert_eq!(grid_name(0, cx).as_deref(), Some("id"));
+    assert_eq!(grid_name(1, cx).as_deref(), Some("note (wrong)"));
+
+    retype("designer-type-1", "text", cx);
+    assert_eq!(grid_name(1, cx).as_deref(), Some("note"));
+    assert_eq!(script(cx), "");
+}
+
+#[gpui_kit::test]
+fn the_type_of_the_grid_offers_the_types(cx: &mut TestAppContext) {
+    let cx = open_grid(Engine::Postgres, cx);
+    press("designer-type-0", cx);
+    keys("secondary-a", cx);
+    type_text("bigi", cx);
+    keys("enter", cx);
+    assert_eq!(script(cx), "alter table s.t alter column id type bigint;");
+}
+
+#[gpui_kit::test]
+fn a_name_of_the_grid_selects_its_column_removed_or_not(cx: &mut TestAppContext) {
+    let cx = open_grid(Engine::Postgres, cx);
+    click_box(("designer-grid-name", 1), cx);
+    // The form of the column is on screen, and the tools work on it.
+    assert!(shows("designer-name", cx));
+    press("designer-remove", cx);
+
+    press_node(1, cx);
+    assert_eq!(grid_name(1, cx).as_deref(), Some("note (removed)"));
+    assert!(!shows("designer-type-1", cx), "nothing of it is edited");
+    click_box(("designer-grid-name", 1), cx);
+    press("designer-restore", cx);
+    press_node(1, cx);
+    assert_eq!(grid_name(1, cx).as_deref(), Some("note"));
+}
+
+#[gpui_kit::test]
+fn tab_walks_a_grid_longer_than_the_window(cx: &mut TestAppContext) {
+    let columns = (0..40).map(|at| ColumnDefinition {
+        name: format!("c{at}"),
+        type_name: "text".to_owned(),
+        ..ColumnDefinition::default()
+    });
+    let long = TableDefinition {
+        columns: columns.collect(),
+        ..TableDefinition::default()
+    };
+    let cx = open_grid_of(long, Engine::Postgres, cx);
+    assert!(
+        !shows("designer-type-30", cx),
+        "only what is in sight is drawn"
+    );
+
+    // A row has its type, its box, its default and its comment to stop at.
+    press("designer-type-0", cx);
+    for _ in 0..4 * 30 {
+        keys("tab", cx);
+    }
+    type_text("x", cx);
+    assert_eq!(grid_name(30, cx).as_deref(), Some("c30 (changed)"));
+
+    for _ in 0..4 * 25 {
+        keys("shift-tab", cx);
+    }
+    type_text("x", cx);
+    assert_eq!(grid_name(5, cx).as_deref(), Some("c5 (changed)"));
 }

@@ -13,6 +13,7 @@ mod postgres;
 mod reader;
 mod report;
 mod rows;
+mod sqlite;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,6 +27,7 @@ pub(crate) use insert::{Insert, STATEMENT_BYTES, Written};
 use mapping::Mapping;
 use reader::Reader;
 pub(crate) use reader::Record;
+pub use reader::records;
 pub use report::{ImportReport, REJECTIONS_KEPT, Rejection};
 use rows::Target;
 

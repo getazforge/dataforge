@@ -17,7 +17,7 @@ pub(crate) async fn describe(
     schema: &str,
     table: &str,
 ) -> Result<TableDetails, DriverError> {
-    let Some((object, ordinary)) = find(session, schema, table).await? else {
+    let Some((object, ordinary, _)) = find(session, schema, table).await? else {
         return Ok(TableDetails::default());
     };
     let columns = column::details(session, &object).await?;
@@ -60,7 +60,7 @@ pub(crate) async fn referencing_keys(
     schema: &str,
     table: &str,
 ) -> Result<Vec<ReferencingKey>, DriverError> {
-    let Some((object, _)) = find(session, schema, table).await? else {
+    let Some((object, ..)) = find(session, schema, table).await? else {
         return Ok(Vec::new());
     };
     let rows = constraint::referencing_keys(session, &object).await?;

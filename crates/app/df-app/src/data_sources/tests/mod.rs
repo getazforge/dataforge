@@ -11,6 +11,8 @@ mod password;
 mod paste;
 mod properties;
 mod sections;
+mod ssh;
+mod trusted;
 mod url;
 mod window;
 
@@ -235,6 +237,7 @@ pub(super) fn save(folder: &Folder, names: &[&str]) {
                     read_only: true,
                     ssl_mode: Default::default(),
                     properties: Vec::new(),
+                    trusted_certificate: None,
                 },
                 password: None,
                 application_name: None,

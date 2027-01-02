@@ -26,6 +26,7 @@ async fn core(folder: &Folder) -> Core {
         read_only: false,
         ssl_mode: SslMode::Disable,
         properties: Default::default(),
+        trusted_certificate: None,
     };
     let saved = SavedProfile {
         profile: ConnectionProfile {

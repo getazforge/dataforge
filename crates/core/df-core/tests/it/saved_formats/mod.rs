@@ -20,7 +20,7 @@ use df_driver_api::SslMode;
 use forge_secrets::MemoryStore;
 use serde_json::Value;
 
-const VERSIONS: [&str; 2] = ["v0.1.0", "v0.1.1"];
+const VERSIONS: [&str; 3] = ["v0.1.0", "v0.1.1", "v0.1.2"];
 
 /// A copy of a fixture to load and save over, removed when dropped. The second path is the
 /// fixture itself.
@@ -143,6 +143,24 @@ fn profiles() {
     }
 }
 
+/// The certificate came after these versions, as one more member of the file.
+#[test]
+fn a_certificate_trusted_later_is_added_to_the_file() {
+    for version in VERSIONS {
+        let folder = Folder::new(version, "trusted");
+        let store = profile_store(&folder);
+        let mut expected = profiles::profiles();
+        for (saved, _) in &mut expected {
+            let config = &mut saved.profile.config;
+            let name = config.name.clone();
+            store.trust_certificate(&name, config, "PEM").expect("kept");
+            config.trusted_certificate = Some("PEM".into());
+        }
+        assert_eq!(store.load_listed().expect("profiles"), expected);
+        folder.assert_kept();
+    }
+}
+
 #[test]
 fn a_source_saved_with_ssl_off_stays_off_when_edited() {
     for version in VERSIONS {
@@ -210,7 +228,7 @@ fn project() {
         let tabs = project::tabs(file.expect("a query file"));
         let check = || {
             assert_eq!(store.load_tabs(name).expect("tabs"), tabs);
-            // These versions had one pane.
+            // None of them was saved with two panes.
             assert_eq!(store.load_split(name).expect("split"), None);
             assert_eq!(
                 store.load_docks(name).expect("docks"),

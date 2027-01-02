@@ -5,6 +5,7 @@ use df_driver_api::Engine;
 
 use super::view_ddl::{config, run, session};
 use crate::design::{Design, setup};
+use crate::guard::DropGuard;
 
 #[tokio::test]
 async fn a_table_takes_every_change_of_its_draft() {
@@ -12,8 +13,12 @@ async fn a_table_takes_every_change_of_its_draft() {
         return;
     };
     let schema = format!("df_it_design_{}", std::process::id());
-    let drop = format!("drop schema if exists {schema} cascade");
-    run(&mut catalog, &drop).await;
+    let _guard = DropGuard::schema(&schema);
+    run(
+        &mut catalog,
+        &format!("drop schema if exists {schema} cascade"),
+    )
+    .await;
     run(&mut catalog, &format!("create schema {schema}")).await;
     for statement in setup(&schema, "p", "t") {
         run(&mut catalog, &statement).await;
@@ -61,6 +66,4 @@ async fn a_table_takes_every_change_of_its_draft() {
         table: "n",
     };
     design.number_columns().await;
-
-    run(&mut catalog, &drop).await;
 }

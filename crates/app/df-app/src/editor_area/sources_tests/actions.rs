@@ -275,3 +275,28 @@ fn quitting_asks_about_what_is_open_on_every_source(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.cx.windows().is_empty());
 }
+
+#[gpui_kit::test]
+fn the_log_names_the_source_each_statement_was_sent_to(cx: &mut TestAppContext) {
+    let (workspace, [mut north, mut south], cx) = open(cx);
+    write(&workspace, CHANGE, cx);
+    click("run", cx);
+    let sent_north = run_reply(asked(&mut north, cx));
+    choose_source(1, cx);
+    click("run", cx);
+    let sent_south = run_reply(asked(&mut south, cx));
+
+    for reply in [sent_north, sent_south] {
+        let refused = CoreError::UnexpectedResult("refused".into());
+        reply.send(Err(refused)).expect("the console waits");
+        cx.run_until_parked();
+    }
+
+    let sources = workspace.read_with(cx, |workspace, cx| {
+        let console = workspace.output().read(cx).console();
+        let entries = console.expect("a console shows").read(cx).log().entries();
+        let sources = entries.iter().map(|entry| entry.source.clone());
+        sources.collect::<Vec<_>>()
+    });
+    assert_eq!(sources, ["north", "south"]);
+}
