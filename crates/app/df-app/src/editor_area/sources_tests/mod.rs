@@ -3,6 +3,7 @@
 
 mod actions;
 mod connections;
+mod diagrams;
 mod menu;
 mod saved;
 mod sessions;

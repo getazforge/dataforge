@@ -67,8 +67,8 @@ const KEYS_HEIGHT: DefiniteLength = relative(0.7);
 /// A new query was chosen, on this source.
 pub struct NewQueryRequested(pub Backend);
 
-/// A new query file was chosen.
-pub struct NewQueryFileRequested;
+/// A new query file was chosen, for this source.
+pub struct NewQueryFileRequested(pub Backend);
 
 /// The data sources are to be edited, starting with this one.
 pub struct DataSourcesRequested(pub String);
