@@ -7,6 +7,9 @@ use tokio::sync::oneshot;
 use crate::link::{Link, Request, Requests};
 use crate::{decode, error};
 
+/// The most rows a stream reads ahead to name the columns that have no declared type.
+const NAMING_ROWS: usize = 1_000;
+
 /// Runs one statement with `params` bound to its placeholders, in order.
 pub(crate) fn run(
     conn: &Connection,
@@ -64,6 +67,7 @@ fn read_rows(
         .map_err(error::from_sqlite)?;
     while let Some(row) = rows.next().map_err(error::from_sqlite)? {
         if result.rows.len() < max_rows {
+            decode::name_untyped(row, &mut result.columns);
             result.rows.push(decode::text_row(row, width)?);
         } else {
             result.has_more = true;
@@ -119,8 +123,7 @@ fn stream(
             return;
         }
     };
-    let columns = columns(&statement);
-    let width = columns.len();
+    let mut columns = columns(&statement);
     let mut rows = match statement.query([]) {
         Ok(rows) => rows,
         Err(e) => {
@@ -128,27 +131,53 @@ fn stream(
             return;
         }
     };
-    if started.send(Ok(columns)).is_err() {
-        return;
-    }
     // Stepping a finished statement again would restart it.
     let mut finished = false;
+    // The columns are sent before any batch is asked for, so those without a declared
+    // type are named from rows read now and held for the first batch.
+    let mut held = Ok(Vec::new());
+    while let Ok(ahead) = &mut held
+        && !finished
+        && ahead.len() < NAMING_ROWS
+        && columns.iter().any(|column| column.type_name.is_empty())
+    {
+        match read_batch(&mut rows, &mut columns, 1, &mut finished) {
+            Ok(row) => ahead.extend(row),
+            // The first batch reports it.
+            Err(e) => {
+                held = Err(e);
+                finished = true;
+            }
+        }
+    }
+    if started.send(Ok(columns.clone())).is_err() {
+        return;
+    }
     while let Some(Request::Batch(max, reply)) = inbox.blocking_recv() {
-        let batch = read_batch(&mut rows, width, max, &mut finished);
+        let batch = std::mem::replace(&mut held, Ok(Vec::new())).and_then(|mut batch| {
+            let later = batch.split_off(max.min(batch.len()));
+            let more = read_batch(&mut rows, &mut columns, max - batch.len(), &mut finished)?;
+            batch.extend(more);
+            held = Ok(later);
+            Ok(batch)
+        });
         let _ = reply.send(batch);
     }
 }
 
 fn read_batch(
     rows: &mut Rows<'_>,
-    width: usize,
+    columns: &mut [Column],
     max: usize,
     finished: &mut bool,
 ) -> Result<Vec<Row>, DriverError> {
     let mut batch = Vec::with_capacity(max.min(4096));
     while batch.len() < max && !*finished {
         match rows.next().map_err(error::from_sqlite)? {
-            Some(row) => batch.push(decode::text_row(row, width)?),
+            Some(row) => {
+                decode::name_untyped(row, columns);
+                batch.push(decode::text_row(row, columns.len())?);
+            }
             None => *finished = true,
         }
     }
@@ -175,7 +204,8 @@ impl Drop for SqliteRowStream<'_> {
     }
 }
 
-/// The declared type is only a hint: each value has its own. Expressions have none.
+/// The declared type is only a hint: each value has its own. Expressions have none, and
+/// are named by [`decode::name_untyped`] as rows are read.
 fn columns(statement: &Statement<'_>) -> Vec<Column> {
     statement
         .columns()
