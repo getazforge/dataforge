@@ -22,15 +22,12 @@ use crate::backend::{Backend, StructureRequest};
 use crate::console::Script;
 use crate::highlighter::highlight;
 use crate::production;
-use crate::windows::CloseRequested;
+use crate::windows::{CloseRequested, ScriptRequested};
 pub use picker::pick_target;
 use rows::Row;
 
 /// The script ran in this schema.
 pub struct StructureApplied(pub String);
-
-/// The script is to be opened in a console.
-pub struct ScriptRequested(pub Script);
 
 enum Reading {
     Comparing { _under_way: Comparing },
