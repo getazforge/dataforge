@@ -1940,6 +1940,7 @@ name = "df-cli"
 version = "0.1.3"
 dependencies = [
  "anyhow",
+ "async-trait",
  "df-core",
  "df-driver-api",
  "df-sql",

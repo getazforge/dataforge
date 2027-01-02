@@ -94,6 +94,10 @@ impl ConsoleOutput {
         self.grid.read(cx).engine(cx)
     }
 
+    fn source_name(&self, cx: &App) -> String {
+        self.grid.read(cx).source_name(cx)
+    }
+
     pub fn view(&self) -> View {
         self.view
     }
@@ -151,10 +155,12 @@ impl ConsoleOutput {
     ) {
         self.running += 1;
         cx.notify();
+        // The console may be on another source by the end.
+        let source = self.source_name(cx);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             // The console may have closed while it ran.
-            let _ = this.update(cx, |this, cx| this.finish(&sql, answer, cx));
+            let _ = this.update(cx, |this, cx| this.finish(&source, &sql, answer, cx));
         })
         .detach();
     }
@@ -169,13 +175,14 @@ impl ConsoleOutput {
     ) {
         self.running += 1;
         cx.notify();
+        let source = self.source_name(cx);
         cx.spawn_in(window, async move |this, cx| {
             let plan = answer
                 .await
                 .and_then(|report| report.plan.map_err(|err| err.to_string()));
             // The console may have closed while it ran.
             let _ = this.update_in(cx, |this, window, cx| {
-                this.finish_plan(&sql, plan, window, cx)
+                this.finish_plan(&source, &sql, plan, window, cx)
             });
         })
         .detach();
@@ -183,6 +190,7 @@ impl ConsoleOutput {
 
     fn finish_plan(
         &mut self,
+        source: &str,
         sql: &str,
         plan: Result<Plan, String>,
         window: &mut Window,
@@ -195,7 +203,7 @@ impl ConsoleOutput {
                 let tree = match tree {
                     Ok(root) => Some(root),
                     Err(error) => {
-                        self.log_failure(sql, error.to_string());
+                        self.log_failure(source, sql, error.to_string());
                         None
                     }
                 };
@@ -203,15 +211,16 @@ impl ConsoleOutput {
                 self.select(View::Plan, cx);
             }
             Err(error) => {
-                self.log_failure(sql, error);
+                self.log_failure(source, sql, error);
                 self.select(View::Messages, cx);
             }
         }
     }
 
-    fn log_failure(&mut self, sql: &str, error: String) {
+    fn log_failure(&mut self, source: &str, sql: &str, error: String) {
         let logged = self.log.entries().len();
-        self.log.record_failure(SystemTime::now(), sql, error);
+        self.log
+            .record_failure(SystemTime::now(), source, sql, error);
         self.list_entries_from(logged);
     }
 
@@ -219,7 +228,9 @@ impl ConsoleOutput {
     pub fn record_action(&mut self, action: &str, error: Option<String>, cx: &mut Context<Self>) {
         let failed = error.is_some();
         let logged = self.log.entries().len();
-        self.log.record_action(SystemTime::now(), action, error);
+        let source = self.source_name(cx);
+        self.log
+            .record_action(SystemTime::now(), &source, action, error);
         self.list_entries_from(logged);
         if failed {
             self.select(View::Messages, cx);
@@ -238,13 +249,19 @@ impl ConsoleOutput {
 
     /// A run's rows replace the unpinned result tabs, or add to all of them when the
     /// console asks for new ones; a run without rows leaves them.
-    fn finish(&mut self, sql: &str, answer: Result<RunReport, String>, cx: &mut Context<Self>) {
+    fn finish(
+        &mut self,
+        source: &str,
+        sql: &str,
+        answer: Result<RunReport, String>,
+        cx: &mut Context<Self>,
+    ) {
         self.running -= 1;
         let logged = self.log.entries().len();
         let mut view = View::Messages;
         match answer {
             Ok(report) => {
-                self.log.record(&report);
+                self.log.record(source, &report);
                 let failed = report.run.failed() > 0;
                 let has_rows = report
                     .run
@@ -264,7 +281,9 @@ impl ConsoleOutput {
                     }
                 }
             }
-            Err(error) => self.log.record_failure(SystemTime::now(), sql, error),
+            Err(error) => self
+                .log
+                .record_failure(SystemTime::now(), source, sql, error),
         }
         self.list_entries_from(logged);
         self.select(view, cx);
@@ -299,6 +318,12 @@ fn entry_row(ix: usize, entry: &LogEntry, cx: &App) -> AnyElement {
     let header = h_flex()
         .gap_3()
         .child(div().text_color(muted).child(log::clock(entry.started)))
+        .children((!entry.source.is_empty()).then(|| {
+            div()
+                .flex_shrink_0()
+                .text_color(muted)
+                .child(entry.source.clone())
+        }))
         .child(div().min_w_0().truncate().child(entry.statement.clone()))
         .child(
             div()
