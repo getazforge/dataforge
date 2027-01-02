@@ -7,7 +7,8 @@ mod table_actions;
 use std::fs;
 use std::path::PathBuf;
 
-use df_core::{ConfirmAnswer, ObjectAction, QueryTab, ScriptConfirmation, TxEnd, TxMode};
+use df_core::export::{ExportOptions, to_writer};
+use df_core::{ConfirmAnswer, Format, ObjectAction, QueryTab, ScriptConfirmation, TxEnd, TxMode};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, Session, SslMode};
 use df_driver_sqlite::{SqliteSession, connect};
 
@@ -79,6 +80,27 @@ impl Database {
         // Leftovers are in the build directory.
         let _ = fs::remove_dir_all(&self.dir);
     }
+}
+
+#[tokio::test]
+async fn json_writes_the_numbers_of_expressions_as_numbers() {
+    let mut db = Database::create("json", &[]).await;
+    let mut json = Vec::new();
+    let options = ExportOptions {
+        format: Format::Json,
+        header: true,
+    };
+    db.tab
+        .stream_read("select count(*), 1.5, 'x'", async |rows| {
+            to_writer(rows, &mut json, options).await
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(json).unwrap(),
+        "[\n  {\n    \"count(*)\": 1,\n    \"1.5\": 1.5,\n    \"'x'\": \"x\"\n  }\n]\n"
+    );
+    db.remove();
 }
 
 fn row(cells: &[&str]) -> Row {
