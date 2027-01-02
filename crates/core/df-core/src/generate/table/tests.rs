@@ -1,4 +1,4 @@
-use df_driver_api::IndexDefinition;
+use df_driver_api::{IdentityOptions, IndexDefinition};
 
 use super::*;
 
@@ -84,6 +84,53 @@ fn writes_each_column_clause() {
         let built = column(&definition);
         assert_eq!(built.data_type, expected);
         assert_eq!(built.not_null, definition.not_null);
+    }
+}
+
+#[test]
+fn writes_the_identity_options_the_server_would_not_pick() {
+    const INT: i128 = i32::MAX as i128;
+    const BIG: i128 = i64::MAX as i128;
+    // Type, start, step, bounds.
+    let cases = [
+        (("integer", 1, 1, (1, INT)), ""),
+        (("smallint", 1, 1, (1, 32767)), ""),
+        (("bigint", 1, 1, (1, BIG)), ""),
+        (
+            ("integer", 100, 5, (1, INT)),
+            " (start with 100 increment by 5)",
+        ),
+        (
+            ("bigint", 20, 1, (10, 900)),
+            " (start with 20 minvalue 10 maxvalue 900)",
+        ),
+        // The first number is the bound the numbers leave from.
+        (("integer", 10, 1, (10, INT)), " (minvalue 10)"),
+        (
+            ("integer", 1, 1, (-10, INT)),
+            " (start with 1 minvalue -10)",
+        ),
+        (("integer", -1, -1, (-INT - 1, -1)), " (increment by -1)"),
+        (
+            ("integer", 50, -2, (-50, 50)),
+            " (increment by -2 minvalue -50 maxvalue 50)",
+        ),
+        // The greatest of another type is a bound like any other.
+        (("bigint", 1, 1, (1, INT)), " (maxvalue 2147483647)"),
+    ];
+    for ((type_name, start, step, bounds), options) in cases {
+        let built = column(&ColumnDefinition {
+            identity: Some(IdentityOptions {
+                start,
+                step,
+                bounds: Some(bounds),
+            }),
+            ..column_of(type_name, true, ColumnDefault::Identity { always: true })
+        });
+        assert_eq!(
+            built.data_type,
+            format!("{type_name} generated always as identity{options}")
+        );
     }
 }
 
