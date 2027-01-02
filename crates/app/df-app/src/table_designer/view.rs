@@ -43,11 +43,16 @@ impl TableDesigner {
             );
             script_block("designer-script", text, cx)
         });
+        let open = Button::new("designer-open")
+            .small()
+            .label("Open in console")
+            .disabled(!matches!(self.runnable(), Some(Ok(_))))
+            .on_click(cx.listener(|this, _, _, cx| this.open_in_console(cx)));
         v_flex()
             .flex_none()
             .items_start()
             .gap_1()
-            .child(toggle)
+            .child(h_flex().gap_2().child(toggle).child(open))
             .children(script.map(|script| div().w_full().child(script)))
     }
 

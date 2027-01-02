@@ -8,11 +8,15 @@ use gpui_kit::*;
 use super::Windows;
 use super::frame::Frame;
 use super::place;
+use crate::console::Script;
 use crate::notifications::{Level, Notice, notify};
 use crate::title_bar::window_options;
 
 /// The window was asked to close: by its button, by Escape or by what it shows.
 pub struct CloseRequested;
+
+/// A script of the window is to be opened in a console.
+pub struct ScriptRequested(pub Script);
 
 /// What a window of its own shows.
 pub trait WindowView: Render + Focusable + EventEmitter<CloseRequested> {
