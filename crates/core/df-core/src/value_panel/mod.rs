@@ -141,12 +141,7 @@ impl ValuePanel {
             .iter()
             .find(|c| c.name == column)
             .ok_or_else(|| CoreError::UnknownColumn(column.to_owned()))?;
-        let binary = match engine {
-            Engine::MySql | Engine::MariaDb => {
-                bytes::byte_type(engine, &details.columns, column).is_some()
-            }
-            _ => info.type_name == "bytea",
-        };
+        let binary = bytes::is_binary(engine, &info.type_name);
         let quote = quote_for(engine);
         let cell = Cell {
             engine,
