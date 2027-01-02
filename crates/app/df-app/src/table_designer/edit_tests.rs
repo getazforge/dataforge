@@ -74,7 +74,9 @@ fn answer_with(definition: TableDefinition, commands: &mut Commands, cx: &mut Vi
 }
 
 /// "Edit table" on `s.t`, with its definition read.
-fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, Commands, &'static mut VisualTestContext) {
+pub(super) fn open(
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, Commands, &'static mut VisualTestContext) {
     let (workspace, mut commands, cx) = open_listing(objects(), cx);
     choose(table_id(), "edit_table", cx);
     answer(&mut commands, cx);

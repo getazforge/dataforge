@@ -169,7 +169,7 @@ impl PaletteHost {
             }
             Some(AppCommand::Settings) => self
                 .windows
-                .update(cx, |windows, cx| windows.open_settings(cx)),
+                .update(cx, |windows, cx| windows.open_settings(None, cx)),
             Some(AppCommand::DataSources) => self
                 .windows
                 .update(cx, |windows, cx| windows.open_data_sources(cx)),

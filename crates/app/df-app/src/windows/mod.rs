@@ -17,7 +17,8 @@ use std::path::PathBuf;
 
 use gpui_kit::*;
 
-use crate::backend::Sources;
+use crate::backend::{Backend, Sources};
+use crate::console::Script;
 use crate::data_sources::Then;
 use crate::editor_area::EditorArea;
 use crate::explorer::ExplorerPanel;
@@ -25,7 +26,7 @@ use crate::palette::QuitRequested;
 use crate::settings_page::SettingsPanel;
 pub use frame::{bind_keys, keep_focus};
 use tool_window::ToolWindow;
-pub use tool_window::{CloseRequested, WindowView};
+pub use tool_window::{CloseRequested, ScriptRequested, WindowView};
 
 /// Opens the windows of a project and knows which are open.
 pub struct Windows {
@@ -76,6 +77,18 @@ impl Windows {
         self.change_lets_close(then, cx)
             && self.sources_let_close(then, cx)
             && self.designs_let_close(then, cx)
+    }
+
+    /// Opens `script` in a new console of `source`, in the main window.
+    fn open_script(&self, script: Script, source: Backend, cx: &mut Context<Self>) {
+        let editors = self.editors.clone();
+        // Fails only while the main window goes.
+        let _ = self.main.update(cx, |_, window, cx| {
+            window.activate_window();
+            editors.update(cx, |editors, cx| {
+                editors.open_script(script, source, window, cx);
+            });
+        });
     }
 
     /// Closes every window, with whatever is unsaved in it.

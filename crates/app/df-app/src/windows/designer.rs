@@ -7,7 +7,7 @@ use gpui_kit::component::WindowExt;
 use gpui_kit::*;
 
 use super::tool_window::{ToolWindow, subscribe_in};
-use super::{CloseRequested, Windows};
+use super::{CloseRequested, ScriptRequested, Windows};
 use crate::backend::SourceKey;
 use crate::data_sources::Then;
 use crate::editor_area::ask_about_pending;
@@ -100,6 +100,10 @@ impl Windows {
                             explorer.list_schema(source, applied.0.clone(), cx);
                         });
                         this.remove_designer(number, cx);
+                    }),
+                    cx.subscribe(panel, move |this, panel, script: &ScriptRequested, cx| {
+                        let source = panel.read(cx).backend().clone();
+                        this.open_script(script.0.clone(), source, cx);
                     }),
                 ]
             },

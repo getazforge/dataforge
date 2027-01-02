@@ -337,9 +337,9 @@ impl Render for Workspace {
                 this.palette
                     .update(cx, |palette, cx| palette.open("@", window, cx));
             }))
-            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
+            .on_action(cx.listener(|this, open: &OpenSettings, _, cx| {
                 this.windows
-                    .update(cx, |windows, cx| windows.open_settings(cx));
+                    .update(cx, |windows, cx| windows.open_settings(open.0, cx));
             }))
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.quit(window, cx)))
             .on_action(cx.listener(|this, _: &EditTable, window, cx| {

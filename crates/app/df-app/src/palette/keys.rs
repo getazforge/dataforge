@@ -9,7 +9,12 @@ use crate::shortcuts::bind;
 pub(super) use crate::shortcuts::keystrokes;
 use crate::tool_window;
 
-actions!(palette, [OpenCommands, OpenObjects, OpenSettings, Quit]);
+actions!(palette, [OpenCommands, OpenObjects, Quit]);
+
+/// Opens the settings on this page, or as they were left.
+#[derive(Clone, PartialEq, gpui_kit::Action)]
+#[action(namespace = palette, no_json)]
+pub struct OpenSettings(pub Option<&'static str>);
 
 /// The key context of the element that handles them.
 pub const CONTEXT: &str = "Workspace";
@@ -20,6 +25,6 @@ pub fn bind_keys(cx: &mut App) {
     tool_window::bind_keys(CONTEXT, cx);
     bind(Action::FindAction, OpenCommands, CONTEXT, cx);
     bind(Action::FindObject, OpenObjects, CONTEXT, cx);
-    bind(Action::Settings, OpenSettings, CONTEXT, cx);
+    bind(Action::Settings, OpenSettings(None), CONTEXT, cx);
     bind(Action::Quit, Quit, CONTEXT, cx);
 }

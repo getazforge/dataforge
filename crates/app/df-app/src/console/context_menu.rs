@@ -3,6 +3,8 @@
 
 use df_core::commands;
 use df_core::keymap::{Chord, Key};
+use df_core::settings::QUERY_EXECUTION;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::input::SelectAll;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
@@ -10,6 +12,7 @@ use gpui_kit::*;
 use super::ConsolePanel;
 use super::commands::{Available, ConsoleCommand};
 use crate::focus::EditCommand;
+use crate::palette::OpenSettings;
 use crate::popup::{self, after_menu, command_icon, command_item, menu_item};
 use crate::preferences;
 use crate::query_history::ShowQueryHistory;
@@ -79,12 +82,20 @@ impl Builder {
         } else {
             menu
         };
-        menu.separator().item(self.edit(
-            "query-history",
-            "Query history",
-            Chord::ctrl_alt(Key::Char('E')),
-            ShowQueryHistory,
-        ))
+        let settings = menu_item(
+            "console-settings",
+            "Settings",
+            Some(IconName::Settings),
+            None,
+        );
+        menu.separator()
+            .item(self.edit(
+                "query-history",
+                "Query history",
+                Chord::ctrl_alt(Key::Char('E')),
+                ShowQueryHistory,
+            ))
+            .item(self.sends(settings, Box::new(OpenSettings(Some(QUERY_EXECUTION)))))
     }
 
     /// An item for each of these commands of the registry.
