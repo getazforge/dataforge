@@ -21,7 +21,7 @@ pub(crate) struct Scripted {
     pub(crate) details: Option<TableDetails>,
     pub(crate) objects: SchemaObjects,
     pub(crate) defaults: Option<SchemaDefaults>,
-    /// Views whose definition the driver refuses.
+    /// Tables and views whose definition the driver refuses.
     pub(crate) refused: Vec<String>,
     /// The definition of each table and materialized view, by name.
     pub(crate) tables: Vec<(String, TableDefinition)>,
@@ -124,6 +124,10 @@ impl Session for Scripted {
         _schema: &str,
         table: &str,
     ) -> Result<Option<TableDefinition>, DriverError> {
+        if self.refused.iter().any(|name| name == table) {
+            let message = format!("the table {table} is refused");
+            return Err(DriverError::new(ErrorKind::Unsupported, message));
+        }
         let found = self.tables.iter().find(|(name, _)| name == table);
         Ok(found.map(|(_, definition)| definition.clone()))
     }

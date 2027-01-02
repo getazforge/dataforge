@@ -24,6 +24,24 @@ pub struct DriverError {
     pub hint: Option<String>,
     /// 1-based character position in the statement.
     pub position: Option<u32>,
+    /// The server's certificate, when the connection failed because it did not pass the
+    /// checks and the user may still choose to trust it.
+    pub refused_certificate: Option<Box<ServerCertificate>>,
+}
+
+/// A certificate as the user is asked about it. What it says of itself is not verified.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerCertificate {
+    /// Why it was refused.
+    pub reason: String,
+    /// The SHA-256 of its DER, as `openssl x509 -fingerprint` prints it.
+    pub fingerprint: String,
+    pub subject: String,
+    pub issuer: String,
+    pub not_before: String,
+    pub not_after: String,
+    /// What [`trusted_certificate`](crate::ConnectionConfig::trusted_certificate) takes.
+    pub pem: String,
 }
 
 impl DriverError {
@@ -35,6 +53,7 @@ impl DriverError {
             detail: None,
             hint: None,
             position: None,
+            refused_certificate: None,
         }
     }
 }

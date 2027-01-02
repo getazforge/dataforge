@@ -95,7 +95,7 @@ fn a_run_in_sight_or_stopped_says_nothing(cx: &mut TestAppContext) {
     click("run", cx);
     click("new-console", cx);
     let cancelled = DriverError::new(ErrorKind::Cancelled, "cancelled");
-    finish(Err(CoreError::Driver(cancelled)), &mut commands, cx);
+    finish(Err(CoreError::from(cancelled)), &mut commands, cx);
 
     assert!(notices(cx).is_empty());
 }

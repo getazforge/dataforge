@@ -4,6 +4,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::{Hsla, Rgba, TestAppContext, px};
 
 use super::{DARK, LIGHT, THEMES, init, row_height};
+use crate::grid::TINT;
 use crate::preferences;
 use crate::workspace::tests::Folder;
 
@@ -153,6 +154,25 @@ fn every_text_meets_wcag_aa_in_both_themes(cx: &mut TestAppContext) {
                 ("accent", theme.accent_foreground, theme.accent),
             ] {
                 pairs.push(((name, text), (name, behind)));
+            }
+            pairs.push((
+                ("muted text", theme.muted_foreground),
+                ("secondary", theme.secondary),
+            ));
+            // The tints of the grid: a selected cell's is over its text, the others under it.
+            for surface in [theme.background, theme.table_even, theme.table_hover] {
+                for (text, color) in [("text", theme.foreground), ("NULL", theme.muted_foreground)]
+                {
+                    let selected = surface.blend(theme.table_active);
+                    let edited = surface.blend(theme.warning.opacity(TINT));
+                    for (tint, color, surface) in [
+                        ("selected cell", color.blend(theme.table_active), selected),
+                        ("selected range", color, selected),
+                        ("edited cell", color, edited),
+                    ] {
+                        pairs.push(((text, color), (tint, surface)));
+                    }
+                }
             }
             for ((text, color), (behind, surface)) in pairs {
                 let contrast = contrast(color, surface);

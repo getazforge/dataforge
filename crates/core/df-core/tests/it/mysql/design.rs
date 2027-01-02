@@ -5,7 +5,7 @@ use df_driver_api::Engine;
 
 use super::support::{DropOnExit, connect_test, run, session, test_server, var};
 use super::turn::shared_turn;
-use crate::design::{Design, setup};
+use crate::design::{Design, NUMBERED_KEY_EDITS, numbered_setup, setup};
 
 #[tokio::test]
 async fn a_table_takes_every_change_of_its_draft() {
@@ -68,4 +68,33 @@ async fn a_table_takes_every_change_of_its_draft() {
         table: &numbered,
     };
     design.number_columns().await;
+}
+
+#[tokio::test]
+async fn a_numbered_column_loses_its_key() {
+    let _turn = shared_turn().await;
+    let Some(mut catalog) = session().await else {
+        return;
+    };
+    let schema = var("DF_TEST_MYSQL_DB", "shop");
+    let table = format!("df_it_design_k_{}", std::process::id());
+    let _cleanup = DropOnExit::new([format!("table {table}")]);
+    let (config, _) = test_server(false).expect("the session was opened with it");
+    let other = connect_test(false).await.expect("as the first");
+    let mut tab = QueryTab::new(Box::new(other), &config, TxMode::Auto);
+
+    for (what, edit, expected) in NUMBERED_KEY_EDITS {
+        for statement in numbered_setup(&table) {
+            run(&mut catalog, &statement).await;
+        }
+        let design = Design {
+            engine: Engine::MySql,
+            catalog: &mut catalog,
+            tab: &mut tab,
+            schema: &schema,
+            parent: &table,
+            table: &table,
+        };
+        assert_eq!(design.change_numbered_key(edit).await, expected, "{what}");
+    }
 }

@@ -122,7 +122,8 @@ pub async fn connect_as(
     }
     pg.options(options);
 
-    let tls = MakeRustlsConnect::new(df_driver_tls::client_config(&config.ssl_mode)?);
+    let trusted = config.trusted_certificate.as_deref();
+    let tls = MakeRustlsConnect::new(df_driver_tls::client_config(&config.ssl_mode, trusted)?);
     let (client, mut connection) = pg.connect(tls.clone()).await.map_err(|err| {
         // The TLS library's error arrives inside an I/O error, the client's source.
         err.source()

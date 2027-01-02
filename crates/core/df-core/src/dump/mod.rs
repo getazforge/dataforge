@@ -3,13 +3,14 @@
 //! processes, and the password never reaches their command line or the text shown to the
 //! user.
 //!
-//! The PostgreSQL tools get the password and the TLS mode through their environment, and
-//! connect through a tunnel when the profile has an SSH bastion. The MySQL ones read the
-//! password from a private option file, and refuse a bastion or TLS.
+//! The PostgreSQL tools get the password, the TLS mode and the certificates to trust through
+//! their environment, and connect through a tunnel when the profile has an SSH bastion. The
+//! MySQL ones read the password from a private option file, and refuse a bastion or TLS.
 
 mod command;
 pub(crate) mod file;
 mod mysql;
+mod private_file;
 mod program;
 mod run;
 mod script;
@@ -174,7 +175,7 @@ fn check_server(profile: &ConnectionProfile) -> Result<(), CoreError> {
     if profile.ddl.is_some() {
         let message = "a data source made from SQL files has no server to dump or restore";
         let error = DriverError::new(ErrorKind::Unsupported, message);
-        return Err(CoreError::Driver(error));
+        return Err(error.into());
     }
     let config = &profile.config;
     Properties::check(driver_properties(config.engine), &config.properties)?;

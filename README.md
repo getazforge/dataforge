@@ -19,7 +19,7 @@ Download the file for your system from the [releases page](https://github.com/ge
 | Windows (x64) | `.msi` | SmartScreen: *More info*, then *Run anyway* |
 | macOS (Apple silicon or Intel) | `.dmg` | *System Settings → Privacy & Security*, then *Open Anyway* |
 | Debian, Ubuntu (x64, glibc 2.35 or newer) | `.deb` | `sudo apt install ./dataforge_*.deb` |
-| Other Linux (x64, glibc 2.35 or newer) | `.AppImage` | `chmod +x` it, then run it |
+| Other Linux (x64, glibc 2.35 or newer) | `.AppImage` | `chmod +x` it, then run it; `--cli` runs `dataforge-cli` from it |
 
 Windows and macOS ask because the installers are not signed yet. To start, open the data sources and add one.
 
@@ -30,8 +30,8 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 | In the desktop app | Engines and notes |
 |---|---|
 | Saved data sources, several connected at once, connection test, passwords in the OS keychain or not stored | all |
-| TLS | PostgreSQL, Redis, SQL Server, MongoDB. New PostgreSQL, Redis and SQL Server connections to another machine check the certificate; MongoDB only against a CA file, when asked. **Not MySQL or MariaDB** |
-| SSH tunnel | all server engines |
+| TLS | PostgreSQL, Redis, SQL Server, MongoDB. New PostgreSQL, Redis and SQL Server connections to another machine check the certificate; MongoDB only against a CA file, when asked. PostgreSQL and Redis can also trust one refused certificate for one data source. **Not MySQL or MariaDB** |
+| SSH tunnel with a key file, a password or an SSH agent | all server engines |
 | Data sources made from SQL files | their objects in the explorer |
 | Explorer: object tree, schema chooser, filter, find object | contents depend on the engine |
 | Consoles: run statement, selection or script, stop, auto or manual commit, isolation level, history, query files | SQL engines, MongoDB and Redis; some actions are SQL only |
@@ -39,6 +39,7 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 | Data grid: paged results, server-side filter and sort, staged edits with preview, follow foreign keys, aggregates | SQL tables; MongoDB collections have their own editing |
 | Redis key viewer | hash fields can be edited, the rest is read-only |
 | Create and change tables in a designer with a live SQL preview; drop, truncate, rename; generate DDL | SQL engines |
+| Schema diagram: tables, views and foreign keys, automatic layout, notes, export as SVG | SQL engines; the layout is not kept once the tab is closed |
 | Explain plan | tree: PostgreSQL, MySQL, SQL Server; raw text: PostgreSQL, MySQL |
 | Import a CSV, TSV or JSON file into a new or existing table | PostgreSQL, SQLite, SQL Server, MySQL, MariaDB |
 | Export with a preview: CSV, TSV, custom CSV formats, JSON, XLSX, Markdown, SQL `INSERT` | no `INSERT` for MongoDB |
@@ -46,8 +47,6 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 | `dataforge-cli`: lists, adds and tests the saved data sources from a terminal, runs queries on them as a table, CSV or JSON, and exports a table or a query to a CSV, JSON, XLSX, SQL `INSERT` or Markdown file. It only reads unless a query is given `--write`. The `.deb` and the `.msi` put it on the `PATH` | all; every Redis command needs `--write`, MongoDB and Redis show up to 10,000 rows, and a MongoDB export takes a query of up to 10,000 rows |
 | Command palette, settings, light and dark themes, saved layouts | |
 | Confirmation before writes to a production data source, and before `update` or `delete` without `where` | |
-
-The core also does ER diagrams. The conformance suite covers them, but **the app has no screen for them yet**.
 
 ## Build from source
 
@@ -137,7 +136,7 @@ These are a baseline for our own goals, not a benchmark of DataGrip. The two col
 | Engines | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB, Redis | ClickHouse, DuckDB, Oracle and others |
 | Connections | Several data sources at once, fields or URL, keychain, TLS, SSH tunnels | TLS for MySQL and MariaDB |
 | Editor | Highlighting, completion, run and stop, transactions, reformat, history | Completion of tables and columns on SQLite |
-| Data and schema | Grid editing, table editor, explain plans, export, native dump and restore, schema comparison | A screen for diagrams |
+| Data and schema | Grid editing, table editor, explain plans, export, native dump and restore, schema comparison, schema diagrams | Saved diagrams |
 | Distribution | Unsigned installers for Linux, Windows and macOS | Signed installers |
 
 DataForge uses native Rust drivers instead of JDBC, so engines arrive one at a time; breadth is a long-term goal.
