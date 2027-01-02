@@ -8,7 +8,7 @@ use super::{ColumnId, DraftColumn, Field, TableDraft};
 use crate::schema::TableChange;
 
 /// The identity of a column of the server.
-pub(super) fn read(found: &ColumnDefinition) -> Option<Identity> {
+pub(crate) fn read(found: &ColumnDefinition) -> Option<Identity> {
     let ColumnDefault::Identity { always } = found.default else {
         return None;
     };

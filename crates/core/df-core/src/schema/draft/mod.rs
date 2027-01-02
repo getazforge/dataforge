@@ -11,6 +11,7 @@ mod script;
 mod tests;
 
 pub use diff::Status;
+pub(crate) use identity::read as read_identity;
 pub use parts::{
     ColumnId, DraftCheck, DraftColumn, DraftForeignKey, DraftIndex, DraftKey, DraftPair, OnServer,
     Part,

@@ -19,7 +19,7 @@ mod mongodb_tests;
 #[cfg(test)]
 mod mssql_tests;
 #[cfg(test)]
-mod mysql_tests;
+pub(crate) mod mysql_tests;
 mod new_popup;
 pub use designer::DesignerRequested;
 mod reveal;

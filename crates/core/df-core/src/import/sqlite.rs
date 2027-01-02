@@ -1,8 +1,30 @@
 //! What SQLite changes in silence: a number with more digits than it holds, which it
 //! stores as the nearest float in a column that takes numbers.
 
+use df_driver_api::{ExecOutcome, Param, Session};
+
+use crate::CoreError;
 use crate::affinity::Affinity;
 use crate::import::exact::fraction_digits;
+
+/// SQLite compares names without case.
+const STRICT: &str = "\
+select strict from pragma_table_list
+where schema = ?1 collate nocase and name = ?2 collate nocase";
+
+pub(super) async fn is_strict(
+    session: &mut dyn Session,
+    (schema, table): (&str, &str),
+) -> Result<bool, CoreError> {
+    let params = [schema, table].map(|name| Some(Param::Text(name.to_owned())));
+    let answer = session.execute_with_params(STRICT, &params, 1).await?;
+    let ExecOutcome::Rows(set) = answer else {
+        let what = format!("the table {table}");
+        return Err(CoreError::UnexpectedResult(what));
+    };
+    let strict = set.rows.first().and_then(|row| row.first()?.as_deref());
+    Ok(strict == Some("1"))
+}
 
 /// Whether a column of `affinity` stores `text` with all its digits. What is not a number
 /// it keeps as text.

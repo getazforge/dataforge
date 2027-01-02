@@ -268,20 +268,24 @@ pub fn restore_command_line(
 }
 
 /// Reads the script `options` restore into an `engine`, to tell where it goes before
-/// [`restore`] runs it, or why it is refused. `None` when `psql` is not what restores it.
+/// [`restore`] runs it, or why it is refused. `None` when what restores it takes no script.
 pub async fn read_script(
     engine: Engine,
     options: &RestoreOptions,
 ) -> Result<Option<Script>, CoreError> {
     match (engine, options.format) {
         (Engine::Postgres, DumpFormat::Plain) => script::read(&options.file).await.map(Some),
+        (Engine::MySql | Engine::MariaDb, DumpFormat::Plain) => {
+            mysql::read_script(&options.file).await.map(Some)
+        }
         _ => Ok(None),
     }
 }
 
 /// Restores a dump, handing `messages` what the tool says. Dropping the future ends the
 /// tool. A read-only connection refuses it before the tool starts, and so does a script
-/// that would make `psql` run programs or use files, or that changed since it was read.
+/// that would make `psql` run programs or use files, one that cannot be read, or one that
+/// changed since it was read.
 pub async fn restore(
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
@@ -290,22 +294,26 @@ pub async fn restore(
 ) -> Result<ToolRun, CoreError> {
     // Refuses here what it would refuse there.
     restore_command_line(profile, options)?;
-    match profile.config.engine {
+    let engine = profile.config.engine;
+    let script = match &options.script {
+        Some(script) => Some(script.clone()),
+        None => read_script(engine, options).await?,
+    };
+    // Right before the tool starts.
+    let check_unchanged = || match &script {
+        Some(script) => script.check_unchanged(&options.file),
+        None => Ok(()),
+    };
+    match engine {
         Engine::Postgres => {
-            let script = match &options.script {
-                Some(script) => Some(script.clone()),
-                None => read_script(Engine::Postgres, options).await?,
-            };
             let command = |config: &ConnectionConfig| {
-                if let Some(script) = &script {
-                    script.check_unchanged(&options.file)?;
-                }
+                check_unchanged()?;
                 Ok(command::restore(config, options))
             };
             run::run(command, profile, secrets, messages).await
         }
         Engine::MySql | Engine::MariaDb => {
-            mysql::restore(profile, secrets, options, messages).await
+            mysql::restore(profile, secrets, options, check_unchanged, messages).await
         }
         engine => Err(CoreError::UnsupportedEngine(engine)),
     }

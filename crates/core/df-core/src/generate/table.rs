@@ -3,11 +3,11 @@
 use std::ops::Range;
 
 use df_driver_api::{ColumnDefault, ColumnDefinition, ConstraintDefinition, TableDefinition};
-use df_sql::ddl::{self, Column, Constraint, Partitioning, TableDesign};
+use df_sql::ddl::{self, Column, Constraint, Identity, Partitioning, TableDesign};
 use df_sql::quote::{ident, qualified};
 
 use super::order::dependency_order;
-use crate::schema::create_statement;
+use crate::schema::{create_statement, read_identity};
 
 /// A table of the script, under the schema it was read from.
 pub struct Named<'a> {
@@ -184,7 +184,7 @@ fn columns(definition: &TableDefinition) -> Vec<Column> {
         .columns
         .iter()
         .filter_map(|column| {
-            let clause = default_clause(&column.default);
+            let clause = default_clause(column);
             (clause.is_some() || column.not_null).then(|| Column {
                 name: column.name.clone(),
                 data_type: clause.unwrap_or_default(),
@@ -224,7 +224,7 @@ pub(crate) fn type_clause(column: &ColumnDefinition) -> String {
 /// The builder takes a column's type as SQL, so what follows the type goes with it.
 pub(crate) fn column(column: &ColumnDefinition) -> Column {
     let mut data_type = type_clause(column);
-    if let Some(clause) = default_clause(&column.default) {
+    if let Some(clause) = default_clause(column) {
         data_type.push(' ');
         data_type.push_str(&clause);
     }
@@ -235,19 +235,47 @@ pub(crate) fn column(column: &ColumnDefinition) -> Column {
     }
 }
 
-fn default_clause(default: &ColumnDefault) -> Option<String> {
-    match default {
+fn default_clause(column: &ColumnDefinition) -> Option<String> {
+    match &column.default {
         ColumnDefault::None => None,
         ColumnDefault::Expression(expression) => Some(format!("default {expression}")),
         ColumnDefault::Generated { expression, stored } => {
             let storage = if *stored { "stored" } else { "virtual" };
             Some(format!("generated always as ({expression}) {storage}"))
         }
-        ColumnDefault::Identity { always } => {
-            let when = if *always { "always" } else { "by default" };
-            Some(format!("generated {when} as identity"))
+        ColumnDefault::Identity { .. } => {
+            chosen_identity(column).map(|identity| ddl::identity_clause(&identity))
         }
     }
+}
+
+/// The identity of `column`, blank where it has what PostgreSQL picks for a new column of
+/// its type: numbers up from 1, or down from -1, as far as the type goes.
+fn chosen_identity(column: &ColumnDefinition) -> Option<Identity> {
+    let mut identity = read_identity(column)?;
+    let Some(options) = &column.identity else {
+        return Some(identity);
+    };
+    let (least, greatest) = match column.type_name.as_str() {
+        "smallint" => (i16::MIN.into(), i16::MAX.into()),
+        "integer" => (i32::MIN.into(), i32::MAX.into()),
+        _ => (i64::MIN.into(), i64::MAX.into()),
+    };
+    let up = options.step > 0;
+    let picked: (i128, i128) = if up { (1, greatest) } else { (least, -1) };
+    let (minimum, maximum) = options.bounds.unwrap_or(picked);
+    let first = if up { minimum } else { maximum };
+    for (text, value, picked) in [
+        (&mut identity.start, options.start, first),
+        (&mut identity.step, options.step, 1),
+        (&mut identity.minimum, minimum, picked.0),
+        (&mut identity.maximum, maximum, picked.1),
+    ] {
+        if value == picked {
+            text.clear();
+        }
+    }
+    Some(identity)
 }
 
 #[cfg(test)]
