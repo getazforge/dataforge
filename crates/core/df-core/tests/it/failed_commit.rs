@@ -148,12 +148,12 @@ async fn after_postgres_refuses_a_commit_manual_mode_begins_again() {
     let (p, c) = (format!("{schema}.p"), format!("{schema}.c"));
     let _guard = DropGuard::schema(&schema);
     let mut other = pg(&config, &password).await;
-    let drop = format!("drop schema if exists {schema} cascade");
-    other.execute(&drop, 0).await.unwrap();
-    other
-        .execute(&format!("create schema {schema}"), 0)
-        .await
-        .unwrap();
+    for sql in [
+        format!("drop schema if exists {schema} cascade"),
+        format!("create schema {schema}"),
+    ] {
+        other.execute(&sql, 0).await.unwrap();
+    }
     create(other.as_mut(), &p, &c).await;
     let count = format!("select count(*) from {p}");
     let mut tab = QueryTab::new(pg(&config, &password).await, &config, TxMode::Manual);
