@@ -21,7 +21,7 @@ pub struct HeldValue {
 impl HeldValue {
     /// `text` as a cell of a column of the type `type_name` has it.
     pub fn new(engine: Engine, type_name: &str, text: String) -> Self {
-        let digits = digits(engine, type_name, &text);
+        let digits = bytes::digits(engine, type_name, &text);
         let size = match &digits {
             Some(digits) => digits.len() / 2,
             None => text.chars().count(),
@@ -63,20 +63,6 @@ impl HeldValue {
             more,
         }
     }
-}
-
-/// Where `text` spells bytes, if it does, as the driver of the engine writes them.
-fn digits(engine: Engine, type_name: &str, text: &str) -> Option<Range<usize>> {
-    let (start, end) = match engine {
-        Engine::Postgres if type_name == "bytea" => ("\\x", ""),
-        // Its values are typed one by one, and a blob is shown as its literal.
-        Engine::Sqlite => ("X'", "'"),
-        _ if bytes::is_bytes(engine, type_name) => ("0x", ""),
-        _ => return None,
-    };
-    let digits = text.strip_prefix(start)?.strip_suffix(end)?;
-    let spells = digits.len().is_multiple_of(2) && digits.bytes().all(|b| b.is_ascii_hexdigit());
-    spells.then(|| start.len()..start.len() + digits.len())
 }
 
 #[cfg(test)]

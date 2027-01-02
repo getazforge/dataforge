@@ -35,6 +35,10 @@ pub enum Transfer {
     Dump,
     /// As [`Self::Dump`].
     Restore,
+    /// A file into a cell.
+    Load,
+    /// A cell into a file.
+    Save,
 }
 
 impl Transfer {
@@ -46,6 +50,8 @@ impl Transfer {
             Self::Copy | Self::Clipboard => ["Copy", "Copied", "Copy failed"],
             Self::Dump => ["Dump", "Dumped", "Dump failed"],
             Self::Restore => ["Restore", "Restored", "Restore failed"],
+            Self::Load => ["Load", "Loaded", "Load failed"],
+            Self::Save => ["Save", "Saved", "Save failed"],
         }
     }
 

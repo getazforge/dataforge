@@ -2,7 +2,7 @@
 
 use df_core::grid::Dml;
 use df_driver_api::Param;
-use df_sql::quote;
+use df_sql::{Dialect, quote};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{ActiveTheme, WindowExt, h_flex, v_flex};
@@ -13,6 +13,9 @@ use super::changes::Next;
 use super::editor::Then;
 use crate::dialog::{DialogBody, open_dialog};
 use crate::visible::visible;
+
+/// How much of a value is shown, in bytes: a cell can hold a whole file.
+const MAX_VALUE: usize = 1_000;
 
 struct PreviewView {
     statements: Vec<SharedString>,
@@ -56,12 +59,21 @@ fn written(dml: &Dml) -> String {
 fn shown(param: &Option<Param>) -> String {
     match param {
         None => "NULL".into(),
-        Some(Param::Text(text)) => quote::literal(text),
+        Some(Param::Text(text)) => {
+            let start = &text[..text.floor_char_boundary(MAX_VALUE)];
+            cut(quote::literal(start), start.len() < text.len())
+        }
         Some(Param::Bytes(bytes)) => {
-            let hex: String = bytes.iter().map(|byte| format!("{byte:02X}")).collect();
-            format!("0x{hex}")
+            let start = &bytes[..bytes.len().min(MAX_VALUE)];
+            let hex = quote::binary(Dialect::SqlServer, start);
+            cut(hex, start.len() < bytes.len())
         }
     }
+}
+
+/// `value`, marked when there is more of it.
+fn cut(value: String, more: bool) -> String {
+    if more { format!("{value} …") } else { value }
 }
 
 impl DialogBody for PreviewView {

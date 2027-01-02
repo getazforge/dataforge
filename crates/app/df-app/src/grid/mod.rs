@@ -1,5 +1,8 @@
 //! A grid with its toolbar above it: an open table, or one result of a console.
 
+mod cell_file;
+#[cfg(test)]
+mod cell_file_tests;
 mod cell_menu;
 mod changes;
 mod clauses;

@@ -1,5 +1,7 @@
-//! Columns of bytes on MySQL and SQL Server: the grid shows their cells as `0x…` hex, and
-//! sends them back as the bytes that text stands for.
+//! Columns of bytes: the grid shows their cells as hex, `0x…` on MySQL and SQL Server, which
+//! are sent the bytes that text stands for.
+
+use std::ops::Range;
 
 use df_driver_api::{ColumnInfo, Engine};
 
@@ -41,6 +43,39 @@ fn byte_type_of(engine: Engine, type_name: &str) -> Option<&'static str> {
     // The declared type may end in a length, as in `varbinary(16)`.
     let base = type_name.split('(').next()?;
     byte_types.iter().copied().find(|t| *t == base)
+}
+
+/// Whether the cells of a column of type `type_name` are bytes on any SQL engine.
+pub(crate) fn is_binary(engine: Engine, type_name: &str) -> bool {
+    match engine {
+        Engine::Postgres => type_name == "bytea",
+        // It takes any type name, and holds bytes in a column of any.
+        Engine::Sqlite => {
+            let name = type_name.to_ascii_lowercase();
+            name.contains("blob") || name.contains("binary")
+        }
+        _ => is_bytes(engine, type_name),
+    }
+}
+
+/// Where `text` has the hex digits of the bytes it spells, if it does, as the driver of the
+/// engine writes them.
+pub(crate) fn digits(engine: Engine, type_name: &str, text: &str) -> Option<Range<usize>> {
+    let (start, end) = match engine {
+        // Its values are typed one by one, and a blob is shown as its literal.
+        Engine::Sqlite => ("X'", "'"),
+        _ if !is_binary(engine, type_name) => return None,
+        Engine::Postgres => ("\\x", ""),
+        _ => ("0x", ""),
+    };
+    let digits = text.strip_prefix(start)?.strip_suffix(end)?;
+    let spells = digits.len().is_multiple_of(2) && digits.bytes().all(|b| b.is_ascii_hexdigit());
+    spells.then(|| start.len()..start.len() + digits.len())
+}
+
+/// The bytes that [`digits`] finds in `text`.
+pub(crate) fn of_cell(engine: Engine, type_name: &str, text: &str) -> Option<Vec<u8>> {
+    decode_hex(&text[digits(engine, type_name, text)?])
 }
 
 /// The bytes of a cell as shown, `0x` and pairs of hex digits.

@@ -124,6 +124,24 @@ pub(crate) fn mssql_continued(text: &str) -> String {
         .replace("\\\n", "\\\\\n\n")
 }
 
+/// `bytes` as the hex of `dialect`'s binary literals, as a cell shows them. PostgreSQL's is
+/// what its literal has between the quotes.
+pub fn binary(dialect: Dialect, bytes: &[u8]) -> String {
+    let (start, digits, end): (_, &[u8; 16], _) = match dialect {
+        Dialect::Postgres => ("\\x", b"0123456789abcdef", ""),
+        Dialect::Sqlite => ("X'", b"0123456789ABCDEF", "'"),
+        Dialect::MySql | Dialect::SqlServer => ("0x", b"0123456789ABCDEF", ""),
+    };
+    let mut text = String::with_capacity(start.len() + 2 * bytes.len() + end.len());
+    text.push_str(start);
+    for byte in bytes {
+        text.push(char::from(digits[usize::from(byte >> 4)]));
+        text.push(char::from(digits[usize::from(byte & 0xF)]));
+    }
+    text.push_str(end);
+    text
+}
+
 /// Whether `value` is a number that a column of type `type_name`, as any engine's catalog
 /// or results write it, holds exactly. Not floating point, where a bare `0.1` compares as
 /// `double precision` and misses a `real` 0.1, nor `NaN`, which has no bare form.
@@ -271,6 +289,19 @@ mod tests {
         assert_eq!(mssql_literal("it's \\ here\n"), "N'it''s \\ here\n'");
         assert_eq!(mssql_literal("a\\\nb"), "N'a\\\\\n\nb'");
         assert_eq!(mssql_literal("a\\\r\nb"), "N'a\\\\\r\n\r\nb'");
+    }
+
+    #[test]
+    fn writes_bytes_as_each_dialect_does() {
+        for (dialect, empty, some) in [
+            (Dialect::Postgres, "\\x", "\\x00ff4a"),
+            (Dialect::MySql, "0x", "0x00FF4A"),
+            (Dialect::SqlServer, "0x", "0x00FF4A"),
+            (Dialect::Sqlite, "X''", "X'00FF4A'"),
+        ] {
+            assert_eq!(binary(dialect, &[]), empty, "{dialect}");
+            assert_eq!(binary(dialect, &[0x00, 0xFF, 0x4A]), some, "{dialect}");
+        }
     }
 
     #[test]
