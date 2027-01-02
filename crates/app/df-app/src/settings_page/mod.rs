@@ -96,6 +96,14 @@ impl SettingsPanel {
         pages(&self.search.read(cx).value())
     }
 
+    /// Shows `page`, whatever the search had left out.
+    pub fn show_page(&mut self, page: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = page;
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        cx.notify();
+    }
+
     /// Shows the first page found, unless the one shown is among them.
     fn searched(&mut self, cx: &mut Context<Self>) {
         let found = self.found(cx);

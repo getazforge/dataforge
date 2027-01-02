@@ -75,7 +75,7 @@ pub fn search(palette: &Entity<PaletteHost>) -> Button {
 pub fn settings(windows: &Entity<Windows>) -> Button {
     let windows = windows.clone();
     icon_button("open-settings", IconName::Settings, "Settings").on_click(move |_, _, cx| {
-        windows.update(cx, |windows, cx| windows.open_settings(cx));
+        windows.update(cx, |windows, cx| windows.open_settings(None, cx));
     })
 }
 
