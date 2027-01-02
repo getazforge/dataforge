@@ -4,7 +4,7 @@ use forge_secrets::{MemoryStore, Secret, SecretRef};
 use forge_ssh::{SshAuth, SshConfig};
 
 use super::*;
-use crate::dump::{command_line, dump, restore, restore_command_line};
+use crate::dump::{command_line, dump, read_script, restore, restore_command_line};
 use crate::transfer::TableId;
 
 const PASSWORD: &str = r#"s3cret "Pass" \ # ;"#;
@@ -273,4 +273,22 @@ async fn a_read_only_connection_refuses_to_restore() {
     let options = RestoreOptions::mysql("copy", "in.sql");
     let result = restore(&profile, &secrets, &options, &mut |_| {}).await;
     assert!(matches!(result, Err(CoreError::ReadOnly(ref shown)) if shown.starts_with("mysql ")));
+}
+
+#[tokio::test]
+async fn a_script_that_changed_since_it_was_read_starts_no_mysql() {
+    let (profile, secrets) = profile();
+    let file = std::env::temp_dir().join(format!("df-use-{}.sql", std::process::id()));
+    std::fs::write(&file, "use a;\n").expect("a writable folder");
+    let mut options = RestoreOptions::mysql("copy", &file);
+    options.tool = "no-such-mysql".into();
+    let script = read_script(Engine::MySql, &options).await;
+    options.script = script.expect("it is read");
+    let same = restore(&profile, &secrets, &options, &mut |_| {}).await;
+    assert!(matches!(same, Err(CoreError::ToolNotStarted { .. })));
+
+    std::fs::write(&file, "use other;\n").expect("a writable folder");
+    let changed = restore(&profile, &secrets, &options, &mut |_| {}).await;
+    std::fs::remove_file(&file).expect("it was written");
+    assert!(matches!(changed, Err(CoreError::ScriptChanged(_))));
 }
