@@ -1,4 +1,4 @@
-//! A cell's menu: copying its row, going to the rows tied to it and filtering by its value.
+//! A cell's menu: copying its row, setting it to SQL, going to the rows tied to it and filtering by its value.
 //! A right-click opens it, or the keyboard on the selected cell.
 
 use df_core::grid::clauses::{Comparison, reads_back};
@@ -16,6 +16,7 @@ use super::delegate::GridDelegate;
 use super::editor::{Surface, focus_cells};
 use super::range::selectable;
 use super::related::related_entry;
+use super::set_to_sql::set_entries;
 use super::value::value_entry;
 use super::views::{View, option};
 use crate::popup::menu_icon;
@@ -117,6 +118,7 @@ fn fill(
     let menu = menu
         .separator()
         .item(value_entry((row, position), table, cx));
+    let menu = set_entries(menu, (row, position), table, cx);
     let column = delegate.layout.source(position);
     let Some(column) = column.filter(|_| delegate.can_order()) else {
         return menu;
