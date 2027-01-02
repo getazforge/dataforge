@@ -12,7 +12,7 @@ use super::row_tests::page;
 use super::tests::{Commands, click, enter, label, sent, shown};
 use crate::backend::{BrowseCommand, NewRow, PasteAt, PasteRow, Pasted};
 
-fn right_click(id: &'static str, cx: &mut VisualTestContext) {
+pub(super) fn right_click(id: &'static str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);

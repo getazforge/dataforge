@@ -9,6 +9,7 @@ use gpui_kit::component::table::{TableDelegate, TableState};
 use gpui_kit::*;
 
 use super::GridPanel;
+use super::cell_file::file_entries;
 use super::clauses::{Ask, asks};
 use super::column::Holds;
 use super::column_menu::Table;
@@ -120,6 +121,7 @@ fn fill(
         .separator()
         .item(value_entry((row, position), table, cx));
     let menu = set_entries(menu, (row, position), table, cx);
+    let menu = file_entries(menu, (row, position), table, cx);
     let menu = match delegate.table_rows() {
         Some(_) => row_entry(menu.separator(), table, cx),
         None => menu,
