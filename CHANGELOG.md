@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- An import into a SQL Server `time` column refuses a value with a time zone offset, and names its row and column. The offset was dropped without a word.
+
 ## 0.1.3
 
 Schema diagrams, a command line, and more ways to reach a server: SSH passwords, passphrases and agents, and trust for a single certificate. Data sources, passwords, open tabs, history and settings from earlier versions stay as they were.

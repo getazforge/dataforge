@@ -366,7 +366,7 @@ async fn stops_when_the_server_rolls_the_import_back() {
 #[tokio::test]
 async fn a_value_the_column_would_change_is_refused() {
     let definition = "(id int, price decimal(5,2), code varchar(3), born date, at datetime2(0), \
-         zoned datetimeoffset(0))";
+         zoned datetimeoffset(0), starts time(0))";
     let Some(mut table) = Table::new("exact", Some(definition)).await else {
         return;
     };
@@ -376,6 +376,8 @@ async fn a_value_the_column_would_change_is_refused() {
         ("born", "2024-01-01 10:00", "date"),
         ("at", "2024-01-01 10:00:00.6", "datetime2(0)"),
         ("at", "2024-01-01 10:00:00 +02:00", "datetime2(0)"),
+        ("starts", "10:00:00+02:00", "time(0)"),
+        ("starts", "10:00 Z", "time(0)"),
     ];
     for (column, value, type_name) in refused {
         let csv = format!("id,{column}\n1,\n2,{value}\n3,\n");
@@ -396,7 +398,7 @@ async fn a_value_the_column_would_change_is_refused() {
     }
 
     // Without a header the columns are those of the table, in its order.
-    let csv = "1,1.5,abc,2024-01-01,2024-01-01 10:00:00,2024-01-01 10:00:00 +02:00\n";
+    let csv = "1,1.5,abc,2024-01-01,2024-01-01 10:00:00,2024-01-01 10:00:00 +02:00,10:00:00\n";
     let report = table.import(csv, false, false, OnError::Abort).await;
     assert_eq!(report.unwrap().imported, 1);
     let stored = [
@@ -406,6 +408,7 @@ async fn a_value_the_column_would_change_is_refused() {
         "2024-01-01",
         "2024-01-01 10:00:00",
         "2024-01-01 10:00:00 +02:00",
+        "10:00:00",
     ];
     assert_eq!(table.stored("*").await, [row(&stored.map(Some))]);
 }
@@ -417,24 +420,31 @@ async fn an_alias_type_refuses_what_its_base_would_change() {
     };
     let name = table.name.clone();
     let (price, code) = (format!("{name}_price"), format!("{name}_code"));
-    // One guard for the three, so that the types go after the table that uses them.
+    let starts = format!("{name}_starts");
+    // One guard for all, so that the types go after the table that uses them.
     table._cleanup = DropOnExit::new([
         format!("table dbo.{name}"),
         format!("type dbo.{price}"),
         format!("type dbo.{code}"),
+        format!("type dbo.{starts}"),
     ]);
     for sql in [
         format!("create type dbo.{price} from decimal(5,2)"),
         format!("create type dbo.{code} from nvarchar(3)"),
-        format!("create table dbo.{name} (id int, price dbo.{price}, code dbo.{code})"),
+        format!("create type dbo.{starts} from time(0)"),
+        format!(
+            "create table dbo.{name} (id int, price dbo.{price}, code dbo.{code}, \
+             starts dbo.{starts})"
+        ),
     ] {
         run(&mut table.other, &sql).await;
     }
 
     // The columns named by a header, then those of the table in its order.
     for header in [true, false] {
-        let named = if header { "id,price,code\n" } else { "" };
-        let csv = format!("{named}1,1.23,abc\n2,1.234,\n3,12345.6,\n4,,abcd\n");
+        let named = if header { "id,price,code,starts\n" } else { "" };
+        let csv =
+            format!("{named}1,1.23,abc,10:00\n2,1.234,,\n3,12345.6,,\n4,,abcd,\n5,,,10:00Z\n");
         let report = table
             .import(&csv, header, false, OnError::SkipAndReport)
             .await
@@ -445,12 +455,18 @@ async fn an_alias_type_refuses_what_its_base_would_change() {
             (1, "price, invalid decimal(5,2) `1.234`"),
             (2, "price, invalid decimal(5,2) `12345.6`"),
             (3, "code, invalid nvarchar(3) `abcd`"),
+            (4, "starts, invalid time(0) `10:00Z`"),
         ]
         .map(|(after, what)| format!("line {}, column {what}", first + after));
         assert_eq!((report.imported, rejected), (1, told.to_vec()));
         assert_eq!(
             table.stored("*").await,
-            [row(&[Some("1"), Some("1.23"), Some("abc")])]
+            [row(&[
+                Some("1"),
+                Some("1.23"),
+                Some("abc"),
+                Some("10:00:00")
+            ])]
         );
         run(&mut table.other, &format!("delete from dbo.{}", table.name)).await;
     }

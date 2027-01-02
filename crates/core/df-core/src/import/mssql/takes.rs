@@ -17,10 +17,10 @@ const TIME_DIGITS: i64 = 7;
 pub(in crate::import) enum Takes {
     /// Numbers of at most this many fraction digits.
     Fraction(i64),
-    /// Times of at most this many fraction digits.
-    Time(i64),
-    /// `datetime2`: such a time, with no offset.
-    DateTime2(i64),
+    /// `datetimeoffset`: times of at most this many fraction digits.
+    Zoned(i64),
+    /// `time` and `datetime2`: such a time, with no offset.
+    Zoneless(i64),
     /// `datetime`, which counts in three hundredths of a second.
     DateTime,
     /// `smalldatetime`, which has no seconds.
@@ -45,8 +45,8 @@ impl Takes {
             Class::Time | Class::DateTime | Class::Instant => match base {
                 "datetime" => Self::DateTime,
                 "smalldatetime" => Self::Minute,
-                "datetime2" => Self::DateTime2(declared(type_name).unwrap_or(TIME_DIGITS)),
-                _ => Self::Time(declared(type_name).unwrap_or(TIME_DIGITS)),
+                "datetimeoffset" => Self::Zoned(declared(type_name).unwrap_or(TIME_DIGITS)),
+                _ => Self::Zoneless(declared(type_name).unwrap_or(TIME_DIGITS)),
             },
             Class::Chars(length) => Self::Text {
                 length: length as usize,
@@ -60,9 +60,9 @@ impl Takes {
     /// Whether the server stores `text` as it is, or refuses it by itself.
     pub fn keeps(self, text: &str) -> bool {
         match self {
-            Self::DateTime2(_) | Self::DateTime | Self::Minute if has_offset(text) => false,
+            Self::Zoneless(_) | Self::DateTime | Self::Minute if has_offset(text) => false,
             Self::Fraction(digits) => fraction_digits(text) <= digits,
-            Self::Time(digits) | Self::DateTime2(digits) => {
+            Self::Zoned(digits) | Self::Zoneless(digits) => {
                 time_of(text).is_none_or(|time| fraction_digits(&time) <= digits)
             }
             Self::DateTime => time_of(text).is_none_or(|time| {
@@ -159,6 +159,7 @@ mod tests {
             ("datetimeoffset(0)", "2025-01-02T10:00:00Z"),
             ("datetimeoffset(0)", "2025-01-02 10:00:00 -05:00"),
             ("time(3)", "10:00:00:5"),
+            ("time", "2025-01-02 10:00:00"),
             ("datetime", "2025-01-02 10:00:00.003"),
             ("datetime", "2025-01-02 10:00:00.120"),
             ("datetime", "2025-01-02 10:00:00:7"),
@@ -193,6 +194,10 @@ mod tests {
             ("smalldatetime", "2025-01-02T10:00:00Z"),
             ("smalldatetime", "2025-01-02 10:00 -05:00"),
             ("time(2)", "10:00:00:5"),
+            ("time(0)", "10:00:00+02:00"),
+            ("time(3)", "10:00:00 -05:00"),
+            ("time", "10:00Z"),
+            ("time", "10:00 Z"),
             ("datetime", "2025-01-02 10:00:00.005"),
             ("datetime", "2025-01-02 23:59:59.999"),
             ("datetime", "2025-01-02 10:00:00:5"),
