@@ -112,7 +112,7 @@ impl ConsolePanel {
     ) {
         self.editor.focus_handle(cx).focus(window, cx);
         match command {
-            ConsoleCommand::Execute => self.run_at_caret(window, cx),
+            ConsoleCommand::Execute => self.on_statement_at_caret(Self::run, window, cx),
             ConsoleCommand::RunScript => self.run_script(window, cx),
             ConsoleCommand::Explain => self.explain(window, cx),
             ConsoleCommand::Find => self.find(&Find, window, cx),

@@ -25,15 +25,6 @@ pub fn line_and_column(script: &str, offset: usize) -> (usize, usize) {
     (line, before[line_start..].chars().count() + 1)
 }
 
-/// The statement a console runs for a caret at byte `offset`.
-pub fn statement_at(engine: Engine, script: &str, offset: usize) -> Option<Statement<'_>> {
-    match (engine, dialect::of(engine)) {
-        (_, Ok(dialect)) => df_sql::statement_at_as(dialect, script, offset),
-        (Engine::Redis, _) => command_line::line_at(script, offset),
-        _ => mongo::statement_at(script, offset),
-    }
-}
-
 /// How many statements [`at_caret`] offers on each side of a caret, and altogether.
 const OFFERED: usize = 5;
 
