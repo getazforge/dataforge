@@ -1,6 +1,7 @@
 //! The row of buttons above the console's editor.
 
 use df_core::TxState;
+use df_core::plan::can_analyze;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -43,6 +44,10 @@ impl ConsolePanel {
             .children(self.takes_sql().then(|| {
                 icon_button("explain", IconName::ListTree, "Explain")
                     .on_click(cx.listener(|this, _, window, cx| this.explain(window, cx)))
+            }))
+            .children(can_analyze(self.engine()).then(|| {
+                icon_button("explain-analyzed", IconName::Hourglass, "Explain Analyzed")
+                    .on_click(cx.listener(|this, _, window, cx| this.explain_analyzed(window, cx)))
             }))
             .child(
                 icon_button("stop", IconName::Square, "Stop")

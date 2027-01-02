@@ -5,6 +5,7 @@ use df_core::ObjectPath;
 use df_core::commands::Command;
 use df_core::definition::definition_at;
 use df_core::keymap::Action;
+use df_core::plan::can_analyze;
 use df_sql::Dialect;
 use df_sql::references::name_at;
 use gpui_kit::component::input::ShowCompletions;
@@ -27,6 +28,7 @@ pub enum ConsoleCommand {
     Execute,
     RunScript,
     Explain,
+    ExplainAnalyzed,
     Find,
     Replace,
     Complete,
@@ -46,6 +48,7 @@ impl ConsoleCommand {
             (Action::Execute.id(), Self::Execute),
             ("run_script", Self::RunScript),
             ("explain", Self::Explain),
+            ("explain_analyzed", Self::ExplainAnalyzed),
             (Action::Find.id(), Self::Find),
             (Action::Replace.id(), Self::Replace),
             (Action::Complete.id(), Self::Complete),
@@ -67,6 +70,8 @@ impl ConsoleCommand {
 #[derive(Clone, Copy, Default)]
 pub struct Available {
     open: bool,
+    /// Its engine gives the plan of a statement it runs.
+    analyzes: bool,
     /// The caret is on a name.
     name: bool,
     /// The name is an object the explorer has listed.
@@ -78,6 +83,7 @@ impl Available {
         match command {
             ConsoleCommand::GoToDefinition | ConsoleCommand::Document => self.object,
             ConsoleCommand::FindUsages => self.name,
+            ConsoleCommand::ExplainAnalyzed => self.analyzes,
             _ => self.open,
         }
     }
@@ -97,6 +103,7 @@ impl ConsolePanel {
         let editor = self.editor.read(cx);
         Available {
             open: true,
+            analyzes: can_analyze(self.engine()),
             name: name_at(self.names_dialect(), &editor.value(), editor.cursor()).is_some(),
             object: self.definition(cx).is_some(),
         }
@@ -115,6 +122,7 @@ impl ConsolePanel {
             ConsoleCommand::Execute => self.on_statement_at_caret(Self::run, window, cx),
             ConsoleCommand::RunScript => self.run_script(window, cx),
             ConsoleCommand::Explain => self.explain(window, cx),
+            ConsoleCommand::ExplainAnalyzed => self.explain_analyzed(window, cx),
             ConsoleCommand::Find => self.find(&Find, window, cx),
             ConsoleCommand::Replace => self.replace(&Replace, window, cx),
             ConsoleCommand::Complete => {

@@ -25,7 +25,13 @@ fn run_sends_the_whole_expression_under_the_caret(cx: &mut TestAppContext) {
     assert_eq!(sql, expression);
     cx.update(|window, cx| {
         window.render_frame(cx);
-        for id in ["explain", "tx-mode", "commit", "rollback"] {
+        for id in [
+            "explain",
+            "explain-analyzed",
+            "tx-mode",
+            "commit",
+            "rollback",
+        ] {
             assert!(window.try_find(id).is_none(), "{id}");
         }
     });

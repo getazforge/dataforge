@@ -74,7 +74,11 @@ impl Console {
 
     fn explain(&self, sql: &str) -> oneshot::Receiver<Result<PlanReport, CoreError>> {
         let (reply, answer) = oneshot::channel();
-        assert!(self.0.send(Request::Explain(sql.into(), reply)).is_ok());
+        assert!(
+            self.0
+                .send(Request::Explain(sql.into(), false, reply))
+                .is_ok()
+        );
         answer
     }
 
@@ -231,7 +235,16 @@ async fn a_live_explain_brings_the_text_and_the_tree() {
     let mut slot = None;
     let canceller = CancellerSlot::default();
 
-    let report = explain(&core, 1, &mut slot, TxSettings::default(), &canceller, JOIN).await;
+    let report = explain(
+        &core,
+        1,
+        &mut slot,
+        TxSettings::default(),
+        &canceller,
+        JOIN,
+        false,
+    )
+    .await;
     let plan = report.expect("it connects").plan.expect("a plan");
     let tree = plan.tree.expect("a tree");
     println!("{}\n{tree:#?}", plan.text);
@@ -249,7 +262,16 @@ async fn a_live_mysql_explain_brings_the_text_without_a_tree() {
     let mut slot = None;
     let canceller = CancellerSlot::default();
 
-    let report = explain(&core, 1, &mut slot, TxSettings::default(), &canceller, JOIN).await;
+    let report = explain(
+        &core,
+        1,
+        &mut slot,
+        TxSettings::default(),
+        &canceller,
+        JOIN,
+        false,
+    )
+    .await;
     let plan = report.expect("it connects").plan.expect("a plan");
     println!("{}", plan.text);
     assert!(plan.text.contains("fk_ord_cust"), "{}", plan.text);

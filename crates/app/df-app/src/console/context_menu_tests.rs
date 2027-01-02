@@ -100,6 +100,7 @@ fn the_menu_follows_the_caret_and_the_selection(cx: &mut TestAppContext) {
             "Execute",
             "Run script",
             "Explain",
+            "Explain Analyzed",
             "Paste",
             "Select all",
             "Reformat code",
