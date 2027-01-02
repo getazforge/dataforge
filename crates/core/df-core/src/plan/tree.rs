@@ -1,8 +1,9 @@
 //! The plan as a tree of nodes, read from the server's JSON or XML output.
 
+pub(super) mod mariadb;
 mod mssql;
-mod mysql;
-mod postgres;
+pub(super) mod mysql;
+pub(super) mod postgres;
 
 use df_driver_api::Engine;
 use df_sql::explain::{ExplainFormat, ExplainOptions};
@@ -27,6 +28,13 @@ pub struct PlanNode {
     /// The cost of the first row, which SQL Server never gives and MySQL seldom does.
     pub startup_cost: Option<f64>,
     pub total_cost: Option<f64>,
+    /// The rows the step really returned each time it ran. This figure and the next two are
+    /// there only when the statement was run for its plan.
+    pub actual_rows: Option<f64>,
+    /// The milliseconds the step took each time it ran.
+    pub actual_time: Option<f64>,
+    /// How many times the step ran.
+    pub loops: Option<f64>,
     /// Everything else the server said about the node, in its order: name and value,
     /// where a value that is not a string is written as JSON.
     pub extra: Vec<(String, String)>,
@@ -46,21 +54,13 @@ pub async fn plan_tree(
     statement: &str,
 ) -> Result<PlanNode, CoreError> {
     match engine {
-        Engine::Postgres => parse(&json_plan(engine, tab, statement).await?),
+        Engine::Postgres => parse(&raw_plan(engine, tab, statement, json_options()).await?),
         Engine::MySql => mysql::plan(tab, statement).await,
         Engine::SqlServer => mssql::plan(tab, statement).await,
         Engine::MariaDb | Engine::Sqlite | Engine::MongoDb | Engine::Redis => {
             Err(CoreError::UnsupportedPlanTree(engine))
         }
     }
-}
-
-async fn json_plan(
-    engine: Engine,
-    tab: &mut QueryTab,
-    statement: &str,
-) -> Result<String, CoreError> {
-    raw_plan(engine, tab, statement, json_options()).await
 }
 
 /// Costs stay on: they carry the figures of the nodes.
@@ -89,6 +89,14 @@ fn number(name: &str, value: &Value) -> Result<f64, CoreError> {
     value
         .as_f64()
         .ok_or_else(|| unreadable(&format!("`{name}` is not a number")))
+}
+
+/// A figure of a run, which is `null` for a step that never ran.
+fn measured(name: &str, value: &Value) -> Result<Option<f64>, CoreError> {
+    match value {
+        Value::Null => Ok(None),
+        value => number(name, value).map(Some),
+    }
 }
 
 fn unreadable(reason: &str) -> CoreError {

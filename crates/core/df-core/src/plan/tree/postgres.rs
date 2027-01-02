@@ -2,11 +2,11 @@
 
 use serde_json::{Map, Value};
 
-use super::{PlanNode, list, number, text, unreadable};
+use super::{PlanNode, list, measured, number, text, unreadable};
 use crate::CoreError;
 
 /// Reads the output of `explain (format json)`: a list holding one plan.
-pub(super) fn parse(json: &str) -> Result<PlanNode, CoreError> {
+pub(in crate::plan) fn parse(json: &str) -> Result<PlanNode, CoreError> {
     let document: Value = serde_json::from_str(json).map_err(|e| unreadable(&e.to_string()))?;
     let Value::Array(mut plans) = document else {
         return Err(unreadable("it is not a list"));
@@ -39,6 +39,9 @@ fn node(value: Value) -> Result<PlanNode, CoreError> {
             "Plan Rows" => node.estimated_rows = Some(number(&name, &value)?),
             "Startup Cost" => node.startup_cost = Some(number(&name, &value)?),
             "Total Cost" => node.total_cost = Some(number(&name, &value)?),
+            "Actual Rows" => node.actual_rows = measured(&name, &value)?,
+            "Actual Total Time" => node.actual_time = measured(&name, &value)?,
+            "Actual Loops" => node.loops = measured(&name, &value)?,
             "Plans" => {
                 node.children = list(value)?
                     .into_iter()

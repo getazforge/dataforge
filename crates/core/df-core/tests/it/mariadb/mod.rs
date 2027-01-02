@@ -5,6 +5,7 @@
 mod design;
 mod grid;
 mod isolation;
+mod plan;
 mod table;
 
 use df_driver_api::{Engine, ExecOutcome, Row};

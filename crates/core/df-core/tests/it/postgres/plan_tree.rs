@@ -1,7 +1,7 @@
 //! Plan trees of a real server's `sales` schema. Runs when `DF_TEST_PG_PORT` is set;
 //! see `df-driver-postgres/tests/it/postgres/driver.rs` for the variables.
 
-use df_core::plan::{PlanNode, plan_tree};
+use df_core::plan::{PlanNode, analyzed_plan, plan_tree};
 use df_core::{CoreError, QueryTab, TxMode};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, SslMode};
 use df_driver_postgres::connect;
@@ -123,6 +123,57 @@ async fn explaining_a_delete_deletes_nothing() {
     assert_eq!(root.node_type, "ModifyTable");
     assert_eq!(root.relation.as_deref(), Some("order_items"));
     assert_eq!(after, before);
+}
+
+#[tokio::test]
+async fn an_analyzed_read_has_its_real_rows_times_and_loops() {
+    let Some(mut tab) = tab(TxMode::Auto).await else {
+        return;
+    };
+    let read = "select * from sales.orders o join sales.customers c on c.id = o.customer_id \
+                where o.id < 4";
+
+    let plan = analyzed_plan(Engine::Postgres, &mut tab, read)
+        .await
+        .unwrap();
+
+    let root = plan.tree.unwrap();
+    assert_eq!((root.actual_rows, root.loops), (Some(3.0), Some(1.0)));
+    assert!(root.actual_time > Some(0.0), "{root:?}");
+    assert!(root.estimated_rows.is_some());
+    let buffers = |node: &PlanNode| {
+        node.extra
+            .iter()
+            .any(|(name, _)| name == "Shared Hit Blocks")
+    };
+    assert!(buffers(&root), "{root:?}");
+
+    let estimated = self::plan(&mut tab, read).await.unwrap();
+    assert_eq!((estimated.actual_rows, estimated.loops), (None, None));
+}
+
+#[tokio::test]
+async fn analyzing_a_delete_deletes_once_in_the_open_transaction() {
+    let Some(mut tab) = tab(TxMode::Manual).await else {
+        return;
+    };
+    let rows = "select count(*) from sales.order_items where order_id = 1";
+    let before = count(&mut tab, rows).await;
+    assert_ne!(before, "0");
+
+    let plan = analyzed_plan(
+        Engine::Postgres,
+        &mut tab,
+        "delete from sales.order_items where order_id = 1",
+    )
+    .await
+    .unwrap();
+
+    let after = count(&mut tab, rows).await;
+    tab.rollback().await.unwrap();
+    let deleted = plan.tree.unwrap().children[0].actual_rows;
+    assert_eq!(deleted, Some(before.parse().unwrap()));
+    assert_eq!(after, "0");
 }
 
 #[tokio::test]

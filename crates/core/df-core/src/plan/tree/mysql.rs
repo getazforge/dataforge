@@ -2,11 +2,11 @@
 //! `format=tree` prints. Version 1 nests query blocks and does not name the steps.
 
 use df_driver_api::{Engine, ExecOutcome};
-use df_sql::explain::{READ_MYSQL_JSON_VERSION, set_mysql_json_version};
+use df_sql::explain::{ExplainOptions, READ_MYSQL_JSON_VERSION, set_mysql_json_version};
 use serde_json::Value;
 
-use super::super::raw::explain_sql;
-use super::{PlanNode, json_options, json_plan, list, number, text, unreadable};
+use super::super::raw::{explain_sql, raw_plan};
+use super::{PlanNode, json_options, list, measured, number, text, unreadable};
 use crate::{CoreError, QueryTab};
 
 const TREE_VERSION: u8 = 2;
@@ -19,20 +19,32 @@ pub(super) async fn plan(tab: &mut QueryTab, statement: &str) -> Result<PlanNode
     // A statement that cannot be explained is refused before the session is touched.
     explain_sql(Engine::MySql, statement, json_options())?;
     let previous = json_version(tab).await?;
+    parse(&json_plan(tab, statement, json_options(), previous).await?)
+}
+
+/// The plan as version 2 of the JSON. `previous` is the version the session is on, and is
+/// left on.
+pub(in crate::plan) async fn json_plan(
+    tab: &mut QueryTab,
+    statement: &str,
+    options: ExplainOptions,
+    previous: u8,
+) -> Result<String, CoreError> {
     run(tab, &set_mysql_json_version(TREE_VERSION)).await?;
-    let json = json_plan(Engine::MySql, tab, statement).await;
+    let json = raw_plan(Engine::MySql, tab, statement, options).await;
     // The session gets its value back whether or not the explain worked.
     let restored = run(tab, &set_mysql_json_version(previous)).await;
     let json = json?;
     restored?;
-    parse(&json)
+    Ok(json)
 }
 
 async fn run(tab: &mut QueryTab, sql: &str) -> Result<ExecOutcome, CoreError> {
     tab.run_to_end(sql).await.outcome
 }
 
-async fn json_version(tab: &mut QueryTab) -> Result<u8, CoreError> {
+/// The version the session is on. A server before MySQL 8.3 has none.
+pub(in crate::plan) async fn json_version(tab: &mut QueryTab) -> Result<u8, CoreError> {
     let value = match run(tab, READ_MYSQL_JSON_VERSION).await? {
         ExecOutcome::Rows(set) => set.rows.into_iter().flatten().next().flatten(),
         ExecOutcome::Command { .. } => None,
@@ -43,7 +55,7 @@ async fn json_version(tab: &mut QueryTab) -> Result<u8, CoreError> {
 }
 
 /// Reads the output of `explain format=json`, version 2: the root node itself.
-fn parse(json: &str) -> Result<PlanNode, CoreError> {
+pub(in crate::plan) fn parse(json: &str) -> Result<PlanNode, CoreError> {
     let document: Value = serde_json::from_str(json).map_err(|e| unreadable(&e.to_string()))?;
     let root = node(document)?;
     if root.node_type == NO_PLAN {
@@ -74,6 +86,9 @@ fn node(value: Value) -> Result<PlanNode, CoreError> {
             "estimated_rows" => node.estimated_rows = Some(number(&name, &value)?),
             "estimated_first_row_cost" => node.startup_cost = Some(number(&name, &value)?),
             "estimated_total_cost" => node.total_cost = Some(number(&name, &value)?),
+            "actual_rows" => node.actual_rows = measured(&name, &value)?,
+            "actual_last_row_ms" => node.actual_time = measured(&name, &value)?,
+            "actual_loops" => node.loops = measured(&name, &value)?,
             // Subqueries of the select list are listed apart from the other inputs.
             "inputs" | "inputs_from_select_list" => {
                 for child in list(value)? {

@@ -1,7 +1,7 @@
 //! Raw plans and plan trees from a real MySQL server's `shop` database. Runs when `DF_TEST_MYSQL_PORT`
 //! is set; see `df-driver-mysql/tests/it/mysql/driver.rs` for the variables.
 
-use df_core::plan::{PlanNode, plan_tree, raw_plan};
+use df_core::plan::{PlanNode, analyzed_plan, plan_tree, raw_plan};
 use df_core::{CoreError, QueryTab, TxMode};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Row, SslMode};
 use df_driver_mysql::connect;
@@ -97,6 +97,33 @@ async fn a_join_reads_as_a_tree_and_leaves_the_session_as_it_was() {
             format!("set session explain_json_format_version = {before}"),
         ]
     );
+    assert_eq!(json_version(&mut tab).await, before);
+}
+
+#[tokio::test]
+async fn an_analyzed_join_has_its_real_rows_and_is_sent_once() {
+    let _turn = shared_turn().await;
+    let Some(mut tab) = tab().await else {
+        return;
+    };
+    let join = "select * from customers c join orders o on o.customer_id = c.id \
+                where c.id between 1 and 3";
+    let before = json_version(&mut tab).await;
+    tab.take_sent();
+
+    let analyzed = analyzed_plan(Engine::MySql, &mut tab, join).await;
+
+    let root = analyzed.unwrap().tree.unwrap();
+    let customers = &root.children[0];
+    assert_eq!(
+        (customers.actual_rows, customers.loops),
+        (Some(3.0), Some(1.0))
+    );
+    assert!(root.actual_time > Some(0.0), "{root:?}");
+    assert_eq!(root.children[1].loops, Some(3.0));
+    let sent = tab.take_sent();
+    let runs = sent.iter().filter(|sql| sql.contains("join")).count();
+    assert_eq!(runs, 1, "{sent:?}");
     assert_eq!(json_version(&mut tab).await, before);
 }
 
