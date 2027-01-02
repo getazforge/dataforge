@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A quote inside a CSV or TSV field is kept**, on import and on grid paste: `say "hi"` lost its quotes and `5" pipe` was refused. A quote now quotes only as the first character of a field.
+
 ## 0.1.3
 
 Schema diagrams, a command line, and more ways to reach a server: SSH passwords, passphrases and agents, and trust for a single certificate. Data sources, passwords, open tabs, history and settings from earlier versions stay as they were.
