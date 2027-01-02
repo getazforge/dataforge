@@ -99,7 +99,7 @@ pub enum CoreError {
         "line {line}: `{command}` could make psql run a program or use a file, so nothing was restored"
     )]
     UnsafeScript { line: u64, command: String },
-    /// Refused before `psql` starts.
+    /// Refused before the restore tool starts.
     #[error("{} changed after it was read, so nothing was restored", .0.display())]
     ScriptChanged(std::path::PathBuf),
     #[error("line {line}: {reason}")]
