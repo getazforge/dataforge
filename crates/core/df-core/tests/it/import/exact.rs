@@ -192,3 +192,24 @@ async fn sqlite_refuses_the_digits_a_number_would_lose() {
     let expected = expected.map(|row| row.map(|text| Some(text.to_owned())));
     assert_eq!(stored, expected);
 }
+
+#[tokio::test]
+async fn sqlite_keeps_the_digits_in_any_column_of_a_strict_table_only() {
+    let mut place = places("sqlite_any").await.swap_remove(0);
+    place.run("create table strict_one (v any) strict").await;
+    place.run("create table ordinary (v any)").await;
+    let value = "0.1234567890123456789";
+    let path = place.write(&format!("v\n{value}\n"));
+
+    let report = place
+        .import(&path, "strict_one", options(Format::Csv))
+        .await;
+    assert_eq!(report.unwrap().imported, 1);
+    let stored = place.rows("select quote(v) from strict_one").await;
+    assert_eq!(stored, [[Some(format!("'{value}'"))]]);
+
+    let stopped = place.import(&path, "ordinary", options(Format::Csv)).await;
+    let stopped = stopped.expect_err(value).to_string();
+    let told = format!("line 2, column v, invalid ANY `{value}`");
+    assert_eq!(stopped, format!("no row was imported: {told}"));
+}

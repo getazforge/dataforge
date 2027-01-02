@@ -102,6 +102,14 @@ impl Columns {
                 column.takes = Takes::Postgres(takes);
             }
         }
+        if engine == Engine::Sqlite && sqlite::is_strict(session, (schema, table)).await? {
+            // There `any` keeps a text as text, not as the number it would be elsewhere.
+            for column in columns.iter_mut().flatten() {
+                if column.type_name.eq_ignore_ascii_case("any") {
+                    column.takes = Takes::Sqlite(Affinity::Blob);
+                }
+            }
+        }
         Ok(Self(columns))
     }
 
