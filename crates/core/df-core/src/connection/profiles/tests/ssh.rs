@@ -252,3 +252,26 @@ fn the_file_says_how_the_bastion_is_entered_only_when_it_is_not_by_a_plain_key()
     assert_eq!(store.load("prod").unwrap(), agent);
     assert_eq!(store.to_ask(&agent), []);
 }
+
+#[test]
+fn each_secret_is_removed_without_the_other() {
+    let fixture = Fixture::new("ssh-storage-change");
+    let store = fixture.open();
+    let mut profile = tunnelled(key_file(), Keychain);
+    profile.profile.password = Some(SecretRef::new("ref-1"));
+    store.save(&profile, secret("database")).unwrap();
+    save(&store, &profile, SshPassphrase, "passphrase");
+    let held = || ["ref-1", "ssh-1"].map(|name| fixture.in_keychain(name));
+
+    store
+        .set_storage("prod", SshPassphrase, Never, None)
+        .unwrap();
+    assert_eq!(held(), [Some("database".to_owned()), None]);
+    store
+        .set_storage("prod", SshPassphrase, Keychain, secret("again"))
+        .unwrap();
+    store
+        .set_storage("prod", SecretKind::Password, Never, None)
+        .unwrap();
+    assert_eq!(held(), [None, Some("again".to_owned())]);
+}
