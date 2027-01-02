@@ -40,23 +40,20 @@ fn writes_the_bastion_after_the_tls_mode() {
 }
 
 #[test]
-fn a_bastion_that_takes_a_password_has_it_said_instead_of_the_key_file() {
-    let source = ConnectionProfile {
-        ssh: Some(
-            SshConfig {
-                auth: SshAuth::Password,
-                ..bastion()
-            }
-            .into(),
-        ),
-        ..tunnelled()
-    };
-    let copy = copy_data_source(&source).expect("the engine has a URL");
-    let auth = "\nssh-user: jump\nssh-auth: password\nssh-known-hosts: known_hosts\n";
-    assert!(copy.contains(auth), "{copy}");
+fn a_bastion_entered_without_a_key_file_says_how() {
+    for (auth, name) in [(SshAuth::Password, "password"), (SshAuth::Agent, "agent")] {
+        let source = ConnectionProfile {
+            ssh: Some(SshConfig { auth, ..bastion() }.into()),
+            ..tunnelled()
+        };
+        let copy = copy_data_source(&source).expect("the engine has a URL");
+        let line = format!("ssh-auth: {name}");
+        let lines = format!("\nssh-user: jump\n{line}\nssh-known-hosts: known_hosts\n");
+        assert!(copy.contains(&lines), "{copy}");
 
-    let other = copy.replace("ssh-auth: password", "ssh-auth: agent");
-    assert_eq!(draft_from_clipboard(&other, &[]), None);
+        let other = copy.replace(&line, "ssh-auth: kerberos");
+        assert_eq!(draft_from_clipboard(&other, &[]), None);
+    }
 }
 
 #[test]

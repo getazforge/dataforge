@@ -192,9 +192,11 @@ impl DataSourcesPanel {
         // The data source is in the list, so it is not refused.
         let _ = session.editor.set_ssh(id, server);
         self.forget_outcome();
-        let typed = self.inputs.text(Field::of_secret(kind), cx);
-        if on && !typed.is_empty() {
-            self.typed_secret(kind, &typed);
+        if let Some(kind) = kind.filter(|_| on) {
+            let typed = self.inputs.text(Field::of_secret(kind), cx);
+            if !typed.is_empty() {
+                self.typed_secret(kind, &typed);
+            }
         }
         if let Some(saved) = self.shown_source().cloned().filter(|_| on) {
             self.show_ssh_choices(&saved, window, cx);

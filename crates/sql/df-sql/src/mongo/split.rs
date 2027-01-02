@@ -48,14 +48,6 @@ pub fn split(script: &str) -> Vec<Statement<'_>> {
     statements
 }
 
-/// The statement a console runs for a caret at byte `offset`: the one it is in, or else
-/// the last one that starts before it.
-pub fn statement_at(script: &str, offset: usize) -> Option<Statement<'_>> {
-    let statements = split(script);
-    let before = statements.iter().rposition(|s| s.span.start <= offset);
-    statements.into_iter().nth(before.unwrap_or(0))
-}
-
 fn push<'a>(
     statements: &mut Vec<Statement<'a>>,
     script: &'a str,
@@ -107,15 +99,5 @@ mod tests {
         );
         assert_eq!(texts("db.a.find()\n  # b\n"), ["db.a.find()\n  # b"]);
         assert_eq!(texts("  # b\n"), ["# b"]);
-    }
-
-    #[test]
-    fn a_caret_runs_the_statement_it_is_in_or_after() {
-        let script = "db.a.find()\ndb.b.find()";
-        let at = |offset| statement_at(script, offset).map(|s| s.text);
-        assert_eq!(at(3), Some("db.a.find()"));
-        assert_eq!(at(11), Some("db.a.find()"));
-        assert_eq!(at(12), Some("db.b.find()"));
-        assert_eq!(statement_at("", 0), None);
     }
 }

@@ -1,5 +1,5 @@
-//! What Execute runs: the selection, the statement of the caret's line, or the one picked
-//! from the list a caret between statements opens.
+//! What Execute runs and Explain explains: the selection, the statement of the caret's
+//! line, or the one picked from the list a caret between statements opens.
 
 use df_core::keymap::{Action, Keymap};
 use gpui_kit::component::input::EditorState;
@@ -55,6 +55,13 @@ fn run(commands: &mut Commands, cx: &mut VisualTestContext) -> Option<String> {
     match sent(commands, cx)? {
         QueryCommand::Run { sql, .. } => Some(sql),
         _ => panic!("expected a run"),
+    }
+}
+
+fn explained(commands: &mut Commands, cx: &mut VisualTestContext) -> Option<String> {
+    match sent(commands, cx)? {
+        QueryCommand::Explain { sql, .. } => Some(sql),
+        _ => panic!("expected an explain"),
     }
 }
 
@@ -132,4 +139,57 @@ fn escape_typing_or_moving_the_caret_closes_the_list(cx: &mut TestAppContext) {
     press("left", cx);
     assert_eq!(console.listed(cx), None);
     assert_eq!(run(&mut commands, cx), None);
+}
+
+#[gpui_kit::test]
+fn explain_takes_a_selection_as_it_is(cx: &mut TestAppContext) {
+    let (console, mut commands, cx) = at(0, cx);
+    select(7..BLANK, &console.editor, cx);
+
+    click("explain", cx);
+
+    assert_eq!(console.listed(cx), None);
+    assert_eq!(
+        explained(&mut commands, cx).as_deref(),
+        Some(&SCRIPT[7..BLANK])
+    );
+}
+
+#[gpui_kit::test]
+fn explain_takes_the_statement_of_the_carets_line(cx: &mut TestAppContext) {
+    let (console, mut commands, cx) = at(13, cx);
+
+    click("explain", cx);
+
+    assert_eq!(console.listed(cx), None);
+    assert_eq!(explained(&mut commands, cx).as_deref(), Some("select 2"));
+}
+
+#[gpui_kit::test]
+fn explain_between_statements_asks_which_one_to_explain(cx: &mut TestAppContext) {
+    let (console, mut commands, cx) = at(BLANK, cx);
+
+    click("explain", cx);
+    cx.run_until_parked();
+    let nearest = ["select 2", "select 3", "select 1"].map(str::to_owned);
+    assert_eq!(console.listed(cx), Some((nearest.to_vec(), 0)));
+    assert_eq!(explained(&mut commands, cx), None);
+
+    press("down", cx);
+    press("enter", cx);
+    assert_eq!(console.listed(cx), None);
+    assert_eq!(explained(&mut commands, cx).as_deref(), Some("select 3"));
+}
+
+#[gpui_kit::test]
+fn explain_over_the_list_execute_opened_does_not_run(cx: &mut TestAppContext) {
+    let (console, mut commands, cx) = at(BLANK, cx);
+
+    execute(cx);
+    click("explain", cx);
+    cx.run_until_parked();
+    assert!(console.listed(cx).is_some());
+    press("enter", cx);
+
+    assert_eq!(explained(&mut commands, cx).as_deref(), Some("select 2"));
 }

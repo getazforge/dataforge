@@ -18,7 +18,7 @@ fn var(name: &str, default: &str) -> String {
 }
 
 /// The profile that goes through the bastion.
-fn profile(ssh_port: &str, dir: &Path) -> (ConnectionProfile, MemoryStore) {
+pub(super) fn profile(ssh_port: &str, dir: &Path) -> (ConnectionProfile, MemoryStore) {
     let secrets = MemoryStore::default();
     let reference = SecretRef::new("test");
     let password = var("DF_TEST_PG_PASSWORD", "Audit_pass1!");

@@ -14,8 +14,8 @@
 //!
 //! A data source behind an SSH bastion has, after `tls`, one line for each member of
 //! its [`SshConfig`]: `ssh-host`, `ssh-port`, `ssh-user`, `ssh-key-file` and
-//! `ssh-known-hosts`. One that takes a password has `ssh-auth: password` instead of the key
-//! file. Neither the password nor a passphrase is there.
+//! `ssh-known-hosts`. One that takes a password or the SSH agent has `ssh-auth: password` or
+//! `ssh-auth: agent` instead of the key file. Neither the password nor a passphrase is there.
 //!
 //! Each driver property has, before `read-only`, a line `property: name=value`.
 
@@ -35,6 +35,9 @@ const MARKER: &str = "# DataForge data source";
 
 /// The line of a bastion that takes a password.
 const SSH_PASSWORD: &str = "ssh-auth: password";
+
+/// The line of one entered with the keys of the SSH agent.
+const SSH_AGENT: &str = "ssh-auth: agent";
 
 /// The clipboard text of a data source. Only the profile's configuration and bastion
 /// are read, so no password or passphrase, nor its secret reference, can reach it. A trusted
@@ -103,6 +106,7 @@ fn ssh_lines(ssh: &SshConfig) -> Option<String> {
             format!("ssh-key-file: {path}")
         }
         SshAuth::Password => SSH_PASSWORD.to_owned(),
+        SshAuth::Agent => SSH_AGENT.to_owned(),
     };
     let all_writable = [host.as_str(), user, known_hosts].into_iter().all(writable);
     all_writable.then(|| {
@@ -194,8 +198,9 @@ fn parse_ssh<'a>(lines: &mut Peekable<impl Iterator<Item = &'a str>>) -> Option<
         host,
         port: port.parse().ok()?,
         user: member(lines, "ssh-user")?.to_owned(),
-        auth: match lines.next_if_eq(&SSH_PASSWORD) {
-            Some(_) => SshAuth::Password,
+        auth: match lines.next_if(|line| [SSH_PASSWORD, SSH_AGENT].contains(line)) {
+            Some(SSH_PASSWORD) => SshAuth::Password,
+            Some(_) => SshAuth::Agent,
             None => SshAuth::KeyFile(member(lines, "ssh-key-file")?.into()),
         },
         known_hosts: member(lines, "ssh-known-hosts")?.into(),

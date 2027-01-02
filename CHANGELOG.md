@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- An export over an existing file replaces it only once it ends well: a failed or stopped export leaves the old file as it was.
 - An import into a SQL Server column of an alias type (`create type … from decimal(5,2)`) refuses a value its base type would round or cut.
 
 ## 0.1.2

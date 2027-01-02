@@ -239,4 +239,16 @@ fn the_file_says_how_the_bastion_is_entered_only_when_it_is_not_by_a_plain_key()
             "kind": "password", "secret_storage": "never", "secret_ref": "ssh-1"
         })
     );
+    let mut agent = tunnelled(SshAuth::Agent, Keychain);
+    agent.profile.ssh.as_mut().unwrap().secret = None;
+    let written = ssh(&agent);
+    assert_eq!(written["key_file"], "");
+    assert_eq!(
+        written["auth"],
+        serde_json::json!({
+            "kind": "agent", "secret_storage": "keychain", "secret_ref": null
+        })
+    );
+    assert_eq!(store.load("prod").unwrap(), agent);
+    assert_eq!(store.to_ask(&agent), []);
 }

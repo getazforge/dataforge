@@ -1,6 +1,7 @@
-//! SSH tunnels: key or password authentication, host keys checked against a known-hosts file the
-//! application owns, and a local port forwarded through the bastion.
+//! SSH tunnels: key, password or agent authentication, host keys checked against a known-hosts
+//! file the application owns, and a local port forwarded through the bastion.
 
+mod agent;
 mod auth;
 mod error;
 mod host_keys;
@@ -32,4 +33,6 @@ pub enum SshAuth {
     /// A private key: ed25519, ECDSA or RSA, the last one only with SHA-2 signatures.
     KeyFile(PathBuf),
     Password,
+    /// The keys of the SSH agent that runs for the user.
+    Agent,
 }

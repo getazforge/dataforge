@@ -18,7 +18,11 @@ use crate::workspace::tests::Folder;
 const SECRET_ERROR: &str = "source-ssh-secret-error";
 
 /// Picks `name` in the dropdown, as the user does.
-fn choose_auth(panel: &Entity<DataSourcesPanel>, name: &'static str, cx: &mut VisualTestContext) {
+pub(super) fn choose_auth(
+    panel: &Entity<DataSourcesPanel>,
+    name: &'static str,
+    cx: &mut VisualTestContext,
+) {
     cx.update(|window, cx| {
         panel.update(cx, |panel, cx| {
             panel.ssh_auth.update(cx, |choice, cx| {
@@ -32,7 +36,8 @@ fn choose_auth(panel: &Entity<DataSourcesPanel>, name: &'static str, cx: &mut Vi
 fn choose_storage(panel: &Entity<DataSourcesPanel>, name: &str, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         panel.update(cx, |panel, cx| {
-            panel.choose_storage(panel.ssh_secret_kind(cx), name, window, cx);
+            let kind = panel.ssh_secret_kind(cx).expect("it takes a secret");
+            panel.choose_storage(kind, name, window, cx);
         });
     });
 }
@@ -110,6 +115,16 @@ fn each_way_into_the_bastion_has_its_own_fields_and_secret(cx: &mut TestAppConte
     let shown = panel.read_with(cx, |panel, cx| panel.inputs.text(Field::SshPassword, cx));
     assert_eq!(shown, "");
     assert_ne!(hint(&panel, cx), "", "one is kept");
+
+    choose_auth(&panel, "SSH agent", cx);
+    for field in [Field::SshKey, Field::SshPassphrase, Field::SshPassword] {
+        assert!(!shows(field.id(), cx), "{field:?}");
+    }
+    assert!(!shows("source-ssh-storage", cx));
+    assert!(!shows(SECRET_ERROR, cx));
+    click("source-apply", cx);
+    assert_eq!(saved_auth(&folder), SshAuth::Agent);
+    assert_eq!(password(), None);
 
     // Off and on again, before it is applied, is no change.
     click("source-use-ssh", cx);

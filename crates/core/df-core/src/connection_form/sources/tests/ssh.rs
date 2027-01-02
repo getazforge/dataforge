@@ -140,6 +140,30 @@ fn another_kind_starts_without_a_secret_and_the_saved_kind_keeps_its_own() {
 }
 
 #[test]
+fn the_agent_takes_no_secret_and_leaves_none_kept() {
+    let fixture = Fixture::new("editor-ssh-agent");
+    let store = stored(&fixture, &["a"]);
+    let mut editor = DataSourceEditor::load(&store).unwrap();
+    let a = id(&editor, "a");
+    editor.set_ssh(a, Some(server(key_file()))).unwrap();
+    editor.set_secret(a, SshPassphrase, secret("pass")).unwrap();
+    editor.apply(&store).unwrap();
+    let passphrase = kept(&editor, a, SshPassphrase).unwrap().reference;
+    assert!(fixture.in_keychain(passphrase.id()).is_some());
+
+    editor.set_ssh(a, Some(server(SshAuth::Agent))).unwrap();
+    for kind in [SshPassphrase, SshPassword] {
+        editor.set_secret(a, kind, secret("other")).unwrap();
+        assert!(!editor.lacks_secret(a, kind));
+    }
+    editor.apply(&store).unwrap();
+
+    let ssh = store.load("a").unwrap().profile.ssh.unwrap();
+    assert_eq!(ssh, server(SshAuth::Agent).into());
+    assert_eq!(fixture.in_keychain(passphrase.id()), None);
+}
+
+#[test]
 fn what_the_keychain_does_not_take_stays_unsaved() {
     let fixture = Fixture::new("editor-ssh-locked");
     stored(&fixture, &["a"]);

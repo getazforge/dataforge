@@ -1,4 +1,6 @@
 use std::fs;
+use std::io::Read;
+use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -6,9 +8,11 @@ use df_core::connection::SecretKind;
 use forge_secrets::MemoryStore;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
-use super::{add, click, fill, label, open, open_on, panel};
+use super::ssh::choose_auth;
+use super::{add, click, fill, label, open, open_on, panel, save, shows};
 use crate::data_sources::DataSourcesPanel;
-use crate::data_sources::connection_test::Test;
+use crate::data_sources::choices::Section;
+use crate::data_sources::connection_test::Tested;
 use crate::data_sources::form::Field;
 use crate::workspace::tests::Folder;
 
@@ -17,7 +21,7 @@ pub(super) fn outcome(panel: &Entity<DataSourcesPanel>, cx: &mut VisualTestConte
     let started = Instant::now();
     loop {
         cx.run_until_parked();
-        let running = panel.read_with(cx, |panel, _| matches!(panel.test, Some(Test::Running(_))));
+        let running = panel.read_with(cx, |panel, _| panel.is_testing());
         if !running {
             return label("source-test-result", cx).expect("the test says how it went");
         }
@@ -64,8 +68,8 @@ fn an_edit_or_another_source_drops_a_running_test(cx: &mut TestAppContext) {
     add("lite", cx);
     let test = |cx: &mut VisualTestContext| {
         panel.update_in(cx, |panel, window, cx| {
-            panel.start_test(window, cx);
-            assert!(matches!(panel.test, Some(Test::Running(_))));
+            panel.start_test(Tested::Connection, window, cx);
+            assert!(panel.is_testing());
         });
     };
 
@@ -76,6 +80,66 @@ fn an_edit_or_another_source_drops_a_running_test(cx: &mut TestAppContext) {
     test(cx);
     click(("data-source", 0_usize), cx);
     assert!(panel.read_with(cx, |panel, _| panel.test.is_none()));
+}
+
+#[gpui_kit::test]
+fn the_tunnel_is_tested_alone_and_says_what_failed(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let folder = Folder::new("connecting-tunnel");
+    save(&folder, &["a"]);
+    let (workspace, cx) = open(&folder, cx);
+    let panel = panel(&workspace, cx);
+    click(Section::Ssh.id(), cx);
+    click("source-test-tunnel", cx);
+    assert!(!panel.read_with(cx, |panel, _| panel.is_testing()), "off");
+
+    // Nothing listens at a port just given back.
+    let free = TcpListener::bind("127.0.0.1:0").expect("a port is free");
+    let port = free.local_addr().expect("it has one").port();
+    drop(free);
+    click("source-use-ssh", cx);
+    fill(Field::SshHost, "127.0.0.1", cx);
+    fill(Field::SshPort, &port.to_string(), cx);
+    choose_auth(&panel, "Password", cx);
+    fill(Field::SshPassword, "swordfish", cx);
+    click("source-test-tunnel", cx);
+
+    let failed = outcome(&panel, cx);
+    let expected = format!("cannot connect to the SSH server 127.0.0.1:{port}: ");
+    assert!(failed.starts_with(&expected), "{failed}");
+}
+
+#[gpui_kit::test]
+fn a_running_test_can_be_stopped(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let folder = Folder::new("connecting-stop");
+    save(&folder, &["a"]);
+    let (workspace, cx) = open(&folder, cx);
+    let panel = panel(&workspace, cx);
+    // Takes the connection and never answers.
+    let silent = TcpListener::bind("127.0.0.1:0").expect("a port is free");
+    let port = silent.local_addr().expect("it has one").port();
+    click(Section::Ssh.id(), cx);
+    click("source-use-ssh", cx);
+    fill(Field::SshHost, "127.0.0.1", cx);
+    fill(Field::SshPort, &port.to_string(), cx);
+    choose_auth(&panel, "Password", cx);
+    fill(Field::SshPassword, "swordfish", cx);
+    assert!(!shows("source-stop-test", cx));
+    click("source-test-tunnel", cx);
+    let (mut client, _) = silent.accept().expect("the test connects");
+
+    click("source-stop-test", cx);
+
+    assert!(!panel.read_with(cx, |panel, _| panel.is_testing()));
+    assert!(!shows("source-stop-test", cx));
+    assert_eq!(label("source-test-result", cx), None);
+    // The test hangs up, which ends what it had to say.
+    let timeout = Some(Duration::from_secs(5));
+    client.set_read_timeout(timeout).expect("it has a timeout");
+    client
+        .read_to_end(&mut Vec::new())
+        .expect("the connection closes");
 }
 
 #[gpui_kit::test]

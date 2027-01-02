@@ -97,13 +97,8 @@ async fn table(
     let session = connect(store, &mut saved, true, password).await?;
     let engine = saved.profile.config.engine;
     let mut grid = TableGrid::open(session, engine, schema, name, 1).await?;
-    let file = NewFile::create(to)?;
     let cancel = AtomicBool::new(false);
-    let rows = grid
-        .export(file.path(), options, &cancel, &mut |_| {})
-        .await?;
-    file.keep().await?;
-    Ok(rows)
+    Ok(grid.export(to, options, &cancel, &mut |_| {}).await?)
 }
 
 async fn query(

@@ -7,7 +7,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::connection_test::Test;
+use super::connection_test::{Test, Tested};
 use super::picker::PICKER_WIDTH;
 use super::{Applied, ApplyRequested, DataSourcesPanel, LeaveRequested};
 use crate::form_layout::line;
@@ -49,14 +49,14 @@ impl DataSourcesPanel {
             (None, Some(Test::Failed(error))) => {
                 ("source-test-result", error.clone(), theme.danger)
             }
-            (None, Some(Test::UnknownHost(key))) => {
+            (None, Some(Test::UnknownHost(_, key))) => {
                 let text = format!("Unknown host key: {}", key.fingerprint());
                 ("source-test-result", text.into(), theme.warning)
             }
             (None, Some(Test::Connected(server))) => {
                 ("source-test-result", server.clone(), theme.success)
             }
-            (None, Some(Test::Running(_)) | None) => return None,
+            (None, Some(Test::Running(..)) | None) => return None,
         };
         let copy = (color == theme.danger).then(|| {
             let text = text.to_string();
@@ -74,10 +74,35 @@ impl DataSourcesPanel {
         Some(outcome.into_any_element())
     }
 
+    pub(super) fn is_testing(&self) -> bool {
+        matches!(self.test, Some(Test::Running(..)))
+    }
+
+    /// Starts a test of that kind, and shows that it runs.
+    pub(super) fn test_button(&self, tested: Tested, cx: &mut Context<Self>) -> Button {
+        let (id, label) = match tested {
+            Tested::Connection => ("source-test", "Test connection"),
+            Tested::Tunnel => ("source-test-tunnel", "Test tunnel"),
+        };
+        Button::new(id)
+            .outline()
+            .small()
+            .label(label)
+            .loading(matches!(self.test, Some(Test::Running(running, _)) if running == tested))
+            .on_click(cx.listener(move |this, _, window, cx| this.start_test(tested, window, cx)))
+    }
+
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let editable = self.session.is_ok() && !self.has_refused_text() && self.picker.is_none();
-        let testing = matches!(self.test, Some(Test::Running(_)));
-        let trust = matches!(self.test, Some(Test::UnknownHost(_))).then(|| {
+        let testing = self.is_testing();
+        let stop = testing.then(|| {
+            Button::new("source-stop-test")
+                .outline()
+                .small()
+                .label("Stop")
+                .on_click(cx.listener(|this, _, _, cx| this.stop_test(cx)))
+        });
+        let trust = matches!(self.test, Some(Test::UnknownHost(..))).then(|| {
             Button::new("source-trust-host")
                 .outline()
                 .small()
@@ -92,14 +117,10 @@ impl DataSourcesPanel {
             .border_t_1()
             .border_color(cx.theme().border)
             .child(
-                Button::new("source-test")
-                    .outline()
-                    .small()
-                    .label("Test connection")
-                    .loading(testing)
-                    .disabled(testing || self.shown_source().is_none() || self.picker.is_some())
-                    .on_click(cx.listener(|this, _, window, cx| this.start_test(window, cx))),
+                self.test_button(Tested::Connection, cx)
+                    .disabled(testing || self.shown_source().is_none() || self.picker.is_some()),
             )
+            .children(stop)
             .children(trust)
             .child(div().flex_1().min_w_0().children(self.outcome(cx)))
             .child(

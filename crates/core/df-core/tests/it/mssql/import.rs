@@ -365,7 +365,8 @@ async fn stops_when_the_server_rolls_the_import_back() {
 
 #[tokio::test]
 async fn a_value_the_column_would_change_is_refused() {
-    let definition = "(id int, price decimal(5,2), code varchar(3), born date, at datetime2(0))";
+    let definition = "(id int, price decimal(5,2), code varchar(3), born date, at datetime2(0), \
+         zoned datetimeoffset(0))";
     let Some(mut table) = Table::new("exact", Some(definition)).await else {
         return;
     };
@@ -374,6 +375,7 @@ async fn a_value_the_column_would_change_is_refused() {
         ("code", "abcd", "varchar(3)"),
         ("born", "2024-01-01 10:00", "date"),
         ("at", "2024-01-01 10:00:00.6", "datetime2(0)"),
+        ("at", "2024-01-01 10:00:00 +02:00", "datetime2(0)"),
     ];
     for (column, value, type_name) in refused {
         let csv = format!("id,{column}\n1,\n2,{value}\n3,\n");
@@ -394,10 +396,17 @@ async fn a_value_the_column_would_change_is_refused() {
     }
 
     // Without a header the columns are those of the table, in its order.
-    let csv = "1,1.5,abc,2024-01-01,2024-01-01 10:00:00\n";
+    let csv = "1,1.5,abc,2024-01-01,2024-01-01 10:00:00,2024-01-01 10:00:00 +02:00\n";
     let report = table.import(csv, false, false, OnError::Abort).await;
     assert_eq!(report.unwrap().imported, 1);
-    let stored = ["1", "1.50", "abc", "2024-01-01", "2024-01-01 10:00:00"];
+    let stored = [
+        "1",
+        "1.50",
+        "abc",
+        "2024-01-01",
+        "2024-01-01 10:00:00",
+        "2024-01-01 10:00:00 +02:00",
+    ];
     assert_eq!(table.stored("*").await, [row(&stored.map(Some))]);
 }
 

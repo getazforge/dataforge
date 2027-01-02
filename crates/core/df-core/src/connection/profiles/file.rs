@@ -80,7 +80,8 @@ struct SshShape {
     host: String,
     port: u16,
     user: String,
-    /// Empty with a password. It is always there, as the versions before `auth` need it.
+    /// Empty with a password or the agent. It is always there, as the versions before `auth`
+    /// need it.
     key_file: PathBuf,
     known_hosts: PathBuf,
     /// Absent for a key file without a passphrase, the only kind there was before.
@@ -100,6 +101,7 @@ struct SshAuthShape {
 enum SshKindShape {
     KeyFile,
     Password,
+    Agent,
 }
 
 impl From<SshTunnel> for SshShape {
@@ -107,6 +109,7 @@ impl From<SshTunnel> for SshShape {
         let (kind, key_file) = match server.auth {
             SshAuth::KeyFile(path) => (SshKindShape::KeyFile, path),
             SshAuth::Password => (SshKindShape::Password, PathBuf::new()),
+            SshAuth::Agent => (SshKindShape::Agent, PathBuf::new()),
         };
         let is_plain = matches!(kind, SshKindShape::KeyFile) && secret.is_none();
         let auth = SshAuthShape {
@@ -129,10 +132,11 @@ impl From<SshTunnel> for SshShape {
 
 impl From<SshShape> for SshTunnel {
     fn from(shape: SshShape) -> Self {
-        let is_password = shape
-            .auth
-            .as_ref()
-            .is_some_and(|auth| matches!(auth.kind, SshKindShape::Password));
+        let auth = match shape.auth.as_ref().map(|auth| &auth.kind) {
+            Some(SshKindShape::Password) => SshAuth::Password,
+            Some(SshKindShape::Agent) => SshAuth::Agent,
+            Some(SshKindShape::KeyFile) | None => SshAuth::KeyFile(shape.key_file),
+        };
         let secret = shape.auth.and_then(|auth| {
             Some(KeptSecret {
                 reference: SecretRef::new(auth.secret_ref?),
@@ -143,11 +147,7 @@ impl From<SshShape> for SshTunnel {
             host: shape.host,
             port: shape.port,
             user: shape.user,
-            auth: if is_password {
-                SshAuth::Password
-            } else {
-                SshAuth::KeyFile(shape.key_file)
-            },
+            auth,
             known_hosts: shape.known_hosts,
         };
         Self { server, secret }
