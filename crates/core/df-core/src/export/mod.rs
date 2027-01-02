@@ -170,7 +170,9 @@ async fn write_file(
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<u64, CoreError> {
     let new = NewFile::create(path)?;
-    let mut file = File::create(new.path()).await?;
+    // Without `create`: an open still under way when the export is dropped must not bring
+    // the file back.
+    let mut file = File::options().write(true).open(new.path()).await?;
     let written = write(stream, table, &mut file, options, cancel, progress).await?;
     new.keep().await?;
     Ok(written)
