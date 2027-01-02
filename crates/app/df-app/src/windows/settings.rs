@@ -7,12 +7,25 @@ use super::{CloseRequested, Windows};
 use crate::settings_page::{SettingsPanel, StorageChanged};
 
 impl Windows {
-    pub fn open_settings(&mut self, cx: &mut Context<Self>) {
-        if let Some(window) = self.settings.as_mut().filter(|window| !window.lost) {
-            return window.show(cx);
+    /// Shows the window on `page`, or on the one it had.
+    pub fn open_settings(&mut self, page: Option<&'static str>, cx: &mut Context<Self>) {
+        let open = self.settings.take().filter(|window| !window.lost);
+        let mut window = open.unwrap_or_else(|| self.new_settings(cx));
+        window.show(cx);
+        if let Some(page) = page {
+            window.when_open(
+                move |panel, window, cx| {
+                    panel.update(cx, |panel, cx| panel.show_page(page, window, cx));
+                },
+                cx,
+            );
         }
+        self.settings = Some(window);
+    }
+
+    fn new_settings(&self, cx: &mut Context<Self>) -> ToolWindow<SettingsPanel> {
         let store = self.sources.read(cx).store().cloned();
-        self.settings = Some(ToolWindow::open(
+        ToolWindow::open(
             |windows| windows.settings.as_mut(),
             0,
             |window, cx| cx.new(|cx| SettingsPanel::new(store, window, cx)),
@@ -31,7 +44,7 @@ impl Windows {
             },
             self.config_dir.as_deref(),
             cx,
-        ));
+        )
     }
 
     #[cfg(test)]

@@ -106,7 +106,8 @@ fn the_menu_follows_the_caret_and_the_selection(cx: &mut TestAppContext) {
             "Comment with line comment",
             "Duplicate line or selection",
             "Join lines",
-            "Query history"
+            "Query history",
+            "Settings"
         ]
     );
     press("escape", cx);

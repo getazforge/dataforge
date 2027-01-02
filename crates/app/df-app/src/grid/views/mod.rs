@@ -9,6 +9,7 @@ mod text;
 mod transposed;
 mod tree;
 
+use df_core::settings::DATA_GRID;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::actions::{SelectNextColumn, SelectPrevColumn};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
@@ -25,6 +26,8 @@ use super::navigate::reveal;
 use super::rows::selected;
 use super::{GridPanel, HEADER};
 use crate::icons::icon_button;
+use crate::palette::OpenSettings;
+use crate::popup::after_menu;
 use crate::{preferences, theme};
 use text::TextView;
 use transposed::Transposed;
@@ -280,13 +283,23 @@ impl GridPanel {
                             .on_click(show(to, transposed)),
                     )
                 });
-                menu.separator().item(
-                    option("view-transpose", "Transpose")
-                        .checked(transposed)
-                        // A tree has a line for each value whichever way it is read.
-                        .disabled(mode == Mode::Tree)
-                        .on_click(show(mode, !transposed)),
-                )
+                menu.separator()
+                    .item(
+                        option("view-transpose", "Transpose")
+                            .checked(transposed)
+                            // A tree has a line for each value whichever way it is read.
+                            .disabled(mode == Mode::Tree)
+                            .on_click(show(mode, !transposed)),
+                    )
+                    .separator()
+                    .item(
+                        option("grid-settings", "Settings").on_click(|_, window, cx| {
+                            after_menu(window, cx, |window, cx| {
+                                let open = OpenSettings(Some(DATA_GRID));
+                                window.dispatch_action(Box::new(open), cx);
+                            });
+                        }),
+                    )
             })
     }
 }
