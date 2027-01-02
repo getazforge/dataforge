@@ -1,7 +1,5 @@
 //! Writing the diagram to a file.
 
-use std::path::Path;
-
 use df_core::export::NewFile;
 use gpui_kit::*;
 
@@ -23,7 +21,8 @@ impl DiagramPanel {
                 return;
             };
             let name = transfer::file_name(&path);
-            let written = cx.background_spawn(async move { write(&path, &text) });
+            let written =
+                cx.background_spawn(async move { NewFile::write(&path, text.as_bytes()) });
             let notice = match written.await {
                 Ok(()) => Transfer::Export.done(&name),
                 Err(error) => Transfer::Export.failed(error.to_string()),
@@ -38,10 +37,4 @@ impl DiagramPanel {
         let (layout, lines) = self.drawn(diagram);
         Some(svg::drawing(diagram, layout, lines, cx))
     }
-}
-
-fn write(path: &Path, text: &str) -> std::io::Result<()> {
-    let file = NewFile::create(path)?;
-    std::fs::write(file.path(), text)?;
-    file.keep_blocking()
 }
