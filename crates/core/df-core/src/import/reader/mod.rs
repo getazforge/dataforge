@@ -2,6 +2,8 @@
 //!
 //! Delimited text follows what export writes: an unquoted field that holds the format's
 //! NULL text is NULL. For CSV and TSV that is an empty field, and `""` is the empty string.
+//! A field is quoted only when its first character is a quote and its closing quote ends
+//! it; any other quote is text, and stays.
 //! Blank lines are skipped, except in a file of one column: there one is a NULL.
 
 mod json;
@@ -99,12 +101,12 @@ pub fn records<'a>(
     let (mut start, mut line) = (0, 0);
     std::iter::from_fn(move || {
         let first = line + 1;
-        let (mut length, mut quotes) = (0, 0);
+        let (mut length, mut scan) = (0, Scan::default());
         for part in lines.by_ref() {
             line += 1;
             length += part.len();
-            quotes += part.matches(format.quote).count();
-            if quotes % 2 == 0 {
+            scan = scan.over(part, format);
+            if scan != Scan::Quoted {
                 let record = &text[start..start + length];
                 start += length;
                 return Some(Ok(fields(without_end(record), format)));
@@ -129,7 +131,7 @@ fn unclosed(line: u64) -> CoreError {
     }
 }
 
-/// Reads lines until the quotes balance, as a quoted field may hold line breaks.
+/// Reads lines until no quoted field is open, as one may hold line breaks.
 async fn next_delimited(
     lines: &mut BufReader<File>,
     format: &CsvFormat,
@@ -140,7 +142,7 @@ async fn next_delimited(
     loop {
         let start = *lines_read + 1;
         text.clear();
-        let mut quotes = 0;
+        let mut scan = Scan::default();
         loop {
             let checked = text.len();
             let read = lines.read_line(&mut text).await;
@@ -158,8 +160,12 @@ async fn next_delimited(
                 return Err(unclosed(start));
             }
             *lines_read += 1;
-            quotes += text[checked..].matches(format.quote).count();
-            if quotes % 2 == 0 {
+            // A byte order mark would keep the first field from starting with its quote.
+            if *lines_read == 1 && text.starts_with('\u{feff}') {
+                text.remove(0);
+            }
+            scan = scan.over(&text[checked..], format);
+            if scan != Scan::Quoted {
                 break;
             }
         }
@@ -173,36 +179,58 @@ async fn next_delimited(
     }
 }
 
-fn fields(record: &str, format: &CsvFormat) -> Vec<Option<String>> {
-    let mut fields = Vec::new();
-    let mut current = String::new();
-    let mut quoted = false;
-    let mut in_quotes = false;
-    let mut chars = record.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            c if c == format.quote && in_quotes && chars.peek() == Some(&c) => {
-                current.push(c);
-                chars.next();
-            }
-            c if c == format.quote => {
-                in_quotes = !in_quotes;
-                quoted = true;
-            }
-            c if c == format.separator && !in_quotes => {
-                fields.push(field(&mut current, quoted, format));
-                quoted = false;
-            }
-            c => current.push(c),
+/// Where a scan of delimited text stands. A quote opens quoting only as the first character
+/// of a field.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Scan {
+    #[default]
+    FieldStart,
+    Unquoted,
+    Quoted,
+    /// Past a quote inside quoting: it closed the field, unless it is doubled.
+    Closed,
+}
+
+impl Scan {
+    fn after(self, c: char, format: &CsvFormat) -> Self {
+        match self {
+            Self::FieldStart | Self::Closed if c == format.quote => Self::Quoted,
+            Self::Quoted if c == format.quote => Self::Closed,
+            Self::Quoted => Self::Quoted,
+            _ if c == format.separator => Self::FieldStart,
+            _ => Self::Unquoted,
         }
     }
-    fields.push(field(&mut current, quoted, format));
+
+    fn over(self, text: &str, format: &CsvFormat) -> Self {
+        text.chars().fold(self, |scan, c| scan.after(c, format))
+    }
+}
+
+fn fields(record: &str, format: &CsvFormat) -> Vec<Option<String>> {
+    let mut fields = Vec::new();
+    let (mut start, mut scan) = (0, Scan::default());
+    for (at, c) in record.char_indices() {
+        let next = scan.after(c, format);
+        if next == Scan::FieldStart {
+            fields.push(field(&record[start..at], scan, format));
+            start = at + c.len_utf8();
+        }
+        scan = next;
+    }
+    fields.push(field(&record[start..], scan, format));
     fields
 }
 
-fn field(current: &mut String, quoted: bool, format: &CsvFormat) -> Option<String> {
-    let text = std::mem::take(current);
-    (quoted || text != format.null_text).then_some(text)
+/// The value of the field written as `raw`, whose scan ended in `scan`. Only a quoted field
+/// that ends with its closing quote loses its quotes: `"a"b` stays as it is written.
+fn field(raw: &str, scan: Scan, format: &CsvFormat) -> Option<String> {
+    if scan == Scan::Closed {
+        let quote = format.quote.to_string();
+        let inside = &raw[quote.len()..raw.len() - quote.len()];
+        return Some(inside.replace(&quote.repeat(2), &quote));
+    }
+    (raw != format.null_text).then(|| raw.to_owned())
 }
 
 #[cfg(test)]
@@ -238,6 +266,59 @@ mod tests {
             ]
         );
         assert!(records("\"open\n", &format).any(|record| record.is_err()));
+    }
+
+    #[test]
+    fn a_quote_inside_a_field_is_text() {
+        for (record, value) in [
+            ("say \"hi\"", "say \"hi\""),
+            ("5\" pipe", "5\" pipe"),
+            ("\"say \"\"hi\"\"\"", "say \"hi\""),
+            // Text after a closing quote: nothing is dropped.
+            ("\"a\"b", "\"a\"b"),
+            ("\"a\"b\"", "\"a\"b\""),
+            ("\"a,b\" c", "\"a,b\" c"),
+        ] {
+            let read = fields(&format!("{record},x"), &CsvFormat::csv(false));
+            assert_eq!(read, owned(&[Some(value), Some("x")]), "{record}");
+        }
+        assert_eq!(
+            fields("5\" pipe\t\"a\tb\"\tsay \"hi\"", &CsvFormat::tsv(false)),
+            owned(&[Some("5\" pipe"), Some("a\tb"), Some("say \"hi\"")])
+        );
+    }
+
+    #[test]
+    fn only_a_quoted_field_holds_a_line_break() {
+        let format = CsvFormat::csv(false);
+        let text = "5\" pipe\n\"one \"\"\ntwo\",say \"hi\"\r\nlast";
+        let read: Result<Vec<_>, _> = records(text, &format).collect();
+        assert_eq!(
+            read.unwrap(),
+            [
+                owned(&[Some("5\" pipe")]),
+                owned(&[Some("one \"\ntwo"), Some("say \"hi\"")]),
+                owned(&[Some("last")])
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_is_split_by_the_same_quotes() {
+        let name = format!("df-reader-quotes-{}.csv", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let text = "\u{feff}\"name\",size\nsay \"hi\",5\" pipe\n\"one\ntwo\",x\n";
+        std::fs::write(&path, text).unwrap();
+        let (mut reader, names) = Reader::open(&path, &Format::Csv, true).await.unwrap();
+        // The reader holds the file open.
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(names.unwrap(), ["name", "size"]);
+        for (line, values) in [(2, ["say \"hi\"", "5\" pipe"]), (3, ["one\ntwo", "x"])] {
+            let record = reader.next().await.unwrap().unwrap();
+            assert_eq!(record.line, line);
+            assert_eq!(record.fields, owned(&values.map(Some)));
+        }
+        assert_eq!(reader.next().await.unwrap(), None);
     }
 
     #[test]
