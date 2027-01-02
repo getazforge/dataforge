@@ -7,6 +7,8 @@ use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Session, SslMode};
 use df_driver_postgres::{PgSession, connect};
 use df_sql::ddl::RoutineKind;
 
+use crate::guard::DropGuard;
+
 fn config() -> Option<(ConnectionConfig, String)> {
     let Ok(port) = std::env::var("DF_TEST_PG_PORT") else {
         eprintln!("DF_TEST_PG_PORT is not set; skipping");
@@ -43,16 +45,13 @@ async fn run(session: &mut PgSession, sql: &str) -> ExecOutcome {
 }
 
 /// A schema of the test's own, empty, and the session beside the one under test.
-async fn schema(id: &str) -> Option<(String, PgSession)> {
+async fn schema(id: &str) -> Option<(String, DropGuard, PgSession)> {
     let mut other = session().await?;
     let name = format!("df_it_{id}_{}", std::process::id());
+    let guard = DropGuard::schema(&name);
     run(&mut other, &format!("drop schema if exists {name} cascade")).await;
     run(&mut other, &format!("create schema {name}")).await;
-    Some((name, other))
-}
-
-async fn drop_schema(session: &mut PgSession, name: &str) {
-    run(session, &format!("drop schema {name} cascade")).await;
+    Some((name, guard, other))
 }
 
 /// The schema's routines as `name(identity arguments)`, in order.
@@ -109,7 +108,7 @@ async fn create_overloads(session: &mut PgSession, schema: &str) {
 
 #[tokio::test]
 async fn dropping_one_overload_leaves_the_other() {
-    let Some((schema, mut other)) = schema("act_overload").await else {
+    let Some((schema, _guard, mut other)) = schema("act_overload").await else {
         return;
     };
     create_overloads(&mut other, &schema).await;
@@ -120,12 +119,11 @@ async fn dropping_one_overload_leaves_the_other() {
     act(drop_of(object, false)).await;
 
     assert_eq!(routines(&mut other, &schema).await, ["f(text)"]);
-    drop_schema(&mut other, &schema).await;
 }
 
 #[tokio::test]
 async fn renames_one_overload() {
-    let Some((schema, mut other)) = schema("act_rename").await else {
+    let Some((schema, _guard, mut other)) = schema("act_rename").await else {
         return;
     };
     create_overloads(&mut other, &schema).await;
@@ -138,13 +136,12 @@ async fn renames_one_overload() {
 
     let listed = routines(&mut other, &schema).await;
     assert_eq!(listed, ["New F(text)", "f(integer)"]);
-    drop_schema(&mut other, &schema).await;
 }
 
 /// Argument names and modes are part of what the catalog prints.
 #[tokio::test]
 async fn drops_a_procedure_named_by_the_catalogs_arguments() {
-    let Some((schema, mut other)) = schema("act_procedure").await else {
+    let Some((schema, _guard, mut other)) = schema("act_procedure").await else {
         return;
     };
     let sql =
@@ -160,16 +157,14 @@ async fn drops_a_procedure_named_by_the_catalogs_arguments() {
     act(drop_of(object, false)).await;
 
     assert!(routines(&mut other, &schema).await.is_empty());
-    drop_schema(&mut other, &schema).await;
 }
 
 #[tokio::test]
 async fn if_exists_forgives_a_missing_routine() {
-    let Some((schema, mut other)) = schema("act_missing").await else {
+    let Some((schema, _guard, _)) = schema("act_missing").await else {
         return;
     };
     for kind in [RoutineKind::Function, RoutineKind::Procedure] {
         act(drop_of(routine(&schema, kind, "missing", ""), true)).await;
     }
-    drop_schema(&mut other, &schema).await;
 }

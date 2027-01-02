@@ -6,6 +6,7 @@ use df_core::table_ddl;
 use df_driver_api::{ColumnDefinition, Engine, Session};
 
 use super::copy::session;
+use crate::guard::DropGuard;
 
 /// Creates `schema.numbered`, runs its script again as `schema.copied`, and gives the
 /// columns of both with the script.
@@ -48,9 +49,8 @@ async fn a_script_keeps_how_identity_columns_number_their_rows() {
         return;
     };
     let schema = format!("df_it_table_ddl_{}", std::process::id());
+    let _guard = DropGuard::schema(&schema);
     let result = copied(session.as_mut(), &schema).await;
-    let drop = format!("drop schema if exists {schema} cascade");
-    session.execute(&drop, 0).await.expect("drops");
 
     let ([original, copy], script) = result.expect("the script runs");
     assert_eq!(copy, original, "{script}");

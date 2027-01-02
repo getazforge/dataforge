@@ -10,6 +10,7 @@ mod design;
 mod draft;
 mod failed_commit;
 mod full_text;
+mod guard;
 mod import;
 mod isolation;
 mod manual_tx;
