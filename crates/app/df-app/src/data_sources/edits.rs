@@ -1,4 +1,4 @@
-//! What the user does to the data source shown: typing, choosing, testing.
+//! What the user does to the data source shown: typing and choosing.
 
 use df_core::connection::{AiAccess, SavedProfile, SecretKind, SourceLabel};
 use df_core::connection_form::check_host;

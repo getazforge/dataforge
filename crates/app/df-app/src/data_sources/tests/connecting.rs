@@ -110,6 +110,31 @@ fn the_tunnel_is_tested_alone_and_says_what_failed(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+#[ignore = "needs the dfaudit-sshd and dfaudit-pg-a containers"]
+fn a_bastion_once_trusted_has_its_tunnel_tested_again(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let folder = Folder::new("connecting-bastion");
+    save(&folder, &["a"]);
+    let (workspace, cx) = open(&folder, cx);
+    let panel = panel(&workspace, cx);
+    fill(Field::Host, "pg-a", cx);
+    click(Section::Ssh.id(), cx);
+    click("source-use-ssh", cx);
+    fill(Field::SshHost, "127.0.0.1", cx);
+    fill(Field::SshPort, "52222", cx);
+    fill(Field::SshUser, "tunnel", cx);
+    choose_auth(&panel, "Password", cx);
+    fill(Field::SshPassword, "Audit_pass1!", cx);
+
+    click("source-test-tunnel", cx);
+    outcome(&panel, cx);
+    click("source-trust-host", cx);
+
+    let reached = outcome(&panel, cx);
+    assert!(reached.starts_with("Tunnel open "), "{reached}");
+}
+
+#[gpui_kit::test]
 fn a_running_test_can_be_stopped(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let folder = Folder::new("connecting-stop");

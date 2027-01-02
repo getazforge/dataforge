@@ -1,3 +1,6 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use df_core::connection::certificate_fingerprint;
 use df_driver_api::SslMode;
 use df_test_tls::{Identity, Protocol, front};
@@ -6,6 +9,7 @@ use gpui_kit::{TestAppContext, VisualTestContext};
 use super::connecting::outcome;
 use super::{click, dialog_open, fill, label, open, panel, save, shows, store};
 use crate::data_sources::choices::Section;
+use crate::data_sources::connection_test::{Test, Tested};
 use crate::data_sources::form::Field;
 use crate::workspace::tests::Folder;
 
@@ -88,7 +92,17 @@ fn a_test_asks_to_trust_a_certificate_which_is_then_applied(cx: &mut TestAppCont
     assert!(!shows(SHOWN, cx));
 
     test(cx);
+    let (ran, seen) = (Rc::new(Cell::new(None)), panel.clone());
+    let again = ran.clone();
+    let _watching = cx.update(|_, cx| {
+        cx.observe(&seen, move |panel, cx| {
+            if let Some(Test::Running(tested, _)) = panel.read(cx).test {
+                again.set(Some(tested));
+            }
+        })
+    });
     click("certificate-trust", cx);
+    assert_eq!(ran.get(), Some(Tested::Connection));
     let after = outcome(&panel, cx);
     assert!(!after.contains("certificate"), "{after}");
     assert!(!dialog_open(cx));
