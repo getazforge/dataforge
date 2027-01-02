@@ -58,17 +58,20 @@ impl ProfileStore {
         Ok(())
     }
 
-    /// Has the profile's password kept as `storage` says: [`PasswordStorage::Never`]
-    /// removes the one stored. A `password` given replaces the one remembered.
+    /// Has the profile's secret of that kind kept as `storage` says:
+    /// [`PasswordStorage::Never`] removes the one stored. A `secret` given replaces the one
+    /// remembered. The other secrets stay.
     pub fn set_storage(
         &self,
         name: &str,
+        kind: SecretKind,
         storage: PasswordStorage,
-        password: Option<Secret>,
+        secret: Option<Secret>,
     ) -> Result<(), ProfileError> {
         let (mut saved, _) = self.existing(name)?;
-        saved.storage = storage;
-        self.save(&saved, password)
+        saved.set_storage(kind, storage);
+        let given = secret.map(|secret| (kind, secret));
+        self.save_listed(&saved, given.into_iter().collect(), |listing| listing)
     }
 
     /// Moves the profile and its secrets to `new_name`, under `new_reference`, as

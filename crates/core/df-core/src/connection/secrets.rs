@@ -101,6 +101,13 @@ impl SavedProfile {
             .filter(|_| ssh.secret_kind() == Some(kind))
     }
 
+    /// Has its secret of that kind, if it uses one, kept as `storage` says.
+    pub fn set_storage(&mut self, kind: SecretKind, storage: PasswordStorage) {
+        if let Some(kept) = self.secret(kind) {
+            self.set_secret(kind, Some(KeptSecret { storage, ..kept }));
+        }
+    }
+
     /// Has the profile use `kept` as its secret of that kind, or none. Only a bastion that
     /// takes that kind has one for SSH.
     pub(crate) fn set_secret(&mut self, kind: SecretKind, kept: Option<KeptSecret>) {

@@ -160,7 +160,7 @@ async fn tests_a_postgres_with_the_saved_password() {
     // One that is not kept is asked for.
     let store = home.store();
     store
-        .set_storage("pg", PasswordStorage::Never, None)
+        .set_storage("pg", SecretKind::Password, PasswordStorage::Never, None)
         .unwrap();
     let test = ["sources", "test", "pg"];
     home.run_with(&test, typed(&password)).await.unwrap();

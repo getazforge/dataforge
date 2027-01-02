@@ -194,7 +194,7 @@ async fn a_storage_changed_on_disk_applies_to_the_next_session() {
 
     let change = |storage, password| {
         settings
-            .set_storage("asked", storage, password)
+            .set_storage("asked", SecretKind::Password, storage, password)
             .expect("the folder is writable");
     };
     change(PasswordStorage::Never, None);
@@ -205,6 +205,26 @@ async fn a_storage_changed_on_disk_applies_to_the_next_session() {
     let error = error_of(&core).await;
     assert!(error.driver_error().is_some(), "{error}");
     assert!(requests.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_bastions_password_removed_on_disk_is_asked_for_by_the_next_session() {
+    let folder = Folder::new("password-ssh-removed");
+    let mut source = source(PasswordStorage::Keychain, NO_SERVER);
+    source.saved.profile.password = None;
+    source.saved.profile.ssh = Some(bastion(&folder, NO_SERVER));
+    let store = profile_store(&folder.0, Arc::new(MemoryStore::default()));
+    source.store = Arc::new(store);
+    source.store.save(&source.saved, None).expect("saved");
+    source
+        .saved
+        .set_storage(SecretKind::SshPassword, PasswordStorage::Keychain);
+    let (core, mut requests) = asking(source);
+
+    let (error, ()) = tokio::join!(error_of(&core), answer(&mut requests, secret("typed")));
+
+    // It went on to connect to the bastion.
+    assert!(matches!(error, CoreError::Ssh(_)), "{error}");
 }
 
 #[tokio::test]
