@@ -28,17 +28,15 @@ impl EditorArea {
         self.active_diagram = self.diagram(id).map(|_| id);
     }
 
-    /// Activates a console that a click on its tab uncovered, which leaves the focus
-    /// where it was. The active console of another group stays the active one.
+    /// Activates a tab that a click on it uncovered, which leaves the focus where it was.
+    /// The active tab of another group stays the active one.
     pub(super) fn activate_uncovered(&mut self, id: PanelId, cx: &mut Context<Self>) {
+        let console = self.active.and_then(|number| self.panel_id(number, cx));
+        let active = self.active_diagram.or(console);
         let displayed = self.groups(cx).into_iter().any(|group| {
-            group.displayed == Some(id)
-                && self.active.is_none_or(|active| {
-                    self.panel_id(active, cx)
-                        .is_some_and(|id| group.tabs.contains(&id))
-                })
+            group.displayed == Some(id) && active.is_none_or(|active| group.tabs.contains(&active))
         });
-        if displayed && self.active.and_then(|active| self.panel_id(active, cx)) != Some(id) {
+        if displayed && active != Some(id) {
             self.activate_tab(id, cx);
         }
     }

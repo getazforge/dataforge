@@ -4,6 +4,8 @@ use gpui_kit::px;
 
 use super::*;
 use crate::diagram_view::DiagramPanel;
+use crate::editor_area::PaneCommand;
+use crate::editor_area::panes_tests::run;
 use crate::palette::tests::run_command;
 use crate::source_label;
 use crate::workspace::event_tests::PRODUCTION;
@@ -76,6 +78,21 @@ fn the_window_is_on_the_source_of_the_diagram_until_it_closes(cx: &mut TestAppCo
     assert_eq!(shown(&workspace, cx), on("north", "Connecting", false));
     mark_production("north", cx);
     assert_eq!(shown(&workspace, cx), on("north", "Connecting", true));
+}
+
+#[gpui_kit::test]
+fn a_tab_uncovered_in_the_other_pane_leaves_the_window_on_the_diagram(cx: &mut TestAppContext) {
+    let (workspace, [_north, mut south], cx) = open(cx);
+    click(root(SOUTH), cx);
+    connect(&mut south, cx);
+    click(root(NORTH), cx);
+    click("new-console", cx);
+    run(PaneCommand::SplitRight, &workspace, cx);
+    show_diagram(&workspace, cx);
+
+    click(("close-console", 2_u64), cx);
+    assert!(!has_console(&workspace, cx));
+    assert_eq!(shown(&workspace, cx), on("south", "Connected", false));
 }
 
 #[gpui_kit::test]
