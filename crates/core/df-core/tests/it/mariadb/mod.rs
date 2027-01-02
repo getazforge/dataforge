@@ -3,6 +3,7 @@
 //! in tables of its own.
 
 mod design;
+mod diagram;
 mod grid;
 mod isolation;
 mod table;

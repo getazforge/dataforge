@@ -5,6 +5,8 @@ mod arrange;
 #[cfg(test)]
 mod arrange_tests;
 mod described;
+#[cfg(test)]
+mod described_tests;
 mod discard;
 mod layout;
 mod table_edit;
@@ -35,6 +37,7 @@ pub struct Node {
     /// The name of the table or the view.
     pub table: String,
     pub kind: ObjectKind,
+    /// Those of a table may come without the labels of an enum.
     pub columns: Vec<ColumnInfo>,
     /// The names of the primary key's columns; empty without one.
     pub primary_key: Vec<String>,
@@ -95,8 +98,8 @@ impl NodeAction {
 }
 
 impl Diagram {
-    /// Describes every table and view of the schema, one at a time but for the comments of
-    /// the tables.
+    /// Describes every table and view of the schema. The tables are read at once; a view, and
+    /// a table whose definition does not say all that its card shows, on its own.
     pub async fn load(explorer: &mut Explorer, schema: &str) -> Result<Self, CoreError> {
         let objects = explorer.schema(schema).await?;
         let of_kind = |names: &[String], kind: ObjectKind| -> Vec<_> {
@@ -112,20 +115,22 @@ impl Diagram {
         .concat();
         // One definition that cannot be read fails them all: each card then reads its own.
         let definitions = explorer.definitions(schema).await.unwrap_or_default();
-        let mut comments: HashMap<_, _> = definitions
-            .into_iter()
-            .map(|(name, definition)| (name, Comments::from(definition)))
-            .collect();
+        let mut definitions: HashMap<_, _> = definitions.into_iter().collect();
         let mut tables = Vec::with_capacity(names.len());
         for (name, kind) in names {
-            let comments = match comments.remove(&name) {
-                Some(comments) => comments,
+            let definition = definitions.remove(&name);
+            let details = match definition.as_ref().and_then(described::shown) {
+                Some(details) => details,
+                None => explorer.table(schema, &name).await?.clone(),
+            };
+            let comments = match definition {
+                Some(definition) => definition.into(),
                 None => Comments::read(explorer, schema, &name).await,
             };
             tables.push(Described {
-                details: explorer.table(schema, &name).await?.clone(),
                 name,
                 kind,
+                details,
                 comments,
             });
         }
