@@ -208,6 +208,11 @@ impl GridPanel {
         self.table.read(cx).delegate().engine
     }
 
+    /// The data source's name; empty without one.
+    pub fn source_name(&self, cx: &App) -> String {
+        self.table.read(cx).delegate().backend.source_name()
+    }
+
     /// The open table as `schema.table`, once one was opened.
     pub fn table_name(&self, cx: &App) -> Option<SharedString> {
         Some(self.open(cx)?.to_string().into())

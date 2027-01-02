@@ -25,6 +25,8 @@ pub enum Outcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogEntry {
     pub started: SystemTime,
+    /// The data source it was sent to; empty without one.
+    pub source: String,
     /// The statement's first line.
     pub statement: String,
     pub outcome: Outcome,
@@ -45,13 +47,13 @@ impl MessagesLog {
         &self.entries
     }
 
-    /// Adds one entry per statement of a run.
-    pub fn record(&mut self, report: &RunReport) {
+    /// Adds one entry per statement of a run on `source`.
+    pub fn record(&mut self, source: &str, report: &RunReport) {
         // The core times each statement but does not say when it started; they run
         // one after another, so each starts where the ones before it ended.
         let mut started = report.started;
         for result in &report.run.statements {
-            self.entries.push(entry(started, result));
+            self.entries.push(entry(started, source, result));
             started += result.elapsed;
         }
         if report.run.not_run > 0
@@ -63,15 +65,22 @@ impl MessagesLog {
 
     /// Adds the entry of a run that failed before any statement, as a refused
     /// connection does.
-    pub fn record_failure(&mut self, started: SystemTime, sql: &str, error: String) {
-        self.record_action(started, sql, Some(error));
+    pub fn record_failure(&mut self, started: SystemTime, source: &str, sql: &str, error: String) {
+        self.record_action(started, source, sql, Some(error));
     }
 
     /// Adds the entry of something done outside a run, such as a commit, with the
     /// error when it failed.
-    pub fn record_action(&mut self, started: SystemTime, action: &str, error: Option<String>) {
+    pub fn record_action(
+        &mut self,
+        started: SystemTime,
+        source: &str,
+        action: &str,
+        error: Option<String>,
+    ) {
         self.entries.push(LogEntry {
             started,
+            source: source.to_owned(),
             statement: first_line(action),
             outcome: error.map_or(Outcome::Done, Outcome::Failed),
             elapsed: None,
@@ -81,19 +90,23 @@ impl MessagesLog {
     }
 }
 
-fn entry(started: SystemTime, result: &StatementResult) -> LogEntry {
-    let outcome = match &result.outcome {
+fn outcome(result: &StatementResult) -> Outcome {
+    match &result.outcome {
         Ok(ExecOutcome::Rows(set)) => Outcome::Rows {
             count: set.rows.len(),
             more: set.has_more,
         },
         Ok(ExecOutcome::Command { rows_affected }) => Outcome::Affected(*rows_affected),
         Err(err) => Outcome::Failed(err.to_string()),
-    };
+    }
+}
+
+fn entry(started: SystemTime, source: &str, result: &StatementResult) -> LogEntry {
     LogEntry {
         started,
+        source: source.to_owned(),
         statement: first_line(&result.sql),
-        outcome,
+        outcome: outcome(result),
         elapsed: Some(result.elapsed),
         notices: result.notices.clone(),
         summary: None,
@@ -130,7 +143,7 @@ pub fn totals(report: &RunReport) -> String {
     let statements = &report.run.statements;
     let rows = statements
         .last()
-        .and_then(|result| row_count(&entry(report.started, result).outcome));
+        .and_then(|result| row_count(&outcome(result)));
     let elapsed = duration(statements.iter().map(|result| result.elapsed).sum());
     rows.into_iter()
         .chain([elapsed])
@@ -203,18 +216,21 @@ mod tests {
         };
         let mut log = MessagesLog::default();
 
-        log.record(&report(
-            vec![
-                statement("select 1", Ok(ExecOutcome::Rows(rows)), 1500),
-                notice,
-                statement(
-                    "delete from t",
-                    Ok(ExecOutcome::Command { rows_affected: 3 }),
-                    5,
-                ),
-            ],
-            0,
-        ));
+        log.record(
+            "pg",
+            &report(
+                vec![
+                    statement("select 1", Ok(ExecOutcome::Rows(rows)), 1500),
+                    notice,
+                    statement(
+                        "delete from t",
+                        Ok(ExecOutcome::Command { rows_affected: 3 }),
+                        5,
+                    ),
+                ],
+                0,
+            ),
+        );
 
         let [select, block, delete] = log.entries() else {
             panic!("{:?}", log.entries());
@@ -241,7 +257,7 @@ mod tests {
         let error = CoreError::UnexpectedResult("boom".into());
         let message = error.to_string();
 
-        log.record(&report(vec![statement("select x", Err(error), 1)], 2));
+        log.record("pg", &report(vec![statement("select x", Err(error), 1)], 2));
 
         assert_eq!(log.entries()[0].outcome, Outcome::Failed(message));
         assert_eq!(
