@@ -88,7 +88,7 @@ mod tests {
     }
 
     #[test]
-    fn the_tool_windows_are_a_submenu_of_view_on_alt_and_their_place() {
+    fn the_tool_windows_are_a_submenu_of_view_on_their_digits() {
         let menus = main_menu();
         let view = menus.iter().find(|menu| menu.title == "View");
         let windows = &view.expect("there is a View menu").sections[0];
@@ -99,15 +99,13 @@ mod tests {
                 (command.title(), keys.map(|keys| keys.to_string()))
             })
             .collect();
-        let on = |title, keys: &str| (title, Some(keys.to_owned()));
-        assert_eq!(
-            listed,
-            [
-                on("Explorer", "Alt+1"),
-                on("Files", "Alt+2"),
-                on("Output", "Alt+3")
-            ]
-        );
+        let held = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Alt"
+        };
+        let on = |title, digit| (title, Some(format!("{held}+{digit}")));
+        assert_eq!(listed, [on("Explorer", 1), on("Files", 2), on("Output", 3)]);
         assert_eq!(windows[0].group().submenu(), Some("Tool windows"));
     }
 

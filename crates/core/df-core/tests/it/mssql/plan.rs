@@ -20,6 +20,7 @@ async fn tab(mode: TxMode) -> Option<QueryTab> {
         read_only: false,
         ssl_mode: SslMode::Disable,
         properties: Vec::new(),
+        trusted_certificate: None,
     };
     Some(QueryTab::new(Box::new(session), &config, mode))
 }

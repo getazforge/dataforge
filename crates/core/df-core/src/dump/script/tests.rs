@@ -18,7 +18,7 @@ fn connected(script: &str) -> Vec<String> {
     for line in script.as_bytes().split(|&b| b == b'\n') {
         scanner.line(line).expect("it is taken");
     }
-    scanner.databases
+    scanner.found.databases
 }
 
 fn assert_refused(script: &str, line: usize, command: &str) {
@@ -124,12 +124,8 @@ fn run_in(script: &str) -> Vec<String> {
     for line in script.as_bytes().split(|&b| b == b'\n') {
         scanner.line(line).expect("it is taken");
     }
-    let script = Script {
-        databases: scanner.databases,
-        runs_first: scanner.runs_first,
-        stamp: None,
-    };
-    script
+    scanner
+        .found
         .databases("shop")
         .into_iter()
         .map(Into::into)

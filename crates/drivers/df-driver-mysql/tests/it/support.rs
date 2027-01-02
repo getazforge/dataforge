@@ -35,6 +35,7 @@ pub fn server_of(engine: Engine, read_only: bool) -> Option<(ConnectionConfig, S
         read_only,
         ssl_mode: SslMode::Disable,
         properties: Vec::new(),
+        trusted_certificate: None,
     };
     Some((config, var("PASSWORD", "mysql")))
 }

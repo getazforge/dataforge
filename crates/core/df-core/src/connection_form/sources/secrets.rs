@@ -89,15 +89,10 @@ impl DataSourceEditor {
     /// Takes a storage mode of the password that was written to the store by other means, as
     /// if loaded with it. Everything else that is unsaved stays so.
     pub fn storage_written(&mut self, name: &str, storage: PasswordStorage) {
-        for source in &mut self.sources {
-            let Some(stored) = &mut source.stored else {
-                continue;
-            };
-            if stored.profile.config.name == name {
-                stored.storage = storage;
-                if let Some(draft) = &mut source.draft {
-                    draft.storage = storage;
-                }
+        if let Some((stored, draft)) = self.written(name) {
+            stored.storage = storage;
+            if let Some(draft) = draft {
+                draft.storage = storage;
             }
         }
     }

@@ -19,6 +19,7 @@ pub use df_sql::ddl::{
 };
 pub(crate) use dialect::postgres_only;
 pub use dialect::{engine_of, of as dialect_of};
+pub(crate) use draft::read_identity;
 pub use draft::{
     ColumnId, DraftCheck, DraftColumn, DraftForeignKey, DraftIndex, DraftKey, DraftPair, Field,
     OnServer, Part, Problem, Status, TableDraft,

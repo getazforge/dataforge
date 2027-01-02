@@ -231,6 +231,7 @@ mod tests {
             read_only: false,
             ssl_mode: SslMode::Disable,
             properties: Vec::new(),
+            trusted_certificate: None,
         }
     }
 

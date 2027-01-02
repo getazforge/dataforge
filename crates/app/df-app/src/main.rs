@@ -7,6 +7,7 @@
 mod about;
 mod appimage;
 mod backend;
+mod certificate_prompt;
 mod check_list;
 mod console;
 mod data_sources;

@@ -11,17 +11,18 @@
 //! can rule that out. So from the first line where it could matter, [`Scanner::doubt`], a
 //! dangerous command is refused inside quotes and data too.
 
+mod read;
 mod stamp;
 
-use std::path::Path;
-
-use tokio::fs::File;
-use tokio::io::{AsyncBufReadExt, BufReader};
-
 use crate::CoreError;
-use stamp::Stamp;
+pub use read::Script;
+pub(super) use read::{Found, Lines, read_lines};
 
-const BUFFER: usize = 1 << 20;
+/// Reads `path`, which `psql` is to run.
+pub(super) async fn read(path: &std::path::Path) -> Result<Script, CoreError> {
+    read_lines::<Scanner>(path).await
+}
+
 /// `pg_dump`'s header runs this; like a `set`, it stores nothing.
 const SEARCH_PATH: &[u8] = b"SELECT pg_catalog.set_config('search_path', '', false);";
 /// Of a refused command, as it is told.
@@ -63,78 +64,6 @@ const DANGEROUS: [&str; 31] = [
     "write",
 ];
 
-/// A script that was read to its end and is safe to hand to `psql`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Script {
-    databases: Vec<String>,
-    /// Some statement runs before the first `\connect`.
-    runs_first: bool,
-    /// Of the file as it was read; `None` when it was missing.
-    stamp: Option<Stamp>,
-}
-
-impl Script {
-    /// The databases it runs in when `psql` is started on `chosen`: each once, in order and
-    /// the last one last.
-    pub fn databases<'a>(&'a self, chosen: &'a str) -> Vec<&'a str> {
-        let mut databases: Vec<&str> = self.databases.iter().map(String::as_str).collect();
-        if databases.is_empty() || (self.runs_first && !databases.contains(&chosen)) {
-            databases.insert(0, chosen);
-        }
-        databases
-    }
-
-    /// Fails unless `path` is still the file that was read.
-    pub(super) fn check_unchanged(&self, path: &Path) -> Result<(), CoreError> {
-        let found = std::fs::metadata(path).ok();
-        if found.as_ref().map(Stamp::of) == self.stamp {
-            return Ok(());
-        }
-        Err(CoreError::ScriptChanged(path.to_owned()))
-    }
-}
-
-/// Reads `path` to its end, one line at a time.
-pub(super) async fn read(path: &Path) -> Result<Script, CoreError> {
-    // Taken before the first line, so a change while it is read counts too.
-    let found = match tokio::fs::metadata(path).await {
-        // `psql` itself says that it is missing.
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Script {
-                databases: Vec::new(),
-                runs_first: false,
-                stamp: None,
-            });
-        }
-        // A pipe would give `psql` something else than what was read here.
-        Ok(found) if !found.is_file() => {
-            let message = format!("{} is not a file", path.display());
-            return Err(std::io::Error::other(message).into());
-        }
-        found => found?,
-    };
-    let mut lines = BufReader::with_capacity(BUFFER, File::open(path).await?);
-    let mut scanner = Scanner::default();
-    let mut text = Vec::new();
-    let mut line = 0;
-    while lines.read_until(b'\n', &mut text).await? > 0 {
-        line += 1;
-        // `psql` would drop part of the line after it.
-        if text.contains(&0) {
-            let reason = "not text, so this is not a plain script".to_owned();
-            return Err(CoreError::MalformedFile { line, reason });
-        }
-        let read = scanner.line(text.strip_suffix(b"\n").unwrap_or(&text));
-        read.map_err(|command| CoreError::UnsafeScript { line, command })?;
-        text.clear();
-    }
-    Ok(Script {
-        databases: scanner.databases,
-        runs_first: scanner.runs_first,
-        stamp: Some(Stamp::of(&found)),
-    })
-}
-
 /// What the next byte is part of.
 #[derive(Debug, Default)]
 enum Inside {
@@ -175,10 +104,20 @@ struct Scanner {
     restricted: bool,
     /// `psql` may be reading the script otherwise than this.
     doubt: bool,
-    /// Those connected to, each once and the last one last.
-    databases: Vec<String>,
-    /// A statement that may store something began before the first `\connect`.
-    runs_first: bool,
+    found: Found,
+}
+
+impl Lines for Scanner {
+    fn take_line(&mut self, number: u64, text: &[u8]) -> Result<(), CoreError> {
+        self.line(text).map_err(|command| CoreError::UnsafeScript {
+            line: number,
+            command,
+        })
+    }
+
+    fn end(self, _: u64) -> Result<Found, CoreError> {
+        Ok(self.found)
+    }
 }
 
 impl Scanner {
@@ -212,8 +151,7 @@ impl Scanner {
         let is_key = !argument.is_empty() && argument.bytes().all(|b| b.is_ascii_alphanumeric());
         if name == "\\connect" {
             let database = database(argument).ok_or_else(|| shown(line))?;
-            self.databases.retain(|known| known != database);
-            self.databases.push(database.to_owned());
+            self.found.switch(database);
             return Ok(());
         }
         match name {
@@ -369,9 +307,11 @@ impl Scanner {
         }
     }
 
-    /// Notes what starts a statement while still in the database `psql` was started on.
+    /// Notes what starts a statement.
     fn begin(&mut self) {
-        self.runs_first |= self.statement == Statement::Start && self.databases.is_empty();
+        if self.statement == Statement::Start {
+            self.found.begin();
+        }
     }
 }
 

@@ -14,8 +14,10 @@ use tokio::sync::oneshot;
 use super::tests::{Folder, SCRIPT, open, open_in, open_with, write};
 use crate::backend::tests::profile;
 use crate::backend::{
-    Backend, BrowseCommand, Command, PasswordRequest, QueryCommand, Sources, profile_store,
+    Backend, BrowseCommand, CertificateRequest, Command, PasswordRequest, QueryCommand, Question,
+    Sources, profile_store,
 };
+use crate::certificate_prompt::tests::certificate;
 use crate::data_sources::tests::{click, label, shows, sources_open, type_text};
 use crate::explorer::Connection;
 use crate::notifications;
@@ -43,7 +45,7 @@ fn lose_connection(commands: &mut UnboundedReceiver<Command>, cx: &mut VisualTes
     error.code = Some("57P01".to_owned());
     let _ = reply
         .expect("the console sent its run")
-        .send(Err(CoreError::Driver(error)));
+        .send(Err(CoreError::from(error)));
     cx.run_until_parked();
 }
 
@@ -198,7 +200,7 @@ fn passwords_are_asked_for_one_at_a_time(cx: &mut TestAppContext) {
             source,
             reply,
         };
-        assert!(requests.send(request).is_ok());
+        assert!(requests.send(Question::Password(request)).is_ok());
         answer
     });
 
@@ -243,4 +245,50 @@ fn the_status_bar_names_the_environment(cx: &mut TestAppContext) {
     });
     // The explorer's root and the status bar.
     assert_eq!(names, ["Prod", "Prod"]);
+}
+
+#[gpui_kit::test]
+fn a_trusted_certificate_is_saved_before_its_session_goes_on(cx: &mut TestAppContext) {
+    let folder = Folder::new("certificate-trusted");
+    let store = profile_store(&folder.0, Arc::new(MemoryStore::default()));
+    let saved = profile("shop", Engine::Postgres, 1, PasswordStorage::Session);
+    store.save(&saved, None).expect("the folder is writable");
+    let sources = Sources::unserved(Some(profile_store(
+        &folder.0,
+        Arc::new(MemoryStore::default()),
+    )));
+    let questions = sources.asks();
+    let (_, cx) = open_in(sources, Some(folder.0.clone()), cx);
+    let ask = |port| {
+        let (reply, answer) = oneshot::channel();
+        let mut server = saved.profile.config.clone();
+        server.port = port;
+        let request = CertificateRequest {
+            server,
+            certificate: Box::new(certificate()),
+            reply,
+        };
+        assert!(questions.send(Question::Certificate(request)).is_ok());
+        answer
+    };
+    let trusted = || {
+        let saved = store.load("shop").expect("it loads");
+        saved.profile.config.trusted_certificate
+    };
+
+    let mut answer = ask(1);
+    click("certificate-cancel", cx);
+    assert_eq!(answer.try_recv(), Ok(false));
+    assert_eq!(trusted(), None);
+
+    // It was of the server the data source had before.
+    let mut answer = ask(2);
+    click("certificate-trust", cx);
+    assert_eq!(answer.try_recv(), Ok(false));
+    assert_eq!(trusted(), None);
+
+    let mut answer = ask(1);
+    click("certificate-trust", cx);
+    assert_eq!(answer.try_recv(), Ok(true));
+    assert_eq!(trusted().as_deref(), Some("PEM"));
 }

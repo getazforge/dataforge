@@ -7,7 +7,7 @@ use crate::connection::ProfileError;
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
     #[error(transparent)]
-    Driver(#[from] DriverError),
+    Driver(Box<DriverError>),
     #[error(transparent)]
     Secret(#[from] SecretError),
     #[error(transparent)]
@@ -99,7 +99,7 @@ pub enum CoreError {
         "line {line}: `{command}` could make psql run a program or use a file, so nothing was restored"
     )]
     UnsafeScript { line: u64, command: String },
-    /// Refused before `psql` starts.
+    /// Refused before the restore tool starts.
     #[error("{} changed after it was read, so nothing was restored", .0.display())]
     ScriptChanged(std::path::PathBuf),
     #[error("line {line}: {reason}")]
@@ -230,6 +230,12 @@ pub enum CoreError {
         "the row changed or was deleted since it was read: `{sql}` changed {rows} rows instead of 1, so nothing was saved"
     )]
     RowChanged { sql: String, rows: u64 },
+}
+
+impl From<DriverError> for CoreError {
+    fn from(error: DriverError) -> Self {
+        Self::Driver(Box::new(error))
+    }
 }
 
 fn because(failure: &Option<Box<CoreError>>) -> String {

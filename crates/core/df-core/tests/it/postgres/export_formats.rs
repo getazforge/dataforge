@@ -34,6 +34,7 @@ async fn session() -> Option<Box<dyn Session>> {
         read_only: false,
         ssl_mode: SslMode::Disable,
         properties: Vec::new(),
+        trusted_certificate: None,
     };
     let password = var("DF_TEST_PG_PASSWORD", "postgres");
     let session = connect(&config, Some(&password)).await.expect("connects");

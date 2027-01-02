@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use df_core::connection::BundledDriver;
+use df_driver_api::ConnectionConfig;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::{Disableable, WindowExt, h_flex};
@@ -12,7 +13,9 @@ use gpui_kit::*;
 use super::tool_window::{ToolWindow, subscribe_in};
 use super::{CloseRequested, Windows};
 use crate::backend::SourceKey;
-use crate::data_sources::{Applied, ApplyRequested, DataSourcesPanel, LeaveRequested, Then};
+use crate::data_sources::{
+    Applied, ApplyRequested, DataSourcesPanel, LeaveRequested, Then, not_saved,
+};
 use crate::editor_area::ask_about_pending;
 use crate::settings_page::StorageChanged;
 
@@ -195,6 +198,36 @@ impl Windows {
                 cx,
             );
         }
+    }
+
+    /// Saves the certificate the user trusts for `server`, and keeps the window from writing
+    /// the data source it was loaded with over it. Whether it was saved.
+    pub fn trust_certificate(
+        &mut self,
+        server: &ConnectionConfig,
+        pem: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(store) = self.sources.read(cx).store().cloned() else {
+            return false;
+        };
+        let name = server.name.clone();
+        if let Err(error) = store.trust_certificate(&name, server, pem) {
+            not_saved(error.to_string(), cx);
+            return false;
+        }
+        self.sources
+            .update(cx, |sources, cx| sources.reload(&[], cx));
+        if let Some(kept) = &mut self.data_sources {
+            let pem = pem.to_owned();
+            kept.window.when_open(
+                move |panel, _, cx| {
+                    panel.update(cx, |panel, cx| panel.certificate_written(&name, &pem, cx));
+                },
+                cx,
+            );
+        }
+        true
     }
 
     /// Asks whether to drop or write the unsaved changes, which leads to `discard`, or to

@@ -1,9 +1,12 @@
-//! How a session gets its secrets, the database's password and the bastion's: from where the
-//! source keeps them, or from the user.
+//! What a session needs to open: its secrets, the database's password and the bastion's, from
+//! where the source keeps them or from the user, and the user's word on a certificate that was
+//! refused.
 
-use df_core::connection::{GivenSecrets, PasswordStorage, SavedProfile, SecretKind};
+use df_core::connection::{
+    GivenSecrets, PasswordStorage, SavedProfile, SecretKind, is_same_server,
+};
 use df_core::{CoreError, OpenSessions};
-use df_driver_api::Session;
+use df_driver_api::{ConnectionConfig, ServerCertificate, Session};
 use forge_secrets::Secret;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
@@ -16,16 +19,30 @@ pub struct PasswordRequest {
     pub reply: oneshot::Sender<Option<Secret>>,
 }
 
+/// The core waits for the user to trust a certificate or not, which the UI then saves. A
+/// reply dropped is a refusal.
+pub struct CertificateRequest {
+    /// The source as it was connected to.
+    pub server: ConnectionConfig,
+    pub certificate: Box<ServerCertificate>,
+    pub reply: oneshot::Sender<bool>,
+}
+
+pub enum Question {
+    Password(PasswordRequest),
+    Certificate(CertificateRequest),
+}
+
 /// A core's way to ask the UI.
 #[derive(Debug)]
-pub(super) struct Passwords {
-    requests: mpsc::UnboundedSender<PasswordRequest>,
+pub(super) struct Questions {
+    requests: mpsc::UnboundedSender<Question>,
     /// Held by the session being asked for, until it is open.
     turn: Mutex<()>,
 }
 
-impl Passwords {
-    pub(super) fn new(requests: mpsc::UnboundedSender<PasswordRequest>) -> Self {
+impl Questions {
+    pub(super) fn new(requests: mpsc::UnboundedSender<Question>) -> Self {
         let turn = Mutex::default();
         Self { requests, turn }
     }
@@ -61,8 +78,20 @@ impl Passwords {
             source,
             reply,
         };
-        self.requests.send(request).ok()?;
+        self.requests.send(Question::Password(request)).ok()?;
         answer.await.ok().flatten()
+    }
+
+    /// Whether the user trusts `certificate` for `server`.
+    async fn trusts(&self, server: &ConnectionConfig, certificate: &ServerCertificate) -> bool {
+        let (reply, answer) = oneshot::channel();
+        let request = CertificateRequest {
+            server: server.clone(),
+            certificate: Box::new(certificate.clone()),
+            reply,
+        };
+        let asked = self.requests.send(Question::Certificate(request)).is_ok();
+        asked && answer.await.unwrap_or(false)
     }
 }
 
@@ -76,17 +105,39 @@ impl Core {
 
     async fn open_session(&self, opener: Opener) -> Result<Box<dyn Session>, CoreError> {
         let source = self.source();
-        let saved = source.current();
-        if source.store.to_ask(&saved).is_empty() {
-            let none = GivenSecrets::new();
-            return source.open(&saved, none, &self.sessions, opener).await;
-        }
+        let mut saved = source.current();
         // One question at a time. The turn lasts until the session is open, so that a
         // password kept for the session also serves those waiting, once it is accepted.
-        let _turn = self.passwords.turn.lock().await;
-        let kinds = source.store.to_ask(&saved);
-        let typed = self.passwords.ask(kinds, &saved.profile.config.name).await;
-        source.open(&saved, typed, &self.sessions, opener).await
+        let mut turn = None;
+        let mut typed = GivenSecrets::new();
+        if !source.store.to_ask(&saved).is_empty() {
+            turn = Some(self.questions.turn.lock().await);
+            let kinds = source.store.to_ask(&saved);
+            typed = self.questions.ask(kinds, &saved.profile.config.name).await;
+        }
+        let opened = source
+            .open(&saved, typed.clone(), &self.sessions, opener)
+            .await;
+        let Err(error) = opened else {
+            return opened;
+        };
+        let refused = error.driver_error();
+        let Some(refused) = refused.and_then(|error| error.refused_certificate.as_deref()) else {
+            return Err(error);
+        };
+        if turn.is_none() {
+            turn = Some(self.questions.turn.lock().await);
+        }
+        let config = &mut saved.profile.config;
+        // Those that waited meanwhile find it trusted.
+        let now = source.current().profile.config.trusted_certificate;
+        if now.as_ref() != Some(&refused.pem) && !self.questions.trusts(config, refused).await {
+            return Err(error);
+        }
+        config.trusted_certificate = Some(refused.pem.clone());
+        let opened = source.open(&saved, typed, &self.sessions, opener).await;
+        drop(turn);
+        opened
     }
 
     /// What a tool that connects by itself needs typed, without what the user cancels.
@@ -104,8 +155,8 @@ impl Core {
         if kinds.is_empty() {
             return Ok(GivenSecrets::new());
         }
-        let _turn = self.passwords.turn.lock().await;
-        Ok(self.passwords.ask(kinds, &saved.profile.config.name).await)
+        let _turn = self.questions.turn.lock().await;
+        Ok(self.questions.ask(kinds, &saved.profile.config.name).await)
     }
 
     /// [`Self::session`] for work the user did not ask for: it fails instead of asking.
@@ -127,11 +178,15 @@ impl Core {
 
 impl ActiveSource {
     /// The source with its password kept as the file says now, which the settings change
-    /// too.
+    /// too, and the certificate trusted since for the same server.
     pub(super) fn current(&self) -> SavedProfile {
         let mut saved = self.saved.clone();
         if let Ok(now) = self.store.load(&saved.profile.config.name) {
             saved.storage = now.storage;
+            let (config, now) = (&mut saved.profile.config, now.profile.config);
+            if is_same_server(config, &now) {
+                config.trusted_certificate = now.trusted_certificate;
+            }
         }
         saved
     }

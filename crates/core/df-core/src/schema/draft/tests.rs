@@ -21,6 +21,22 @@ fn draft() -> TableDraft {
     draft
 }
 
+/// An index of `s.t` on the server.
+pub(super) fn index(name: &str, elements: &str) -> IndexDefinition {
+    IndexDefinition {
+        schema: "s".to_owned(),
+        name: name.to_owned(),
+        table: "t".to_owned(),
+        unique: false,
+        method: "btree".to_owned(),
+        elements: elements.to_owned(),
+        comment: None,
+        tablespace: None,
+        clustered: false,
+        replica_identity: false,
+    }
+}
+
 fn script(draft: &TableDraft, engine: Engine) -> String {
     let script = draft.script(engine).expect("an SQL engine");
     script.script().to_owned()
@@ -151,18 +167,6 @@ fn a_removed_column_takes_the_expression_indexes_that_use_it() {
         name: name.to_owned(),
         type_name: "text".to_owned(),
         ..ColumnDefinition::default()
-    };
-    let index = |name: &str, elements: &str| IndexDefinition {
-        schema: "s".to_owned(),
-        name: name.to_owned(),
-        table: "t".to_owned(),
-        unique: false,
-        method: "btree".to_owned(),
-        elements: elements.to_owned(),
-        comment: None,
-        tablespace: None,
-        clustered: false,
-        replica_identity: false,
     };
     let definition = TableDefinition {
         columns: vec![column("label"), column("note")],

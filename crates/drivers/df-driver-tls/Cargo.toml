@@ -12,6 +12,12 @@ df-driver-api.workspace = true
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
 thiserror.workspace = true
+x509-cert.workspace = true
+
+[dev-dependencies]
+df-test-tls.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
 
 [lints]
 workspace = true
