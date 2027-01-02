@@ -36,6 +36,15 @@ impl From<TableDefinition> for Comments {
     }
 }
 
+impl Comments {
+    /// Empty when the definition cannot be read, as a card is worth showing without them:
+    /// not every driver reads definitions, nor the one of every object.
+    pub(super) async fn read(explorer: &mut Explorer, schema: &str, name: &str) -> Self {
+        let definition = explorer.definition(schema, name).await;
+        definition.map(Self::from).unwrap_or_default()
+    }
+}
+
 impl Described {
     pub fn table(name: impl Into<String>, details: TableDetails) -> Self {
         Self {
@@ -53,11 +62,8 @@ impl Described {
         kind: ObjectKind,
     ) -> Result<Self, CoreError> {
         let details = explorer.table(schema, &name).await?.clone();
-        // The card is worth showing without the comments: not every driver reads
-        // definitions, nor the one of every object.
-        let definition = explorer.definition(schema, &name).await;
         Ok(Self {
-            comments: definition.map(Comments::from).unwrap_or_default(),
+            comments: Comments::read(explorer, schema, &name).await,
             name,
             kind,
             details,
