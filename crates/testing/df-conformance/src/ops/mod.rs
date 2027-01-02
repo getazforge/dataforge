@@ -377,6 +377,7 @@ mod tests {
             read_only: false,
             ssl_mode: SslMode::Disable,
             properties: Vec::new(),
+            trusted_certificate: None,
         };
         for table in ["shop.dbo.t", "dbo.t"] {
             assert_eq!(named(&config, table), Ok("dbo t".to_owned()), "{table}");

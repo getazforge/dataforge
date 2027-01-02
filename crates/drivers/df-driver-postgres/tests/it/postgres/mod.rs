@@ -6,3 +6,4 @@ mod referencing;
 mod row_editing;
 mod session;
 mod tls;
+mod trusted;

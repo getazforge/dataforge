@@ -207,7 +207,7 @@ impl TableGrid {
         self.state = state;
         match err {
             CoreError::Driver(source) if state == TxState::Idle => {
-                CoreError::RolledBackByServer(source.into())
+                CoreError::RolledBackByServer(source)
             }
             err => err,
         }
