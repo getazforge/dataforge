@@ -8,8 +8,8 @@ use df_core::compare::data::{Change, compare_tables};
 use df_core::transfer::{CopyMode, CopyPlan, TableId, copy_table};
 use df_driver_api::{ConnectionConfig, Engine, ExecOutcome, Session, SslMode};
 
-use super::SchemaGuard;
 use crate::copy::same_names;
+use crate::guard::DropGuard;
 
 fn server(port_variable: &str, ssl_mode: SslMode) -> Option<(ConnectionConfig, String)> {
     let Ok(port) = std::env::var(port_variable) else {
@@ -34,7 +34,7 @@ fn server(port_variable: &str, ssl_mode: SslMode) -> Option<(ConnectionConfig, S
     Some((config, var("DF_TEST_PG_PASSWORD", "postgres")))
 }
 
-pub(super) async fn connect(port_variable: &str, ssl_mode: SslMode) -> Option<Box<dyn Session>> {
+pub(crate) async fn connect(port_variable: &str, ssl_mode: SslMode) -> Option<Box<dyn Session>> {
     let (config, password) = server(port_variable, ssl_mode)?;
     let session = df_driver_postgres::connect(&config, Some(&password)).await;
     Some(Box::new(session.expect("connects")))
@@ -61,7 +61,7 @@ async fn count(session: &mut dyn Session, table: &str) -> String {
 pub(crate) struct Source {
     pub(crate) session: Box<dyn Session>,
     pub(crate) table: TableId,
-    _schema: SchemaGuard,
+    _schema: DropGuard,
 }
 
 impl Source {
@@ -73,7 +73,7 @@ impl Source {
     pub(crate) async fn create(id: &str) -> Option<Self> {
         let mut session = connect("DF_TEST_PG_PORT", SslMode::Disable).await?;
         let schema = format!("df_it_copy_{id}_{}", std::process::id());
-        let guard = SchemaGuard::new(&schema);
+        let guard = DropGuard::schema(&schema);
         for sql in [
             format!("drop schema if exists {schema} cascade"),
             format!("create schema {schema}"),
@@ -222,8 +222,8 @@ async fn a_million_rows_reach_another_server_in_bounded_memory() {
         return;
     };
     let schema = format!("df_it_million_{}", std::process::id());
-    let _on_source = SchemaGuard::new(&schema);
-    let _on_target = SchemaGuard::on("DF_TEST_PG_B_PORT", SslMode::Require, &schema);
+    let _on_source = DropGuard::schema(&schema);
+    let _on_target = DropGuard::schema_on("DF_TEST_PG_B_PORT", SslMode::Require, &schema);
     for session in [&mut source, &mut target] {
         run(&mut **session, &format!("create schema {schema}")).await;
     }

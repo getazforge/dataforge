@@ -11,9 +11,9 @@ use df_core::value_panel::{CHUNK_SIZE, Content, Part};
 use df_core::{ObjectKind, ObjectPath, TableGrid, TxMode, ValuePanel};
 use df_driver_api::{Engine, Session};
 
-use super::SchemaGuard;
 use super::plan_tree::tab;
 use super::view_ddl::{run, session};
+use crate::guard::DropGuard;
 use crate::{clauses, related};
 
 const ENGINE: Engine = Engine::Postgres;
@@ -31,7 +31,7 @@ fn path(schema: &str, kind: ObjectKind, name: &str) -> ObjectPath {
 async fn what_uses_an_object_and_what_it_is() {
     let Some(mut s) = session().await else { return };
     let schema = format!("df_it_use_{}", std::process::id());
-    let _guard = SchemaGuard::new(&schema);
+    let _guard = DropGuard::schema(&schema);
     for ddl in [
         "drop schema if exists {s} cascade",
         "create schema {s}",
@@ -89,7 +89,7 @@ async fn a_table_is_about_as_long_as_the_planner_says() {
 async fn a_text_is_found_in_any_column() {
     let Some(mut s) = session().await else { return };
     let schema = format!("df_it_text_{}", std::process::id());
-    let _guard = SchemaGuard::new(&schema);
+    let _guard = DropGuard::schema(&schema);
     for ddl in [
         "drop schema if exists {s} cascade",
         "create schema {s}",
@@ -143,7 +143,7 @@ async fn a_text_is_found_in_any_column() {
 async fn rows_are_ordered_and_filtered_from_the_grid() {
     let Some(mut s) = session().await else { return };
     let schema = format!("df_it_clauses_{}", std::process::id());
-    let _guard = SchemaGuard::new(&schema);
+    let _guard = DropGuard::schema(&schema);
     run(&mut s, &format!("create schema {schema}")).await;
     for sql in clauses::script(&format!("{schema}.t"), "\"Full Name\"") {
         run(&mut s, &sql).await;
@@ -157,7 +157,7 @@ async fn rows_are_ordered_and_filtered_from_the_grid() {
 async fn foreign_keys_are_followed_from_both_ends() {
     let Some(mut s) = session().await else { return };
     let schema = format!("df_it_related_{}", std::process::id());
-    let _guard = SchemaGuard::new(&schema);
+    let _guard = DropGuard::schema(&schema);
     run(&mut s, &format!("create schema {schema}")).await;
     let [to, from] = ["\"To\"", "\"From\""].map(|table| format!("{schema}.{table}"));
     for sql in related::script(&to, &from, ("bytea", "'\\x00ff'", "'\\x01'")) {
@@ -171,7 +171,7 @@ async fn foreign_keys_are_followed_from_both_ends() {
 async fn long_values_are_read_in_parts_on_one_session() {
     let Some(mut s) = session().await else { return };
     let schema = format!("df_it_value_{}", std::process::id());
-    let _guard = SchemaGuard::new(&schema);
+    let _guard = DropGuard::schema(&schema);
     let unit = "aé€😀";
     for ddl in [
         "drop schema if exists {s} cascade",

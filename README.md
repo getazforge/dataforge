@@ -44,7 +44,7 @@ Engines: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and Redis. The 
 | Import a CSV, TSV or JSON file into a new or existing table | PostgreSQL, SQLite, SQL Server, MySQL, MariaDB |
 | Export with a preview: CSV, TSV, custom CSV formats, JSON, XLSX, Markdown, SQL `INSERT` | no `INSERT` for MongoDB |
 | `dataforge-mcp`: lets an AI assistant read the data sources you allow, over MCP. Off until you turn it on; it never changes a database or sees a password. It can add a data source and edit the ones you allow | SQL engines |
-| `dataforge-cli`: lists, adds and tests the saved data sources from a terminal, runs queries on them as a table, CSV or JSON, and exports a table or a query to a CSV, JSON, XLSX, SQL `INSERT` or Markdown file. It only reads unless a query is given `--write`. The `.deb` and the `.msi` put it on the `PATH` | all; every Redis command needs `--write`, MongoDB and Redis show up to 10,000 rows, and a MongoDB export takes a query of up to 10,000 rows |
+| `dataforge-cli`: lists, adds and tests the saved data sources from a terminal (`sources add` takes a CA file with `--root-cert` for `verify-ca` and `verify-full`), runs queries on them as a table, CSV or JSON, and exports a table or a query to a CSV, JSON, XLSX, SQL `INSERT` or Markdown file. It only reads unless a query is given `--write`. The `.deb` and the `.msi` put it on the `PATH` | all; every Redis command needs `--write`, MongoDB and Redis show up to 10,000 rows, and a MongoDB export takes a query of up to 10,000 rows |
 | Command palette, settings, light and dark themes, saved layouts | |
 | Confirmation before writes to a production data source, and before `update` or `delete` without `where` | |
 

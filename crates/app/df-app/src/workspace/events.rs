@@ -93,9 +93,10 @@ pub(super) fn watch(
     let new_file = cx.subscribe_in(
         explorer,
         window,
-        |this, _, _: &NewQueryFileRequested, window, cx| {
-            this.editors
-                .update(cx, |editors, cx| editors.new_query_file(window, cx));
+        |this, _, requested: &NewQueryFileRequested, window, cx| {
+            this.editors.update(cx, |editors, cx| {
+                editors.new_query_file_on(&requested.0, window, cx)
+            });
         },
     );
     let designer = cx.subscribe_in(
