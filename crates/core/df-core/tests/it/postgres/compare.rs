@@ -1,7 +1,9 @@
 //! A structure compare with a column left out: the server takes the script.
 
+use std::time::Instant;
+
 use df_core::{Difference, TxState, compare_schemas};
-use df_driver_api::Engine;
+use df_driver_api::{Engine, Session};
 
 use crate::failed_commit::{pg, pg_config};
 
@@ -94,4 +96,58 @@ async fn a_generated_column_goes_out_with_the_column_it_reads() {
     let Some(script) = script else { return };
     assert!(!script.contains("add column doubled"), "{script}");
     assert!(!script.contains("REFERENCES"), "{script}");
+}
+
+/// Run in release; the time it prints is the one to compare before and after a change.
+#[tokio::test]
+#[ignore = "creates two schemas of 2,000 tables"]
+async fn times_the_compare_of_two_large_schemas() {
+    let Some((config, password)) = pg_config() else {
+        return;
+    };
+    let mut session = pg(&config, &password).await;
+    let schemas = ["df_compare_large_a", "df_compare_large_b"];
+    for schema in schemas {
+        drop_large(session.as_mut(), schema).await;
+        let create = format!("create schema {schema}");
+        session.execute(&create, 0).await.unwrap();
+        let table = format!(
+            "create table {schema}.t%1$s (id int primary key, parent int references {schema}.t%1$s, \
+             name text not null default ''x'', price numeric(10, 2)); \
+             create index on {schema}.t%1$s (name)"
+        );
+        for_each_large(session.as_mut(), &table).await;
+    }
+
+    let [from, to] = schemas;
+    for _ in 0..3 {
+        let start = Instant::now();
+        let compared =
+            compare_schemas(Engine::Postgres, session.as_mut(), TxState::Idle, from, to).await;
+        println!("compared in {:?}", start.elapsed());
+        let compared = compared.unwrap();
+        assert_eq!(compared.tables.len(), 2000);
+        assert!(compared.differences.is_empty());
+    }
+    for schema in schemas {
+        drop_large(session.as_mut(), schema).await;
+    }
+}
+
+async fn drop_large(session: &mut dyn Session, schema: &str) {
+    for_each_large(session, &format!("drop table if exists {schema}.t%1$s")).await;
+    let drop = format!("drop schema if exists {schema} cascade");
+    session.execute(&drop, 0).await.unwrap();
+}
+
+/// Runs `sql` with `%1$s` replaced by each table's number, in transactions small enough
+/// for the server's lock table.
+async fn for_each_large(session: &mut dyn Session, sql: &str) {
+    for first in (1..=2000).step_by(200) {
+        let last = first + 199;
+        let block = format!(
+            "do $do$ begin for n in {first}..{last} loop execute format('{sql}', n); end loop; end $do$"
+        );
+        session.execute(&block, 0).await.unwrap();
+    }
 }

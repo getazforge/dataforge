@@ -88,6 +88,22 @@ pub trait Session: Send + fmt::Debug {
         Err(unsupported("table definitions"))
     }
 
+    /// The name and definition of each table that [`list_schema`](Self::list_schema)
+    /// lists by itself, in its order; the partitions listed under a table are not read.
+    /// A driver overrides it to read them at once, with the same result.
+    async fn table_definitions(
+        &mut self,
+        schema: &str,
+    ) -> Result<Vec<(String, TableDefinition)>, DriverError> {
+        let mut definitions = Vec::new();
+        for entry in self.list_schema(schema).await?.tables {
+            if let Some(definition) = self.table_definition(schema, &entry.name).await? {
+                definitions.push((entry.name, definition));
+            }
+        }
+        Ok(definitions)
+    }
+
     /// The domains, composite types and enums of `schema`, by name.
     async fn type_definitions(
         &mut self,

@@ -6,6 +6,7 @@
 
 - An export over an existing file replaces it only once it ends well: a failed or stopped export leaves the old file as it was.
 - An import into a SQL Server column of an alias type (`create type … from decimal(5,2)`) refuses a value its base type would round or cut.
+- SQL Server table and column comments are read back, so the schema diagram and the table designer show them.
 
 ## 0.1.2
 
