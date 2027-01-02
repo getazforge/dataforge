@@ -1,5 +1,5 @@
 //! The console editor's completion: what the core offers at the caret, on every engine but
-//! SQLite and Redis, and on SQL the keywords that match the word being typed.
+//! Redis, and on SQL the keywords that match the word being typed.
 
 use std::cell::Cell;
 
@@ -50,8 +50,7 @@ impl ConsoleCompletions {
         explorer: WeakEntity<ExplorerPanel>,
     ) -> Self {
         let engine = backend.source().map(|source| source.engine);
-        let known =
-            matches!(engine, Ok(engine) if !matches!(engine, Engine::Sqlite | Engine::Redis));
+        let known = matches!(engine, Ok(engine) if engine != Engine::Redis);
         Self {
             core: known.then(|| backend.clone()),
             console,

@@ -88,15 +88,15 @@ pub(super) fn qualifier(
     }
 }
 
-/// The name to insert for a table the statement does not have yet. MySQL and MariaDB need
-/// no database for one of the session's own, unless the statement's `with` takes its name.
+/// The name to insert for a table the statement does not have yet. MySQL, MariaDB and SQLite
+/// need no schema for one of the session's own, unless the statement's `with` takes its name.
 pub(super) fn offered_name(
     dialect: Dialect,
     current: Option<&CurrentSchema<'_>>,
     schema: &str,
     table: &str,
 ) -> String {
-    let bare = dialect == Dialect::MySql
+    let bare = matches!(dialect, Dialect::MySql | Dialect::Sqlite)
         && current.is_some_and(|c| c.name == schema && c.tables.iter().any(|t| t == table));
     match bare {
         true => ident_for(dialect, table).into_owned(),
