@@ -302,6 +302,41 @@ async fn loads_the_views_after_the_tables_with_their_comments() {
     );
 }
 
+#[tokio::test]
+async fn a_table_whose_definition_is_refused_is_the_only_one_without_comments() {
+    let names = ["a", "refused", "z"];
+    let session = Scripted {
+        objects: SchemaObjects {
+            tables: names
+                .map(|name| TableEntry {
+                    name: name.to_owned(),
+                    ..TableEntry::default()
+                })
+                .into(),
+            ..SchemaObjects::default()
+        },
+        details: Some(TableDetails::default()),
+        tables: names
+            .map(|name| {
+                let definition = TableDefinition {
+                    comment: Some(format!("about {name}")),
+                    ..TableDefinition::default()
+                };
+                (name.to_owned(), definition)
+            })
+            .into(),
+        refused: vec!["refused".to_owned()],
+        ..Scripted::default()
+    };
+    let built = Diagram::load(&mut Explorer::new(Box::new(session)), "s")
+        .await
+        .expect("the schema is read");
+
+    let nodes = built.nodes().iter();
+    let comments: Vec<_> = nodes.map(|node| node.comments.own.as_deref()).collect();
+    assert_eq!(comments, [Some("about a"), None, Some("about z")]);
+}
+
 #[test]
 fn a_view_takes_no_new_column() {
     let view = Described {
