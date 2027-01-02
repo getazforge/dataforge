@@ -6,7 +6,7 @@ use gpui_kit::*;
 
 use super::column::columns;
 use super::delegate::{GridDelegate, Source, Status};
-use super::navigate::go_on;
+use super::navigate::{Going, go_on};
 use crate::backend::Page;
 
 impl GridDelegate {
@@ -85,11 +85,14 @@ impl GridDelegate {
                 // The user may have scrolled past this page while it was read.
                 self.fetch_missing(cx);
             }
-            Err(err) => {
-                self.read_failed = true;
-                self.going = None;
-                self.status = Status::Error(err);
-            }
+            Err(err) => match self.going.take() {
+                // The prompt says why, and the rows held are read on from as before.
+                Some(Going::Asked(asked)) => asked.refuse(err),
+                _ => {
+                    self.read_failed = true;
+                    self.status = Status::Error(err);
+                }
+            },
         }
         cx.notify();
     }

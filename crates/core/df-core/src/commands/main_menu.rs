@@ -39,7 +39,7 @@ const APP_MENUS: [Layout; 6] = [
         &["save_layout_as", "save_layout_changes", "restore_layout", "layouts"],
     ]),
     ("Navigate", &[
-        &["find_action", "find_object", "go_to_definition", "go_to_related"],
+        &["find_action", "find_object", "go_to_definition", "go_to_related", "go_to_row"],
         &["quick_documentation", "find_usages", "diagram", "full_text_search"],
         &["toggle_bookmark"],
     ]),

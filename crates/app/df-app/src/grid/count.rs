@@ -4,7 +4,7 @@ use gpui_kit::component::table::TableState;
 use gpui_kit::*;
 
 use super::delegate::{Count, GridDelegate, Status};
-use super::navigate::go_on;
+use super::navigate::{Going, go_on};
 use crate::tasks;
 
 impl GridDelegate {
@@ -53,7 +53,8 @@ impl GridDelegate {
             }
             Err(err) => {
                 self.count = Count::Unknown;
-                self.going = None;
+                // Only the move to the end waits for the count.
+                self.going = self.going.take().filter(|to| !matches!(to, Going::End));
                 self.status = Status::Error(err);
             }
         }
