@@ -134,8 +134,24 @@ impl<'c> Binder<'c> {
     fn written(&mut self, column: &str, value: &Staged) -> String {
         match value.sql() {
             Some(sql) => sql.to_owned(),
-            None => self.bind(column, value.value()),
+            None => match self.blob(column, value.value()) {
+                Some(bytes) => {
+                    self.params.push(Some(Param::Bytes(bytes)));
+                    df_sql::placeholder(self.dialect, self.params.len())
+                }
+                None => self.bind(column, value.value()),
+            },
         }
+    }
+
+    /// The bytes that `value` spells for a blob column of SQLite, which would store its text
+    /// as it is.
+    fn blob(&self, column: &str, value: &Value) -> Option<Vec<u8>> {
+        let type_name = self
+            .type_of(column)
+            .filter(|_| self.engine == Engine::Sqlite)?;
+        let binary = bytes::is_binary(self.engine, type_name);
+        bytes::of_cell(self.engine, type_name, value.as_deref().filter(|_| binary)?)
     }
 
     /// The condition that finds the row `row` names.

@@ -150,6 +150,40 @@ async fn finds_a_row_again_whatever_each_value_is() {
 }
 
 #[tokio::test]
+async fn bytes_are_stored_as_a_blob_in_a_blob_column_alone() {
+    let (dir, path) = database("blob");
+    let mut other = session(&path).await;
+    rows(
+        &mut other,
+        "create table t (id int primary key, data blob, note text)",
+    )
+    .await;
+    rows(&mut other, "insert into t (id) values (1)").await;
+    let mut grid = open(&path, "t").await;
+    let literal = || Some("X'00FF'".to_owned());
+
+    grid.edit_cell(0, "data", literal()).unwrap();
+    grid.edit_cell(0, "note", literal()).unwrap();
+    grid.insert_row(vec![
+        ("id".into(), Some("2".into())),
+        ("data".into(), literal()),
+    ])
+    .unwrap();
+    grid.submit().await.unwrap();
+
+    let types = "select typeof(data), hex(data), typeof(note) from t order by id";
+    assert_eq!(
+        rows(&mut other, types).await,
+        [
+            row(&["blob", "00FF", "text"]),
+            row(&["blob", "00FF", "null"])
+        ]
+    );
+    drop((grid, other));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn a_text_is_found_in_any_column() {
     let (dir, path) = database("text");
     let mut session = session(&path).await;
