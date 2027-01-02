@@ -110,7 +110,7 @@ async fn reads_every_value_by_its_own_type() {
     assert_eq!(inserted, 3);
     let set = rows(&mut session, "select i, r, s, b, i is null from t").await;
     let types: Vec<&str> = set.columns.iter().map(|c| c.type_name.as_str()).collect();
-    assert_eq!(types, ["INTEGER", "REAL", "TEXT", "BLOB", ""]);
+    assert_eq!(types, ["INTEGER", "REAL", "TEXT", "BLOB", "integer"]);
     assert_eq!(
         set.rows[0],
         row(&[
@@ -129,6 +129,40 @@ async fn reads_every_value_by_its_own_type() {
     let blob = set.rows[2][3].as_deref().unwrap();
     assert_eq!(blob.len(), 2 * 3_000_000 + 3);
     assert!(blob.starts_with("X'0000") && blob.ends_with("00'"));
+}
+
+#[tokio::test]
+async fn names_untyped_columns_by_their_first_value() {
+    let db = TestDb::new("untyped");
+    let mut session = db.connect().await;
+    // The first row is NULL in all but `d`; `e` never has a value.
+    let sql = "select column1 as a, column2 as b, column3 as c, column4 as d, null as e
+        from (values (null, null, null, x'00'), (1, 1.5, 'x', 2), ('y', 2, 3, 4))";
+    let named = ["integer", "real", "text", "blob", ""];
+    let set = rows(&mut session, sql).await;
+    let types: Vec<&str> = set.columns.iter().map(|c| c.type_name.as_str()).collect();
+    assert_eq!(types, named);
+
+    let mut stream = session.scan(sql).await.unwrap();
+    let types: Vec<&str> = stream
+        .columns()
+        .iter()
+        .map(|c| c.type_name.as_str())
+        .collect();
+    assert_eq!(types, named);
+    // Rows read to name the columns still come in their order and in batches.
+    let mut read = stream.next_batch(2).await.unwrap();
+    assert_eq!(read.len(), 2);
+    read.extend(stream.next_batch(2).await.unwrap());
+    assert_eq!(read, set.rows);
+    assert!(stream.next_batch(2).await.unwrap().is_empty());
+    drop(stream);
+
+    // A failure met while naming is the first batch's.
+    let sql = "select abs(column1), null from (values (1), (-9223372036854775807 - 1))";
+    let mut stream = session.scan(sql).await.unwrap();
+    assert!(stream.next_batch(10).await.is_err());
+    assert!(stream.next_batch(10).await.unwrap().is_empty());
 }
 
 #[tokio::test]
