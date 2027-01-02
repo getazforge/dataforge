@@ -3,6 +3,7 @@
 
 use std::time::SystemTime;
 
+use df_core::plan::Plan;
 use df_core::query::ResultTabs;
 use df_driver_api::{Engine, ExecOutcome};
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
@@ -10,7 +11,7 @@ use gpui_kit::*;
 
 use super::log::{self, LogEntry, MessagesLog, Outcome};
 use super::plan::PlanView;
-use crate::backend::{Backend, Plan, PlanReport, RunReport};
+use crate::backend::{Backend, PlanReport, RunReport};
 use crate::grid::{GridPanel, SelectionSummary};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

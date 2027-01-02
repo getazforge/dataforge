@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
-use df_core::plan::{PlanNode, plan_tree, raw_plan};
+use df_core::plan::{Plan, analyzed_plan, plan_tree, raw_plan};
 use df_core::{
     CloseAnswer, CoreError, Isolation, OnError, ParamValues, QueryTab, ScriptMode, ScriptRun,
     TxMode, TxState,
 };
-use df_driver_api::Canceller;
+use df_driver_api::{Canceller, Engine};
 use df_sql::explain::ExplainOptions;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -24,10 +24,11 @@ pub enum QueryCommand {
         values: ParamValues,
         reply: Reply<RunReport>,
     },
-    /// Asks the server for the plan of `sql`, without executing it.
+    /// Asks the server for the plan of `sql`, which only `analyze` executes.
     Explain {
         console: u64,
         sql: String,
+        analyze: bool,
         reply: Reply<PlanReport>,
     },
     Transaction {
@@ -47,14 +48,6 @@ pub struct RunReport {
     pub run: ScriptRun,
     /// The console's transaction after the run.
     pub tx_state: TxState,
-}
-
-/// A statement's plan: the server's text, and the same plan read as a tree or why it
-/// could not be.
-#[derive(Debug)]
-pub struct Plan {
-    pub text: String,
-    pub tree: Result<PlanNode, CoreError>,
 }
 
 /// The plan of a statement, or why there is none.
@@ -93,7 +86,7 @@ struct TxSettings {
 
 enum Request {
     Run(String, ParamValues, Reply<RunReport>),
-    Explain(String, Reply<PlanReport>),
+    Explain(String, bool, Reply<PlanReport>),
     Transaction(TxRequest, Reply<TxReport>),
 }
 
@@ -143,8 +136,9 @@ impl QuerySessions {
             QueryCommand::Explain {
                 console,
                 sql,
+                analyze,
                 reply,
-            } => self.send(console, Request::Explain(sql, reply)),
+            } => self.send(console, Request::Explain(sql, analyze, reply)),
             QueryCommand::Transaction {
                 console,
                 request,
@@ -242,11 +236,12 @@ async fn work(
                     .and_then(|tab| tab.current_schema().map(str::to_owned));
                 answer(reply, report);
             }
-            Request::Explain(sql, reply) => {
-                answer(
-                    reply,
-                    explain(&core, console, &mut tab, settings, &canceller, &sql).await,
-                );
+            Request::Explain(sql, analyze, reply) => {
+                let report = explain(
+                    &core, console, &mut tab, settings, &canceller, &sql, analyze,
+                )
+                .await;
+                answer(reply, report);
             }
             Request::Transaction(request, reply) => {
                 let report = transact(tab.as_mut(), &mut settings, request).await;
@@ -291,21 +286,26 @@ async fn explain(
     settings: TxSettings,
     canceller: &CancellerSlot,
     sql: &str,
+    analyze: bool,
 ) -> Result<PlanReport, CoreError> {
     let tab = console_tab(core, console, slot, settings, canceller).await?;
-    // Two explains: PostgreSQL writes one format at a time. Neither executes `sql`.
     let engine = core.config().engine;
-    let plan = match raw_plan(engine, tab, sql, ExplainOptions::default()).await {
-        Ok(text) => Ok(Plan {
-            tree: plan_tree(engine, tab, sql).await,
-            text,
-        }),
-        Err(error) => Err(error),
+    let plan = if analyze {
+        analyzed_plan(engine, tab, sql).await
+    } else {
+        estimated(engine, tab, sql).await
     };
     Ok(PlanReport {
         plan,
         tx_state: tab.tx_state(),
     })
+}
+
+/// Two explains: PostgreSQL writes one format at a time. Neither executes `sql`.
+async fn estimated(engine: Engine, tab: &mut QueryTab, sql: &str) -> Result<Plan, CoreError> {
+    let text = raw_plan(engine, tab, sql, ExplainOptions::default()).await?;
+    let tree = plan_tree(engine, tab, sql).await;
+    Ok(Plan { text, tree })
 }
 
 /// The console's tab, on a session opened the first time.

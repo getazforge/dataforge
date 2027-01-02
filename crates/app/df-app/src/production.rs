@@ -30,16 +30,20 @@ pub fn script_question(source: &str, engine: Engine, script: &str, cx: &App) -> 
     question.about(losses)
 }
 
+/// What is asked before `script` runs on `source` if it may write, wherever that is.
+pub fn write_question(source: &str, engine: Engine, script: &str, cx: &App) -> Option<Question> {
+    let asks = query::may_write(engine, script) || !query::losses(engine, script).is_empty();
+    asks.then(|| script_question(source, engine, script, cx))
+}
+
 /// What is asked before `script` runs on `source`, if anything: on production about every
 /// write, and anywhere about a statement that updates or deletes without a `where`, or
 /// empties or drops an object.
 pub fn question(source: &str, engine: Engine, script: &str, cx: &App) -> Option<Question> {
-    let production = is_production(source, cx);
-    let losing = query::losses(engine, script);
-    if production {
-        let asks = !losing.is_empty() || query::may_write(engine, script);
-        return asks.then(|| script_question(source, engine, script, cx));
+    if is_production(source, cx) {
+        return write_question(source, engine, script, cx);
     }
+    let losing = query::losses(engine, script);
     if losing.is_empty() {
         return None;
     }

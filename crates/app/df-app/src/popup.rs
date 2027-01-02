@@ -165,6 +165,7 @@ pub fn command_icon(command: &Command) -> Option<IconName> {
         "execute" => IconName::Play,
         "run_script" => IconName::FastForward,
         "explain" => IconName::ListTree,
+        "explain_analyzed" => IconName::Hourglass,
         "quick_documentation" => IconName::BookOpenText,
         "find_usages" => IconName::SearchCode,
         "diagram" => IconName::Workflow,

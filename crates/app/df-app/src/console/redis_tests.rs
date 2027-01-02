@@ -65,7 +65,13 @@ fn there_is_no_plan_no_transaction_and_no_sql_editing(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("run").is_some());
-        for id in ["explain", "tx-mode", "commit", "rollback"] {
+        for id in [
+            "explain",
+            "explain-analyzed",
+            "tx-mode",
+            "commit",
+            "rollback",
+        ] {
             assert!(window.try_find(id).is_none(), "{id}");
         }
     });

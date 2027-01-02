@@ -149,6 +149,20 @@ fn a_node_without_figures_has_none() {
 }
 
 #[test]
+fn a_step_that_never_ran_has_no_real_figures() {
+    let join = parse(
+        r#"{"operation": "join", "actual_rows": 0.0, "actual_loops": 1, "actual_last_row_ms": 0.5,
+            "inputs": [{"operation": "lookup", "actual_rows": null, "actual_loops": null,
+                        "actual_last_row_ms": null}]}"#,
+    )
+    .unwrap();
+
+    let real = |node: &PlanNode| (node.actual_rows, node.actual_time, node.loops);
+    assert_eq!(real(&join), (Some(0.0), Some(0.5), Some(1.0)));
+    assert_eq!(real(&join.children[0]), (None, None, None));
+}
+
+#[test]
 fn a_statement_without_a_plan_tree_is_an_error() {
     let message = parse(DELETE).unwrap_err().to_string();
 

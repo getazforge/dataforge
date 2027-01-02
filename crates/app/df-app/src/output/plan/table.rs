@@ -6,11 +6,44 @@ use gpui_kit::component::table::{Column, TableDelegate, TableState};
 use gpui_kit::component::{Icon, IconName, Sizable, h_flex};
 use gpui_kit::*;
 
-use super::rows::{Step, visible};
+use super::rows::{Actual, Step, visible};
 
 const INDENT: Pixels = px(16.);
 
+#[derive(Clone, Copy)]
+enum Field {
+    Operation,
+    Object,
+    Rows,
+    ActualRows,
+    ActualTime,
+    Loops,
+    StartupCost,
+    TotalCost,
+}
+
+const ESTIMATED: &[Field] = &[
+    Field::Operation,
+    Field::Object,
+    Field::Rows,
+    Field::StartupCost,
+    Field::TotalCost,
+];
+
+/// The columns of a plan that was run: each real figure is beside its estimate.
+const ANALYZED: &[Field] = &[
+    Field::Operation,
+    Field::Object,
+    Field::Rows,
+    Field::ActualRows,
+    Field::ActualTime,
+    Field::Loops,
+    Field::StartupCost,
+    Field::TotalCost,
+];
+
 pub(super) struct PlanTable {
+    fields: &'static [Field],
     steps: Vec<Step>,
     collapsed: HashSet<usize>,
     /// The step of each row on screen.
@@ -20,7 +53,9 @@ pub(super) struct PlanTable {
 impl PlanTable {
     pub fn new(steps: Vec<Step>) -> Self {
         let collapsed = HashSet::new();
+        let analyzed = steps.iter().any(|step| step.actual != Actual::default());
         Self {
+            fields: if analyzed { ANALYZED } else { ESTIMATED },
             visible: visible(&steps, &collapsed),
             steps,
             collapsed,
@@ -73,7 +108,7 @@ impl PlanTable {
 
 impl TableDelegate for PlanTable {
     fn columns_count(&self, _: &App) -> usize {
-        5
+        self.fields.len()
     }
 
     fn rows_count(&self, _: &App) -> usize {
@@ -82,12 +117,15 @@ impl TableDelegate for PlanTable {
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
         let number = |key, name, width| Column::new(key, name).width(px(width)).text_right();
-        let column = match col_ix {
-            0 => Column::new("operation", "Operation").width(px(250.)),
-            1 => Column::new("object", "Object").width(px(260.)),
-            2 => number("rows", "Rows", 70.),
-            3 => number("startup-cost", "Startup cost", 100.),
-            _ => number("total-cost", "Total cost", 100.),
+        let column = match self.fields[col_ix] {
+            Field::Operation => Column::new("operation", "Operation").width(px(250.)),
+            Field::Object => Column::new("object", "Object").width(px(220.)),
+            Field::Rows => number("rows", "Rows", 70.),
+            Field::ActualRows => number("actual-rows", "Actual rows", 90.),
+            Field::ActualTime => number("actual-time", "Actual ms", 85.),
+            Field::Loops => number("loops", "Loops", 60.),
+            Field::StartupCost => number("startup-cost", "Startup cost", 100.),
+            Field::TotalCost => number("total-cost", "Total cost", 100.),
         };
         column.movable(false)
     }
@@ -102,12 +140,15 @@ impl TableDelegate for PlanTable {
         let Some((ix, step)) = self.step_at(row_ix) else {
             return Empty.into_any_element();
         };
-        let text = match col_ix {
-            0 => return self.operation(ix, cx).into_any_element(),
-            1 => &step.object,
-            2 => &step.rows,
-            3 => &step.startup_cost,
-            _ => &step.total_cost,
+        let text = match self.fields[col_ix] {
+            Field::Operation => return self.operation(ix, cx).into_any_element(),
+            Field::Object => &step.object,
+            Field::Rows => &step.rows,
+            Field::ActualRows => &step.actual.rows,
+            Field::ActualTime => &step.actual.time,
+            Field::Loops => &step.actual.loops,
+            Field::StartupCost => &step.startup_cost,
+            Field::TotalCost => &step.total_cost,
         };
         SharedString::from(text.clone()).into_any_element()
     }

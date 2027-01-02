@@ -1,16 +1,18 @@
 //! Explain, from the console's button to its output, against the fake backend.
 
-use df_core::plan::PlanNode;
+use df_core::plan::{Plan, PlanNode};
 use df_core::{CoreError, TxState};
 use df_driver_api::Engine;
+use gpui_kit::component::table::TableDelegate;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::oneshot;
 
 use super::PlanMode;
-use crate::backend::{Backend, Command, Plan, PlanReport, QueryCommand};
+use crate::backend::{Backend, Command, PlanReport, QueryCommand};
 use crate::console::ConsolePanel;
+use crate::data_sources::tests::{label, shows};
 use crate::output::log::Outcome;
 use crate::output::{ConsoleOutput, View};
 use crate::workspace::Workspace;
@@ -44,14 +46,24 @@ fn sent(commands: &mut Commands, cx: &mut VisualTestContext) -> Vec<QueryCommand
 /// Presses Explain and returns the one command it sent.
 fn explain(commands: &mut Commands, cx: &mut VisualTestContext) -> (String, Reply) {
     click("explain", cx);
+    explained(false, commands, cx)
+}
+
+/// The one command sent, an explain that runs its statement only if `analyzed`.
+fn explained(
+    analyzed: bool,
+    commands: &mut Commands,
+    cx: &mut VisualTestContext,
+) -> (String, Reply) {
     let mut sent = sent(commands, cx);
     assert_eq!(sent.len(), 1);
     match sent.pop() {
         Some(QueryCommand::Explain {
             console: 1,
             sql,
+            analyze,
             reply,
-        }) => (sql, reply),
+        }) if analyze == analyzed => (sql, reply),
         _ => panic!("expected an explain of console 1"),
     }
 }
@@ -127,6 +139,15 @@ fn press(id: (&'static str, usize), cx: &mut VisualTestContext) {
 fn mode(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<PlanMode> {
     output(workspace, cx).read_with(cx, |output, cx| {
         output.plan().map(|plan| plan.read(cx).mode())
+    })
+}
+
+/// How many columns the plan's tree has.
+fn columns(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
+    output(workspace, cx).read_with(cx, |output, cx| {
+        let plan = output.plan().expect("a plan is shown").read(cx);
+        let tree = plan.tree.as_ref().expect("it has a tree");
+        tree.table.read(cx).delegate().columns_count(cx)
     })
 }
 
@@ -287,4 +308,66 @@ fn a_plan_without_a_tree_keeps_its_text_and_logs_why(cx: &mut TestAppContext) {
         assert_eq!(entries[0].statement, "select 1");
         assert_eq!(entries[0].outcome, Outcome::Failed(message));
     });
+}
+
+#[gpui_kit::test]
+fn analyzing_a_read_runs_it_unasked_and_shows_the_real_figures(cx: &mut TestAppContext) {
+    let (workspace, mut commands, cx) = open(cx);
+    set_script(&workspace, "select 1;\nselect 2;", cx);
+
+    click("explain-analyzed", cx);
+    let (sql, reply) = explained(true, &mut commands, cx);
+    assert_eq!(sql, "select 1");
+    let mut root = tree();
+    root.actual_rows = Some(7.0);
+    let plan = Plan {
+        text: "[]".into(),
+        tree: Ok(root),
+    };
+    send(reply, Ok(plan), TxState::Idle, cx);
+
+    assert_eq!(mode(&workspace, cx), Some(PlanMode::Tree));
+    assert_eq!(columns(&workspace, cx), 8);
+
+    let (_, reply) = explain(&mut commands, cx);
+    answer(reply, Ok(PLAN), TxState::Idle, cx);
+    assert_eq!(
+        columns(&workspace, cx),
+        5,
+        "an estimate has no real figures"
+    );
+}
+
+#[gpui_kit::test]
+fn analyzing_a_write_asks_first_on_any_source(cx: &mut TestAppContext) {
+    const WRITE: &str = "update person set a = 1 where id = 1";
+    let (workspace, mut commands, cx) = open(cx);
+    set_script(&workspace, WRITE, cx);
+
+    click("explain-analyzed", cx);
+    assert!(sent(&mut commands, cx).is_empty(), "nothing runs unasked");
+    assert_eq!(label("production-statement", cx).as_deref(), Some(WRITE));
+    click("production-cancel", cx);
+    assert!(!shows("production-run", cx));
+    assert!(sent(&mut commands, cx).is_empty(), "Cancel sends nothing");
+
+    click("explain-analyzed", cx);
+    click("production-run", cx);
+    let (sql, _reply) = explained(true, &mut commands, cx);
+    assert_eq!(sql, WRITE);
+}
+
+#[gpui_kit::test]
+fn only_an_engine_that_can_analyze_offers_it(cx: &mut TestAppContext) {
+    for (engine, offered) in [
+        (Engine::MySql, true),
+        (Engine::MariaDb, true),
+        (Engine::SqlServer, false),
+        (Engine::Sqlite, false),
+    ] {
+        let (backend, _commands) = Backend::fake_on(engine);
+        let (_, cx) = open_with(backend, cx);
+        assert!(shows("explain", cx), "{engine}");
+        assert_eq!(shows("explain-analyzed", cx), offered, "{engine}");
+    }
 }

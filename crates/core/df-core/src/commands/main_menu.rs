@@ -43,7 +43,7 @@ const APP_MENUS: [Layout; 6] = [
         &["quick_documentation", "find_usages", "diagram", "full_text_search"],
         &["toggle_bookmark"],
     ]),
-    ("Run", &[&["execute", "run_script", "explain"]]),
+    ("Run", &[&["execute", "run_script", "explain", "explain_analyzed"]]),
     ("Help", &[&["about"]]),
 ];
 

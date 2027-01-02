@@ -8,6 +8,8 @@ pub struct ExplainOptions {
     /// Estimated costs, rows and width on each plan line. MySQL always writes them.
     pub costs: bool,
     pub format: ExplainFormat,
+    /// Runs the statement, and adds the rows and times it really took.
+    pub analyze: bool,
 }
 
 /// How the server writes the plan.
@@ -25,6 +27,7 @@ impl Default for ExplainOptions {
         Self {
             costs: true,
             format: ExplainFormat::Text,
+            analyze: false,
         }
     }
 }
@@ -50,7 +53,7 @@ pub const SET_MSSQL_SHOWPLAN_OFF: &str = "set showplan_xml off";
 ///
 /// What comes before `statement` is always a complete option list, even for the defaults:
 /// without it a statement starting with `analyze` would be read as an option of `explain`,
-/// and be executed.
+/// and be executed. Only [`ExplainOptions::analyze`] executes it.
 pub fn explain(dialect: Dialect, statement: &str, options: ExplainOptions) -> Option<String> {
     let clause = match dialect {
         Dialect::Postgres => postgres(options),
@@ -60,13 +63,24 @@ pub fn explain(dialect: Dialect, statement: &str, options: ExplainOptions) -> Op
     Some(format!("explain {clause} {statement}"))
 }
 
+/// MariaDB's plan of `statement` with the rows and times it really took, as JSON. It runs
+/// the statement. MariaDB has no `explain analyze`.
+pub fn analyze_mariadb(statement: &str) -> String {
+    format!("analyze format=json {statement}")
+}
+
 fn postgres(options: ExplainOptions) -> String {
+    let analyze = if options.analyze {
+        "analyze, buffers, "
+    } else {
+        ""
+    };
     let costs = if options.costs { "on" } else { "off" };
     let format = match options.format {
         ExplainFormat::Text => "",
         ExplainFormat::Json => ", format json",
     };
-    format!("(costs {costs}{format})")
+    format!("({analyze}costs {costs}{format})")
 }
 
 /// The format is named even for text, which is MySQL's `tree`: the server's own default
@@ -76,7 +90,8 @@ fn mysql(options: ExplainOptions) -> Option<String> {
         ExplainFormat::Text => "tree",
         ExplainFormat::Json => "json",
     };
-    options.costs.then(|| format!("format={format}"))
+    let analyze = if options.analyze { "analyze " } else { "" };
+    options.costs.then(|| format!("{analyze}format={format}"))
 }
 
 #[cfg(test)]
@@ -95,6 +110,7 @@ mod tests {
     const NO_COSTS: ExplainOptions = ExplainOptions {
         costs: false,
         format: ExplainFormat::Text,
+        analyze: false,
     };
 
     #[test]
@@ -143,6 +159,24 @@ mod tests {
             mysql_text("select 1", json).as_deref(),
             Some("explain format=json select 1")
         );
+    }
+
+    #[test]
+    fn only_analyze_asks_for_the_real_figures() {
+        let analyzed = ExplainOptions {
+            format: ExplainFormat::Json,
+            analyze: true,
+            ..ExplainOptions::default()
+        };
+        assert_eq!(
+            explain("select 1", analyzed),
+            "explain (analyze, buffers, costs on, format json) select 1"
+        );
+        assert_eq!(
+            mysql_text("select 1", analyzed).as_deref(),
+            Some("explain analyze format=json select 1")
+        );
+        assert_eq!(analyze_mariadb("select 1"), "analyze format=json select 1");
     }
 
     #[test]

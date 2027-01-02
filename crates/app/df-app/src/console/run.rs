@@ -9,7 +9,7 @@ use df_core::workspace::HistoryEntry;
 use super::choose::OnStatement;
 use super::{ConsolePanel, ShowOutput, parameters};
 use crate::backend::RunReport;
-use crate::production;
+use crate::production::{self, Question};
 use crate::source_label;
 
 impl ConsolePanel {
@@ -105,15 +105,28 @@ impl ConsolePanel {
         cx: &mut Context<Self>,
     ) {
         let source = self.backend.source_name();
-        let Some(question) = production::question(&source, self.engine(), &sql, cx) else {
-            return self.send(sql, offset, values, window, cx);
+        let question = production::question(&source, self.engine(), &sql, cx);
+        let send = move |console: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            console.send(sql.clone(), offset, values.clone(), window, cx);
+        };
+        self.once_agreed(question, send, window, cx);
+    }
+
+    /// Does `then`, once the user agreed to `question` when there is one.
+    fn once_agreed(
+        &mut self,
+        question: Option<Question>,
+        then: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(question) = question else {
+            return then(self, window, cx);
         };
         let console = cx.weak_entity();
         let run = move |window: &mut Window, cx: &mut App| {
             // A console closed meanwhile runs nothing.
-            let _ = console.update(cx, |console, cx| {
-                console.send(sql.clone(), offset, values.clone(), window, cx)
-            });
+            let _ = console.update(cx, |console, cx| then(console, window, cx));
         };
         production::ask(question, run, window, cx);
     }
@@ -195,12 +208,46 @@ impl ConsolePanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.send_explain(sql, false, window, cx);
+    }
+
+    pub(super) fn explain_analyzed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.focus_handle(cx).focus(window, cx);
+        self.on_statement_at_caret(Self::analyze_statement, window, cx);
+    }
+
+    /// Explains by running, so one that may write is asked about on any source.
+    fn analyze_statement(
+        &mut self,
+        sql: String,
+        _offset: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Suggestions left open would be drawn over the dialog.
+        self.editor
+            .update(cx, |editor, cx| editor.dismiss_completion_overlay(cx));
+        let source = self.backend.source_name();
+        let question = production::write_question(&source, self.engine(), &sql, cx);
+        let send = move |console: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            console.send_explain(sql.clone(), true, window, cx);
+        };
+        self.once_agreed(question, send, window, cx);
+    }
+
+    fn send_explain(
+        &mut self,
+        sql: String,
+        analyze: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // A selection may hold nothing but blanks and comments.
         if query::split(self.engine(), &sql).is_empty() {
             return;
         }
         self.touch(cx);
-        let answer = self.backend.explain(self.number, &sql);
+        let answer = self.backend.explain(self.number, &sql, analyze);
         let answer = self.listing(&sql, answer, cx);
         let answer = self.learning_tx_state(answer, |report| report.tx_state, cx);
         self.output

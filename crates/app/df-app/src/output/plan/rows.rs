@@ -19,8 +19,18 @@ pub(super) struct Step {
     pub rows: String,
     pub startup_cost: String,
     pub total_cost: String,
+    /// What only a plan that was run has; empty in any other, and for a step that never ran.
+    pub actual: Actual,
     /// The sort keys and everything else the server said, name and value.
     pub properties: Vec<(String, String)>,
+}
+
+/// What a step did each time it ran, and how many times it did.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Actual {
+    pub rows: String,
+    pub time: String,
+    pub loops: String,
 }
 
 /// Every node, in the order of the server's plan.
@@ -62,6 +72,14 @@ fn add(node: PlanNode, depth: usize, steps: &mut Vec<Step>) {
         rows: figure(node.estimated_rows, 0),
         startup_cost: figure(node.startup_cost, 2),
         total_cost: figure(node.total_cost, 2),
+        actual: Actual {
+            // An average over the loops, so a fraction of a row means something.
+            rows: node.actual_rows.map_or_else(String::new, |rows| {
+                ((rows * 100.).round() / 100.).to_string()
+            }),
+            time: figure(node.actual_time, 3),
+            loops: figure(node.loops, 0),
+        },
         properties,
     });
     for child in node.children {

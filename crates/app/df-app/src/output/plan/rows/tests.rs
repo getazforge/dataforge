@@ -120,3 +120,21 @@ fn a_figure_the_server_did_not_send_is_an_empty_cell() {
         (String::new(), String::new(), String::new())
     );
 }
+
+#[test]
+fn the_real_figures_are_written_only_for_a_step_that_ran() {
+    let mut scan = node("Scan a", vec![node("Scan b", vec![])]);
+    scan.actual_rows = Some(0.3333);
+    scan.actual_time = Some(1.5);
+    scan.loops = Some(3.0);
+
+    let steps = steps(scan);
+
+    let ran = Actual {
+        rows: "0.33".into(),
+        time: "1.500".into(),
+        loops: "3".into(),
+    };
+    assert_eq!(steps[0].actual, ran);
+    assert_eq!(steps[1].actual, Actual::default());
+}

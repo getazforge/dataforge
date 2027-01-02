@@ -64,7 +64,7 @@ pub use keys::{KeyAt, KeySearch};
 pub use lookups::{DocumentRequest, Documentation, ListedSchemas};
 pub use password::{CertificateRequest, PasswordRequest, Question};
 pub use paste::{PasteAt, PasteRow, Pasted};
-pub use query::{Plan, PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
+pub use query::{PlanReport, QueryCommand, RunReport, TxReport, TxRequest};
 pub use sessions::{OpenSession, Opener};
 pub use source::{ActiveSource, DataSource, SourceKey, profile_store};
 pub use sources::{SourceEvent, Sources};

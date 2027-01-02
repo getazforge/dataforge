@@ -129,6 +129,7 @@ mod tests {
                     "truncate",
                     "run_script",
                     "explain",
+                    "explain_analyzed",
                     "undo",
                     "find",
                     "sessions",

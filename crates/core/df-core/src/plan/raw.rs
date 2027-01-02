@@ -2,7 +2,7 @@
 
 use df_driver_api::{DriverError, Engine, ErrorKind, ExecOutcome};
 use df_sql::Dialect;
-use df_sql::explain::{ExplainOptions, explain};
+use df_sql::explain::{ExplainOptions, analyze_mariadb, explain};
 
 use crate::{CoreError, QueryTab};
 
@@ -39,6 +39,8 @@ pub(super) fn explain_sql(
     let dialect = match engine {
         Engine::Postgres => Dialect::Postgres,
         Engine::MySql => Dialect::MySql,
+        // Of its plans only the analyzed one can be read so far.
+        Engine::MariaDb if options.analyze => Dialect::MySql,
         Engine::MariaDb | Engine::Sqlite | Engine::SqlServer | Engine::MongoDb | Engine::Redis => {
             return Err(unsupported("explain"));
         }
@@ -51,9 +53,12 @@ pub(super) fn explain_sql(
             "explain takes one statement: select only one",
         )));
     }
+    if engine == Engine::MariaDb {
+        return Ok(analyze_mariadb(statement));
+    }
     // Of the two engines that get here, only MySQL lacks an option.
     explain(dialect, statement, options).ok_or_else(|| unsupported("costs off"))
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

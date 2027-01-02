@@ -48,7 +48,11 @@ impl Builder {
     fn fill(&self, menu: PopupMenu, cx: &App) -> PopupMenu {
         let selected = self.selected;
         let menu = self
-            .commands(menu, &["execute", "run_script", "explain"], cx)
+            .commands(
+                menu,
+                &["execute", "run_script", "explain", "explain_analyzed"],
+                cx,
+            )
             .separator();
         let menu = self
             .clipboard(menu, cx)

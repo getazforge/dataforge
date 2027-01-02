@@ -38,17 +38,20 @@ impl Backend {
         }
     }
 
-    /// The plan of `sql` from the console's own session, after the runs sent before.
+    /// The plan of `sql` from the console's own session, after the runs sent before. To
+    /// `analyze` it is to run it.
     pub fn explain(
         &self,
         console: u64,
         sql: &str,
+        analyze: bool,
     ) -> impl Future<Output = Result<PlanReport, String>> + use<> {
         let sql = sql.to_owned();
         self.ask(move |reply| {
             Command::Query(QueryCommand::Explain {
                 console,
                 sql,
+                analyze,
                 reply,
             })
         })

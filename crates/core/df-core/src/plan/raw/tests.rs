@@ -5,7 +5,7 @@ use crate::TxMode;
 use crate::test_session::Scripted;
 
 /// A tab in manual mode, so that anything sent would show a `begin` too.
-fn tab(engine: Engine) -> QueryTab {
+pub(in crate::plan) fn tab(engine: Engine) -> QueryTab {
     let config = ConnectionConfig {
         name: "scripted".to_owned(),
         engine,
