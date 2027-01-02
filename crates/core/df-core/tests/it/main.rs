@@ -7,6 +7,7 @@
 mod clauses;
 mod copy;
 mod design;
+mod diagram;
 mod draft;
 mod failed_commit;
 mod full_text;
