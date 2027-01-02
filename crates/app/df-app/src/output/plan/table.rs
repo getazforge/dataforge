@@ -36,8 +36,8 @@ const ANALYZED: &[Field] = &[
     Field::Object,
     Field::Rows,
     Field::ActualRows,
-    Field::Loops,
     Field::ActualTime,
+    Field::Loops,
     Field::StartupCost,
     Field::TotalCost,
 ];
@@ -119,10 +119,10 @@ impl TableDelegate for PlanTable {
         let number = |key, name, width| Column::new(key, name).width(px(width)).text_right();
         let column = match self.fields[col_ix] {
             Field::Operation => Column::new("operation", "Operation").width(px(250.)),
-            Field::Object => Column::new("object", "Object").width(px(260.)),
+            Field::Object => Column::new("object", "Object").width(px(220.)),
             Field::Rows => number("rows", "Rows", 70.),
             Field::ActualRows => number("actual-rows", "Actual rows", 90.),
-            Field::ActualTime => number("actual-time", "Actual time (ms)", 125.),
+            Field::ActualTime => number("actual-time", "Actual ms", 85.),
             Field::Loops => number("loops", "Loops", 60.),
             Field::StartupCost => number("startup-cost", "Startup cost", 100.),
             Field::TotalCost => number("total-cost", "Total cost", 100.),
