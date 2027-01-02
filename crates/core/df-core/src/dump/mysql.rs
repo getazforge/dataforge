@@ -1,6 +1,8 @@
 //! `mysqldump` and `mysql`: their command lines, and the private option file that hands
 //! them the password.
 
+mod script;
+
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -18,6 +20,8 @@ use super::run::{ToolRun, finish};
 use super::{DumpFormat, DumpOptions, Messages, NO_FILE, RestoreOptions};
 use crate::connection::password;
 use crate::{ConnectionProfile, CoreError};
+
+pub(super) use script::read_script;
 
 pub(super) async fn dump(
     profile: &ConnectionProfile,
@@ -86,10 +90,12 @@ pub(super) async fn restore(
     profile: &ConnectionProfile,
     secrets: &dyn SecretStore,
     options: &RestoreOptions,
+    check_unchanged: impl FnOnce() -> Result<(), CoreError>,
     messages: Messages<'_>,
 ) -> Result<ToolRun, CoreError> {
     let file = option_file(profile, secrets)?;
     let command = restore_command(&profile.config, options, Some(&file.path));
+    check_unchanged()?;
     run(command, messages).await
 }
 

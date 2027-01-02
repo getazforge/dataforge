@@ -41,7 +41,7 @@ impl Backend {
         self.browse(move |reply| BrowseCommand::ToolCommand(job, reply))
     }
 
-    /// The script a restore hands to `psql`, if it does, or why it is refused.
+    /// The script a restore hands to its tool, if it does, or why it is refused.
     pub fn read_script(
         &self,
         options: RestoreOptions,
