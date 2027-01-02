@@ -145,6 +145,7 @@ mod tests {
             read_only: false,
             ssl_mode: SslMode::Disable,
             properties: Vec::new(),
+            trusted_certificate: None,
         };
         assert_eq!(options(&config, None).ip_or_hostname(), "db.internal");
 
@@ -173,6 +174,7 @@ mod tests {
             properties: given
                 .map(|(name, value)| (name.to_owned(), value.to_owned()))
                 .into(),
+            trusted_certificate: None,
         };
         assert_eq!(
             setup(&config),
@@ -205,6 +207,7 @@ mod tests {
                 read_only: false,
                 ssl_mode,
                 properties: Vec::new(),
+                trusted_certificate: None,
             };
 
             let kind = connect(&config, None).await.err().map(|err| err.kind);

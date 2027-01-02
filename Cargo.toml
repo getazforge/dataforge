@@ -22,6 +22,7 @@ df-driver-postgres = { path = "crates/drivers/df-driver-postgres" }
 df-driver-sqlite = { path = "crates/drivers/df-driver-sqlite" }
 df-driver-redis = { path = "crates/drivers/df-driver-redis" }
 df-icon = { path = "crates/app/df-icon" }
+df-test-tls = { path = "crates/testing/df-test-tls" }
 df-sql = { path = "crates/sql/df-sql" }
 forge-files = { path = "crates/shared/forge-files" }
 forge-log = { path = "crates/shared/forge-log" }
@@ -82,6 +83,8 @@ tracing-appender = "0.2"
 # server messages, past the redaction rule.
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 uuid = "1"
+# Reads what a refused certificate says of itself. `tokio-postgres-rustls` brings it.
+x509-cert = { version = "0.2", default-features = false, features = ["pem"] }
 zeroize = "1"
 # Tests open what `rust_xlsxwriter` writes, with the version and the features it brings.
 zip = { version = "9", default-features = false, features = ["deflate"] }

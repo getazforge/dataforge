@@ -17,7 +17,7 @@ use crate::data_sources::form::Field;
 use crate::workspace::tests::Folder;
 
 /// Waits for the test, which runs on a thread the test executor knows nothing of.
-fn outcome(panel: &Entity<DataSourcesPanel>, cx: &mut VisualTestContext) -> String {
+pub(super) fn outcome(panel: &Entity<DataSourcesPanel>, cx: &mut VisualTestContext) -> String {
     let started = Instant::now();
     loop {
         cx.run_until_parked();
@@ -67,8 +67,8 @@ fn an_edit_or_another_source_drops_a_running_test(cx: &mut TestAppContext) {
     click("source-apply", cx);
     add("lite", cx);
     let test = |cx: &mut VisualTestContext| {
-        panel.update(cx, |panel, cx| {
-            panel.start_test(Tested::Connection, cx);
+        panel.update_in(cx, |panel, window, cx| {
+            panel.start_test(Tested::Connection, window, cx);
             assert!(panel.is_testing());
         });
     };
@@ -107,6 +107,31 @@ fn the_tunnel_is_tested_alone_and_says_what_failed(cx: &mut TestAppContext) {
     let failed = outcome(&panel, cx);
     let expected = format!("cannot connect to the SSH server 127.0.0.1:{port}: ");
     assert!(failed.starts_with(&expected), "{failed}");
+}
+
+#[gpui_kit::test]
+#[ignore = "needs the dfaudit-sshd and dfaudit-pg-a containers"]
+fn a_bastion_once_trusted_has_its_tunnel_tested_again(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let folder = Folder::new("connecting-bastion");
+    save(&folder, &["a"]);
+    let (workspace, cx) = open(&folder, cx);
+    let panel = panel(&workspace, cx);
+    fill(Field::Host, "pg-a", cx);
+    click(Section::Ssh.id(), cx);
+    click("source-use-ssh", cx);
+    fill(Field::SshHost, "127.0.0.1", cx);
+    fill(Field::SshPort, "52222", cx);
+    fill(Field::SshUser, "tunnel", cx);
+    choose_auth(&panel, "Password", cx);
+    fill(Field::SshPassword, "Audit_pass1!", cx);
+
+    click("source-test-tunnel", cx);
+    outcome(&panel, cx);
+    click("source-trust-host", cx);
+
+    let reached = outcome(&panel, cx);
+    assert!(reached.starts_with("Tunnel open "), "{reached}");
 }
 
 #[gpui_kit::test]

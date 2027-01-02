@@ -122,6 +122,7 @@ fn ended(exit_code: i32, stderr: &str) -> ToolRun {
         stderr: stderr.into(),
         left_out: Vec::new(),
         overridden: Vec::new(),
+        refused_trusted: false,
     }
 }
 

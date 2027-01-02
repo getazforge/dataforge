@@ -153,6 +153,7 @@ async fn a_table_reaches_sqlite_and_returns_unchanged() {
         read_only: false,
         ssl_mode: SslMode::Disable,
         properties: Default::default(),
+        trusted_certificate: None,
     };
     let mut target = df_driver_sqlite::connect(&config).await.expect("opens");
     let there = table("main", "copied");

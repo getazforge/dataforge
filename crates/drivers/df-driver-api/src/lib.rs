@@ -16,7 +16,7 @@ pub use catalog::{
     TypeAttribute, TypeDefinition, TypeKind, ViewDefinition,
 };
 pub use config::{ConnectionConfig, Engine, SslMode};
-pub use error::{DriverError, ErrorKind, character_position, line};
+pub use error::{DriverError, ErrorKind, ServerCertificate, character_position, line};
 pub use key_value::{
     HashFieldEdit, KeyContent, KeyEntry, KeyKind, KeyPage, KeyValue, KeyValueStore, StreamEntry,
 };

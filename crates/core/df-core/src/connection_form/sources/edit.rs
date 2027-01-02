@@ -6,7 +6,7 @@ use super::secrets::new_secret_ref;
 use super::{DataSourceEditor, SourceId};
 use crate::connection::{
     AiAccess, BundledDriver, ConnectionProfile, KeptSecret, PasswordStorage, SavedProfile,
-    SecretKind, SourceLabel,
+    SecretKind, SourceLabel, is_same_server,
 };
 use crate::connection_form::{default_port, default_ssl_mode, free_name};
 use crate::ddl_source::DdlSource;
@@ -45,6 +45,7 @@ impl DataSourceEditor {
                     read_only: false,
                     ssl_mode: default_ssl_mode(driver.engine, host),
                     properties: Vec::new(),
+                    trusted_certificate: None,
                 },
                 password: None,
                 application_name: None,
@@ -76,6 +77,7 @@ impl DataSourceEditor {
                     read_only: false,
                     ssl_mode: SslMode::default(),
                     properties: Vec::new(),
+                    trusted_certificate: None,
                 },
                 password: None,
                 application_name: None,
@@ -102,6 +104,12 @@ impl DataSourceEditor {
         // It is never saved, so keeping it would leave a change that applying cannot write.
         saved.profile.config.host_addr = None;
         self.settle_ssl_mode(index, &mut saved.profile.config);
+        // The certificate trusted is the other server's.
+        let draft = self.sources[index].draft.as_ref();
+        if draft.is_some_and(|draft| !is_same_server(&draft.profile.config, &saved.profile.config))
+        {
+            saved.profile.config.trusted_certificate = None;
+        }
         for kind in SecretKind::ALL {
             if let Some(kept) = saved.secret(kind) {
                 let reference = self.reference(index, kind);
@@ -174,6 +182,30 @@ impl DataSourceEditor {
         source.given.clear();
         source.default_ssl_mode = false;
         Ok(())
+    }
+
+    /// Takes a certificate the user trusted while connecting, which is in the store, as if
+    /// loaded with it. A draft that connects elsewhere by now does not take it.
+    pub fn certificate_written(&mut self, name: &str, pem: &str) {
+        if let Some((stored, draft)) = self.written(name) {
+            let stored = &mut stored.profile.config;
+            stored.trusted_certificate = Some(pem.to_owned());
+            let draft = draft.as_mut().map(|draft| &mut draft.profile.config);
+            if let Some(draft) = draft.filter(|draft| is_same_server(draft, stored)) {
+                draft.trusted_certificate = Some(pem.to_owned());
+            }
+        }
+    }
+
+    /// The data source saved as `name`, as the store has it and as edited.
+    pub(super) fn written(
+        &mut self,
+        name: &str,
+    ) -> Option<(&mut SavedProfile, &mut Option<SavedProfile>)> {
+        self.sources.iter_mut().find_map(|source| {
+            let stored = source.stored.as_mut()?;
+            (stored.profile.config.name == name).then_some((stored, &mut source.draft))
+        })
     }
 
     /// Adds a copy under a name and secret references of its own, with the secrets.

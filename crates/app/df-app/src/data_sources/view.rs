@@ -89,7 +89,7 @@ impl DataSourcesPanel {
             .small()
             .label(label)
             .loading(matches!(self.test, Some(Test::Running(running, _)) if running == tested))
-            .on_click(cx.listener(move |this, _, _, cx| this.start_test(tested, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.start_test(tested, window, cx)))
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -107,7 +107,7 @@ impl DataSourcesPanel {
                 .outline()
                 .small()
                 .label("Trust")
-                .on_click(cx.listener(|this, _, _, cx| this.trust_host(cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.trust_host(window, cx)))
         });
         h_flex()
             .flex_none()

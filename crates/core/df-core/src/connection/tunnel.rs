@@ -96,6 +96,7 @@ mod tests {
                 read_only: true,
                 ssl_mode: SslMode::Require,
                 properties: Vec::new(),
+                trusted_certificate: None,
             },
             password: Some(SecretRef::new("shop")),
             application_name: Some("reports".to_owned()),

@@ -23,7 +23,7 @@ pub(super) async fn plan(tab: &mut QueryTab, statement: &str) -> Result<PlanNode
         Err(CoreError::Driver(err))
             if tab.tx_state().is_open() && tab.ask_after_failure().await =>
         {
-            Err(CoreError::RolledBackByServer(err.into()))
+            Err(CoreError::RolledBackByServer(err))
         }
         xml => xml,
     };
@@ -35,7 +35,7 @@ pub(super) async fn plan(tab: &mut QueryTab, statement: &str) -> Result<PlanNode
 /// Refuses what cannot be explained before anything is sent.
 fn check(statement: &str) -> Result<(), CoreError> {
     let refused = |reason| {
-        Err(CoreError::Driver(DriverError::new(
+        Err(CoreError::from(DriverError::new(
             ErrorKind::Unsupported,
             reason,
         )))

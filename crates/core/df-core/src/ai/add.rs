@@ -51,6 +51,7 @@ impl Assistant {
                 user: new.user.filter(|user| server && !user.is_empty()),
                 read_only: false,
                 properties: Default::default(),
+                trusted_certificate: None,
             },
             password: None,
             application_name: None,

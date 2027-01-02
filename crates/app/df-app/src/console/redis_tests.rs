@@ -46,7 +46,7 @@ fn run_sends_the_line_under_the_caret_as_it_is(cx: &mut TestAppContext) {
         panic!("expected a run");
     };
     let error = DriverError::new(ErrorKind::Server, "wrong number of arguments");
-    let failed = statement(&sql, Err(CoreError::Driver(error)));
+    let failed = statement(&sql, Err(CoreError::from(error)));
     answer(reply, vec![failed], 0);
     let output = on_screen(&workspace, cx);
     output.read_with(cx, |output, _| {
